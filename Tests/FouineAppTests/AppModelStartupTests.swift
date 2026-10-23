@@ -180,5 +180,5 @@ final class AppModelStartupTests: XCTestCase {
     }
 
     // `testLaLegendeSeReferme` a été retiré avec la croix qu'il protégeait
-    // (IX2) : la nouvelle vit dans la fenêtre « Votre index », sans croix.
+    // (IX2) : la nouvelle vit dans Réglages ▸ Index, sans croix.
 }

@@ -336,10 +336,6 @@ struct FouineDesktopApp: App {
             // élément de menu sait faire naître une scène `Window` que SwiftUI
             // n'a pas encore construite (même raison que `HelpCommands`).
             AllDocumentsCommands()
-            // Menu Fenêtre ▸ « Votre index » (IX2), même patron, SANS
-            // raccourci : une fenêtre qu'on ouvre pour lire, pas un geste de
-            // chaque recherche.
-            IndexDetailsCommands()
             // Menu Édition ▸ « Occurrence suivante / précédente » (⌘G / ⇧⌘G,
             // PN1). Structure à part : `@FocusedValue` ne se lit que dans des
             // `Commands` ou une vue, et c'est lui qui vise la fenêtre devant.
@@ -439,7 +435,7 @@ struct FouineDesktopApp: App {
         // premières pages trouvées, puis UNE ligne d'état et les deux gestes
         // (`MenuBarModel`). Ni geste sur l'index, ni progression, ni
         // interrupteur depuis IX2 : on ouvre ce panneau pour chercher, et le
-        // détail de l'index a sa carte et sa fenêtre « Votre index ».
+        // détail de l'index a sa carte et Réglages ▸ Index.
         MenuBarExtra(isInserted: menuBarInserted) {
             MenuBarSearchView()
                 .environmentObject(app)
@@ -472,7 +468,7 @@ struct FouineDesktopApp: App {
         // « Documents que Fouine n'a pas pu lire » (UX-16). Une `Window` et non
         // un `WindowGroup` : il n'y a qu'une liste, en ouvrir deux n'aurait
         // aucun sens. `commandsRemoved()` la retire du menu Fenêtre — on n'y
-        // entre que par la fenêtre « Votre index » (le pied de la carte
+        // entre que par Réglages ▸ Index (le pied de la carte
         // « Index » jusqu'à IX2), là où le nombre de documents illisibles est
         // annoncé, et non par un élément de menu qui parlerait d'échecs à qui
         // n'en a aucun.
@@ -499,18 +495,6 @@ struct FouineDesktopApp: App {
                 .environmentObject(allDocuments)
         }
         .defaultSize(width: 760, height: 560)
-        .commandsRemoved()
-
-        // « Votre index » (IX2, demande du propriétaire du 12/09/2026) : tout
-        // ce que la carte « Index » ne dit plus. Une `Window` — il n'y a qu'un
-        // index —, et `commandsRemoved()` pour la même raison que la fenêtre
-        // voisine : `IndexDetailsCommands` pose son propre élément au menu
-        // Fenêtre, deux entrées se liraient comme deux fenêtres.
-        Window("Your index", id: IndexDetailsCommands.windowID) {
-            IndexDetailsView()
-                .environmentObject(app)
-        }
-        .defaultSize(width: 480, height: 600)
         .commandsRemoved()
 
         // « Guide de Fouine » (BU-27). La scène vit dans GuideWindow.swift ;

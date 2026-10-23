@@ -11,7 +11,7 @@
 //     principal, depuis `init()`, donc avant toute fenêtre : un `smd` lent
 //     figeait un lancement entièrement muet (même mesure que BU-03) ;
 //   · PI-04 — la sonde publiait l'état de l'agent SEULEMENT après avoir attendu
-//     ce même service : la barre d'avancement, la fenêtre « Votre index » et
+//     ce même service : la barre d'avancement, Réglages ▸ Index et
 //     l'icône de la barre des menus restaient figées alors que la base avait
 //     répondu en quelques millisecondes.
 

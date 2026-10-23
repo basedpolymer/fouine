@@ -1,4 +1,4 @@
-// IndexCountsRefresh.swift — quand la fenêtre « Votre index » relit ses comptes
+// IndexCountsRefresh.swift — quand Réglages ▸ Index relit ses comptes
 // (lot MN2). Propriété : A-App.
 //
 // POURQUOI. La fenêtre lisait les comptes une fois, à l'ouverture : pendant une

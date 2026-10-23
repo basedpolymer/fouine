@@ -9,8 +9,8 @@
 // changer d'état ; une icône qui change sans que le panneau l'explique est
 // exactement ce qu'IX2 reprochait au triangle orange. D'où UNE ligne, et une
 // seule : la phrase d'état, grisée, sans geste. Ni détail, ni progression, ni
-// bouton, ni interrupteur — tout cela vit dans la carte « Index » et dans la
-// fenêtre « Votre index ».
+// bouton, ni interrupteur — tout cela vit dans la carte « Index » et dans
+// Réglages ▸ Index.
 //
 // La phrase vient d'`IndexStatusText`, comme celle de la carte : le panneau ne
 // réécrit rien. Les textes qui n'appartiennent qu'à lui sont dans

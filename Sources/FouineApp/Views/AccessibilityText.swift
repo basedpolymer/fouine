@@ -101,7 +101,7 @@ enum AccessibilityText {
     ///
     /// Plus de nom de document ni de « 1 203 / 4 000 pages » : la carte ne les
     /// montre plus, et les annoncer à VoiceOver seul lui ferait lire une autre
-    /// carte que celle qu'on voit. Ils sont dans la fenêtre « Votre index »
+    /// carte que celle qu'on voit. Ils sont dans Réglages ▸ Index
     /// (`progressLine(_:)`).
     static func indexCard(_ summary: IndexCardSummary) -> String {
         var parts = [summary.headline]
@@ -109,7 +109,7 @@ enum AccessibilityText {
         return parts.joined(separator: ", ")
     }
 
-    /// La ligne d'avancement de la fenêtre « Votre index », en nombres NUS :
+    /// La ligne d'avancement de Réglages ▸ Index, en nombres NUS :
     /// « 1 203 / 4 000 » groupé à l'espace fine se prononce « un, deux cent
     /// trois ».
     static func progressLine(_ progress: IndexProgress) -> String {

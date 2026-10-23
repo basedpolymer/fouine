@@ -8,7 +8,7 @@ words, even with a typing mistake. Nothing leaves your Mac.
 - [2. The preview](#2-the-preview)
 - [3. Taking results away](#3-taking-results-away)
 - [4. The Index card](#4-the-index-card)
-- [5. The Your index window](#5-the-your-index-window)
+- [5. The Index tab of Settings](#5-the-index-tab-of-settings)
 - [6. All your documents](#6-all-your-documents)
 - [7. Keeping the index up to date](#7-keeping-the-index-up-to-date)
 - [8. The menu bar](#8-the-menu-bar)
@@ -342,14 +342,15 @@ you. It holds only this:
   is plugged in."). "Updated … ago" dates the last document Fouine indexed, not
   the last time it looked: on an index nothing has changed in for three weeks,
   it reads "Updated 3 weeks ago";
-- during a job, a progress bar and, when it can be estimated, the time left
-  ("about 2 h left"). The current document and the page count change
-  constantly, so they are in the "Your index" window instead;
+- during a job, the time left when it can be estimated ("about 2 h left").
+  There is no progress bar: it would keep moving next to the results you are
+  reading. The progress bar, the current document and the page count are in
+  **Settings ▸ Index** instead;
 - at most one button, when you need to do something;
 - the disk space sentence, only when the disk may run out of room before the job
   ends;
-- on the last line, the **Details…** link, which opens the **Your index**
-  window, where everything else is.
+- on the last line, the **Details…** link, which opens the **Index** tab of
+  Settings, where everything else is.
 
 Under the card is the **Keep the index up to date automatically** switch.
 
@@ -377,7 +378,7 @@ from you, another program writing, automatic updates, up to date.
 | Updating the index | the time left when known | going through the folders, extracting text | Stop *(pass started from the app)* |
 | Reading scanned pages | "about 2 h left" | recognising the text of scanned pages | Stop *(idem)* |
 | The index is being updated | "Another program is writing to the index; searching still works." | the command line is updating the index | none |
-| Up to date — N scanned pages to read | "They will be read once the Mac is plugged in." (or: once Low Power Mode is off, once the Mac has cooled down, once the other program has finished, once every folder can be read again) | the text is current; reading scanned pages waits for the Mac | none *("Read scanned pages…" is in the "Your index" window)* |
+| Up to date — N scanned pages to read | "They will be read once the Mac is plugged in." (or: once Low Power Mode is off, once the Mac has cooled down, once the other program has finished, once every folder can be read again) | the text is current; reading scanned pages waits for the Mac | none *("Read scanned pages…" is in Settings ▸ Index)* |
 | Fouine is not allowed to read “…” | "Its documents stay searchable. Allow Fouine in System Settings ▸ Privacy & Security ▸ Files and Folders…" | macOS refuses to read the folder | Allow access… |
 | Fouine cannot find “…” | "Its documents stay searchable. If you moved or renamed it, remove it from your folders and add it again from its new place." | the folder was moved, renamed or deleted | Check again |
 | Fouine cannot open the files in “…” | "Its documents stay searchable. Check that the folder still holds your documents and that its disk works, then check again." | no file in the folder can be opened, or its disk answers with an error | Check again |
@@ -405,29 +406,24 @@ look at it.
 
 ---
 
-## 5. The Your index window
+## 5. The Index tab of Settings
 
-Open it with the **Details…** link of the Index card, or with **Window ▸ Your
-index**. There is only one such window: opening it again brings back the
-existing one. It reads everything again when it opens, then stays current while
-Fouine is in front. During an index update its counts follow along: they are
-read again every ten seconds at most, and once more when the update ends.
+Open it with the **Details…** link of the Index card, or with **Fouine ▸
+Settings… (⌘,)**, then the **Index** tab. It reads everything again when it
+appears, then stays current while Fouine is in front. During an index update its
+counts follow along: they are read again every ten seconds at most, and once more
+when the update ends.
 
-The window has four parts, which cover what the card leaves out.
+The tab has three parts, which cover what the card leaves out. The **Keep the
+index up to date automatically** switch is not here: it heads **Settings ▸
+Indexing ▸ When to update automatically**, above the three conditions it
+governs (§ 7).
 
 **What Fouine is doing** shows the card's state sentence with its complete
 detail, including the current document, the progress bar and the page count
 ("312 / 1 200 pages · about 2 h left"). The buttons of that state are here too:
 the card's button and, second, a **Read scanned pages…** link when scanned pages
 are waiting. A button that opens a sheet brings the main window forward first.
-
-**Automatic updates** holds the same **Keep the index up to date
-automatically** switch as the one under the card, with the sentence that
-explains it ("Fouine checks your folders from time to time and updates the index
-by itself, even when its window is closed."). It also shows the answer to your
-last change, confirmations included ("Automatic updates are on. macOS may ask
-you to confirm in System Settings ▸ General ▸ Login Items."), and where to set
-the moments it works: Settings ▸ Indexing ▸ When to update automatically.
 
 **What the index holds** lists:
 
@@ -440,7 +436,7 @@ the moments it works: Settings ▸ Indexing ▸ When to update automatically.
   folders, but Fouine could not read them. Your files are untouched."
 - When automatic updates read new pages while Fouine was closed, "Since your
   last visit: 4 200 new pages". The line stays for the whole session and has no
-  close box, since you opened this window to read it.
+  close box, since you opened this tab to read it.
 - The space left on the disk, only when it is running short (below).
 
 The disk space line appears only when space is running out on the disk that
@@ -451,8 +447,8 @@ take a "planned" number for a limit.
 | Situation | Sentence | Where |
 |---|---|---|
 | more than 5 GB free | *no line* | nowhere |
-| less than 5 GB free | "Your disk has 3.2 GB left; your index uses 2.15 GB" | the "Your index" window |
-| less than 1 GB free | "Your disk has only 800 MB left and your index uses 2.15 GB: Fouine may run out of room to finish it. Free up some space, or remove a folder you no longer need" | the window and the Index card |
+| less than 5 GB free | "Your disk has 3.2 GB left; your index uses 2.15 GB" | Settings ▸ Index |
+| less than 1 GB free | "Your disk has only 800 MB left and your index uses 2.15 GB: Fouine may run out of room to finish it. Free up some space, or remove a folder you no longer need" | Settings ▸ Index and the Index card |
 
 Nothing ever stops because of that line: indexing and reading scanned pages
 both continue. It is a warning, and the system will
@@ -493,7 +489,7 @@ those pages again, and both counts are in `fouine status`.
 
 ## 6. All your documents
 
-Open it with the count in the "Your index" window, or with **Window ▸ All your
+Open it with the count in Settings ▸ Index, or with **Window ▸ All your
 documents (⌘⇧L)**. There is only one such window: opening it again brings back
 the existing one. It contains:
 
@@ -527,15 +523,20 @@ The same list is available on the command line with `fouine list`.
 
 The **Keep the index up to date automatically** switch, just under the Index
 card, hands the watching of your folders over to the system. It is the same
-switch as in the "Your index" window, with the same name.
+switch as the one at the top of **Settings ▸ Indexing ▸ When to update
+automatically**, with the same name.
 
 When you flip it, no sentence appears underneath: the card already shows the new
 state, and waiting for macOS to agree has its own state ("Automatic updates are
 waiting for your approval"). Only a refusal appears there. The switch then turns
 back off, and the sentence gives the reason: no folder ("Add a folder first:
 there would be nothing to keep up to date."), folders not yet allowed, or Fouine
-installed somewhere other than the Applications folder. The "Your index" window
-keeps the answer to the last change, confirmations included.
+installed somewhere other than the Applications folder. Settings ▸ Indexing
+shows, under the switch, the sentence that explains it ("Fouine checks your
+folders from time to time and updates the index by itself, even when its window
+is closed.") and the answer to the last change, confirmations included
+("Automatic updates are on. macOS may ask you to confirm in System Settings ▸
+General ▸ Login Items.").
 
 When a document is created, modified or deleted in an indexed folder, the change
 reaches the index within seconds.
@@ -551,7 +552,7 @@ To spare the battery and the machine, reading scanned pages waits until:
 The first three are settings (Settings ▸ Indexing). When one condition fails, the
 card names it ("They will be read once the Mac is plugged in."), and reading
 resumes by itself afterwards. To skip the wait, click **Read scanned pages…** in
-the "Your index" window: it starts a pass now, for a duration you choose.
+Settings ▸ Index: it starts a pass now, for a duration you choose.
 
 What runs in the background, its log and its settings: the "Keeping the index up to date" page of the documentation.
 
@@ -734,7 +735,7 @@ a page of your documents in a way you can check.
 
 ## 11. Settings
 
-Settings open with ⌘, and have five tabs.
+Settings open with ⌘, and have six tabs.
 
 ### General
 
@@ -757,6 +758,11 @@ Settings open with ⌘, and have five tabs.
   the box is never ticked when no notification can arrive.
 - **Spotlight**: see § 12.
 - **Keyboard shortcut**: a reminder of ⌥⌘F.
+
+### Index
+
+What Fouine is doing and what the index holds: see § 5. The **Details…** link
+of the Index card opens this tab.
 
 ### Folders
 
@@ -845,8 +851,10 @@ page exported from Notion reopens in Notion from the preview.
 
 ### Indexing
 
-- **When to update automatically**: three conditions you can tick (only when the
-  Mac is plugged in, not in Low Power Mode, not when the Mac is hot).
+- **When to update automatically**: the **Keep the index up to date
+  automatically** switch, the same as under the Index card, then three
+  conditions you can tick (only when the Mac is plugged in, not in Low Power
+  Mode, not when the Mac is hot).
 - **Languages of the scanned documents**: the languages expected on scanned
   pages, most likely first. They are also the languages used to write down
   recordings. Each language appears under its name, in alphabetical order, with

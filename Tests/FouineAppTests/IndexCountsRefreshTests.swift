@@ -1,4 +1,4 @@
-// IndexCountsRefreshTests.swift — la fenêtre « Votre index » suit la mise à
+// IndexCountsRefreshTests.swift — Réglages ▸ Index suit la mise à
 // jour sans marteler la base (lot MN2). Propriété : A-App.
 
 import XCTest

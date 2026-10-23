@@ -1,4 +1,4 @@
-// IndexDetailsActionTests.swift — le geste de la fenêtre « Votre index »
+// IndexDetailsActionTests.swift — le geste de Réglages ▸ Index, ex-fenêtre « Votre index »
 // (PI-07). Propriété : A-App.
 //
 // Deux moitiés d'un même défaut, et les deux se tiennent ici :

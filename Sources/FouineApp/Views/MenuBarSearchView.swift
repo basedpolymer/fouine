@@ -10,7 +10,7 @@
 // CE QUI RESTE DU MENU. « Ouvrir Fouine » et « Quitter Fouine », rien d'autre
 // depuis IX2 (12/09/2026) : les lignes d'état, les gestes sur l'index et
 // l'interrupteur sont partis — on ouvre ce panneau pour chercher, et l'état de
-// l'index a sa carte dans la barre latérale et sa fenêtre « Votre index ». Le
+// l'index a sa carte dans la barre latérale et Réglages ▸ Index. Le
 // pied descend de `MenuBarModel.items`, testé.
 //
 // La vue ne décide de rien : le modèle `MenuBarSearchModel` construit les

@@ -29,7 +29,7 @@ final class IndexCardSummaryTests: XCTestCase {
         let c = card(.checking)
         XCTAssertEqual(c.headline, IndexStatusText.headline(.checking))
         XCTAssertNil(c.detail)
-        XCTAssertNil(c.bar)
+        XCTAssertNil(IndexCardSummary.bar(for: .checking))
         XCTAssertNil(c.action)
         XCTAssertNil(c.diskSpace)
     }
@@ -37,7 +37,7 @@ final class IndexCardSummaryTests: XCTestCase {
     func testNoFoldersOffersToAddOne() {
         let c = card(.noFolders)
         XCTAssertEqual(c.action, .addFolder)
-        XCTAssertNil(c.bar)
+        XCTAssertNil(IndexCardSummary.bar(for: .noFolders))
     }
 
     /// Une attention garde sa phrase ET son geste : c'est la raison d'être de
@@ -47,11 +47,11 @@ final class IndexCardSummaryTests: XCTestCase {
         let c = card(status)
         XCTAssertEqual(try XCTUnwrap(c.detail), IndexStatusText.detail(status, now: now))
         XCTAssertEqual(c.action, .openLoginItems)
-        XCTAssertNil(c.bar)
+        XCTAssertNil(IndexCardSummary.bar(for: status))
     }
 
-    /// Un travail au total et au débit connus : la barre se remplit, et la
-    /// ligne dit le temps restant — ni le nom du document, ni « 300 / 1 200
+    /// Un travail au total et au débit connus : la barre de Réglages ▸ Index
+    /// se remplit (la carte n'en a plus, IX3), et la ligne dit le temps restant — ni le nom du document, ni « 300 / 1 200
     /// pages ».
     func testWorkingWithTimeLeftShowsTheBarAndTheTimeLeftOnly() throws {
         let status = IndexStatus.working(
@@ -59,7 +59,7 @@ final class IndexCardSummaryTests: XCTestCase {
             progress: IndexProgress(done: 300, total: 1_200, remainingSeconds: 7_200),
             detail: "Clayden.pdf", stoppable: true)
         let c = card(status)
-        XCTAssertEqual(c.bar, .determinate(0.25))
+        XCTAssertEqual(IndexCardSummary.bar(for: status), .determinate(0.25))
         let line = try XCTUnwrap(c.detail)
         XCTAssertEqual(line.lowercased(), IndexStatusText.remaining(7_200).lowercased())
         XCTAssertTrue(line.first?.isUppercase ?? false, "seule sous le titre, la ligne commence comme une phrase : \(line)")
@@ -74,7 +74,7 @@ final class IndexCardSummaryTests: XCTestCase {
         let unknown = IndexStatus.working(activity: .updating, progress: nil,
                                           detail: "Rapport 2024.pdf", stoppable: false)
         XCTAssertNil(card(unknown).detail)
-        XCTAssertEqual(card(unknown).bar, .indeterminate)
+        XCTAssertEqual(IndexCardSummary.bar(for: unknown), .indeterminate)
         XCTAssertNil(card(unknown).action)
 
         let counted = IndexStatus.working(
@@ -82,7 +82,7 @@ final class IndexCardSummaryTests: XCTestCase {
             progress: IndexProgress(done: 3, total: 10, remainingSeconds: nil),
             detail: "Rapport 2024.pdf", stoppable: false)
         XCTAssertNil(card(counted).detail)
-        XCTAssertEqual(card(counted).bar, .determinate(0.3))
+        XCTAssertEqual(IndexCardSummary.bar(for: counted), .determinate(0.3))
     }
 
     /// ST1 — « Stop » cliqué, la passe n'a pas encore rendu la main : le bouton
@@ -99,7 +99,7 @@ final class IndexCardSummaryTests: XCTestCase {
         XCTAssertTrue(c.isStopping)
         XCTAssertEqual(c.action, .stop)
         XCTAssertEqual(try XCTUnwrap(c.detail), "Stopping — finishing “cours.mp4”…")
-        XCTAssertEqual(c.bar, .determinate(0.3))
+        XCTAssertEqual(IndexCardSummary.bar(for: status), .determinate(0.3))
 
         // Hors travail, la demande d'arrêt ne veut rien dire : rien ne change.
         let idle = IndexCardSummary(status: .idle(automatic: false, scansWaiting: 0,
@@ -117,7 +117,7 @@ final class IndexCardSummaryTests: XCTestCase {
         let c = card(status)
         XCTAssertEqual(c.detail, IndexStatusText.anotherProgramWriting)
         XCTAssertEqual(c.detail, IndexStatusText.detail(status))
-        XCTAssertEqual(c.bar, .indeterminate)
+        XCTAssertEqual(IndexCardSummary.bar(for: status), .indeterminate)
         XCTAssertNil(c.action)
     }
 
@@ -129,7 +129,7 @@ final class IndexCardSummaryTests: XCTestCase {
         let c = card(status)
         XCTAssertNil(c.action, "… mais la carte ne le porte plus")
         XCTAssertEqual(c.detail, IndexStatusText.pauseSentence(.onBattery))
-        XCTAssertNil(c.bar)
+        XCTAssertNil(IndexCardSummary.bar(for: status))
     }
 
     /// Mise à jour manuelle avec des scans : « Mettre à jour maintenant », seul.
@@ -149,7 +149,7 @@ final class IndexCardSummaryTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(c.detail), IndexStatusText.detail(status, now: now))
         XCTAssertTrue(try XCTUnwrap(c.detail).contains("3"))
         XCTAssertNil(c.action)
-        XCTAssertNil(c.bar)
+        XCTAssertNil(IndexCardSummary.bar(for: status))
     }
 
     /// La place disque : sur la carte SEULEMENT quand Fouine risque d'en

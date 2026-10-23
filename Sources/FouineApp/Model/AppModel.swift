@@ -141,8 +141,8 @@ final class AppModel: ObservableObject {
     // Agent d'arrière-plan (§5.7, §11.2)
     @Published var backgroundIndexing = false
     /// Ce qu'a répondu le dernier geste sur l'interrupteur : une confirmation
-    /// ou un problème (IX2). La carte ne montre que les problèmes, la fenêtre
-    /// « Votre index » les deux.
+    /// ou un problème (IX2). La carte ne montre que les problèmes, Réglages ▸
+    /// Index les deux.
     @Published var agentMessage: AutomaticUpdatesMessage?
     /// État opérationnel combinant SMAppService et agent_status (B1-05).
     @Published var agentOperationalState: AgentOperationalState = .off
@@ -182,15 +182,15 @@ final class AppModel: ObservableObject {
     /// « Index » dit « Vérification… » au lieu d'un état deviné — c'était le
     /// bouton « Ré-enregistrer » qui apparaissait deux secondes au démarrage.
     private(set) var agentProbed = false
-    /// Ce que la carte « Index » et la fenêtre « Votre index » affichent. Recalculé à
+    /// Ce que la carte « Index » et Réglages ▸ Index affichent. Recalculé à
     /// chaque rafraîchissement d'une de ses entrées (`refreshIndexStatus`).
     @Published private(set) var indexStatus: IndexStatus = .checking
     /// Débit de la phase courante de l'agent, pour « environ 2 h restantes ».
     private var rateEstimator = IndexRateEstimator()
 
     /// Pages ajoutées depuis la dernière fois que Fouine a été ouverte (UX-06),
-    /// ou `nil` : première visite, ou aucun progrès. Dit dans la fenêtre
-    /// « Votre index », sans croix pour la refermer : on ouvre cette fenêtre
+    /// ou `nil` : première visite, ou aucun progrès. Dit dans Réglages ▸
+    /// Index, sans croix pour la refermer : on ouvre cet onglet
     /// pour lire, la nouvelle n'y dérange personne (IX2).
     ///
     /// C'est la seule récompense visible d'un travail qui se fait sans témoin :
@@ -203,11 +203,11 @@ final class AppModel: ObservableObject {
     private static let lastVisitPagesKey = "app.lastVisit.pagesIndexed"
 
     // `dismissSinceLastVisit()` a été retiré (IX2) : la nouvelle a quitté la
-    // barre latérale pour la fenêtre « Votre index », où elle n'a pas de croix.
+    // barre latérale pour Réglages ▸ Index, où elle n'a pas de croix.
 
     // MARK: - Les pages scannées sans texte lisible (IX2)
 
-    /// Ce que la fenêtre « Votre index » dit des pages scannées lues sans texte
+    /// Ce que Réglages ▸ Index dit des pages scannées lues sans texte
     /// sûr, ou `nil`.
     ///
     /// Le geste « Les relire » (PR-24) et son accusé « … seront relues » ont
@@ -815,7 +815,7 @@ final class AppModel: ObservableObject {
     ///
     /// DE LA LECTURE LÉGÈRE, ET PLUS DE `stats` (PI-10). `stats()` n'est relue
     /// qu'au démarrage, à la fin d'une passe, au retour de l'app au premier plan
-    /// et dans la fenêtre « Votre index » : fenêtre fermée — le mode de vie
+    /// et dans Réglages ▸ Index : fenêtre fermée — le mode de vie
     /// normal de Fouine depuis UX-08 —, le panneau de la barre des menus
     /// annonçait « À jour — N pages scannées à lire » avec le N de la dernière
     /// fois que la fenêtre avait été devant. Le compte de `stats` reste le
@@ -882,7 +882,7 @@ final class AppModel: ObservableObject {
     ///
     /// DEUX SONDES, PAS UNE. L'état de l'agent (`agent_status`) est une lecture
     /// de base de quelques millisecondes, et c'est lui qui nourrit la barre
-    /// d'avancement, la fenêtre « Votre index » et l'icône de la barre des
+    /// d'avancement, Réglages ▸ Index et l'icône de la barre des
     /// menus : il se publie à chaque tic. L'enregistrement, lui, est le même
     /// aller-retour XPC vers `smd` que BU-03 a sorti du fil principal, et seuls
     /// un geste de l'utilisateur ou une approbation système le changent :
@@ -1092,7 +1092,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Le geste de la carte « Index » et de la fenêtre « Votre index ».
+    /// Le geste de la carte « Index » et de Réglages ▸ Index.
     func performIndexAction(_ action: IndexAction) {
         switch action {
         case .updateNow:               startIndexing()
@@ -1200,7 +1200,7 @@ final class AppModel: ObservableObject {
     /// Chaque réponse dit sa NATURE (IX2) : un refus ou un échec est un
     /// problème — l'interrupteur revient en arrière, la carte doit dire
     /// pourquoi ; « activée », « désactivée », « relancée » sont des
-    /// confirmations, que seule la fenêtre « Votre index » répète.
+    /// confirmations, que seule Réglages ▸ Index répète.
     func setBackgroundIndexing(_ enabled: Bool) {
         agentMessage = nil
         guard canToggleBackgroundIndexing else {
@@ -1343,8 +1343,8 @@ final class AppModel: ObservableObject {
         indexing.cancelled = true
         // Et l'état PUBLIÉ avec, tout de suite (PI-07). `indexing` n'est pas
         // ce que les vues lisent : `indexStatus` l'est, et il restait
-        // « arrêtable » jusqu'à la publication suivante du service — la
-        // fenêtre « Votre index », qui tire son geste de l'état seul, offrait
+        // « arrêtable » jusqu'à la publication suivante du service — l’ex-
+        // fenêtre « Votre index », qui tirait son geste de l'état seul, offrait
         // un « Stop » encore armé.
         refreshIndexStatus()
     }

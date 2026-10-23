@@ -15,6 +15,19 @@ The authoritative version number lives in the `VERSION` file and in
 `Sources/FouineCore/Version.swift`; the two must agree (`make check-version`).
 See `RELEASING.md`.
 
+## [1.1.1] — unreleased
+
+### Changed
+
+- **The Index card no longer shows a progress bar.** It kept moving next to
+  the results you were reading. The card still says when the index is being
+  updated, and the time left when it is known. *(IX3)*
+- **The "Your index" window is now the Index tab of Settings.** The
+  "Details…" link under the card opens it, with the progress bar, the counts
+  and the scanned pages without readable text. The "Keep the index up to date
+  automatically" switch now heads Settings ▸ Indexing, above the three
+  conditions it depends on. *(IX3)*
+
 ## [1.1.0] — 2026-10-13
 
 ### Changed

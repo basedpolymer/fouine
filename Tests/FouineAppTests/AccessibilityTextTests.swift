@@ -207,8 +207,8 @@ extension AccessibilityTextTests {
         XCTAssertFalse(spoken.contains("/"), spoken)
     }
 
-    /// Sans temps restant connu, la carte montre un titre et une barre : la
-    /// phrase ne doit pas inventer d'avancement.
+    /// Sans temps restant connu, la carte ne montre que son titre : la phrase
+    /// ne doit pas inventer d'avancement.
     func testCarteSansTotalNAnnoncePasDAvancement() {
         let status = IndexStatus.working(activity: .updating, progress: nil,
                                          detail: nil, stoppable: true)
@@ -218,7 +218,7 @@ extension AccessibilityTextTests {
         XCTAssertFalse(spoken.contains("/"), spoken)
     }
 
-    /// La ligne d'avancement de la fenêtre « Votre index » se dit en nombres
+    /// La ligne d'avancement de Réglages ▸ Index se dit en nombres
     /// NUS : « 1 203 / 4 000 » groupé à l'espace fine se prononce « un, deux
     /// cent trois ».
     func testLigneDAvancementDeLaFenetreEnNombresNus() {

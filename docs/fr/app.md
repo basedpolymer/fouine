@@ -8,7 +8,7 @@ page par ses mots, même tapés avec une faute. Rien ne quitte votre Mac.
 - [2. Aperçu](#2-aperçu)
 - [3. Emporter les résultats](#3-emporter-les-résultats)
 - [4. La carte Index](#4-la-carte-index)
-- [5. La fenêtre Votre index](#5-la-fenêtre-votre-index)
+- [5. L'onglet Index des réglages](#5-longlet-index-des-réglages)
 - [6. Tous vos documents](#6-tous-vos-documents)
 - [7. La mise à jour automatique](#7-la-mise-à-jour-automatique)
 - [8. La barre des menus](#8-la-barre-des-menus)
@@ -363,14 +363,15 @@ Elle ne contient que ceci :
   date le dernier document indexé par Fouine, et non la dernière fois qu'elle a
   regardé : sur un index qui n'a pas bougé depuis trois semaines, la phrase dit
   « Mis à jour il y a 21 jours » ;
-- pendant un travail, une barre d'avancement et, quand il peut être estimé, le
-  temps restant (« environ 2 h restantes »). Le document en cours et le compte
-  des pages changent sans cesse : ils sont dans la fenêtre « Votre index » ;
+- pendant un travail, le temps restant quand il peut être estimé (« environ
+  2 h restantes »). Pas de barre d'avancement : elle bougerait sans cesse à côté
+  des résultats que vous lisez. La barre, le document en cours et le compte des
+  pages sont dans **Réglages ▸ Index** ;
 - au plus un bouton, quand vous avez quelque chose à faire ;
 - la phrase de place disque, seulement quand le disque risque de manquer de
   place avant la fin du travail ;
-- en dernière ligne, le lien **Détails…**, qui ouvre la fenêtre **Votre index**,
-  où se trouve tout le reste.
+- en dernière ligne, le lien **Détails…**, qui ouvre l'onglet **Index** des
+  réglages, où se trouve tout le reste.
 
 Sous la carte se trouve l'interrupteur **Mettre l'index à jour
 automatiquement**.
@@ -399,7 +400,7 @@ attendue de vous, autre programme qui écrit, mise à jour automatique, à jour.
 | Mise à jour de l'index | le temps restant quand il est connu | parcours des dossiers, extraction du texte | Arrêter *(passe lancée depuis l'application)* |
 | Lecture des pages scannées | « Environ 2 h restantes » | reconnaissance du texte des pages scannées | Arrêter *(idem)* |
 | L'index se met à jour | « Un autre programme écrit dans l'index ; la recherche fonctionne quand même. » | la ligne de commande met l'index à jour | aucun |
-| À jour — N pages scannées à lire | « Elles seront lues dès que le Mac sera branché sur le secteur. » (ou : dès que le mode Économie d'énergie sera désactivé, dès que le Mac aura refroidi, dès que l'autre programme aura terminé, dès que tous les dossiers pourront être lus) | le texte est à jour ; la lecture des pages scannées attend le Mac | aucun *(« Lire les pages scannées… » est dans la fenêtre « Votre index »)* |
+| À jour — N pages scannées à lire | « Elles seront lues dès que le Mac sera branché sur le secteur. » (ou : dès que le mode Économie d'énergie sera désactivé, dès que le Mac aura refroidi, dès que l'autre programme aura terminé, dès que tous les dossiers pourront être lus) | le texte est à jour ; la lecture des pages scannées attend le Mac | aucun *(« Lire les pages scannées… » est dans Réglages ▸ Index)* |
 | Fouine n'a pas le droit de lire « … » | « Ses documents restent consultables. Autorisez Fouine dans Réglages Système ▸ Confidentialité et sécurité ▸ Fichiers et dossiers… » | macOS refuse la lecture du dossier | Autoriser l'accès… |
 | Fouine ne trouve pas « … » | « Ses documents restent consultables. Si vous l'avez déplacé ou renommé, retirez-le de vos dossiers puis ajoutez-le de nouveau depuis son nouvel emplacement. » | le dossier a été déplacé, renommé ou supprimé | Revérifier |
 | Fouine ne parvient pas à ouvrir les fichiers de « … » | « Ses documents restent consultables. Vérifiez que le dossier contient toujours vos documents et que son disque fonctionne, puis revérifiez. » | aucun fichier du dossier ne s'ouvre, ou son disque répond par une erreur | Revérifier |
@@ -427,16 +428,18 @@ de la barre des menus, pour qu'il soit juste quand vous le regardez.
 
 ---
 
-## 5. La fenêtre Votre index
+## 5. L'onglet Index des réglages
 
-Ouvrez-la par le lien **Détails…** de la carte « Index », ou par **Fenêtre ▸
-Votre index**. Il n'y en a qu'une : la rouvrir ramène celle qui existe. Elle
-relit tout à l'ouverture, puis se tient à jour tant que Fouine est au premier
-plan. Pendant une mise à jour de l'index, ses comptes suivent : ils sont relus
-toutes les dix secondes au plus, et une dernière fois quand la mise à jour se
-termine.
+Ouvrez-le par le lien **Détails…** de la carte « Index », ou par **Fouine ▸
+Réglages… (⌘,)**, puis l'onglet **Index**. Il relit tout quand il s'affiche, puis
+se tient à jour tant que Fouine est au premier plan. Pendant une mise à jour de
+l'index, ses comptes suivent : ils sont relus toutes les dix secondes au plus, et
+une dernière fois quand la mise à jour se termine.
 
-La fenêtre compte quatre parties, qui couvrent ce que la carte laisse de côté.
+L'onglet compte trois parties, qui couvrent ce que la carte laisse de côté.
+L'interrupteur **Mettre l'index à jour automatiquement** n'y est pas : il ouvre
+**Réglages ▸ Indexation ▸ Quand mettre à jour automatiquement**, au-dessus des
+trois conditions qu'il gouverne (§ 7).
 
 **Ce que fait Fouine** reprend la phrase d'état de la carte avec sa précision
 complète, document en cours compris, la barre d'avancement et le compte des
@@ -444,15 +447,6 @@ pages (« 312 / 1 200 pages · environ 2 h restantes »). Les boutons de cet ét
 sont aussi : celui de la carte et, en second, un lien **Lire les pages
 scannées…** quand des pages scannées attendent. Un bouton qui ouvre une feuille
 ramène d'abord la fenêtre principale.
-
-**Mise à jour automatique** contient le même interrupteur **Mettre l'index à jour
-automatiquement** que sous la carte, avec la phrase qui l'explique (« Fouine
-vérifie vos dossiers de temps en temps et met l'index à jour toute seule, même
-quand sa fenêtre est fermée. »). On y trouve aussi la réponse à votre dernier
-changement, confirmations comprises (« La mise à jour automatique est activée.
-macOS peut vous demander de confirmer dans Réglages Système ▸ Général ▸
-Ouverture. »), et l'endroit où régler les moments où elle travaille :
-Réglages ▸ Indexation ▸ Quand mettre à jour automatiquement.
 
 **Ce que contient l'index** donne :
 
@@ -467,7 +461,7 @@ Réglages ▸ Indexation ▸ Quand mettre à jour automatiquement.
 - Quand la mise à jour automatique a lu de nouvelles pages pendant que Fouine
   était fermée, « Depuis votre dernière visite : 4 200 nouvelles pages ». La
   ligne reste toute la session et n'a pas de case de fermeture : vous avez ouvert
-  cette fenêtre pour la lire.
+  cet onglet pour la lire.
 - La place qui reste sur le disque, seulement quand elle manque (ci-dessous).
 
 La ligne de place disque n'apparaît que quand la place vient à manquer sur le
@@ -478,8 +472,8 @@ prendrait un nombre « prévu » pour une limite.
 | Situation | Phrase | Où |
 |---|---|---|
 | plus de 5 Go libres | *aucune ligne* | nulle part |
-| moins de 5 Go libres | « Il reste 3,2 Go libres sur votre disque ; votre index en occupe 2,15 Go » | la fenêtre « Votre index » |
-| moins de 1 Go libre | « Il ne reste que 800 Mo libres sur votre disque et votre index en occupe 2,15 Go : Fouine risque de manquer de place pour le finir. Libérez de l'espace, ou retirez un dossier dont vous n'avez plus besoin » | la fenêtre et la carte « Index » |
+| moins de 5 Go libres | « Il reste 3,2 Go libres sur votre disque ; votre index en occupe 2,15 Go » | Réglages ▸ Index |
+| moins de 1 Go libre | « Il ne reste que 800 Mo libres sur votre disque et votre index en occupe 2,15 Go : Fouine risque de manquer de place pour le finir. Libérez de l'espace, ou retirez un dossier dont vous n'avez plus besoin » | Réglages ▸ Index et la carte « Index » |
 
 Cette ligne n'arrête jamais rien : l'indexation et la lecture des pages
 scannées continuent. C'est un avertissement, et le système refusera d'écrire le jour où le disque sera
@@ -520,7 +514,7 @@ ces pages en attente, et les deux comptes sont dans `fouine status`.
 
 ## 6. Tous vos documents
 
-Ouvrez-la par le compte de la fenêtre « Votre index », ou par **Fenêtre ▸ Tous
+Ouvrez-la par le compte de Réglages ▸ Index, ou par **Fenêtre ▸ Tous
 vos documents (⌘⇧L)**. Il n'y en a qu'une : la rouvrir ramène celle qui existe.
 Elle contient :
 
@@ -556,7 +550,8 @@ La même liste s'obtient en ligne de commande avec `fouine list`.
 
 L'interrupteur **Mettre l'index à jour automatiquement**, juste sous la carte
 « Index », confie au système la surveillance de vos dossiers. C'est le même
-interrupteur que dans la fenêtre « Votre index », sous le même nom.
+interrupteur qu'en tête de **Réglages ▸ Indexation ▸ Quand mettre à jour
+automatiquement**, sous le même nom.
 
 Quand vous le basculez, aucune phrase ne s'affiche dessous : la carte montre
 déjà le nouvel état, et l'attente de l'accord de macOS a son propre état (« La
@@ -564,8 +559,12 @@ mise à jour automatique attend votre accord »). Seul un refus s'y affiche.
 L'interrupteur revient alors en arrière, et la phrase donne la raison : aucun
 dossier (« Ajoutez d'abord un dossier : il n'y aurait rien à tenir à jour. »),
 lecture des dossiers pas encore autorisée, ou Fouine installée ailleurs que dans
-le dossier Applications. La fenêtre « Votre index » garde la réponse au dernier
-changement, confirmations comprises.
+le dossier Applications. Réglages ▸ Indexation montre, sous l'interrupteur, la
+phrase qui l'explique (« Fouine vérifie vos dossiers de temps en temps et met
+l'index à jour toute seule, même quand sa fenêtre est fermée. ») et la réponse au
+dernier changement, confirmations comprises (« La mise à jour automatique est
+activée. macOS peut vous demander de confirmer dans Réglages Système ▸ Général ▸
+Ouverture. »).
 
 Quand un document est créé, modifié ou supprimé dans un dossier indexé, le
 changement arrive dans l'index en quelques secondes.
@@ -582,8 +581,8 @@ que :
 Les trois premières conditions se règlent dans Réglages ▸ Indexation. Quand
 l'une d'elles manque, la carte la nomme (« Elles seront lues dès que le Mac sera
 branché sur le secteur. »), et la lecture reprend d'elle-même ensuite. Pour ne
-pas attendre, cliquez sur **Lire les pages scannées…** dans la fenêtre « Votre
-index » : une passe démarre tout de suite, pour la durée que vous choisissez.
+pas attendre, cliquez sur **Lire les pages scannées…** dans Réglages ▸ Index :
+une passe démarre tout de suite, pour la durée que vous choisissez.
 
 Ce qui tourne en arrière-plan, son journal et ses réglages : la page « Keeping the index up to date » de la documentation (en anglais).
 
@@ -780,7 +779,7 @@ vérifier.
 
 ## 11. Les réglages
 
-Les réglages s'ouvrent par ⌘, et comptent cinq onglets.
+Les réglages s'ouvrent par ⌘, et comptent six onglets.
 
 ### Général
 
@@ -806,6 +805,11 @@ Les réglages s'ouvrent par ⌘, et comptent cinq onglets.
   notification ne peut arriver.
 - **Spotlight** : voir le § 12.
 - **Raccourci clavier** : rappel de la combinaison ⌥⌘F.
+
+### Index
+
+Ce que fait Fouine et ce que contient l'index : voir le § 5. Le lien
+**Détails…** de la carte « Index » ouvre cet onglet.
 
 ### Dossiers
 
@@ -906,9 +910,10 @@ l'aperçu.
 
 ### Indexation
 
-- **Quand mettre à jour automatiquement** : trois conditions à cocher (seulement
-  quand le Mac est branché, pas en mode Économie d'énergie, pas quand le Mac
-  chauffe).
+- **Quand mettre à jour automatiquement** : l'interrupteur **Mettre l'index à
+  jour automatiquement**, le même que sous la carte « Index », puis trois
+  conditions à cocher (seulement quand le Mac est branché, pas en mode Économie
+  d'énergie, pas quand le Mac chauffe).
 - **Langues des documents scannés** : les langues attendues sur les pages
   scannées, la plus probable d'abord. Ce sont aussi les langues utilisées pour
   mettre les enregistrements par écrit. Chaque langue apparaît sous son nom, par

@@ -3101,23 +3101,6 @@
         }
       }
     },
-    "Automatic updates": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic updates"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mise à jour automatique"
-          }
-        }
-      }
-    },
     "Automatic updates are not starting": {
       "extractionState": "manual",
       "localizations": {
@@ -6174,23 +6157,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fouine défait ce qu’elle a installé sur ce Mac, et rien d’autre. **Aucun dossier indexé n’est touché** : Fouine n’y a jamais écrit, pas même pour y déposer le texte reconnu."
-          }
-        }
-      }
-    },
-    "Fouine updates the index by itself when your documents change. These three conditions stop it from taking the Mac, or the battery, away from you. Unticking one lets it work anyway.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fouine updates the index by itself when your documents change. These three conditions stop it from taking the Mac, or the battery, away from you. Unticking one lets it work anyway."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fouine met l’index à jour toute seule quand vos documents changent. Ces trois conditions l’empêchent de vous prendre le Mac, ou la batterie. En décocher une la laisse travailler quand même."
           }
         }
       }
@@ -9269,23 +9235,6 @@
         }
       }
     },
-    "Opens the window that shows what the index contains and what Fouine is doing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens the window that shows what the index contains and what Fouine is doing."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ouvre la fenêtre qui montre ce que contient l’index et ce que fait Fouine."
-          }
-        }
-      }
-    },
     "Opens this document in a preview window.": {
       "extractionState": "manual",
       "localizations": {
@@ -11697,6 +11646,23 @@
         }
       }
     },
+    "Shows in Settings what the index contains and what Fouine is doing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows in Settings what the index contains and what Fouine is doing."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Montre dans les réglages ce que contient l’index et ce que fait Fouine."
+          }
+        }
+      }
+    },
     "Shows the documents Fouine found in your folders but could not read.": {
       "extractionState": "manual",
       "localizations": {
@@ -11744,23 +11710,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Affiche cette page dans l’aperçu. Double-cliquez, ou faites Commande-Retour, pour l’ouvrir dans sa propre fenêtre."
-          }
-        }
-      }
-    },
-    "Shows what the index contains and what Fouine is doing.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows what the index contains and what Fouine is doing."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Montre ce que contient l’index et ce que fait Fouine."
           }
         }
       }
@@ -13316,6 +13265,23 @@
         }
       }
     },
+    "These three conditions stop Fouine from taking the Mac, or the battery, away from you. Unticking one lets it work anyway.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These three conditions stop Fouine from taking the Mac, or the battery, away from you. Unticking one lets it work anyway."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ces trois conditions empêchent Fouine de vous prendre le Mac, ou la batterie. En décocher une la laisse travailler quand même."
+          }
+        }
+      }
+    },
     "They are read automatically when the Mac is plugged in and idle.": {
       "extractionState": "manual",
       "localizations": {
@@ -14625,23 +14591,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "quand tout est lu"
-          }
-        }
-      }
-    },
-    "When Fouine may work on its own is set in Settings ▸ Indexing ▸ When to update automatically.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When Fouine may work on its own is set in Settings ▸ Indexing ▸ When to update automatically."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Les moments où Fouine peut travailler seule se règlent dans Réglages ▸ Indexation ▸ Quand mettre à jour automatiquement."
           }
         }
       }
@@ -16295,23 +16244,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vos dossiers"
-          }
-        }
-      }
-    },
-    "Your index": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your index"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Votre index"
           }
         }
       }

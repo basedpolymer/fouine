@@ -675,7 +675,7 @@ enum IndexStatusText {
     }
 
     /// « 312 / 1 200 pages · about 2 h left ». La barre est un dessin ; cette
-    /// ligne est ce que l'on lit. Dans la fenêtre « Votre index » seulement :
+    /// ligne est ce que l'on lit. Dans Réglages ▸ Index seulement :
     /// la carte ne la montre plus (IX2).
     static func progressLine(_ progress: IndexProgress) -> String {
         var line = String(localized: "\(Format.integer(progress.done)) / \(Format.integer(progress.total)) pages")

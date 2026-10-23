@@ -1,7 +1,7 @@
 # Keeping the index up to date on its own
 
 The **"Keep the index up to date automatically"** switch, under the Index card
-in the sidebar (and in the "Your index" window), registers a background service
+in the sidebar (and at the top of Settings ▸ Indexing), registers a background service
 that keeps the index current: it watches your folders, extracts what is new,
 and reads scanned pages when the Mac can spare the effort.
 
@@ -18,8 +18,7 @@ and reads scanned pages when the Mac can spare the effort.
 ## 1. Turning it on
 
 Sidebar ▸ **Keep the index up to date automatically**, under the Index card, or
-from the "Your index" window (the "Details…" link of the card, or the Window
-menu).
+Settings ▸ Indexing ▸ **When to update automatically** (⌘,).
 
 The switch stays off **until the first allowed read has succeeded**. That is
 not a defect: registering the service before the macOS permission would produce
@@ -127,8 +126,8 @@ otherwise. On the agent's side, the write happens **immediately at every change
 of phase** and **at most every 2 seconds** the rest of the time, so that a whole
 extraction pass does not cost one transaction per document.
 
-The state and the progress appear in the **Index** card of the sidebar and, in
-detail, in the **"Your index"** window:
+The state appears in the **Index** card of the sidebar and, in detail with the
+progress, in **Settings ▸ Index** (the "Details…" link of the card):
 
 - the **phase**: idle, walking the folders, extracting text, text recognition,
   waiting, stopped. The app renders these from a

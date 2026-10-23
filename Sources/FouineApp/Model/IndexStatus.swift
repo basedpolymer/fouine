@@ -9,7 +9,7 @@
 // le fasse disparaître. Le public visé n'a pas à savoir qu'il existe un agent,
 // un verrou et une file OCR : il veut savoir si l'index est à jour, s'il
 // travaille, et s'il attend un geste de lui. Une carte, une phrase, au plus un
-// bouton ; le détail vit dans la fenêtre « Votre index », et la barre des menus
+// bouton ; le détail vit dans Réglages ▸ Index, et la barre des menus
 // ne parle plus d'indexation du tout (IX2, 12/09/2026).
 //
 // Cet état est PUR : calculé depuis des données déjà lues par `AppModel`, sans
@@ -61,7 +61,7 @@ enum IndexAction: Equatable, Sendable {
     ///
     /// Oui pour tout ce qui s'y accroche — une feuille (« Lire les pages
     /// scannées… »), le panneau d'ajout de dossier, une passe qui s'annonce
-    /// dans une feuille. Déclenché depuis la fenêtre « Votre index » alors que
+    /// dans une feuille. Déclenché depuis Réglages ▸ Index alors que
     /// la fenêtre principale est fermée, le clic n'aurait aucun effet visible.
     /// Non pour ce qui ouvre les Réglages Système ou le Finder : ces
     /// fenêtres-là sont ailleurs. (Était `MenuBarModel.needsWindow` tant que
@@ -485,7 +485,7 @@ extension IndexStatus {
 /// confirmation de deux lignes sous l'interrupteur. « Laisser l'essentiel. »
 /// Restent la phrase d'état, sa précision, la barre d'un travail en cours, AU
 /// PLUS UN bouton, la place disque quand elle manque vraiment — et le lien
-/// « Détails… » vers la fenêtre « Votre index », où tout le reste est dit.
+/// « Détails… » vers Réglages ▸ Index, où tout le reste est dit.
 ///
 /// Le tri se fait ICI, état par état : une vue ne se teste pas, et une ligne
 /// revenue sous la carte ne se verrait qu'à l'écran (`IndexCardSummaryTests`).
@@ -505,9 +505,11 @@ struct IndexCardSummary: Equatable {
     /// `IndexStatusText.headline`, inchangé.
     let headline: String
     /// La ligne sous le titre, ou `nil`.
+    ///
+    /// PAS DE BARRE (IX3, demande du propriétaire du 23/10/2026) : sous la
+    /// carte, elle bougeait sans cesse à côté des résultats qu'on lit. Le titre
+    /// dit qu'un travail est en cours ; la barre est dans Réglages ▸ Index.
     let detail: String?
-    /// Seulement pendant un travail.
-    let bar: Bar?
     /// Le seul bouton de la carte, ou `nil`.
     let action: IndexAction?
     /// L'arrêt a été demandé et la passe n'a pas encore rendu la main (ST1) :
@@ -521,14 +523,13 @@ struct IndexCardSummary: Equatable {
     init(status: IndexStatus, disk: DiskSpaceNotice, stopping: Bool = false,
          now: Date = Date()) {
         headline = IndexStatusText.headline(status)
-        bar = Self.bar(for: status)
         isStopping = stopping && status.isWorking
 
         if case .working(let activity, let progress, let phase, _) = status {
             // NI LE NOM DU DOCUMENT, NI « 312 / 1 200 pages » : ils changent
-            // toutes les deux secondes et se lisent mal dans 230 points. La
-            // barre dit que ça avance, la ligne dit quand ce sera fini si on le
-            // sait ; le reste est dans la fenêtre.
+            // toutes les deux secondes et se lisent mal dans 230 points. Le
+            // titre dit que ça avance, la ligne dit quand ce sera fini si on le
+            // sait ; le reste est dans Réglages ▸ Index.
             //
             // UNE EXCEPTION, ET UNE SEULE (ST1) : pendant un arrêt, la phase EST
             // ce qu'on attend (« Arrêt — “cours.mp4” se termine… »). C'est le
@@ -562,8 +563,8 @@ struct IndexCardSummary: Equatable {
     }
 
     /// La barre d'un état : aucune hors travail, pleine d'une fraction quand le
-    /// total est connu, indéterminée sinon. La fenêtre « Votre index » dessine
-    /// la même.
+    /// total est connu, indéterminée sinon. Seul l'onglet Réglages ▸ Index la
+    /// dessine : la carte n'en a plus (IX3).
     static func bar(for status: IndexStatus) -> Bar? {
         guard case .working(_, let progress, _, _) = status else { return nil }
         if let progress, progress.isDeterminate {
@@ -594,8 +595,8 @@ struct IndexCardSummary: Equatable {
 ///
 /// DEUX NATURES, DEUX PLACES. Une CONFIRMATION (« La mise à jour automatique
 /// est activée… ») redit ce que la carte dit déjà par son état : sous la carte,
-/// c'était deux lignes de trop, elle ne s'affiche plus que dans la fenêtre
-/// « Votre index ». Un PROBLÈME (refus, échec) accompagne un interrupteur
+/// c'était deux lignes de trop, elle ne s'affiche plus que dans Réglages ▸
+/// Index. Un PROBLÈME (refus, échec) accompagne un interrupteur
 /// revenu en arrière tout seul — le pire des cas s'il ne dit pas pourquoi : il
 /// reste sous l'interrupteur de la carte.
 struct AutomaticUpdatesMessage: Equatable {
@@ -621,8 +622,8 @@ struct AutomaticUpdatesMessage: Equatable {
 
 // MARK: - La place qui reste sur le disque (MO-03, décision du 11/09/2026)
 
-/// Ce que Fouine dit de l'espace disque — et le plus souvent, rien. La fenêtre
-/// « Votre index » montre les deux phrases ; la carte « Index », la seconde
+/// Ce que Fouine dit de l'espace disque — et le plus souvent, rien. Réglages ▸
+/// Index montre les deux phrases ; la carte « Index », la seconde
 /// seulement, parce qu'elle seule attend un geste (IX2).
 ///
 /// POURQUOI PAS LE BUDGET. Le lot MB1 affichait « Votre index occupe 2,15 Go
@@ -690,7 +691,7 @@ enum DiskSpaceNotice: Equatable {
 
 // MARK: - Les pages scannées sans texte lisible (IX2, remplace PR-24)
 
-/// Ce que la fenêtre « Votre index » dit des pages scannées que la
+/// Ce que Réglages ▸ Index dit des pages scannées que la
 /// reconnaissance a lues sans en tirer un texte sûr — et le plus souvent, rien.
 ///
 /// CE QUI A CHANGÉ (IX2, 12/09/2026). La carte annonçait « 4 214 pages

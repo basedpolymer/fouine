@@ -13,9 +13,13 @@
 // regagné sept lignes : les comptes, les documents illisibles, les pages mal
 // lues et leur geste, la place disque, la progression chiffrée, le nom du
 // document en cours, et une confirmation de deux lignes sous l'interrupteur.
-// Tout cela vit maintenant dans la fenêtre « Votre index » (`IndexDetailsView`),
+// Tout cela vit maintenant dans Réglages ▸ Index (`IndexSettingsTab`, IX3),
 // derrière le lien « Détails… ». Ne le faites pas revenir ici : ce que la carte
 // peint est décidé par `IndexCardSummary`, testé état par état.
+//
+// NI BARRE D'AVANCEMENT (IX3, demande du propriétaire du 23/10/2026) : elle
+// bougeait sans cesse à côté des résultats qu'on parcourt. Le titre « Mise à
+// jour de l'index » dit déjà qu'un travail est en cours.
 //
 // La vue ne décide de rien, elle peint. C'est pour cela qu'elle n'a pas de
 // test : ce qui se teste est en amont.
@@ -24,9 +28,6 @@ import SwiftUI
 
 struct IndexStatusCard: View {
     @EnvironmentObject private var app: AppModel
-    /// Ouvre la fenêtre « Votre index » (IX2).
-    @Environment(\.openWindow) private var openWindow
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             card
@@ -67,8 +68,7 @@ struct IndexStatusCard: View {
             }
 
             if let detail = summary.detail {
-                // Le tourniquet de l'arrêt (ST1) : la barre d'avancement, elle,
-                // continue de dire ce qui se fait ; c'est ici qu'il faut dire
+                // Le tourniquet de l'arrêt (ST1) : c'est ici qu'il faut dire
                 // que le clic a été pris et qu'on attend.
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     if summary.isStopping {
@@ -80,10 +80,6 @@ struct IndexStatusCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary))
                 }
-            }
-
-            if let bar = summary.bar {
-                IndexProgressBar(bar: bar)
             }
 
             if let action = summary.action {
@@ -126,20 +122,20 @@ struct IndexStatusCard: View {
     }
 
     /// « Détails… » : la dernière ligne de la carte, et la porte vers tout ce
-    /// qu'elle ne dit plus. Un lien, pas un bouton : un bouton bordé pèserait
-    /// autant que le geste de l'état.
+    /// qu'elle ne dit plus — l'onglet Index des réglages (IX3). Un lien, pas un
+    /// bouton : un bouton bordé pèserait autant que le geste de l'état.
     private var detailsLink: some View {
         Button("Details…") {
-            openWindow(id: IndexDetailsCommands.windowID)
+            openSettings(on: .index)
         }
         .buttonStyle(.link)
         .font(.caption)
         // `.link` ne peint la teinte que sur un fond de fenêtre ordinaire : sur
         // celui de la carte, le libellé sortait en blanc (BU-04, pièges connus).
         .foregroundStyle(.tint)
-        .help("Opens the window that shows what the index contains and what Fouine is doing.")
+        .help("Shows in Settings what the index contains and what Fouine is doing.")
         .accessibilityLabel("Index details")
-        .accessibilityHint("Opens the window that shows what the index contains and what Fouine is doing.")
+        .accessibilityHint("Shows in Settings what the index contains and what Fouine is doing.")
         .accessibilityIdentifier("sidebar.index.details")
     }
 
@@ -204,8 +200,8 @@ struct IndexStatusCard: View {
     }
 }
 
-/// La couleur du pictogramme d'état, la même dans la carte et dans la fenêtre
-/// « Votre index » : c'est elle qui porte à elle seule « tout va bien » / « à
+/// La couleur du pictogramme d'état, la même dans la carte et dans Réglages ▸
+/// Index : c'est elle qui porte à elle seule « tout va bien » / « à
 /// toi de jouer ».
 extension IndexStatus.Tint {
     var color: Color {
@@ -218,8 +214,8 @@ extension IndexStatus.Tint {
     }
 }
 
-/// La barre d'un travail en cours, dessinée de la même façon dans la carte et
-/// dans la fenêtre « Votre index ». Déterminée ou non, cela se décide dans
+/// La barre d'un travail en cours, dans Réglages ▸ Index seulement (la carte
+/// n'en a plus, IX3). Déterminée ou non, cela se décide dans
 /// `IndexCardSummary.bar(for:)`.
 struct IndexProgressBar: View {
     let bar: IndexCardSummary.Bar

@@ -439,7 +439,7 @@ final class IndexStatusTests: XCTestCase {
     // MARK: - Les gestes qui exigent la fenêtre principale (IX2)
 
     /// Un geste qui s'accroche à la fenêtre principale ne ferait RIEN, lancé
-    /// depuis la fenêtre « Votre index » alors qu'elle est fermée : on la
+    /// depuis Réglages ▸ Index alors qu'elle est fermée : on la
     /// ramène d'abord. Même table de vérité que l'ancien
     /// `MenuBarModel.needsWindow` (test déplacé de `MenuBarModelTests`).
     func testGesturesThatHangOnTheMainWindowBringItBack() {

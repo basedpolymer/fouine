@@ -8,11 +8,16 @@
 //     menus, l'ouverture à la session, l'annonce de fin de lecture, le
 //     raccourci. Ce sont les seuls réglages qui parlent de l'application
 //     elle-même plutôt que de l'index.
+//   · INDEX — ce que fait Fouine et ce que contient l'index (IX3, ex-fenêtre
+//     « Votre index ») : un état, pas un réglage, mais c'est ici que le public
+//     visé cherche tout ce qui ne sert pas à chaque recherche. « Détails… »
+//     sous la carte y mène. Vit dans IndexSettingsTab.swift.
 //   · DOSSIERS — ce qu'on indexe. Les gestes sont ceux du palier 1, RÉUTILISÉS
 //     tels quels (`AppModel.addRoots/removeRoot/setRootEnabled/renameRoot`) :
 //     la barre latérale et cette fenêtre appellent le même code, il n'y a pas
 //     deux façons de retirer un dossier.
-//   · INDEXATION — QUAND Fouine se met à jour toute seule, et dans quelles
+//   · INDEXATION — SI et QUAND Fouine se met à jour toute seule (l'interrupteur
+//     de la carte, répété en tête de ses trois conditions, IX3), et dans quelles
 //     langues elle lit les documents scannés. Rien de plus : les fils, la
 //     durée d'un lot et la période de contrôle sont partis dans Avancé, où
 //     personne ne tombe dessus par hasard.
@@ -37,7 +42,7 @@ import FouineIndex
 
 /// Les six onglets, nommés pour qu'un élément de menu puisse en viser un.
 enum SettingsTab: Hashable {
-    case general, folders, indexing, updates, advanced
+    case general, index, folders, indexing, updates, advanced
 }
 
 struct SettingsView: View {
@@ -55,6 +60,9 @@ struct SettingsView: View {
             GeneralSettingsTab()
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
+            IndexSettingsTab()
+                .tabItem { Label("Index", systemImage: "books.vertical") }
+                .tag(SettingsTab.index)
             FoldersSettingsTab()
                 .tabItem { Label("Folders", systemImage: "folder") }
                 .tag(SettingsTab.folders)
@@ -643,6 +651,7 @@ private struct FoldersSettingsTab: View {
 // MARK: - Onglet 3 · Indexation (UX-10)
 
 private struct IndexingSettingsTab: View {
+    @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var settings: SettingsModel
 
     var body: some View {
@@ -717,20 +726,58 @@ private struct IndexingSettingsTab: View {
 
     // MARK: Quand mettre à jour automatiquement (les conditions du §5.7)
 
+    /// L'interrupteur EN TÊTE de ses conditions (IX3) : c'est le même que sous
+    /// la carte — même libellé, même liaison, mêmes règles. Deux interrupteurs
+    /// qui ne se comporteraient pas pareil passeraient pour deux réglages. Il
+    /// vivait dans la fenêtre « Votre index », avec une phrase qui renvoyait
+    /// ici pour les conditions.
     private var conditions: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("When to update automatically").font(.headline)
-            Text("Fouine updates the index by itself when your documents change. These three conditions stop it from taking the Mac, or the battery, away from you. Unticking one lets it work anyway.")
+            Toggle(isOn: Binding(
+                get: { app.backgroundIndexing },
+                set: { app.setBackgroundIndexing($0) }
+            )) {
+                Text("Keep the index up to date automatically")
+            }
+            .toggleStyle(.switch)
+            .disabled(!app.canToggleBackgroundIndexing)
+            .help(app.backgroundIndexingHelp)
+            .accessibilityHint(app.backgroundIndexingHelp)
+            .accessibilityIdentifier("indexDetails.automatic")
+            Text(verbatim: app.backgroundIndexingHelp)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            // Ce qu'a répondu le dernier geste, CONFIRMATIONS COMPRISES : la
+            // carte n'en garde que les problèmes, c'est ici le lieu du détail.
+            if let message = app.agentMessage {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if message.kind == .problem {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                    }
+                    Text(verbatim: message.text)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("indexDetails.automatic.message")
+            }
+
+            Text("These three conditions stop Fouine from taking the Mac, or the battery, away from you. Unticking one lets it work anyway.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
             SettingCheck(spec: SettingKeys.agentRequireAC,
                          title: "Only when the Mac is plugged in")
             SettingCheck(spec: SettingKeys.agentPauseOnLowPower,
                          title: "Not in Low Power Mode")
             SettingCheck(spec: SettingKeys.agentPauseOnThermal,
                          title: "Not when the Mac is hot")
-
         }
     }
 

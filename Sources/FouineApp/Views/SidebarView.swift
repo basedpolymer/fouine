@@ -12,7 +12,7 @@
 // pouvaient se contredire et qui parlaient d'agent, de verrou et de
 // ré-enregistrement. Ne les faites pas revenir ici : la carte est le seul
 // endroit de la barre latérale où l'état de l'index se dit, et son détail est
-// dans la fenêtre « Votre index » (`IndexDetailsView`, IX2).
+// dans Réglages ▸ Index (`IndexDetailsView`, IX2).
 
 import SwiftUI
 import AppKit
