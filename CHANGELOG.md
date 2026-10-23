@@ -15,18 +15,11 @@ The authoritative version number lives in the `VERSION` file and in
 `Sources/FouineCore/Version.swift`; the two must agree (`make check-version`).
 See `RELEASING.md`.
 
-## [1.1.1] — unreleased
+## [1.1.1] — 2026-10-23
 
 ### Changed
 
-- **The Index card no longer shows a progress bar.** It kept moving next to
-  the results you were reading. The card still says when the index is being
-  updated, and the time left when it is known. *(IX3)*
-- **The "Your index" window is now the Index tab of Settings.** The
-  "Details…" link under the card opens it, with the progress bar, the counts
-  and the scanned pages without readable text. The "Keep the index up to date
-  automatically" switch now heads Settings ▸ Indexing, above the three
-  conditions it depends on. *(IX3)*
+- No more moving progress bar under the Index card: the details are now in Settings ▸ Index. *(IX3)*
 
 ## [1.1.0] — 2026-10-13
 
@@ -598,6 +591,7 @@ and searches them, on your Mac, without sending anything anywhere.
   by where it lives — Fouine's own copy folder — and its link must use its
   application's scheme (`notes:`, `bear:`). *(AN2)*
 
+[1.1.1]: https://github.com/basedpolymer/fouine/releases/tag/v1.1.1
 [1.1.0]: https://github.com/basedpolymer/fouine/releases/tag/v1.1.0
 [1.0.3]: https://github.com/basedpolymer/fouine/releases/tag/v1.0.3
 [1.0.2]: https://github.com/basedpolymer/fouine/releases/tag/v1.0.2
