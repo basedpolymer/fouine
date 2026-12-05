@@ -15,6 +15,17 @@ The authoritative version number lives in the `VERSION` file and in
 `Sources/FouineCore/Version.swift`; the two must agree (`make check-version`).
 See `RELEASING.md`.
 
+## [1.2.1] — unreleased
+
+### Changed
+
+- **Clearer wording throughout the app**, in English and French: each thing now has **one name** (for example "automatic index updates", "search", "filter"), and **every error message says what to do next**. *(RT1)*
+
+### Fixed
+
+- The "File not found" message pointed to an "Index now" button that no longer exists: it now points to **Update now**. *(RT1)*
+- In Settings ▸ Index, the battery, Low Power Mode and heat conditions now say that they only pause **the reading of scanned pages**. The rest of the index keeps being updated. *(RT1)*
+
 ## [1.2.0] — 2026-12-05
 
 ### Changed
