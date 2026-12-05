@@ -288,11 +288,11 @@ final class MaintenanceRecetteTests: XCTestCase {
         })
         XCTAssertTrue((mail["doc_date"] as? String)?.hasPrefix("2003-04-12") == true,
                       "\(mail)")
-        // Un document qui ne porte pas de date garde la cle, a `null`.
+        // Un document qui ne porte pas de date n'a pas la cle (lot AG1).
         let plain = try XCTUnwrap(documents.first {
             ($0["path"] as? String)?.hasSuffix(".txt") == true
         })
-        XCTAssertTrue(plain["doc_date"] is NSNull, "\(plain)")
+        XCTAssertNil(plain["doc_date"], "\(plain)")
     }
 
     private func language(of docID: Int64) throws -> String? {

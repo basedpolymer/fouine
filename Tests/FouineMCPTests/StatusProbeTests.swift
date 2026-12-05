@@ -24,8 +24,7 @@ final class StatusProbeTests: XCTestCase {
         let result = try statusTool.call(arguments: ["include_agent": false])
         XCTAssertFalse(result.isError)
         XCTAssertEqual(probeCallCount, 0, "include_agent: false ne doit JAMAIS appeler la sonde launchd")
-        let agent = result.structured["agent"] as? [String: Any]
-        XCTAssertEqual(agent?["queried"] as? Bool, false)
+        XCTAssertNil(result.structured["agent"], "pas demandé, pas rendu (lot AG1)")
     }
 
     func testProbeIsCachedForSixtySeconds() throws {
@@ -78,6 +77,9 @@ final class StatusProbeTests: XCTestCase {
             launchdProbe: { .notRegistered })
         let agent = try XCTUnwrap(
             tool.call(arguments: [:]).structured["agent"] as? [String: Any])
-        XCTAssertEqual(agent["report_detail"] as? String, "20226 page(s) queued")
+        // Dans la phrase, avec sa phase (lot AG1) : deux clés au lieu de quinze.
+        let summary = agent["summary"] as? String ?? ""
+        XCTAssertTrue(summary.contains("20226 page(s) queued"), summary)
+        XCTAssertTrue(summary.contains("text recognition (OCR)"), summary)
     }
 }

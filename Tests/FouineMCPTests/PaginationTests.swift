@@ -47,13 +47,11 @@ final class PaginationTests: XCTestCase {
 
             let hits = (payload["hits"] as? [[String: Any]]) ?? []
             seen += hits.map { "\($0["doc_id"] ?? "?"):\($0["page"] ?? "?")" }
-            guard (payload["has_more"] as? Bool) == true else {
-                XCTAssertNil(payload["next_cursor"] as? String,
-                             "pas de page suivante, donc pas de curseur")
-                break
-            }
-            cursor = try XCTUnwrap(payload["next_cursor"] as? String,
-                                   "has_more sans next_cursor : impasse")
+            // `has_more` n'est plus rendu (lot AG1) : le curseur présent EST
+            // la suite, son absence la fin.
+            XCTAssertNil(payload["has_more"])
+            guard let next = payload["next_cursor"] as? String else { break }
+            cursor = next
         }
 
         XCTAssertEqual(seen.count, 137, "137 pages portent le terme")
@@ -82,8 +80,8 @@ final class PaginationTests: XCTestCase {
                            "le total ne dépend pas de la page")
             seen += ((payload["documents"] as? [[String: Any]]) ?? [])
                 .compactMap { $0["doc_id"] as? Int }
-            guard (payload["has_more"] as? Bool) == true else { break }
-            cursor = try XCTUnwrap(payload["next_cursor"] as? String)
+            guard let next = payload["next_cursor"] as? String else { break }
+            cursor = next
         }
         XCTAssertEqual(seen.count, 37)
         XCTAssertEqual(Set(seen).count, 37, "aucun document rendu deux fois")

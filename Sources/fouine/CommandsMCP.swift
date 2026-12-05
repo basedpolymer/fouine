@@ -33,6 +33,8 @@ struct MCPCommand: ParsableCommand {
 
             To configure your clients in one go (see `fouine mcp install --help`):
               fouine mcp install
+            To see where Fouine is set up:
+              fouine mcp status
             Claude Code, by hand:
               claude mcp add --scope user fouine -- /usr/local/bin/fouine mcp --stdio
 
@@ -44,7 +46,7 @@ struct MCPCommand: ParsableCommand {
             The log goes to standard error only; FOUINE_MCP_LOG=quiet|info|debug \
             sets how much of it. See docs/mcp.md.
             """,
-        subcommands: [MCPInstallCommand.self])
+        subcommands: [MCPInstallCommand.self, MCPStatusCommand.self])
 
     @Flag(name: .long,
           help: "Speak MCP on standard input and output. Required (it is the only transport).")
@@ -61,6 +63,14 @@ struct MCPCommand: ParsableCommand {
                 + "else is invisible to this server, including by doc_id.",
                 valueName: "labels"))
     var folders: [String] = []
+
+    // LE LIEN EST UNE AFFAIRE D'APPLICATION (lot AG1). Il ne sert qu'à un
+    // client qui l'affiche cliquable : Claude Desktop, où `fouine mcp install`
+    // l'écrit, et l'extension `.mcpb`. Dans un terminal, ~150 caractères par
+    // document que personne n'ouvre ; d'où un défaut à faux.
+    @Flag(name: .long,
+          help: "Give each document its fouine:// link, for an app that shows links as clickable (Claude Desktop).")
+    var links = false
 
     /// Les étiquettes, virgules dépliées et espaces retirés. L'option est
     /// RÉPÉTABLE en plus d'accepter des virgules : les deux formes circulent
@@ -113,7 +123,8 @@ struct MCPCommand: ParsableCommand {
 
             let server = MCPServer(
                 options: .init(databaseURL: url, logLevel: level,
-                               folders: wanted.isEmpty ? nil : wanted),
+                               folders: wanted.isEmpty ? nil : wanted,
+                               links: links),
                 version: FouineVersion.string)
             server.logStartup(version: FouineVersion.string)
 
@@ -319,5 +330,79 @@ struct MCPInstallCommand: ParsableCommand {
         if successCount == 0 {
             Foundation.exit(1)
         }
+    }
+}
+
+// MARK: - fouine mcp status (lot AG1)
+
+/// Où Fouine est branché, sans rien écrire.
+///
+/// LE CAS QUI L'A FAIT NAÎTRE : une entrée de Claude Code disparue le
+/// 26/11/2026 sans que rien ne le signale, et l'extension de Claude Desktop
+/// prise pour un doublon de cette entrée. Ce sont deux clients distincts : le
+/// premier lit `claude mcp`, le second ses extensions.
+struct MCPStatusCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "status",
+        abstract: "Show which MCP clients are set up to use Fouine. Writes nothing.",
+        discussion: """
+            Reads the same configurations as `fouine mcp install` (Claude \
+            Desktop, Claude Code, Cursor, Codex, Antigravity) and the Claude \
+            Desktop extension. The extension serves Claude Desktop only: Claude \
+            Code, in a terminal or an editor, needs its own entry \
+            (`fouine mcp install --client claude-code`).
+            """)
+
+    @Flag(name: .long, help: "JSON output.")
+    var json = false
+
+    func run() {
+        let homeURL: URL = {
+            if let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty {
+                return URL(fileURLWithPath: (home as NSString).expandingTildeInPath)
+            }
+            return FileManager.default.homeDirectoryForCurrentUser
+        }()
+        let found = MCPClientConfigurator.inspect(homeURL: homeURL)
+        if json {
+            do { try CLI.printJSON(found.map(\.json)) } catch {
+                CLI.fail("fouine: failed to encode JSON: \(error)")
+                Foundation.exit(1)
+            }
+            return
+        }
+        for presence in found {
+            print("\(presence.client): " + Self.describe(presence))
+        }
+        let desktop = found.contains {
+            $0.client == "claude-desktop-extension" && $0.state == .configured
+        }
+        let code = found.first { $0.client == MCPClientTarget.claudeCode.rawValue }
+        if desktop, code?.state == .notConfigured {
+            print("note: the Claude Desktop extension does not serve Claude Code; "
+                  + "run `fouine mcp install --client claude-code`")
+        }
+    }
+
+    static func describe(_ presence: ClientPresence) -> String {
+        var out: String
+        switch presence.state {
+        case .configured:
+            out = presence.client == "claude-desktop-extension" ? "installed" : "configured"
+            if let command = presence.command {
+                out += " (" + command.joined(separator: " ") + ")"
+            }
+        case .notConfigured:
+            out = "not configured — `fouine mcp install --client \(presence.client)`"
+            if presence.client == "claude-desktop" {
+                out = "not in claude_desktop_config.json"
+            }
+        case .notInstalled:
+            out = "not installed"
+        case .unreadable:
+            out = "unreadable"
+        }
+        if let detail = presence.detail { out += " · " + detail }
+        return out
     }
 }

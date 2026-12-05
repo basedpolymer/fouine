@@ -65,7 +65,8 @@ final class FallbackTests: XCTestCase {
         let index = try TempIndex()
         let server = try index.makeServer()
         let payload = try search(server, #"{"query":"electrolyse"}"#)
-        XCTAssertEqual(payload["totals_approximate"] as? Bool, false)
-        XCTAssertTrue(payload["note"] is NSNull, "note : \(payload["note"] ?? "nil")")
+        // Un champ absent vaut sa valeur ordinaire (lot AG1).
+        XCTAssertNil(payload["totals_approximate"])
+        XCTAssertNil(payload["note"], "note : \(payload["note"] ?? "nil")")
     }
 }

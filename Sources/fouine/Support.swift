@@ -175,10 +175,15 @@ enum CLI {
         FileHandle.standardError.write(Data((message + "\n").utf8))
     }
 
+    /// INDENTÉ DANS UN TERMINAL, COMPACT AILLEURS (lot AG1). Un tube, un
+    /// fichier ou l'outil Bash d'un agent ne lisent pas l'indentation : elle
+    /// pesait un tiers d'une recherche `--json` (37 Ko pour cinquante pages).
+    /// Même règle que `gh` ou `jq -c` : la forme suit le destinataire.
     static func printJSON(_ object: Any) throws {
-        let data = try JSONSerialization.data(
-            withJSONObject: object,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        var options: JSONSerialization.WritingOptions = [.sortedKeys,
+                                                         .withoutEscapingSlashes]
+        if isatty(STDOUT_FILENO) == 1 { options.insert(.prettyPrinted) }
+        let data = try JSONSerialization.data(withJSONObject: object, options: options)
         print(String(decoding: data, as: UTF8.self))
     }
 

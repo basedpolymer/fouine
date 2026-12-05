@@ -51,15 +51,26 @@ final class CitationFieldsTests: XCTestCase {
         return (index, deck, video)
     }
 
-    private func payload(_ index: TempIndex, _ arguments: String) throws
+    private func payload(_ index: TempIndex, _ arguments: String,
+                         tool: String = "fouine_search", links: Bool = false) throws
         -> [String: Any] {
-        let server = try index.makeServer()
+        try call(index, arguments, tool: tool, links: links).structured
+    }
+
+    /// Les DEUX formes d'une réponse (lot AG1) : le JSON des programmes et le
+    /// texte que lit le modèle.
+    private func call(_ index: TempIndex, _ arguments: String,
+                      tool: String = "fouine_search", links: Bool = false) throws
+        -> (structured: [String: Any], text: String) {
+        let server = try index.makeServer(links: links)
         let response = try XCTUnwrap(server.handle(Data(
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fouine_search","arguments":\#(arguments)}}"#.utf8)))
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(tool)","arguments":\#(arguments)}}"#.utf8)))
         let object = try JSONMatch.object(response)
         XCTAssertNil(object["error"], "\(object)")
-        return try XCTUnwrap((object["result"] as? [String: Any])?["structuredContent"]
-            as? [String: Any])
+        let result = try XCTUnwrap(object["result"] as? [String: Any])
+        let text = try XCTUnwrap(((result["content"] as? [[String: Any]])?.first)?["text"]
+            as? String)
+        return (try XCTUnwrap(result["structuredContent"] as? [String: Any]), text)
     }
 
     private func hits(_ payload: [String: Any]) throws -> [[String: Any]] {
@@ -68,16 +79,15 @@ final class CitationFieldsTests: XCTestCase {
 
     // MARK: - Le moment d'une transcription (PM-22)
 
-    func testUneTranscriptionCiteSonMomentEtSonLienLePorte() throws {
+    func testUneTranscriptionCiteSonMomentEtLeTexteLeDit() throws {
         let fixture = try mixedIndex()
-        let hits = try hits(try payload(fixture.index,
-            #"{"query":"soldeur","limit":5}"#))
-        let hit = try XCTUnwrap(hits.first)
+        let reply = try call(fixture.index, #"{"query":"soldeur","limit":5}"#)
+        let hit = try XCTUnwrap(try hits(reply.structured).first)
         XCTAssertEqual(hit["doc_id"] as? Int64, fixture.video)
         XCTAssertEqual(hit["time_seconds"] as? Int, 12 * 60 + 40,
                        "le marqueur qui PRÉCÈDE le mot trouvé, pas celui de la page")
-        XCTAssertTrue((hit["link"] as? String ?? "").contains("&t=760"),
-                      hit["link"] as? String ?? "")
+        XCTAssertEqual(hit["source"] as? String, "transcript")
+        XCTAssertTrue(reply.text.contains("p.1 (at 12:40)"), reply.text)
     }
 
     /// L'extrait ne porte pas toujours un marqueur : le début de la page prend
@@ -85,18 +95,20 @@ final class CitationFieldsTests: XCTestCase {
     func testSansMarqueurDansLExtraitLeDebutDeLaPagePrendLeRelais() throws {
         let fixture = try mixedIndex()
         let hits = try hits(try payload(fixture.index,
-            #"{"query":"video","limit":5,"snippet_chars":80}"#))
+            #"{"query":"video","limit":5,"snippet_words":8}"#))
         XCTAssertEqual(hits.first?["time_seconds"] as? Int, 1)
     }
 
-    /// Une page qui n'est pas transcrite porte la clé à `null` : un champ
-    /// absent n'apprend rien à un modèle.
-    func testUnePageNonTranscriteALaCleANull() throws {
+    /// Une page qui n'est pas transcrite n'a PAS la clé (lot AG1) : un champ
+    /// absent vaut sa valeur ordinaire, et le schéma de sortie le dit.
+    func testUnePageNonTranscriteNaPasLaCle() throws {
         let fixture = try mixedIndex()
         let hits = try hits(try payload(fixture.index,
             #"{"query":"electrolyse","limit":5}"#))
-        XCTAssertTrue(hits.allSatisfy { $0["time_seconds"] is NSNull })
-        XCTAssertFalse((hits.first?["link"] as? String ?? "").contains("&t="))
+        XCTAssertFalse(hits.isEmpty)
+        XCTAssertTrue(hits.allSatisfy { $0["time_seconds"] == nil })
+        XCTAssertTrue(hits.allSatisfy { $0["source"] == nil },
+                      "texte natif : la clé n'est pas écrite")
     }
 
     // MARK: - Diapositive et image incorporée (PM-19)
@@ -110,17 +122,28 @@ final class CitationFieldsTests: XCTestCase {
             byPage[hit["page"] as? Int ?? -1] = hit
         }
         XCTAssertEqual(byPage[2]?["slide"] as? Int, 2)
-        XCTAssertTrue(byPage[2]?["embedded_image"] is NSNull)
+        XCTAssertNil(byPage[2]?["embedded_image"])
         XCTAssertEqual(byPage[3]?["embedded_image"] as? Int, 1,
                        "la première image incorporée, et non « page 3 »")
-        XCTAssertTrue(byPage[3]?["slide"] is NSNull)
+        XCTAssertNil(byPage[3]?["slide"])
+        XCTAssertEqual(byPage[3]?["source"] as? String, "ocr",
+                       "le mot du filtre d'entrée, pas ocr_accurate")
+    }
+
+    /// Le texte dit ce qu'il faut citer, sur la ligne de la page.
+    func testLeTexteDitDiapositiveEtImage() throws {
+        let fixture = try mixedIndex()
+        let text = try call(fixture.index, #"{"query":"reacteur","limit":10}"#).text
+        XCTAssertTrue(text.contains("p.2 (slide 2)"), text)
+        XCTAssertTrue(text.contains("p.3 (picture 1 in the file)"), text)
+        XCTAssertTrue(text.contains("[ocr]"), text)
     }
 
     func testUnPDFNaNiDiapositiveNiImageIncorporee() throws {
         let fixture = try mixedIndex()
         let hits = try hits(try payload(fixture.index, #"{"query":"electrolyse"}"#))
-        XCTAssertTrue(hits.allSatisfy { $0["slide"] is NSNull })
-        XCTAssertTrue(hits.allSatisfy { $0["embedded_image"] is NSNull })
+        XCTAssertTrue(hits.allSatisfy { $0["slide"] == nil })
+        XCTAssertTrue(hits.allSatisfy { $0["embedded_image"] == nil })
     }
 
     // MARK: - Pertinence relative (PM-16d)
@@ -139,14 +162,22 @@ final class CitationFieldsTests: XCTestCase {
 
     // MARK: - La description (PM-29, PM-30)
 
+    /// Les noms ANGLAIS de la syntaxe (lot AG1) : les alias français marchent
+    /// toujours, mais une description relue à chaque session n'en dit qu'un.
     func testLaDescriptionDitToutTeLaSyntaxeEtLaReserveDeCitation() throws {
         let tool = SearchTool(store: ReadOnlyStore(path: URL(fileURLWithPath: "/x")))
-        for fragment in ["nom:X", "texte:X", "chemin:X", "-dossier:", "-ext:",
-                         "-nom:", "-chemin:", "pres:5", "slide", "time_seconds"] {
+        for fragment in ["name:X", "body:X", "path:X", "folder:X", "-folder:",
+                         "-ext:", "-name:", "-path:", "near:5", "prefix*",
+                         "fouine_read_page", "slide", "time"] {
             XCTAssertTrue(tool.description.contains(fragment),
                           "la description tait \(fragment) — un modèle ne lit "
                           + "que `tools/list`")
         }
+        XCTAssertFalse(tool.description.contains("link"),
+                       "sans --links, pas un mot sur un lien qui n'est pas rendu")
+        let linked = SearchTool(store: ReadOnlyStore(path: URL(fileURLWithPath: "/x")),
+                                links: true)
+        XCTAssertTrue(linked.description.contains("&page=N"))
     }
 
     // MARK: - La page qu'on LIT avant de la citer (lot MC4)
@@ -170,18 +201,22 @@ final class CitationFieldsTests: XCTestCase {
         let slide = try readPage(fixture.index,
                                  #"{"doc_id":\#(fixture.deck),"page":2}"#)
         XCTAssertEqual(slide["slide"] as? Int, 2)
-        XCTAssertTrue(slide["embedded_image"] is NSNull)
-        // La clé est là même quand elle n'a rien à dire.
-        XCTAssertTrue(slide["time_seconds"] is NSNull)
-        XCTAssertTrue(slide["page_label"] is NSNull)
+        // Un champ absent vaut sa valeur ordinaire (lot AG1).
+        XCTAssertNil(slide["embedded_image"])
+        XCTAssertNil(slide["time_seconds"])
+        XCTAssertNil(slide["page_label"])
 
         // Page 3 : au-delà des deux diapositives, c'est une image incorporée —
         // « page 3 » désignerait quelque chose que personne ne retrouvera en
         // feuilletant le diaporama.
         let picture = try readPage(fixture.index,
                                    #"{"doc_id":\#(fixture.deck),"page":3}"#)
-        XCTAssertTrue(picture["slide"] is NSNull)
+        XCTAssertNil(picture["slide"])
         XCTAssertEqual(picture["embedded_image"] as? Int, 1)
+        let text = try call(fixture.index, #"{"doc_id":\#(fixture.deck),"page":3}"#,
+                            tool: "fouine_read_page").text
+        XCTAssertTrue(text.hasPrefix("[\(fixture.deck)] cours.pptx · p.3/4 · "
+                                     + "picture 1 in the file · ocr"), text)
     }
 
     func testLireUneTranscriptionDonneSonMomentEtUnLienHorodate() throws {
@@ -191,23 +226,22 @@ final class CitationFieldsTests: XCTestCase {
         // Le PREMIER marqueur du texte rendu : il n'y a pas d'extrait ici qui
         // désignerait un paragraphe plus loin, la page commence à son début.
         XCTAssertEqual(page["time_seconds"] as? Int, 1)
-        XCTAssertTrue((page["link"] as? String ?? "").contains("&t=1"),
-                      "le lien doit porter le moment : \(page["link"] ?? "")")
+        XCTAssertNil(page["link"], "sans --links, pas de lien")
+        let linked = try payload(fixture.index,
+                                 #"{"doc_id":\#(fixture.video),"page":1}"#,
+                                 tool: "fouine_read_page", links: true)
+        XCTAssertTrue((linked["link"] as? String ?? "").contains("&t=1"),
+                      "le lien doit porter le moment : \(linked["link"] ?? "")")
     }
 
-    /// Les clés d'avant ne bougent pas d'un caractère : la bascule sur
-    /// `PageReading` (lot MC4) est un partage d'implémentation, pas un nouveau
-    /// contrat.
-    func testLesClesDeLaLectureRestentCellesDAvant() throws {
+    /// LA FORME COURTE (lot AG1) : le texte, et seulement ce qui change sa
+    /// lecture. L'agent connaît déjà le document — il vient de le trouver.
+    func testLaLectureNePorteQueCeQuiChangeSaLecture() throws {
         let fixture = try mixedIndex()
         let page = try readPage(fixture.index,
                                 #"{"doc_id":\#(fixture.deck),"page":2}"#)
-        for key in ["doc_id", "page", "path", "abs_path", "folder", "ext", "link",
-                    "page_count", "text", "chars", "total_chars", "truncated",
-                    "next_offset", "source", "engine", "ocr_confidence", "note"] {
-            XCTAssertTrue(page.keys.contains(key), "clé perdue : \(key)")
-        }
+        XCTAssertEqual(Set(page.keys), ["doc_id", "page", "page_count", "text",
+                                        "slide"])
         XCTAssertEqual(page["page_count"] as? Int, 4)
-        XCTAssertEqual(page["source"] as? String, "native")
     }
 }

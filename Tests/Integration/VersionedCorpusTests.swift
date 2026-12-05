@@ -253,21 +253,15 @@ final class VersionedCorpusTests: XCTestCase {
     /// Le repli d'accents du tokenizer (`unicode61 remove_diacritics 2`) :
     /// « cinétique » est écrit avec son accent dans lisezmoi.md, et les deux
     /// formes doivent rendre la même page.
-    /// Le lien profond de chaque page trouvée (lot INT-L1).
-    ///
-    /// Le corpus versionné est indexé depuis un dossier du volume de la
-    /// machine : c'est donc la forme CANONIQUE — par chemin absolu, celle qui
-    /// survit à une réindexation — qui doit sortir, et non le repli par
-    /// identifiant. C'est le seul endroit du dépôt où la distinction se joue
-    /// sur un vrai index ; les tests unitaires du serveur MCP travaillent sur
-    /// un volume factice.
-    func testEveryJSONHitCarriesADeepLink() throws {
+    /// Le chemin ABSOLU de chaque page trouvée (lot AG1) : le corpus versionné
+    /// est indexé depuis un dossier du volume de la machine, monté, et c'est
+    /// le seul endroit du dépôt où la résolution se joue sur un vrai index.
+    func testEveryJSONHitCarriesAnAbsolutePath() throws {
         let payload = try Recette.search("cinetique", database: database,
                                          extra: ["--fuzzy", "off"])
         XCTAssertFalse(payload.hits.isEmpty, "aucun hit à vérifier")
         for hit in payload.hits {
-            XCTAssertTrue(hit.link.hasPrefix("fouine://open?path=/"), hit.link)
-            XCTAssertTrue(hit.link.contains("page=\(hit.page)"), hit.link)
+            XCTAssertTrue(hit.path.hasPrefix("/"), hit.path)
         }
     }
 
@@ -482,8 +476,8 @@ final class VersionedCorpusTests: XCTestCase {
         for document in documents {
             let path = document["path"] as? String ?? ""
             let name = path.components(separatedBy: "/").last ?? ""
-            let count = try XCTUnwrap(document["ocr_pages"] as? Int,
-                                      "clé `ocr_pages` absente de \(name)")
+            // Absente = zéro (lot AG1, un champ absent vaut sa valeur ordinaire).
+            let count = document["ocr_pages"] as? Int ?? 0
             // PAR SUFFIXE DU CHEMIN, comme le reste de la suite : le manifeste
             // nomme `pieges/archive-piegee.cbz`, pas son dernier composant, et
             // comparer les noms nus faisait passer une archive piégée — deux
@@ -512,10 +506,9 @@ final class VersionedCorpusTests: XCTestCase {
                 XCTAssertEqual(hits.map(\.page).sorted(), witness.pages,
                                "\(entry.name) · « \(witness.term) »")
                 for hit in hits {
-                    XCTAssertEqual(hit.source, "ocr_accurate",
+                    XCTAssertEqual(hit.source, "ocr",
                                    "\(entry.name) p.\(hit.page) : ce terme ne "
                                    + "peut venir que de l'OCR")
-                    XCTAssertEqual(hit.engine, "vision")
                 }
                 checked += 1
             }
@@ -529,7 +522,7 @@ final class VersionedCorpusTests: XCTestCase {
                                        extra: ["--fuzzy", "on"])
         XCTAssertEqual(fuzzy.totalPages, 1, fuzzy.hits.map(\.path).description)
         XCTAssertEqual(fuzzy.hits.first?.fuzzyDistance, 1)
-        XCTAssertEqual(fuzzy.hits.first?.source, "ocr_accurate")
+        XCTAssertEqual(fuzzy.hits.first?.source, "ocr")
     }
 
     /// `--source` (lot P3) : le filtre de PROVENANCE partitionne le corpus, et
@@ -565,19 +558,13 @@ final class VersionedCorpusTests: XCTestCase {
                                                    "--source", "native"])
         XCTAssertEqual(horsNatif.totalPages, 0)
 
-        // La requête publiée dit le filtre : sans cela, deux exécutions dont
-        // les totaux diffèrent seraient indiscernables dans un journal.
-        let brut = try Recette.run(["search", "tellurium", "--json",
-                                    "--source", "ocr"], database: own.database)
-        XCTAssertEqual(brut.status, 0, brut.describe)
-        let payload = try XCTUnwrap(try JSONSerialization.jsonObject(
-            with: Data(brut.stdout.utf8)) as? [String: Any])
-        XCTAssertEqual(payload["source"] as? String, "ocr")
-        XCTAssertNil(try XCTUnwrap(try JSONSerialization.jsonObject(
-            with: Data(try Recette.run(["search", "tellurium", "--json"],
-                                       database: own.database).stdout.utf8))
-                as? [String: Any])["source"],
-                     "sans filtre, aucune clé de plus dans le JSON du §4.3")
+        // La réponse ne répète pas ses arguments (lot AG1) : chaque page
+        // rendue sous `--source ocr` dit sa provenance, et c'est elle qu'on lit.
+        let ocr = try Recette.search("tellurium", database: own.database,
+                                     extra: ["--fuzzy", "off", "--source", "ocr"])
+        XCTAssertGreaterThan(ocr.totalPages, 0)
+        XCTAssertTrue(ocr.hits.allSatisfy { $0.source == "ocr" },
+                      ocr.hits.map(\.source).description)
 
         // Une valeur inconnue est une erreur d'ARGUMENT, comme `--fuzzy zzz`.
         let refus = try Recette.run(["search", "tellurium", "--source", "scanned"],
@@ -634,12 +621,10 @@ final class VersionedCorpusTests: XCTestCase {
         let query = "enthalpie"
         let page1 = try Recette.search(query, database: database,
                                        extra: ["--offset", "0"], limit: 2)
-        XCTAssertEqual(page1.offset, 0)
         if page1.totalPages > 2 {
             XCTAssertEqual(page1.hasMore, true)
             let page2 = try Recette.search(query, database: database,
                                            extra: ["--offset", "2"], limit: 2)
-            XCTAssertEqual(page2.offset, 2)
             let keys1 = Set(page1.hits.map { "\($0.docID):\($0.page)" })
             let keys2 = Set(page2.hits.map { "\($0.docID):\($0.page)" })
             XCTAssertTrue(keys1.isDisjoint(with: keys2))
@@ -783,8 +768,9 @@ final class VersionedCorpusTests: XCTestCase {
             ["search", "dossier:\(label.lowercased()) enthalpie", "--json"],
             database: database)
         XCTAssertEqual(lowered.status, 0, lowered.describe)
-        XCTAssertEqual(lowered.stdout.contains("\"total_pages\" : 0"),
-                       ok.stdout.contains("\"total_pages\" : 0"),
+        // JSON compact hors terminal (lot AG1) : pas d'espace autour des « : ».
+        XCTAssertEqual(lowered.stdout.contains("\"total_pages\":0"),
+                       ok.stdout.contains("\"total_pages\":0"),
                        "la casse ne doit rien changer au filtre — \(lowered.describe)")
     }
 

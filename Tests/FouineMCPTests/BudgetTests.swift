@@ -47,7 +47,7 @@ final class BudgetTests: XCTestCase {
         let index = try TempIndex(documents: 10, pagesPerDocument: 10, pageChars: 3_000)
         let server = try index.makeServer()
         let response = try XCTUnwrap(server.handle(Data(
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":50,"snippet_chars":800}}}"#.utf8)))
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":50,"snippet_words":64}}}"#.utf8)))
         let (json, size) = try payload(response)
 
         XCTAssertLessThanOrEqual(size, Budget.responseCharacters,
@@ -120,7 +120,7 @@ final class BudgetTests: XCTestCase {
         let server = try index.makeServer()
         let calls = [
             #"{"name":"fouine_status","arguments":{"include_agent":false}}"#,
-            #"{"name":"fouine_search","arguments":{"query":"electrolyse","limit":50,"snippet_chars":800}}"#,
+            #"{"name":"fouine_search","arguments":{"query":"electrolyse","limit":50,"snippet_words":64}}"#,
             #"{"name":"fouine_read_page","arguments":{"doc_id":1,"page":10,"max_chars":40000,"context_pages":2}}"#,
             #"{"name":"fouine_list_documents","arguments":{"state":"any","limit":200}}"#,
         ]

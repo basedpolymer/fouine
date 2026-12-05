@@ -35,7 +35,7 @@ struct ReadCommand: ParsableCommand {
             is a success with an empty text and a note, not an error.
             """)
 
-    @Argument(help: "Document identifier (`fouine search --json` gives doc_id).")
+    @Argument(help: "Document identifier: the number in brackets in `fouine search` or `fouine list`.")
     var docID: Int64
 
     @Argument(help: "Page number, 1-indexed.")
@@ -86,73 +86,16 @@ struct ReadCommand: ParsableCommand {
                 throw UsageRefusal(message: failure.description
                                    + Self.hint(for: failure))
             }
+            // LES DEUX FORMES DE `fouine_read_page`, au caractère près (lot
+            // AG1) : une ligne d'en-tête, le texte, la suite. Ce que la page
+            // DÉSIGNE (diapositive, image incorporée, moment, numéro imprimé)
+            // est calculé par `PageReading`, une fois pour les deux surfaces.
             if json {
-                // Ce que la page DÉSIGNE (lot CL2) : une requête pour la
-                // frontière diapositives / images incorporées, rien pour un PDF.
-                let ext = reading.page.ext.lowercased()
-                let textPages = PageLayout.textThenMedia.contains(ext)
-                    ? try store.textPageCounts(forDocIDs: [docID])[docID] : nil
-                var body = reading.json()
-                Self.decorate(&body, page: reading.page, textPages: textPages)
-                if var context = body["context"] as? [[String: Any]] {
-                    for index in context.indices where index < reading.context.count {
-                        Self.decorate(&context[index], page: reading.context[index],
-                                      textPages: textPages)
-                    }
-                    body["context"] = context
-                }
-                try CLI.printJSON(body)
-                return
-            }
-            print(Self.header(reading.page, pageCount: reading.pageCount))
-            print(reading.page.text)
-            if let note = reading.page.note { print("(\(note))") }
-            if reading.page.truncated, let next = reading.page.nextOffset {
-                print("… \(reading.page.totalChars - next) character(s) left "
-                      + "— `--offset \(next)` for the rest")
-            }
-            for neighbour in reading.context {
-                print("")
-                print(Self.header(neighbour, pageCount: reading.pageCount))
-                print(neighbour.text)
+                try CLI.printJSON(reading.json())
+            } else {
+                print(reading.text { "--offset \($0)" })
             }
         }
-    }
-
-    /// L'en-tête d'une page : de quel document, où, quelle page, d'où vient le
-    /// texte. Une ligne — le reste de la sortie est la page elle-même, et un
-    /// cartouche de cinq lignes la noierait.
-    static func header(_ page: PageReading.Page, pageCount: Int) -> String {
-        let total = pageCount > 0 ? "/\(pageCount)" : ""
-        return "[\(page.docID)] \(page.relPath) · page \(page.number)\(total) · "
-            + GRDBStore.sourceLabel(page.source.rawValue)
-    }
-
-    /// `slide`, `embedded_image`, `time_seconds` — et le lien horodaté qui va
-    /// avec (lot CL2). Les mêmes quatre champs que `fouine_read_page`, avec
-    /// `page_label` que `PageReading` porte déjà : la page qu'on va citer doit
-    /// se citer de la même façon des deux côtés. « Page 170 » d'un cours est
-    /// souvent la 117ᵉ image incorporée, et « page 1 » d'une vidéo de deux
-    /// heures ne renvoie personne nulle part.
-    ///
-    /// Le moment se lit sur le TEXTE RENDU, sans lecture de plus : une page de
-    /// transcription commence par son marqueur (`[00:01] …`), et c'est celui-là
-    /// qu'il faut — il n'y a pas ici d'extrait qui désignerait un paragraphe
-    /// plus loin.
-    static func decorate(_ body: inout [String: Any], page: PageReading.Page,
-                         textPages: Int?) {
-        let time = page.source == .transcript
-            ? TranscriptTime.first(in: page.text) : nil
-        body["time_seconds"] = time.map { $0 as Any } ?? NSNull()
-        if let time {
-            body["link"] = DeepLink.link(absolutePath: page.absPath,
-                                         docID: page.docID, page: page.number,
-                                         time: time).absoluteString
-        }
-        let label = PageLayout.page(page.number, ext: page.ext,
-                                    textPages: textPages)
-        body["slide"] = label.slide.map { $0 as Any } ?? NSNull()
-        body["embedded_image"] = label.embeddedImage.map { $0 as Any } ?? NSNull()
     }
 
     /// Le geste, quand la demande est impossible.

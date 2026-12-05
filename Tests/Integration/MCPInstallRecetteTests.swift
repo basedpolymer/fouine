@@ -256,7 +256,9 @@ final class MCPInstallRecetteTests: XCTestCase {
         let servers = try XCTUnwrap(updatedObj["mcpServers"] as? [String: Any])
         XCTAssertNotNil(servers["existing_srv"])
         let fouine = try XCTUnwrap(servers["fouine"] as? [String: Any])
-        XCTAssertEqual(fouine["args"] as? [String], ["mcp", "--stdio"])
+        // `--links` pour Claude Desktop seul (lot AG1) : c'est lui qui rend
+        // les liens `fouine://` cliquables.
+        XCTAssertEqual(fouine["args"] as? [String], ["mcp", "--stdio", "--links"])
 
         // 2. Seconde exécution (idempotence) : status = already
         let res2 = try Recette.run(

@@ -9,14 +9,11 @@
 // ces questions. Ce que l'assistant peut faire, l'humain doit pouvoir le faire.
 //
 // LA CLI S'ALIGNE SUR L'OUTIL MCP, JAMAIS L'INVERSE. Mêmes filtres (`folder`,
-// `ext`, `path_contains`, `state`), même ordre (`path | pages | recent`), et en
-// `--json` les MÊMES noms de clés que `ListDocumentsTool` — `documents`,
-// `total`, `has_more`, `truncated`, et par document `doc_id`, `path`, `link`,
-// `folder`, `ext`, `pages`, `state`. Un script qui lit l'un lit l'autre. Les
-// deux surfaces portent désormais les MÊMES clés : `modified` est arrivée ici
-// d'abord et l'outil MCP l'a gagnée au lot MC4, `ocr_pages` est arrivée là-bas
-// d'abord et la ligne de commande l'a gagnée au lot MN1. `abs_path` reste la
-// seule différence, et c'est le lien qui la porte ici.
+// `ext`, `path_contains`, `state`), même ordre (`path | pages | recent`), et la
+// MÊME ligne et les MÊMES clés que `fouine_list_documents`, tirées de
+// `DocumentEntry` (lot AG1) : `[id] /chemin/absolu · N p. · modified …` en
+// texte, `doc_id`, `path`, `pages`, `modified` et ce qui sort de l'ordinaire en
+// JSON. Seule la suite diffère : `next_offset` ici, un curseur là-bas.
 //
 // LECTURE SEULE. `openStoreReadOnly` : parcourir son index ne doit ni créer une
 // base, ni prendre `fouine.lock` — sans quoi lister pendant une passe
@@ -99,12 +96,12 @@ struct ListCommand: ParsableCommand {
     var order: DocOrderArg = .recent
 
     @Option(name: .long, help: "Documents per page (max \(ListCommand.maxLimit)).")
-    var limit: Int = 50
+    var limit: Int = 20
 
     @Option(name: .long, help: "Skip the first N documents (paging).")
     var offset: Int = 0
 
-    @Flag(name: .long, help: "JSON output.")
+    @Flag(name: .long, help: "JSON output, for programs (compact when not on a terminal).")
     var json = false
 
     /// Au-delà, une liste ne se lit plus dans un terminal — et la pagination
@@ -152,156 +149,24 @@ struct ListCommand: ParsableCommand {
             let hasMore = rows.count > limit
             let page = Array(rows.prefix(limit))
 
+            // Les pages LUES SUR L'IMAGE, en UNE requête pour toute la page de
+            // résultats : la même méthode que `fouine_list_documents`.
+            let ocr = try store.ocrPageCounts(forDocIDs: page.map(\.id))
+            let paths = DocumentEntry.absolutePaths(page)
+            let entries = page.map {
+                DocumentEntry.make($0, absolutePath: paths[$0.id],
+                                   ocrPages: ocr[$0.id] ?? 0, links: false)
+            }
             if json {
-                // Les points de montage sont résolus UNE fois par volume, pas
-                // une fois par document : `VolumeResolver.mountPoint` énumère
-                // les volumes montés à chaque appel. Mesuré sur une copie de la
-                // base de production le 10/09/2026, `--json --limit 500`,
-                // médiane de trois passes : 152 ms avec une résolution par
-                // ligne, 134 ms avec ce cache, pour un plancher de 72 ms
-                // (démarrage du processus et ouverture de la base). Un listage
-                // porte un ou deux volumes, jamais cinq cents.
-                var mounts: [String: URL?] = [:]
-                var documents: [[String: Any]] = []
-                documents.reserveCapacity(page.count)
-                // Les pages LUES SUR L'IMAGE, EN UNE requête pour toute la
-                // page de résultats (lot MN1, constat PM-16a) : c'est la même
-                // méthode que `fouine_list_documents` appelle, donc la même
-                // définition — une transcription n'y compte pas.
-                let ocr = try store.ocrPageCounts(forDocIDs: page.map(\.id))
-                for row in page {
-                    let mount = mounts[row.volUUID]
-                        ?? VolumeResolver.mountPoint(forVolumeUUID: row.volUUID)
-                    mounts[row.volUUID] = mount
-                    documents.append(Self.documentJSON(
-                        row, mountPoint: mount,
-                        ocrPages: ocr[row.id] ?? 0))
-                }
-                try CLI.printJSON([
-                    "documents": documents,
-                    "total": total,
-                    "has_more": hasMore,
-                    // `truncated` a le sens de l'outil MCP : la page rendue est
-                    // plus courte que ce qui était demandé parce qu'un plafond
-                    // s'est appliqué. Ici le seul plafond est `--limit`, qui
-                    // est une demande : la clé est donc toujours `false`, et
-                    // elle est PRÉSENTE pour qu'un script écrit sur le contrat
-                    // MCP n'ait pas à distinguer les deux surfaces.
-                    "truncated": false,
-                ])
+                var out: [String: Any] = ["documents": entries.map(\.json),
+                                          "total": total]
+                if hasMore { out["next_offset"] = offset + page.count }
+                try CLI.printJSON(out)
                 return
             }
-            for row in page { print("  " + Self.line(row)) }
+            for entry in entries { print(entry.line) }
             print("\(page.count) of \(total) documents"
-                  + (hasMore ? " — `--offset \(offset + page.count)` for the next"
-                             + " ones" : ""))
+                  + (hasMore ? " — more: --offset \(offset + page.count)" : ""))
         }
-    }
-
-    // MARK: - Rendus
-
-    /// `chemin · pages · modifié · état`. L'état est OMIS quand le document est
-    /// indexé : c'est le cas normal, et le répéter sur mille lignes noie les
-    /// quelques-unes qui disent quelque chose.
-    static func line(_ row: DocumentListing) -> String {
-        var parts = [row.relPath, "\(row.nPages) p.", isoDay(row.mtime)]
-        // La date du DOCUMENT quand il en porte une (schéma v9, constat PR-07),
-        // préfixée pour qu'on ne la confonde pas avec celle du fichier qui la
-        // précède. Rien du tout sinon : une colonne vide sur mille lignes
-        // apprendrait seulement que la plupart des formats ne datent rien.
-        if let docDate = row.docDate { parts.append("dated " + docDay(docDate)) }
-        if row.state != .extracted {
-            parts.append(StatusCommand.unreadableState(row.state))
-            // LA CAUSE, à la suite de l'état (lot MC3, PM-16a). « failed » sur
-            // une ligne oblige à relancer une commande pour savoir si c'est un
-            // fichier chiffré, un format refusé ou un disque absent ; la phrase
-            // est déjà en base (`docs.err`), il n'y avait qu'à l'écrire. Elle
-            // n'apparaît que là où elle dit quelque chose — jamais sur les
-            // documents indexés, qui sont le cas normal.
-            if let err = row.err, !err.isEmpty { parts.append(err) }
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    static func documentJSON(_ row: DocumentListing, mountPoint: URL?,
-                             ocrPages: Int = 0) -> [String: Any] {
-        [
-            "doc_id": row.id,
-            "path": row.relPath,
-            "link": link(row, mountPoint: mountPoint),
-            "folder": row.topFolder,
-            "ext": row.ext,
-            "pages": row.nPages,
-            "modified": iso(row.mtime),
-            // ADDITIF, et toujours PRÉSENT (`nil` en JSON quand le document ne
-            // porte pas de date) : un script qui lit ce contrat ne doit pas
-            // avoir à distinguer « clé absente » de « pas de date ».
-            "doc_date": row.docDate.map { docDay($0) as Any } ?? NSNull(),
-            "state": StatusCommand.unreadableState(row.state),
-            // POURQUOI UN DOCUMENT MANQUE (lot MC3, PM-16a). `state: "failed"`
-            // disait qu'il avait échoué, jamais pourquoi — et le serveur MCP,
-            // lui, publiait la cause depuis le palier 4. Toujours PRÉSENTE et
-            // `null` quand il n'y a rien à dire, comme chez lui.
-            "error": row.err.map { $0 as Any } ?? NSNull(),
-            // Pages dont le texte a été LU SUR L'IMAGE (lot MN1). Même clé,
-            // même compte que `fouine_list_documents` : une page transcrite
-            // depuis un son n'y compte pas (elle a sa propre provenance), et
-            // c'est ce nombre qui dit qu'un document est un scan.
-            "ocr_pages": ocrPages,
-        ]
-    }
-
-    /// Le lien `fouine://` du DOCUMENT, sans page : un listage désigne des
-    /// documents, et un lien qui prétendrait à la page 1 mentirait sur ce qui a
-    /// été trouvé (même règle que l'outil MCP).
-    ///
-    /// Aucune requête de plus : `DocumentListing` porte déjà le volume et le
-    /// chemin relatif.
-    ///
-    /// Le chemin absolu se compose comme le fait le cœur
-    /// (`VolumeResolver.absolutePath` : point de montage + chemin relatif) ;
-    /// seule la résolution du point de montage est remontée d'un cran, pour
-    /// être partagée par toutes les lignes. Volume démonté : pas de chemin, et
-    /// le lien retombe sur sa forme `doc` — c'est la règle de `DeepLink`.
-    static func link(_ row: DocumentListing, mountPoint: URL?) -> String {
-        let absolute = mountPoint.map {
-            row.relPath.isEmpty ? $0 : $0.appendingPathComponent(row.relPath)
-        }?.path
-        return DeepLink.link(absolutePath: absolute, docID: row.id,
-                             page: nil).absoluteString
-    }
-
-    /// UN SEUL formateur pour toute la commande. Mesuré sur une copie de la base
-    /// de production le 10/09/2026 : en fabriquer un par ligne coûtait 170 ms
-    /// pour 500 documents (deux appels par ligne, `modified` et la colonne de
-    /// date), contre 25 ms partagé — `ISO8601DateFormatter()` est un objet cher,
-    /// et une liste en rend cinq cents.
-    private static let isoFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone.current
-        return formatter
-    }()
-
-    /// ISO 8601 complet pour le JSON — un script doit pouvoir comparer deux
-    /// dates —, dans le fuseau de la machine : c'est la date que l'utilisateur
-    /// reconnaît dans son propre calendrier (même choix que `AgentIdle`).
-    static func iso(_ epoch: Double) -> String {
-        isoFormatter.string(from: Date(timeIntervalSince1970: epoch))
-    }
-
-    /// `AAAA-MM-JJ` pour la table : l'heure d'une date de fichier n'apprend
-    /// rien à qui parcourt une liste.
-    static func isoDay(_ epoch: Double) -> String {
-        String(iso(epoch).prefix(10))
-    }
-
-    /// `AAAA-MM-JJ` d'une date de DOCUMENT. Elle ne passe PAS par `iso` : la
-    /// valeur est un jour civil écrit à midi UTC (`DocumentDate`), et un
-    /// horodatage complet dans le fuseau de la machine — « 2003-04-12T14:00:00
-    /// +02:00 » — laisserait croire à une heure que le document ne porte pas.
-    static func docDay(_ epoch: Double) -> String {
-        let civil = DocumentDate.civil(epoch)
-        return String(format: "%04d-%02d-%02d", civil.year, civil.month, civil.day)
     }
 }

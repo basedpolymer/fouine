@@ -435,6 +435,17 @@ public struct SearchQuery: Sendable {
     /// laisse donc choisir (`marks: brackets | asterisks | none`) ; les deux
     /// autres surfaces ne passent rien et ne changent pas.
     public var snippetMarkers: (open: String, close: String) = ("«", "»")
+    /// Mots d'un extrait, le dernier argument de `snippet()` (FTS5 en accepte
+    /// 1 à 64). 12 par défaut : l'application, qui ne passe rien, garde
+    /// l'extrait d'une ligne qu'elle a toujours eu.
+    ///
+    /// POURQUOI LES AGENTS EN DEMANDENT PLUS (lot AG1). Douze mots font ~90
+    /// caractères — trop peu pour juger une page, et chaque page lue pour
+    /// rien coûte ~2 500 caractères à `fouine_read_page`. La CLI et le serveur
+    /// passent `SearchQuery.agentSnippetWords`.
+    public var snippetWords: Int = 12
+    /// Le défaut de `fouine search` et de `fouine_search`.
+    public static let agentSnippetWords = 24
 
     /// Vrai quand le filtre de provenance ne retire rien. La garde de tout le
     /// chemin : ni jointure, ni clause.

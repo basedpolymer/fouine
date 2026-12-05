@@ -87,7 +87,7 @@ final class ReadOnlyTests: XCTestCase {
         let calls = [
             #"{"name":"fouine_status","arguments":{"include_agent":false}}"#,
             #"{"name":"fouine_search","arguments":{"query":"electrolyse","limit":5}}"#,
-            #"{"name":"fouine_search","arguments":{"query":"chimique","folder":"Livres","snippet_chars":600}}"#,
+            #"{"name":"fouine_search","arguments":{"query":"chimique","folder":"Livres","snippet_words":48}}"#,
             #"{"name":"fouine_read_page","arguments":{"doc_id":1,"page":3,"context_pages":2}}"#,
             #"{"name":"fouine_read_page","arguments":{"doc_id":2,"page":1,"max_chars":400,"offset":200}}"#,
             #"{"name":"fouine_list_documents","arguments":{"state":"any","limit":100}}"#,
@@ -231,8 +231,8 @@ final class ReadOnlyTests: XCTestCase {
             #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8))!)
         let tools = ((response["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
         XCTAssertEqual(tools.compactMap { $0["name"] as? String },
-                       ["fouine_status", "fouine_search", "fouine_read_page",
-                        "fouine_list_documents"])
+                       ["fouine_search", "fouine_read_page",
+                        "fouine_list_documents", "fouine_status"])
     }
 
     /// Le serveur ne prend JAMAIS `fouine.lock` : la campagne d'embedding et
@@ -270,7 +270,6 @@ final class ReadOnlyTests: XCTestCase {
                         as? [String: Any]) ?? [:]
         XCTAssertEqual(payload["pages_indexed"] as? Int, 6)
         let lock = payload["write_lock"] as? [String: Any]
-        XCTAssertEqual(lock?["held"] as? Bool, true)
         XCTAssertEqual(lock?["role"] as? String, "agent")
         XCTAssertEqual(lock?["pid"] as? Int, Int(getpid()))
         XCTAssertNotNil(lock?["since"] as? String)
@@ -281,8 +280,9 @@ final class ReadOnlyTests: XCTestCase {
         writer.releaseWriteLock()
         let after = try JSONMatch.object(server.handle(Data(
             #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fouine_status","arguments":{"include_agent":false}}}"#.utf8))!)
-        let freed = (((after["result"] as? [String: Any])?["structuredContent"]
-                       as? [String: Any])?["write_lock"] as? [String: Any])
-        XCTAssertEqual(freed?["held"] as? Bool, false)
+        let structured = (after["result"] as? [String: Any])?["structuredContent"]
+            as? [String: Any]
+        XCTAssertNotNil(structured)
+        XCTAssertNil(structured?["write_lock"], "libre : la clé disparaît (lot AG1)")
     }
 }

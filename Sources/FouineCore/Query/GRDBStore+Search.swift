@@ -75,7 +75,8 @@ extension GRDBStore {
             "'" + text.replacingOccurrences(of: "'", with: "''") + "'"
         }
         return "snippet(page_fts, 0, \(quoted(q.snippetMarkers.open)), "
-            + "\(quoted(q.snippetMarkers.close)), '…', 12)"
+            + "\(quoted(q.snippetMarkers.close)), '…', "
+            + "\(min(64, max(1, q.snippetWords))))"
     }
 
     /// doc_id DÉRIVÉ DU ROWID structuré (§4.1 : rowid = doc_id·100000 + page,

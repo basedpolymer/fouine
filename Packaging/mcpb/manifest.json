@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "fouine",
   "display_name": "Fouine",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Search your own indexed documents, locally. No network.",
-  "long_description": "Fouine indexes the documents on your Mac — text, PDF, OCR — and searches them in full text. This extension gives an assistant read-only access to that index: it never writes to it, never starts an indexing pass, never returns your original files, and never goes out on the network. Four tools: fouine_status, fouine_search, fouine_read_page, fouine_list_documents.",
+  "long_description": "Fouine indexes the documents on your Mac — text, PDF, OCR — and searches them in full text. This extension gives an assistant read-only access to that index: it never writes to it, never starts an indexing pass, never returns your original files, and never goes out on the network. Four tools: fouine_search, fouine_read_page, fouine_list_documents, fouine_status.",
   "author": {
     "name": "Mathis Demory",
     "url": "https://github.com/basedpolymer"
@@ -31,7 +31,8 @@
       "command": "${__dirname}/bin/fouine",
       "args": [
         "mcp",
-        "--stdio"
+        "--stdio",
+        "--links"
       ],
       "env": {
         "FOUINE_DB": "${user_config.database}"
@@ -48,20 +49,20 @@
   },
   "tools": [
     {
-      "name": "fouine_status",
-      "description": "Health and coverage of the Fouine index: how many documents and pages, OCR backlog, disk budget, roots, and whether another process is writing. Call this first: it tells you whether a folder is missing because its volume is not mounted, and read disk_budget.level and ocr_queue before concluding that a folder has nothing to say."
-    },
-    {
       "name": "fouine_search",
-      "description": "Full-text search over the user's indexed documents. Returns PAGES, not documents. Query syntax: bare words = AND, \"phrase\" = exact, term* = prefix (4 letters minimum), -term = exclude the whole document, pres:5 (or near:5) = within 5 words. Filters: dossier:X (or folder:X), ext:pdf, nom:X (or name:X) searches file names only and on its own lists documents, texte:X (or body:X) searches page text only, chemin:X (or path:X) matches the whole path, folders included. Four of them also work in the negative, dropping whole documents: -dossier:, -ext:, -nom:, -chemin: (quoted values allowed: -dossier:\"My courses\"). Accents may be typed or pasted. Never write AND, OR or NOT: words are already combined with AND, and -term excludes. Use fouine_read_page to read a hit in full. Cite a page as \"<file name>, page N\" followed by its `link`, with one reservation: for a slideshow cite `slide`, for a recording cite `time_seconds`, and page N otherwise."
+      "description": "Full-text search of the user's documents (PDFs, scans, slides, recordings, notes). Returns matching pages grouped under their document: [doc_id] path, then p.N, relevance and snippet. Query: words are ANDed, \"exact phrase\", prefix* (4+ letters), -word drops documents containing it, near:5 a b; filters folder:X ext:pdf name:X (file names only) body:X (page text only) path:X, and -folder: -ext: -name: -path: to exclude. Never AND, OR, NOT. Read a page with fouine_read_page. Cite \"<file name>, page N\", or the slide, picture or time a hit shows instead of the page; then the document's link with &page=N appended."
     },
     {
       "name": "fouine_read_page",
-      "description": "Read the indexed TEXT of one page — the text Fouine extracted or OCRed, not the original file. Use it after fouine_search to read a hit in context. Long pages come back in slices: pass next_offset back as offset. Before citing, read page_label (the number printed on the page), slide, embedded_image and time_seconds: they say what \"page N\" really means."
+      "description": "Read the indexed text of one page (what Fouine extracted or OCRed, not the file). The header line says what to cite when it is not the page number: the number printed on the page, a slide, a picture in the file, or a time in a recording. Long pages come in slices: pass the offset given at the end."
     },
     {
       "name": "fouine_list_documents",
-      "description": "List the documents Fouine knows about, with filters. Use it to see what is indexed before searching, or with state: \"failed\" to find out why a document is missing (the error field says what went wrong)."
+      "description": "List indexed documents, with filters: what is in a folder, the most recent files, or with state \"failed\" why a document is missing (its error says why)."
+    },
+    {
+      "name": "fouine_status",
+      "description": "State of the Fouine index: documents and pages, roots (and whether their disk is mounted), pages still waiting for OCR, disk budget, background agent. Call it when a search finds less than expected, before concluding that a folder has nothing on the subject."
     }
   ],
   "compatibility": {

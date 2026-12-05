@@ -35,32 +35,29 @@ final class BrowseRecetteTests: XCTestCase {
 
     // MARK: - PR-06 : on peut enfin parcourir
 
-    /// Les clés sont EXACTEMENT celles de `fouine_list_documents` : un script
-    /// écrit sur le serveur MCP doit lire la CLI sans traduction.
+    /// Les clés sont celles de `fouine_list_documents`, tirées du même
+    /// `DocumentEntry` (lot AG1) : un script écrit sur le serveur MCP lit la
+    /// CLI sans traduction. Seule la suite diffère (`next_offset` ici).
     func testListJSONCarriesTheKeysOfTheMCPTool() throws {
-        let payload = try listJSON()
+        let payload = try listJSON(["--state", "indexed"])
         XCTAssertGreaterThan(payload["total"] as? Int ?? 0, 0)
-        XCTAssertNotNil(payload["has_more"] as? Bool)
-        XCTAssertNotNil(payload["truncated"] as? Bool)
+        XCTAssertNil(payload["has_more"])
+        XCTAssertNil(payload["truncated"])
 
         let documents = try XCTUnwrap(payload["documents"] as? [[String: Any]])
         XCTAssertFalse(documents.isEmpty)
         let first = documents[0]
         XCTAssertNotNil(first["doc_id"] as? Int, first.description)
-        for key in ["path", "link", "folder", "ext", "state", "modified"] {
-            XCTAssertFalse((first[key] as? String ?? "").isEmpty,
-                           "clé « \(key) » absente ou vide de documents[0]")
-        }
         XCTAssertNotNil(first["pages"] as? Int)
-        XCTAssertEqual(first["folder"] as? String, scratch.label)
-        // Le lien rouvre Fouine sur le DOCUMENT, sans page : un listage désigne
-        // des documents (même règle que l'outil MCP).
-        let link = try XCTUnwrap(first["link"] as? String)
-        XCTAssertTrue(link.hasPrefix("fouine://"), link)
-        XCTAssertFalse(link.contains("page="), link)
-        // `modified` est comparable par un script : ISO 8601 complet.
+        // UN chemin, absolu : le volume du corpus jetable est monté.
+        let path = try XCTUnwrap(first["path"] as? String)
+        XCTAssertTrue(path.hasPrefix("/"), path)
+        XCTAssertNil(first["link"], "la CLI ne rend pas de lien")
+        XCTAssertNil(first["state"], "indexé : la clé n'est pas écrite")
+        // `modified` : un jour, AAAA-MM-JJ.
         let modified = try XCTUnwrap(first["modified"] as? String)
-        XCTAssertNotNil(ISO8601DateFormatter().date(from: modified), modified)
+        XCTAssertNotNil(modified.range(of: #"^\d{4}-\d{2}-\d{2}$"#,
+                                       options: .regularExpression), modified)
     }
 
     /// La table dit ce qu'elle montre et sur combien, et la pagination ne
@@ -122,7 +119,7 @@ final class BrowseRecetteTests: XCTestCase {
         let documents = try XCTUnwrap(byExtension["documents"] as? [[String: Any]])
         XCTAssertFalse(documents.isEmpty)
         for document in documents {
-            XCTAssertEqual(document["ext"] as? String, "txt")
+            XCTAssertTrue((document["path"] as? String ?? "").hasSuffix(".txt"))
         }
 
         let byName = try listJSON(["--path-contains", "fiche-0"])
@@ -132,7 +129,7 @@ final class BrowseRecetteTests: XCTestCase {
 
         let indexed = try listJSON(["--state", "indexed", "--limit", "500"])
         for document in try XCTUnwrap(indexed["documents"] as? [[String: Any]]) {
-            XCTAssertEqual(document["state"] as? String, "indexed")
+            XCTAssertNil(document["state"], "indexé : la clé n'est pas écrite")
         }
     }
 

@@ -203,8 +203,9 @@ fouine search 'NEAR(nitrogen reduction, 3)' --raw-fts
 fouine search 'chemistry NOT organic' --raw-fts
 ```
 
-Pagination on the command line is `--limit N` (50 by default) and `--offset N`;
-JSON output carries `offset` and the boolean `has_more`.
+Pagination on the command line is `--limit N` (10 by default) and `--offset N`;
+the output ends with `more: --offset N` when more pages follow, and the JSON
+carries `next_offset`.
 
 A prefix needs four letters before the `*` because the database has no prefix
 index: `prefix='2 3'` was removed because it cost 480 MB. A short prefix

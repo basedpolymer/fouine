@@ -37,8 +37,7 @@ final class OCRRecetteTests: XCTestCase {
         XCTAssertEqual(Set(payload.hits.map(\.page)), Set(fixture.expectedPages ?? [1]),
                        "« \(fixture.query) » ne tombe pas sur la page attendue")
         for hit in payload.hits {
-            XCTAssertEqual(hit.source, fixture.expectedSource ?? "ocr_accurate")
-            XCTAssertEqual(hit.engine, "vision")
+            XCTAssertEqual(hit.source, Recette.sourceLabel(fixture.expectedSource ?? "ocr"))
         }
 
         // Contrôles secondaires du §8.1 T6, restreints AU DOCUMENT : ces mots
@@ -68,7 +67,7 @@ final class OCRRecetteTests: XCTestCase {
                       "« \(fixture.query) » absent de la page \(page) "
                       + "(pages trouvées : \(Set(payload.hits.map(\.page)).sorted()))")
         for hit in payload.hits {
-            XCTAssertEqual(hit.source, fixture.expectedSource ?? "ocr_accurate")
+            XCTAssertEqual(hit.source, Recette.sourceLabel(fixture.expectedSource ?? "ocr"))
         }
 
         // Transcriptions de référence du §8.1 T7. L'OCR n'étant pas reproductible
@@ -121,21 +120,10 @@ final class OCRRecetteTests: XCTestCase {
             on.hits.first { $0.docID == docID && $0.page == 1 },
             "le flou au scope ocr ne retrouve pas la page (\(on.totalPages) page(s))")
         XCTAssertEqual(hit.fuzzyDistance, 1)
-        XCTAssertEqual(hit.source, "ocr_accurate")
-
-        // Pénalité 1/(1+d) : le score rendu vaut la MOITIÉ du bm25 de la branche
-        // étendue. bm25 est négatif, la division rapproche de zéro, donc classe
-        // après les correspondances exactes (§5.5.2).
-        let expanded = "(\"\(probe.variant)\" OR \"\(probe.term)\")"
-        let rowid = docID * 100_000 + 1
-        let raw = try Recette.sqlite("""
-            SELECT bm25(page_fts) FROM page_fts
-            WHERE page_fts MATCH '\(expanded)' AND rowid = \(rowid)
-            """, on: database)
-        if let bm25 = Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            XCTAssertEqual(hit.score, bm25 / 2, accuracy: 1e-6,
-                           "la pénalité 1/(1+d) n'est pas appliquée")
-        }
+        XCTAssertEqual(hit.source, "ocr")
+        // La pénalité 1/(1+d) se vérifie sur le score, que la sortie ne
+        // publie plus (lot AG1) : `FuzzyTests` et `RankingBoostTests` la
+        // tiennent au niveau du cœur.
     }
 
     // MARK: - T11 · budget épuisé

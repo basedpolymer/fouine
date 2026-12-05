@@ -1,17 +1,10 @@
 // ToolSupport.swift — ce que les quatre outils partagent.
 // SPDX-License-Identifier: LicenseRef-Fouine-Source-Available
 //
-// Quatre outils, une seule façon de dire les mêmes choses. Ce fichier existe
-// pour que `path`, `abs_path`, `folder`, `ext`, `source`, `engine` et les
-// arrondis n'aient qu'UNE définition : deux outils qui décrivent la même page
-// autrement, c'est un modèle qui croit avoir deux pages.
-//
-// LE CAS QUI JUSTIFIE `abs_path`. `docs.rel_path` est relatif au VOLUME
-// (`Users/mathis/Livres/…`, sans `/` initial) : il ne veut rien dire pour un
-// client, qui ne connaît ni le volume ni son point de montage. `VolumeResolver`
-// le résout — et rend `nil` quand le volume est démonté, ce qui est un état
-// NORMAL (un disque externe débranché) et non une panne : les hits restent
-// rendus, `abs_path` est nul, et `fouine_status` dit quelle racine manque.
+// Les mots des états et la lecture des arguments. Les champs d'une page
+// trouvée vivent dans `SearchDigest`, ceux d'une page lue dans `PageReading`,
+// ceux d'un document listé dans `DocumentEntry` (FouineCore) : la CLI rend les
+// mêmes (lot AG1).
 
 import Foundation
 import FouineCore
@@ -19,106 +12,10 @@ import FouineMCPKit
 
 enum ToolSupport {
 
-    // MARK: - Chemins
-
-    /// Chemin absolu d'un document, ou `nil` si son volume n'est pas monté.
-    ///
-    /// La résolution passe par le cache de `VolumeResolver` ; elle n'ouvre ni
-    /// ne lit le fichier. Un document dont le fichier a disparu du disque garde
-    /// donc un `abs_path` — c'est voulu : le chemin est celui que Fouine a
-    /// indexé, et le dire permet à l'utilisateur de comprendre qu'il a bougé.
-    static func absolutePath(volUUID: String, relPath: String) -> String? {
-        (try? VolumeResolver.absolutePath(volUUID: volUUID, relPath: relPath))?.path
-    }
-
-    /// Les champs communs à toute page rendue : `path`, `abs_path`, `folder`,
-    /// `ext`. `nil` quand le document a disparu de `docs` entre la recherche et
-    /// l'habillage (une passe d'indexation concurrente peut le supprimer).
-    static func documentFields(_ row: DocRow?) -> [String: Any] {
-        guard let row else { return ["abs_path": NSNull()] }
-        let record = row.record
-        return [
-            "path": record.relPath,
-            "abs_path": absolutePath(volUUID: record.volUUID,
-                                     relPath: record.relPath).map { $0 as Any }
-                ?? NSNull(),
-            "folder": record.topFolder,
-            "ext": record.ext,
-        ]
-    }
-
-    /// Les champs communs, PLUS le lien `fouine://` de la page (lot INT-L1).
-    ///
-    /// Le lien est ce qui permet à un assistant de CITER : « <nom du fichier>,
-    /// page N » suivi de cette adresse, et le lecteur rouvre Fouine exactement
-    /// là. Sans lui, la réponse dit où regarder mais n'y ramène pas — il
-    /// faudrait retrouver la page à la main.
-    ///
-    /// `abs_path` est relu de `documentFields` plutôt que recalculé :
-    /// `VolumeResolver.absolutePath` énumère les volumes montés à chaque
-    /// appel, et le refaire par hit doublerait ce coût pour rien.
-    ///
-    /// `page` nulle = le lien du DOCUMENT, sans page (`fouine_list_documents`).
-    ///
-    /// `time` (lot MC2, PM-22) : le moment de la page dans un enregistrement,
-    /// en secondes. `DeepLink` sait le porter depuis le lot PV1 et AUCUNE
-    /// surface ne lui en donnait — « page 1 » d'une vidéo de deux heures
-    /// rouvrait Fouine au début, ce qui ne cite rien.
-    static func pageFields(_ row: DocRow?, docID: Int64, page: Int?,
-                           time: Int? = nil) -> [String: Any] {
-        var fields = documentFields(row)
-        fields["link"] = link(absolutePath: fields["abs_path"] as? String,
-                              docID: docID, page: page, time: time)
-        return fields
-    }
-
-    /// Le lien `fouine://` d'une page. Le CHOIX de la forme — chemin quand le
-    /// volume est monté, `doc` sinon — est celui de `DeepLink.link`, point
-    /// unique du dépôt : les trois surfaces qui émettent un lien doivent en
-    /// émettre le même.
-    static func link(absolutePath: String?, docID: Int64, page: Int?,
-                     time: Int? = nil) -> String {
-        DeepLink.link(absolutePath: absolutePath, docID: docID,
-                      page: page, time: time).absoluteString
-    }
-
-    // MARK: - Nombres
-
-    /// Un nombre à `places` décimales, LISIBLE.
-    ///
-    /// `JSONSerialization` sérialise un `Double` sur dix-sept chiffres
-    /// significatifs dès que la valeur n'est pas exactement représentable en
-    /// binaire : 16,63 y sort en `16.629999999999999`. Sur un serveur d'agent,
-    /// le modèle recopie ce nombre tel quel dans sa phrase à l'utilisateur.
-    /// `NSDecimalNumber` construit depuis le texte formaté sort par sa
-    /// représentation décimale. Même remède que `StatusTool.percentage`.
-    static func decimal(_ value: Double, places: Int = 2) -> NSDecimalNumber {
-        NSDecimalNumber(string: String(format: "%.\(places)f", value))
-    }
-
     // MARK: - Étiquettes
 
-    static func source(_ value: PageSource) -> String {
-        GRDBStore.sourceLabel(value.rawValue)
-    }
-
-    static func engine(_ value: OCREngineID) -> String {
-        GRDBStore.engineLabel(value)
-    }
-
-    /// `docs.state` en un mot ANGLAIS, aligné sur l'énumération `state` de
-    /// `fouine_list_documents` : c'est le même vocabulaire à l'entrée et à la
-    /// sortie, sans quoi un client ne peut pas relancer la requête qui lui
-    /// rendrait la ligne qu'il vient de lire.
-    static func state(_ value: DocState) -> String {
-        switch value {
-        case .discovered: return "pending"
-        case .extracted:  return "indexed"
-        case .failed:     return "failed"
-        case .skipped:    return "skipped"
-        }
-    }
-
+    /// Le mot de l'option `state` vers les états de la base ; le sens inverse
+    /// est `DocumentEntry.word`, le même vocabulaire à l'entrée et à la sortie.
     static func states(for name: String) -> [DocState]? {
         switch name {
         case "indexed": return [.extracted]
@@ -138,10 +35,6 @@ enum ToolSupport {
     static func double(_ arguments: [String: Any], _ key: String,
                        _ fallback: Double) -> Double {
         (arguments[key] as? NSNumber)?.doubleValue ?? fallback
-    }
-
-    static func bool(_ arguments: [String: Any], _ key: String, _ fallback: Bool) -> Bool {
-        (arguments[key] as? NSNumber)?.boolValue ?? fallback
     }
 
     static func string(_ arguments: [String: Any], _ key: String) -> String? {

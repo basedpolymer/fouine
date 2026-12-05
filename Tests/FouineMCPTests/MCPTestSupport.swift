@@ -128,10 +128,11 @@ final class TempIndex {
     /// `modelDirectory` pointe par défaut sur un dossier VIDE : aucune suite ne
     /// peut dépendre d'un modèle de 220 Mo présent sur la machine qui la rejoue,
     func makeServer(logLevel: LogLevel = .quiet,
-                    schemaCacheTTL: TimeInterval = 60) throws -> MCPServer {
+                    schemaCacheTTL: TimeInterval = 60,
+                    links: Bool = false) throws -> MCPServer {
         MCPServer(
             options: .init(databaseURL: databaseURL, logLevel: logLevel,
-                           schemaCacheTTL: schemaCacheTTL),
+                           schemaCacheTTL: schemaCacheTTL, links: links),
             version: "1.0.0-test",
             makeStatusTool: { store in
                 StatusTool(store: store, launchdProbe: { .notRegistered })

@@ -53,51 +53,81 @@ public struct PageReading {
         /// (`PDFPage.label`, lot MC4, constat PM-20). `nil` partout ailleurs :
         /// voir `PDFPageLabels`.
         public let pageLabel: String?
+        /// Ce que la page DÉSIGNE quand ce n'est pas une page (`PageLayout`,
+        /// `TranscriptTime`) : calculé ici depuis le lot AG1, pour les deux
+        /// surfaces, qui le refaisaient chacune de leur côté.
+        public var slide: Int? = nil
+        public var embeddedImage: Int? = nil
+        /// Le moment de la page dans l'enregistrement — son PREMIER marqueur
+        /// `[MM:SS]`, puisqu'il n'y a pas ici d'extrait qui désignerait un
+        /// paragraphe plus loin.
+        public var timeSeconds: Int? = nil
 
         public var chars: Int { text.count }
         public var truncated: Bool { offset + text.count < totalChars }
         public var nextOffset: Int? { truncated ? offset + text.count : nil }
 
-        /// Le lien `fouine://` qui rouvre Fouine sur cette page. Passe par
-        /// `DeepLink`, point unique du dépôt : les surfaces qui émettent un
-        /// lien doivent en émettre le même.
+        /// Le lien `fouine://` qui rouvre Fouine sur cette page (et à ce
+        /// moment d'un enregistrement). Passe par `DeepLink`, point unique du
+        /// dépôt : les surfaces qui émettent un lien doivent en émettre le même.
         public var link: String {
             DeepLink.link(absolutePath: absPath, docID: docID,
-                          page: number).absoluteString
+                          page: number, time: timeSeconds).absoluteString
         }
 
-        /// Les clés de `fouine_read_page`, pour les deux surfaces.
+        /// LA FORME COURTE (lot AG1) : le texte, et seulement ce qui change sa
+        /// lecture. L'agent connaît déjà le document — il vient de le trouver —,
+        /// et la lecture rendait 735 caractères de cartouche pour 1 246 de
+        /// texte. Un champ absent vaut sa valeur ordinaire : pas de `source` =
+        /// texte natif, pas de `next_offset` = page complète.
         ///
         /// `textLimit` raccourcit la tranche SANS rien recalculer d'autre :
         /// c'est ce dont le plafond de réponse du serveur MCP a besoin
         /// (`ToolBudget.fit` refabrique une charge utile plus petite), et
-        /// `truncated` / `next_offset` suivent la tranche réellement rendue.
+        /// `next_offset` suit la tranche réellement rendue.
         public func json(textLimit: Int? = nil) -> [String: Any] {
-            let body = textLimit.map { String(text.prefix(max(0, $0))) } ?? text
+            let body = slice(textLimit)
+            var out: [String: Any] = ["page": number, "text": body]
+            if let pageLabel { out["page_label"] = pageLabel }
+            if let slide { out["slide"] = slide }
+            if let embeddedImage { out["embedded_image"] = embeddedImage }
+            if let timeSeconds { out["time_seconds"] = timeSeconds }
+            if source != .native { out["source"] = SearchDigest.label(source) }
+            if let ocrConfidence {
+                out["ocr_confidence"] = JSONNumber.rounded(ocrConfidence, places: 2)
+            }
+            if let note { out["note"] = note }
+            if let next = next(after: body) {
+                out["next_offset"] = next
+                out["total_chars"] = totalChars
+            }
+            return out
+        }
+
+        /// `p.330/1200 · printed "xi" · ocr 93%`
+        func header(pageCount: Int) -> String {
+            var parts = ["p.\(number)" + (pageCount > 0 ? "/\(pageCount)" : "")]
+            if let pageLabel { parts.append("printed \"\(pageLabel)\"") }
+            if let place = SearchDigest.place(slide: slide,
+                                              embeddedImage: embeddedImage,
+                                              timeSeconds: timeSeconds) {
+                parts.append(place)
+            }
+            if source == .ocrAccurate {
+                parts.append("ocr" + (ocrConfidence.map {
+                    " \(Int(($0 * 100).rounded()))%"
+                } ?? ""))
+            }
+            return parts.joined(separator: " · ")
+        }
+
+        func slice(_ limit: Int?) -> String {
+            limit.map { String(text.prefix(max(0, $0))) } ?? text
+        }
+
+        func next(after body: String) -> Int? {
             let read = offset + body.count
-            return [
-                "doc_id": docID,
-                "page": number,
-                // Toujours présente, `null` la plupart du temps : un modèle ne
-                // peut pas deviner ce qu'une clé absente voudrait dire, et
-                // « null » dit exactement « le numéro imprimé est le rang ».
-                "page_label": pageLabel.map { $0 as Any } ?? NSNull(),
-                "path": relPath,
-                "abs_path": absPath.map { $0 as Any } ?? NSNull(),
-                "folder": folder,
-                "ext": ext,
-                "link": link,
-                "text": body,
-                "chars": body.count,
-                "total_chars": totalChars,
-                "truncated": read < totalChars,
-                "next_offset": read < totalChars ? read as Any : NSNull(),
-                "source": GRDBStore.sourceLabel(source.rawValue),
-                "engine": GRDBStore.engineLabel(engine),
-                "ocr_confidence": ocrConfidence
-                    .map { JSONNumber.rounded($0, places: 3) as Any } ?? NSNull(),
-                "note": note.map { $0 as Any } ?? NSNull(),
-            ]
+            return read < totalChars ? read : nil
         }
     }
 
@@ -107,16 +137,53 @@ public struct PageReading {
     /// Les voisines, LES PLUS PROCHES D'ABORD : p−1, p+1, p−2, p+2.
     public let context: [Page]
 
-    /// L'objet complet, clés de `fouine_read_page`. `keptContext` sert au même
-    /// plafond de réponse que `textLimit`.
-    public func json(textLimit: Int? = nil, keptContext: Int? = nil) -> [String: Any] {
+    /// L'objet complet, clés de `fouine_read_page` et de `fouine read --json`.
+    /// `keptContext` sert au même plafond de réponse que `textLimit`.
+    /// `links` : le lien `fouine://` de la page, pour une application qui
+    /// l'affiche cliquable (voir `SearchDigest`).
+    public func json(textLimit: Int? = nil, keptContext: Int? = nil,
+                     links: Bool = false) -> [String: Any] {
         var out = page.json(textLimit: textLimit)
+        out["doc_id"] = page.docID
         out["page_count"] = pageCount
+        if links { out["link"] = page.link }
         let kept = context.prefix(keptContext ?? context.count)
         if !kept.isEmpty {
             out["context"] = kept.map { $0.json(textLimit: textLimit) }
         }
         return out
+    }
+
+    /// LA FORME DES MODÈLES : une ligne d'en-tête, le texte tel quel — sans
+    /// les échappements du JSON —, puis les voisines.
+    ///
+    ///     [782] Chimie tout-en-un.pdf · p.330/1200 · ocr 93%
+    ///     …texte…
+    ///     (1 234 characters left: offset=8000)
+    ///     --- p.331
+    ///     …texte…
+    ///
+    /// - Parameter continuation: la façon de demander la suite, propre à
+    ///   chaque surface (`offset=N` au serveur, `--offset N` à la CLI).
+    public func text(textLimit: Int? = nil, keptContext: Int? = nil,
+                     links: Bool = false,
+                     continuation: (Int) -> String) -> String {
+        let name = (page.relPath as NSString).lastPathComponent
+        var lines = ["[\(page.docID)] \(name) · " + page.header(pageCount: pageCount)]
+        if links { lines.append("link: " + page.link) }
+        let body = page.slice(textLimit)
+        lines.append(body)
+        if let note = page.note { lines.append("(\(note))") }
+        if let next = page.next(after: body) {
+            lines.append("(\(page.totalChars - next) characters left: "
+                         + continuation(next) + ")")
+        }
+        for neighbour in context.prefix(keptContext ?? context.count) {
+            lines.append("--- " + neighbour.header(pageCount: 0))
+            lines.append(neighbour.slice(textLimit))
+            if let note = neighbour.note { lines.append("(\(note))") }
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Refus
@@ -225,21 +292,33 @@ public struct PageReading {
                                  pages: [page] + neighbours)
             : [:]
 
+        // Ce que chaque page DÉSIGNE (lot MC2, rapatrié ici au lot AG1) : une
+        // requête pour la frontière diapositives / images incorporées, rien
+        // pour un PDF.
+        let textPages = PageLayout.textThenMedia.contains(row.record.ext.lowercased())
+            ? try store.textPageCounts(forDocIDs: [docID])[docID] : nil
+
         func make(_ number: Int,
                   _ slice: (relPath: String, preview: String, totalChars: Int)?,
                   offset: Int) -> Page {
             let pageMeta = meta[Schema.ftsRowID(docID: docID, page: number)]
+            let label = PageLayout.page(number, ext: row.record.ext,
+                                        textPages: textPages)
+            let source = pageMeta?.source ?? .native
             return Page(
                 docID: docID, number: number, relPath: row.record.relPath,
                 absPath: absPath, folder: row.record.topFolder,
                 ext: row.record.ext,
                 text: slice?.preview ?? "", offset: offset,
                 totalChars: slice?.totalChars ?? 0,
-                source: pageMeta?.source ?? .native,
+                source: source,
                 engine: pageMeta?.engine ?? .none,
                 ocrConfidence: pageMeta?.conf,
                 note: slice == nil ? missingTextNote : nil,
-                pageLabel: labels[number])
+                pageLabel: labels[number],
+                slide: label.slide, embeddedImage: label.embeddedImage,
+                timeSeconds: source == .transcript
+                    ? slice.flatMap { TranscriptTime.first(in: $0.preview) } : nil)
         }
 
         return PageReading(

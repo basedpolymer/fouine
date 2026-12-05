@@ -627,16 +627,40 @@ fouine sources enable notes && fouine index
 
 ### `fouine search <query> [options]`
 
+```
+$ fouine search electrolyse --limit 3
+196 pages in 52 documents (97 ms)
+[851] /Users/mathis/Documents/M2SU/Orientation/UE de spécialisation de M2.pdf (324 p.)
+  p.28 100% …«Électrolyse» chlore-soude / «électrolyse» du chlorate de sodium…
+[782] /Users/mathis/Books/Chemistry/Chimie tout-en-un PC-PC (2019).pdf (1053 p.)
+  p.390 95% …Sous quelle forme récupère-t-on le fer en fin d'«électrolyse»?… [ocr]
+[780] /Users/mathis/Books/Chemistry/CAPES Tome 2 - Chimie.pdf (800 p.)
+  p.340 73% …la synthèse électrochimique est la seule voie possible. • «Électrolyse»…
+more: --offset 3
+```
+
+Pages come grouped under their document: `[doc_id] path (N p.)`, then one line
+per page with its relevance and its snippet. The page line says `(slide 12)`,
+`(picture 117 in the file)` or `(at 12:40)` when that is what to cite rather
+than the page, and `[ocr]`, `[transcript]`, `[partial]` or `[close spelling:
+…]` when the text is not native or not an exact match. `fouine read <doc_id>
+<page>` reads a page.
+
+**For an AI agent, this text is the most compact form**: each path is written
+once, and nothing is repeated. `--json` is meant for programs; it is compact
+(one line) when the output is not a terminal, and indented otherwise.
+
 | Option | Effect |
 |---|---|
-| `--limit N` | pages returned (50 by default) |
+| `--limit N` | pages returned (10 by default) |
 | `--offset N` | pages skipped (0 by default) |
 | `--facet <doc_year\|modified_year\|folder\|ext\|source\|lang>` | compute a facet and its counts |
 | `--in <doc_id>` | restrict to this document; repeatable |
 | `--lang <code>` | restrict to documents in this language (ISO 639-1, `und` = undetermined); repeatable |
 | `--since <YYYY-MM-DD>` | restrict to documents modified on or after this date |
 | `--source <native\|ocr\|transcript>` | restrict to pages whose text has this origin |
-| `--json` | JSON output, on the stable schema |
+| `--json` | JSON output, for programs (compact when not printed to a terminal) |
+| `--snippet-words N` | words in each snippet, 8 to 64 (24 by default) |
 | `--raw-fts` | bypass the query parser: the string goes to FTS5 as it is, with no morphology and no ranking bonus |
 | `--fuzzy <off\|auto\|on>` | fuzzy search (`auto` by default) |
 | `--fuzzy-scope <ocr\|all>` | scope of fuzzy search (`ocr` by default) |
@@ -774,21 +798,20 @@ fouine: unknown language “xx” — languages in this index: en, fr, und
 `[ … ]`, `** … **` or nothing. Pick another one when the documents themselves
 use `«…»`: a French corpus quotes that way, and the highlight then cannot be told
 apart from a quotation. The four values are those of the assistant server's
-`marks`, and the default does not change, because snippets are part of the
-frozen schema.
+`marks`.
 
 When the exact search returns nothing, the query runs once more, tolerating typos
-across all documents, and the command reports it on standard error, in both
-modes: `No exact match — showing close spellings from every document.` The JSON
-then carries `fuzzy_fallback: true` (absent otherwise), and each result keeps its
+across all documents, and the output says so in a `note:` line (the `note` key
+in JSON): `No exact match — showing close spellings from every document.` The
+JSON then carries `fuzzy_fallback: true` (absent otherwise), and each result keeps its
 `fuzzy_distance`. The normal path pays nothing. The fallback does not happen with
 `--fuzzy off`, with `--raw-fts`, or beyond the first slice.
 
 **The quorum loosens the AND on all the words**, and only when the strict search
 returns fewer than ten pages. The query runs again requiring 60 % of the words
 longer than three letters, pages that contain them all stay first, and the
-command prints on standard error: `Few pages carry every word — also showing
-pages that carry most of them.` The JSON then carries `quorum: true`. A phrase,
+output notes: `Few pages carry every word — also showing pages that carry most
+of them.` The JSON then carries `quorum: true`. A phrase,
 a `pres:`, a `*` prefix, an exclusion, a `nom:` filter and a query restricted to
 one origin stay strict. A folder, an extension, a language or a date do not
 disarm it: otherwise the same question could return 28 pages on its own and zero
@@ -803,9 +826,10 @@ Some results carry a close spelling without any fallback. In `auto` mode, the
 query is widened inside the ordinary pass as soon as the exact search matches
 fewer than 20 pages, and `fuzzy_fallback` does not cover that, since it only
 reports the second run. The JSON carries `fuzzy_expanded: true` whenever a result
-shown has a `fuzzy_distance` above zero, and the command prints on standard
-error: `some results carry a close spelling of your word, not the word itself —
-see why.found`. Each result's `why` names the spelling that was found. Across
+shown has a `fuzzy_distance` above zero, and the output notes: `some results
+carry a close spelling of your word, not the word itself — see why.found`. Each
+result's `why` names the spelling that was found, and its line in the text
+output says `[close spelling: …]`. Across
 every document, the tolerated distance is 1 from 6 to 8 letters and 2 from 9; on
 scanned pages it stays 2, where the mistakes come from recognition.
 
@@ -825,30 +849,42 @@ three characters, and the `folder:`, `ext:` and `--in` filters apply to them.
 
 ```
 $ fouine search IP2022 --limit 5
-7 page(s) in 7 document(s) in 172.90 ms
-3 document(s) whose name matches: IP2022__Analysis_JB_DELIVERABLE.raw.md · IP2022__Analysis_JB_DELIVERABLE.md · IP2022__Analysis_JB_DELIVERABLE.pdf
+7 pages in 7 documents (173 ms)
+file names that match:
+[412] /Users/mathis/Work/IP2022__Analysis_JB_DELIVERABLE.raw.md (3 p.)
+[413] /Users/mathis/Work/IP2022__Analysis_JB_DELIVERABLE.md (3 p.)
+[414] /Users/mathis/Work/IP2022__Analysis_JB_DELIVERABLE.pdf (12 p.)
+pages:
+…
 ```
 
-**The JSON has a stable schema**: `query`, `offset`, `has_more`, `elapsed_ms`,
-`total_pages`, `total_docs`, `hits[]` (with `doc_id`, `path`, `folder`, `page`,
-`score`, `bm25`, `relevance_pct`, `source`, `engine`, `fuzzy_distance`,
-`snippet`, `link`, `time_seconds`, `slide`, `embedded_image`, `why`) and, with
-`--facet`, `facets`. Extra keys appear when they apply: `fuzzy_fallback: true`,
-`name_matches[]` (`doc_id`, `path`, `folder`, `link`, the link pointing at page 1
-of the document), `quorum: true`. Beyond 50 000 matched pages,
-`total_pages` is capped at 50 000 and the boolean `totals_approximate: true` is
-present; in the text output the totals carry a "> " prefix and an advice line
-follows: `very common word — add a second word to narrow the search`.
+**The JSON** is the same object as the assistant server's `fouine_search`
+returns, with `next_offset` instead of a cursor and `elapsed_ms`. An absent
+field has its ordinary value:
 
-`score` is rounded to four decimals, the same figure and the same rounding as the
-`bm25` of the assistant server's `fouine_search`. More digits would only change
-at the first change in FTS5.
+```json
+{"total_pages": 196, "total_docs": 52, "elapsed_ms": 78.27,
+ "hits": [{"doc_id": 851, "page": 28, "relevance_pct": 100, "snippet": "…"},
+          {"doc_id": 782, "page": 390, "relevance_pct": 95, "snippet": "…",
+           "source": "ocr"}],
+ "documents": {"851": {"path": "/Users/…/UE de spécialisation de M2.pdf", "pages": 324},
+               "782": {"path": "/Users/…/Chimie tout-en-un PC-PC (2019).pdf", "pages": 1053}},
+ "next_offset": 2}
+```
 
-`bm25` carries that same number under the assistant server's name, and `score`
-is deprecated: "score" does not say which scale it uses, while `bm25` names it.
-`score` stays, because the schema is frozen, and will be dropped no earlier than
-1.1; use `bm25` in anything new. Unlike `score`, `bm25` is always present,
-because a missing key tells a script nothing.
+- Each hit carries `doc_id`, `page`, `snippet` and `relevance_pct`, and, only
+  when they apply, `slide`, `embedded_image`, `time_seconds`, `source` (`ocr` or
+  `transcript`), `fuzzy_distance` and `why`.
+- `documents` gives each document once, keyed by `doc_id`: its absolute `path`
+  and its number of `pages`. When its volume is not mounted, `path` is the path
+  inside the volume and `unmounted: true` says so.
+- At the top level, only when they apply: `note` (advice, notes separated by
+  "·"), `quorum`, `fuzzy_fallback`, `fuzzy_expanded`, `name_matches` (the ids of
+  the documents whose file name matches; their paths are in `documents`),
+  `totals_approximate`, `facets` (with `--facet`) and `next_offset`.
+- Beyond 50 000 matched pages, the totals are capped and `totals_approximate:
+  true` is present; the text output then says "more than …" and adds the note
+  `very common word — add a second word to narrow the search`.
 
 `relevance_pct` is the percentage the text output prints: this hit's score as a
 share of the best-scoring hit of this reply, 0 to 100. It is relative, never
@@ -857,38 +893,22 @@ absolute, and it cannot be compared from one query to the next: 100 means
 from it: under a quorum pass, the pages that contain every word stay first even
 when a looser page scores better.
 
-Three keys say what a page really is, and they are always present, `null` when
-they do not apply. `slide` is the slide number for a `.pptx` or `.odp`: cite the
-slide, not the page, because the pictures embedded in the file are pages too, and
-they come after the slides. `embedded_image` is the rank of the picture when the
-page *is* one of them. `time_seconds` is where the excerpt sits in a recording,
-in seconds from the start, for a transcribed page only: a page covers ten
-minutes of speech, so "page 1" of a two-hour video is useless as a reference.
-The moment is read from the timestamp that precedes the matched word, or else
-from the start of the page.
+Three keys say what a page really is. `slide` is the slide number for a `.pptx`
+or `.odp`: cite the slide, not the page, because the pictures embedded in the
+file are pages too, and they come after the slides. `embedded_image` is the rank
+of the picture when the page *is* one of them. `time_seconds` is where the
+excerpt sits in a recording, in seconds from the start, for a transcribed page
+only: a page covers ten minutes of speech, so "page 1" of a two-hour video is
+useless as a reference. The moment is read from the timestamp that precedes the
+matched word, or else from the start of the page.
 
-`link` is the page's deep link: `fouine://open?path=<absolute
-path>&page=<n>`, which you can paste into a dissertation or an email, and which
-reopens the app on that exact page. When the document's volume is not mounted the
-absolute path cannot be known, and the link takes the fallback form
-`fouine://open?doc=<id>&page=<n>`, valid only on this machine and this index.
-The link grammar also has a `t=<seconds>` parameter, the moment in an audio or
-video file, which the app passes to its player when opening. A transcribed page
-carries it, in `search --json`, in `read --json` and in the assistant server
-alike: the link then opens the recording where the words are, rather than ten
-minutes earlier. Every other page cites the page.
-
-`why` gives the reason the page is there: `kind` is `exact` (the page contains
-the words, and `terms_found` lists them), `partial` (the page contains only some
-of them, as every result of a quorum pass; `terms_found` lists what the snippet
-shows and `terms_missing` is absent), `fuzzy` (a close spelling: `typed`,
-`found`, `distance`). It is computed on the snippet rather than on the page
-read again: it costs
-nothing, and the snippet is what the caller has in front of them. Hence one
-rule: it never concludes that a word is missing. A lexical hit contains every
-positive word, which is what `a AND b` means, and the snippet often shows only
-one. `terms_missing` therefore comes only from the app, which reads the whole
-page. The `why` key is absent when the snippet supports no verdict.
+`why` appears when the page does not carry the exact words: `kind` is `partial`
+(the page contains only some of them, as every result of a quorum pass;
+`terms_found` lists what the snippet shows) or `fuzzy` (a close spelling:
+`typed`, `found`, `distance`). It is computed on the snippet rather than on the
+page read again: it costs nothing, and the snippet is what the caller has in
+front of them. Hence one rule: it never concludes that a word is missing.
+`terms_missing` comes only from the app, which reads the whole page.
 
 ### `fouine list [options]`
 
@@ -903,9 +923,9 @@ returns the list of documents.
 | `--path-contains <fragment>` | a path fragment, matched literally (`%` and `_` are not wildcards) |
 | `--state <indexed\|failed\|skipped\|pending>` | keep only these states; repeatable (`--state failed --state skipped` returns exactly what `status --unreadable` returns). Without the option: every state |
 | `--order <path\|pages\|recent>` | `recent` = most recently modified first (default), `path` = alphabetical, `pages` = longest first |
-| `--limit N` | documents per page (50 by default, 500 at most; beyond that, 64) |
+| `--limit N` | documents per page (20 by default, 500 at most; beyond that, 64) |
 | `--offset N` | skip the first N (paging) |
-| `--json` | JSON output |
+| `--json` | JSON output, for programs (compact when not printed to a terminal) |
 
 `fouine list` is read-only: it never opens the database for writing, never
 creates a missing index (it refuses with 3) and never takes the write lock, so it
@@ -913,44 +933,34 @@ works during an indexing pass.
 
 ```
 $ fouine list --folder Books --order pages --limit 3
-  Users/mathis/Books/Chemistry/Advanced Inorganic Chemistry 6e - Cotton.pdf · 1376 p. · 2024-11-03
-  Users/mathis/Books/Physics/Landau — Mechanics.pdf · 224 p. · 2025-02-14
-  Users/mathis/Books/Notes/notes.txt · 3 p. · 2026-09-01 · pending
-  3 of 1527 documents — `--offset 3` for the next ones
+[1290] /Users/mathis/Books/Chemistry/Advanced Inorganic Chemistry 6e - Cotton.pdf · 1376 p. · modified 2024-11-03
+[1301] /Users/mathis/Books/Physics/Landau — Mechanics.pdf · 224 p. · modified 2025-02-14 · dated 1976-01-01
+[1488] /Users/mathis/Books/Notes/notes.txt · 3 p. · modified 2026-09-01 · pending
+3 of 1527 documents — more: --offset 3
 ```
 
-The date after the page count is the file's. When the document carries a date of
-its own, it is added in plain text (`dated 2003-04-12`), and nothing appears
-otherwise, because most formats carry no date and an empty column on a thousand
-lines would add nothing. The state is written only when it is not `indexed`, the
-normal case, so that the few lines that differ stand out.
+The lines are those of the assistant server's `fouine_list_documents`. The date
+after the page count is the file's. When the document carries a date of its own,
+it is added (`dated 2003-04-12`), and nothing appears otherwise, because most
+formats carry no date. The state is written only when it is not `indexed`, the
+normal case, so that the few lines that differ stand out, and a failure is
+followed by its reason: `failed: encrypted PDF`.
 
-In `--json`, the keys are exactly those of the assistant server's
-`fouine_list_documents`, so a script written for the assistant reads the CLI
-without changes: `documents`, `total`, `has_more`, `truncated`, and per document
-`doc_id`, `path`, `link`, `folder`, `ext`, `pages`, `modified`, `state`,
-`doc_date`, `error` and `ocr_pages`. `modified` is in ISO
-8601, in the machine's time zone. Only `abs_path` is missing here, and the `link`
-carries it.
-
-`error` gives the reason a document is missing from the results ("iWork document
-without a QuickLook preview", "encrypted PDF"), and is `null` otherwise, which is
-the normal case. It is also written at the end of the table line, right after the
-state, so a failure needs no second command to be understood. `ocr_pages`
-counts the pages whose text was read from the image, which is
-what tells a scan from a typed document; a page transcribed from speech does not
-count there, since it has its own origin. The `link` names the document, with no
-page, because a listing does not claim to have found one. `truncated` is always
-`false` here, the only limit being `--limit`, which is a request rather than a
-truncation; the key is present so that a script written for the assistant
-contract does not need to tell the two apart.
+In `--json`, the keys are those of `fouine_list_documents`, so a script written
+for the assistant reads the CLI without changes: `documents` and `total`, plus
+`next_offset` when more documents follow. Each document carries `doc_id`,
+`path` (absolute), `pages` and `modified` (`YYYY-MM-DD`, UTC), and, only when
+they apply, `unmounted`, `doc_date`, `ocr_pages`, `state` and `error`.
+`ocr_pages` counts the pages whose text was read from the image, which is what
+tells a scan from a typed document; a page transcribed from speech does not
+count there, since it has its own origin.
 
 ### `fouine read <doc_id> <page> [options]`
 
 Prints the indexed text of one page: what Fouine extracted or recognised, not the
-original file. After a search, it answers "now what does this page say?":
-`fouine search --json` gives the `doc_id` and the `page`, and this command reads
-them.
+original file. After a search, it answers "now what does this page say?": the
+`doc_id` is the number in brackets in `fouine search` or `fouine list`, and the
+page follows `p.` on the line of the hit.
 
 | Option | Effect |
 |---|---|
@@ -961,20 +971,19 @@ them.
 
 Like `list`, it is read-only: it never creates an index and never takes the write
 lock. It shares its implementation with the assistant's `fouine_read_page`, so
-the two cannot diverge, and it has the same keys in `--json`: `doc_id`, `page`,
-`path`, `abs_path`, `folder`, `ext`, `link`, `page_count`, `text`, `chars`,
-`total_chars`, `truncated`, `next_offset`, `source`, `engine`, `ocr_confidence`,
-`note`, `page_label`, `slide`, `embedded_image`, `time_seconds`, and `context`
-when requested; the context pages carry the same keys.
+the two cannot diverge: same header line, same keys in `--json` (`doc_id`,
+`page`, `page_count`, `text`, and, only when they apply, `page_label`, `slide`,
+`embedded_image`, `time_seconds`, `source`, `ocr_confidence`, `note`,
+`next_offset` and `total_chars` for a page cut short, and `context` when
+requested).
 
-**Read `page_label`, `slide`, `embedded_image` and `time_seconds` before citing a
-page**: they give the real meaning of "page N". Page 170 of a slide deck is often
-the 117th picture embedded in it; page 12 of a book is printed "xi"; page 2 of a
-recording starts ten minutes in, and the `link` then carries `&t=`. Each is `null`
-when it does not apply.
+**Read the header before citing a page**: it gives the real meaning of "page
+N". Page 170 of a slide deck is often the 117th picture embedded in it; page 12
+of a book is printed "xi"; page 2 of a recording starts ten minutes in. The
+header then says `picture 117 in the file`, `printed "xi"` or `at 10:02`.
 
 `page_label` is the number printed on the page when it differs from its rank:
-`"xi"` for page 12 of a book with roman front matter. It is `null` when the two
+`"xi"` for page 12 of a book with roman front matter. It is absent when the two
 agree, for anything but a PDF, and for a book whose number appears only in the
 running head (no `/PageLabels` in the file), so the rank is never passed off as
 a printed number. Reading it opens the PDF, which costs about 140 ms on a
@@ -983,9 +992,9 @@ a printed number. Reading it opens the PDF, which costs about 140 ms on a
 
 ```
 $ fouine read 1259 12
-[1259] Users/mathis/Courses/GRC/part 3.pptx · page 12/202 · native
+[1259] part 3.pptx · p.12/202 · slide 12
 Heterogeneous catalysis: the reaction takes place at the surface…
-… 3180 character(s) left — `--offset 4000` for the rest
+(3180 characters left: --offset 4000)
 ```
 
 A page that exists but has no indexed text is a success with an empty text and a
@@ -1330,7 +1339,7 @@ and scripts read it.
 
 ## Assistant
 
-### `fouine mcp --stdio [--db <path>] [--folders <labels>...]`
+### `fouine mcp --stdio [--db <path>] [--folders <labels>...] [--links]`
 
 Serves the index to an MCP client (Claude Code, Claude Desktop), speaking
 JSON-RPC on standard input and output. The server is read-only: it cannot write
@@ -1344,10 +1353,15 @@ The log goes to standard error only, one line per request, never with the text
 of a query or of a snippet; `FOUINE_MCP_LOG` is `quiet`, `info` (default) or
 `debug`.
 
-There are five tools: `fouine_status` (health and coverage), `fouine_search`
-(returns pages), `fouine_read_page` (the indexed text of a page, in slices),
-without loading the model) and `fouine_list_documents` (what is indexed, and why
-a document is not).
+There are four tools: `fouine_search` (returns pages), `fouine_read_page` (the
+indexed text of a page, in slices), `fouine_list_documents` (what is indexed,
+and why a document is not) and `fouine_status` (health and coverage). Each
+answers with a text form for the model and short JSON for programs.
+
+`--links` gives each document its `fouine://` address, for a client that shows
+links as clickable (Claude Desktop). Without it, no answer carries a link: in a
+client that shows plain text, an address costs about 150 characters per
+document for nothing.
 
 `--folders` restricts the server to some of the indexed roots, by label,
 separated by commas (`--folders Livres,M2SU`); the option can be repeated.
@@ -1355,9 +1369,9 @@ What is outside that list does not exist for this server: it is absent from
 `fouine_status.roots`, from every search, and from `fouine_read_page` even by
 `doc_id`, since an out-of-scope document gets exactly the refusal an unknown one
 gets. A `folder` outside the scope is refused with a message naming only the
-served roots. `fouine_status` then carries a `scope` object (`null` without the
+served roots. `fouine_status` then carries a `scope` object (absent without the
 option); `documents` counts what is inside the scope, while `pages_indexed`
-still describes the whole index, which `scope.note` states.
+still describes the whole index, as its text form states.
 
 A label that names no root exits with code 64, before the server answers
 anything:
@@ -1394,9 +1408,10 @@ the command line is inside the application:
 
 - Claude Desktop: updates
   `~/Library/Application Support/Claude/claude_desktop_config.json`, putting the
-  `fouine` server into `mcpServers` while keeping the other servers and settings.
-  It backs the file up as `claude_desktop_config.json.fouine-bak` and writes
-  atomically. Skipped when the `Claude` folder does not exist.
+  `fouine` server into `mcpServers` while keeping the other servers and settings,
+  with `--links`, since Claude Desktop shows links as clickable. It backs the
+  file up as `claude_desktop_config.json.fouine-bak` and writes atomically.
+  Skipped when the `Claude` folder does not exist.
 - Claude Code: if the `claude` command is on the `PATH`, it runs `claude mcp add
   --scope user fouine -- <path> mcp --stdio` (or reports that it is already
   configured). Otherwise it prints the manual command to copy.
@@ -1433,7 +1448,7 @@ would write: /Users/you/Library/Application Support/Claude/claude_desktop_config
 {
   "mcpServers" : {
     "fouine" : {
-      "args" : [ "mcp", "--stdio" ],
+      "args" : [ "mcp", "--stdio", "--links" ],
       "command" : "/usr/local/bin/fouine"
     }
   }
@@ -1458,6 +1473,28 @@ possible states `installed`, `already`, `skipped`, `dry_run`, `failed`, and
 nothing of the files' content. The command exits with 0 if at least one client
 was configured, was already configured, or was a dry run, and with 1 if all of
 them failed or were skipped.
+
+### `fouine mcp status [--json]`
+
+Shows where Fouine is plugged in, client by client, and changes nothing:
+
+```
+$ fouine mcp status
+claude-desktop: not in claude_desktop_config.json
+claude-desktop-extension: installed · version 1.2.0
+claude-code: configured · Scope: User config (available in all your projects) · Command: /usr/local/bin/fouine · Args: mcp --stdio
+cursor: not installed
+codex: not installed
+antigravity: configured (/usr/local/bin/fouine mcp --stdio)
+```
+
+A client update or a reset of its settings can remove the entry without a word;
+this is the command that tells. The `.mcpb` extension of Claude Desktop is a
+line of its own, because it serves Claude Desktop only: Claude Code, even in a
+terminal on the same Mac, needs its own entry (`fouine mcp install --client
+claude-code`). `--json` returns an array of `{client, state, command, detail}`
+objects, with the states `configured`, `not_configured`, `not_installed` and
+`unreadable`.
 
 ---
 

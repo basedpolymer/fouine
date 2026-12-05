@@ -235,15 +235,10 @@ struct StatusCommand: ParsableCommand {
     }
 
     /// Le MÊME vocabulaire que l'outil MCP `fouine_list_documents`
-    /// (`ToolSupport.state`) : deux mots pour le même état obligeraient à
+    /// (`DocumentEntry.word`) : deux mots pour le même état obligeraient à
     /// traduire d'une surface à l'autre.
     static func unreadableState(_ state: DocState) -> String {
-        switch state {
-        case .discovered: return "pending"
-        case .extracted:  return "indexed"
-        case .failed:     return "failed"
-        case .skipped:    return "skipped"
-        }
+        DocumentEntry.word(state)
     }
 
     static func unreadableJSON(_ row: DocumentListing) -> [String: Any] {

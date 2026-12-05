@@ -12,11 +12,14 @@
 // erreur ferait croire au modèle que l'index est cassé, un repli silencieux lui
 // ferait croire que le corpus dit ce qu'il ne dit pas.
 //
-// ═══ CE QUE `bm25` N'EST PAS ═════════════════════════════════════════════════
+// ═══ DEUX FORMES, UN CONTENU (lot AG1) ═══════════════════════════════════════
 //
-// `bm25` est le score brut de FTS5 : NÉGATIF, non borné, et non comparable
-// d'une requête à l'autre. Il n'est surtout pas rendu comme une « pertinence
-// 0-1 » — c'est la faute que le nom `score` invitait à commettre.
+// Le bloc `content` porte la forme TEXTE de `SearchDigest` — les pages sous
+// leur document, une ligne chacune — et `structuredContent` sa forme JSON. Le
+// premier est ce que lit le modèle (Claude Code, Claude Desktop, Cursor) ; le
+// second ce que lit un programme (Code Mode, un client qui valide). Le score
+// brut `bm25` n'est plus rendu : `relevance_pct` dit la même chose lisiblement,
+// et l'ordre de la liste porte le classement.
 //
 // ═══ PAGINATION ══════════════════════════════════════════════════════════════
 //
@@ -35,329 +38,221 @@ public final class SearchTool: MCPTool {
     public let name = "fouine_search"
     public let title = "Search the Fouine index"
     // LA DESCRIPTION EST LA SEULE DOCUMENTATION QUE LE MODÈLE LIT (constats
-    // PM-29 et PM-30). `nom:` et `texte:` étaient livrés, documentés dans
-    // `docs/mcp.md`, et invisibles ici : aucun modèle ne pouvait les employer.
-    // Et la phrase de citation promettait « page N » sur trois corpus où elle
-    // est fausse — une diapositive, un livre à préliminaires, un enregistrement
-    // — d'où la réserve, qui renvoie aux deux champs qui, eux, sont justes.
-    public let description =
-        "Full-text search over the user's indexed documents. Returns PAGES, "
-        + "not documents. "
-        + "Query syntax: bare words = AND, \"phrase\" = exact, term* = prefix "
-        + "(4 letters minimum), -term = exclude the whole document, pres:5 (or "
-        + "near:5) = within 5 words. "
-        + "Filters: dossier:X (or folder:X), ext:pdf, nom:X (or name:X) searches "
-        + "file names only and on its own lists documents, texte:X (or body:X) "
-        + "searches page text only, chemin:X (or path:X) matches the whole path, "
-        + "folders included. Four of them also work in the negative, dropping "
-        + "whole documents: -dossier:, -ext:, -nom:, -chemin: (quoted values "
-        + "allowed: -dossier:\"My courses\"). Accents may be typed or pasted. "
-        + "Never write AND, OR or NOT: words are already combined "
-        + "with AND, and -term excludes. "
-        + "Use fouine_read_page to read a hit in full. "
-        + "Cite a page as \"<file name>, page N\" followed by its `link`, with "
-        + "one reservation: for a slideshow cite `slide`, for a recording cite "
-        + "`time_seconds`, and page N otherwise."
+    // PM-29 et PM-30) — et il la relit à CHAQUE SESSION (lot AG1). Elle dit
+    // donc la syntaxe, la lecture et la citation, en une phrase chacune ; les
+    // alias français (`dossier:`, `nom:`, `texte:`, `chemin:`, `pres:`)
+    // marchent toujours et sont dans docs/mcp.md, les noms anglais suffisent
+    // à un modèle. Mesuré : 947 caractères avant, et 3 018 pour les quatorze
+    // paramètres, relus à chaque session dans les applications qui chargent
+    // tous les outils d'avance.
+    public var description: String {
+        "Full-text search of the user's documents (PDFs, scans, slides, recordings, "
+        + "notes). Returns matching pages grouped under their document: "
+        + "[doc_id] path, then p.N, relevance and snippet. "
+        + "Query: words are ANDed, \"exact phrase\", prefix* (4+ letters), "
+        + "-word drops documents containing it, near:5 a b; filters folder:X ext:pdf "
+        + "name:X (file names only) body:X (page text only) path:X, and -folder: "
+        + "-ext: -name: -path: to exclude. Never AND, OR, NOT. "
+        + "Read a page with fouine_read_page. Cite \"<file name>, page N\", or the "
+        + "slide, picture or time a hit shows instead of the page"
+        + (links ? "; then the document's link with &page=N appended." : ".")
+    }
 
     /// Plafond du nombre de hits (D2 § 5.5 : 50 × 800 = 40 000 caractères).
     static let maxLimit = 50
     static let defaultLimit = 10
-    static let maxSnippetChars = 800
-    static let defaultSnippetChars = 240
+    static let minSnippetWords = 8
+    static let maxSnippetWords = 64
 
     private let store: ReadOnlyStore
+    /// Le lien `fouine://` de chaque document (`fouine mcp --links`) : pour
+    /// une application qui l'affiche cliquable, jamais pour un terminal.
+    private let links: Bool
 
-    public init(store: ReadOnlyStore) {
+    public init(store: ReadOnlyStore, links: Bool = false) {
         self.store = store
+        self.links = links
     }
 
     // MARK: - Schémas
 
+    // PAS DE `$schema` dans le schéma d'ENTRÉE (lot AG1) : il part dans la
+    // définition d'outil que le modèle relit à chaque session, et ne lui
+    // apprend rien. Le schéma de SORTIE le garde — il ne sert qu'aux clients
+    // qui valident, et à Code Mode, qui en tire des types.
     public var inputSchema: [String: Any] {
         [
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
             "additionalProperties": false,
             "required": ["query"],
             "properties": [
-                "query": [
-                    "type": "string", "minLength": 1, "maxLength": 500,
-                    "description": "Search terms. See the tool description for the syntax.",
-                ] as [String: Any],
+                "query": ["type": "string", "minLength": 1, "maxLength": 500]
+                    as [String: Any],
                 "limit": [
                     "type": "integer", "minimum": 1, "maximum": Self.maxLimit,
                     "default": Self.defaultLimit,
-                    "description": "How many pages to return.",
                 ] as [String: Any],
                 "cursor": [
                     "type": "string",
-                    "description": "Opaque cursor from a previous result's next_cursor. "
-                        + "Pass the same arguments as the call that produced it.",
+                    "description": "next_cursor of the previous call; repeat its arguments.",
                 ] as [String: Any],
                 // `"type": "string"` À CÔTÉ DE CHAQUE `enum` (PM-08) : les
                 // clients qui valident de leur côté n'avaient pas de quoi dire
-                // « ce doit être une chaîne », et la spec JSON Schema n'impose
-                // rien d'autre qu'un `enum` — c'est donc un manque de forme,
-                // pas une erreur, et il coûtait un aller-retour au modèle.
-                "folder": [
-                    "type": "string",
-                    "description": "Restrict to one root label (see fouine_status.roots).",
-                ] as [String: Any],
-                "ext": [
-                    "type": "string",
-                    "description": "Restrict to one extension, without the dot.",
-                ] as [String: Any],
-                "lang": [
-                    "type": "string",
-                    "description": "Restrict to documents written in this language, "
-                        + "ISO 639-1 (\"fr\", \"en\"); \"und\" = language not determined.",
-                ] as [String: Any],
-                "source": [
-                    "type": "string",
-                    "enum": ["native", "ocr", "transcript"],
-                    "description": "Restrict to pages whose text has this origin: "
-                        + "native (the document carried it), ocr (Fouine read it "
-                        + "on the page image) or transcript (Fouine wrote down the "
-                        + "speech of an audio or video file). Omit for all three.",
-                ] as [String: Any],
-                "since": [
-                    "type": "string",
-                    "description": "Only documents modified on or after this date, "
-                        + "written YYYY-MM-DD (the file's own date, not the date "
-                        + "printed inside it).",
-                ] as [String: Any],
+                // « ce doit être une chaîne ».
+                "folder": ["type": "string",
+                           "description": "Root label (fouine_status lists them)."]
+                    as [String: Any],
+                "ext": ["type": "string", "description": "Extension, no dot."]
+                    as [String: Any],
+                "lang": ["type": "string",
+                         "description": "Document language, ISO 639-1; und = undetermined."]
+                    as [String: Any],
+                "source": ["type": "string", "enum": ["native", "ocr", "transcript"],
+                           "description": "Origin of the page text."] as [String: Any],
+                "since": ["type": "string",
+                          "description": "Files modified on or after YYYY-MM-DD."]
+                    as [String: Any],
                 "fuzzy": [
-                    "type": "string",
-                    "enum": ["off", "auto", "on"], "default": "auto",
-                    "description": "Tolerate spelling differences: auto widens only "
-                        + "when the exact search finds fewer than 20 pages, on "
-                        + "always, off never. Widened hits carry fuzzy_distance > 0 "
-                        + "and the response says fuzzy_expanded.",
+                    "type": "string", "enum": ["off", "auto", "on"], "default": "auto",
+                    "description": "Typo tolerance; auto widens below 20 exact pages.",
                 ] as [String: Any],
                 "facet": [
                     "type": "string",
-                    "enum": ["doc_year", "modified_year", "folder", "ext",
-                             "source", "lang"],
-                    "description": "Also count the results by this dimension, "
-                        + "returned in facets. doc_year is the year the document "
-                        + "CARRIES (its own date, present on most documents); "
-                        + "modified_year is the year its FILE was last changed — "
-                        + "they answer different questions. Computed on the first "
-                        + "page of results only.",
+                    "enum": ["doc_year", "modified_year", "folder", "ext", "source", "lang"],
+                    "description": "Also count results by this (doc_year = date the "
+                        + "document carries, modified_year = file date).",
                 ] as [String: Any],
-                "compact": [
-                    "type": "boolean", "default": false,
-                    "description": "Move the paths out of the hits: each hit keeps "
-                        + "doc_id, page and snippet, and every document appears "
-                        + "once in documents. Halves the size of a reply whose "
-                        + "hits share a few documents.",
+                "doc_ids": ["type": "array", "items": ["type": "integer"], "maxItems": 50,
+                            "description": "Search within these documents only."]
+                    as [String: Any],
+                // UN NOMBRE DE MOTS, PLUS UN PLAFOND DE CARACTÈRES (lot AG1).
+                // `snippet_chars` coupait un extrait que FTS5 bornait déjà à
+                // douze mots (~90 caractères) : le paramètre ne servait à rien,
+                // et un modèle qui voulait plus de contexte n'avait que
+                // `fouine_read_page`. Ici, il élargit vraiment.
+                "snippet_words": [
+                    "type": "integer", "minimum": Self.minSnippetWords,
+                    "maximum": Self.maxSnippetWords,
+                    "default": SearchQuery.agentSnippetWords,
                 ] as [String: Any],
                 "marks": [
-                    "type": "string",
-                    "enum": ["guillemets", "brackets", "asterisks", "none"],
+                    "type": "string", "enum": ["guillemets", "brackets", "asterisks", "none"],
                     "default": "guillemets",
-                    "description": "What surrounds the matched words in a snippet: "
-                        + "«…» (default), [ … ], ** … ** or nothing. Pick another "
-                        + "one when the text itself uses «…» and you cannot tell "
-                        + "the highlight from a quotation.",
-                ] as [String: Any],
-                "doc_ids": [
-                    "type": "array", "items": ["type": "integer"], "maxItems": 50,
-                    "description": "Search within these documents only "
-                        + "(\u{2018}search in results\u{2019}).",
-                ] as [String: Any],
-                // UN PLAFOND, ET LE SCHÉMA LE DIT (CM-18). L'extrait vient de
-                // FTS5 à une longueur à peu près fixe (~240 caractères) ; ce
-                // paramètre le COUPE et ne l'élargit pas. Le présenter comme
-                // « la longueur de l'extrait » laissait croire qu'on pouvait
-                // demander plus de contexte autour d'un mot, et un modèle qui
-                // s'y fiait montait à 800 sans rien gagner qu'un appel de plus.
-                "snippet_chars": [
-                    "type": "integer", "minimum": 80, "maximum": Self.maxSnippetChars,
-                    "default": Self.defaultSnippetChars,
-                    "description": "Maximum length of each snippet (a cap on the "
-                        + "snippet FTS5 produces — it does not widen the context; "
-                        + "use fouine_read_page to read more).",
+                    "description": "Highlight around matched words: «…», [ ], ** ** or none.",
                 ] as [String: Any],
             ] as [String: Any],
         ]
     }
 
+    /// Ce que lisent les clients qui valident et Code Mode. Un champ ABSENT
+    /// vaut sa valeur ordinaire (`SearchDigest`, règle 2) : c'est dit ici une
+    /// fois plutôt que dans chaque réponse.
     public var outputSchema: [String: Any] {
-        [
+        let document: [String: Any] = [
+            "type": "object",
+            "required": ["path", "pages"],
+            "properties": [
+                "path": ["type": "string",
+                         "description": "Absolute path; the path inside the volume "
+                             + "when unmounted is true."] as [String: Any],
+                "pages": ["type": "integer"] as [String: Any],
+                "unmounted": ["type": "boolean"] as [String: Any],
+                "link": ["type": "string",
+                         "description": "fouine:// link (server run with --links); "
+                             + "append &page=N."] as [String: Any],
+            ] as [String: Any],
+        ]
+        return [
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
-            "required": ["hits", "total_pages", "total_docs", "has_more"],
+            "description": "An absent field has its ordinary value: no slide = not "
+                + "a slide, no source = native text, no quorum = every page "
+                + "carries every word.",
+            "required": ["hits", "documents", "total_pages", "total_docs"],
             "properties": [
                 "hits": [
                     "type": "array",
                     "items": [
                         "type": "object",
-                        "required": ["doc_id", "page", "snippet"],
+                        "required": ["doc_id", "page", "snippet", "relevance_pct"],
                         "properties": [
                             "doc_id": ["type": "integer"],
                             "page": ["type": "integer"],
-                            "path": ["type": "string",
-                                     "description": "Path relative to the volume. "
-                                         + "Absent under compact: read documents."],
-                            "abs_path": ["type": ["string", "null"],
-                                         "description": "Absolute path, null if the "
-                                             + "volume is not mounted."],
-                            "folder": ["type": "string"],
-                            "ext": ["type": "string"],
-                            "link": ["type": "string",
-                                     "description": "fouine:// link that reopens "
-                                         + "Fouine on this page. Cite a page as "
-                                         + "\"<file name>, page N\" followed by this "
-                                         + "link."],
                             "snippet": ["type": "string"],
-                            "bm25": ["type": "number",
-                                     "description": "FTS5 BM25, to four decimals. "
-                                         + "NEGATIVE, unbounded, and NOT comparable "
-                                         + "across queries — a ranking key, never a "
-                                         + "relevance."],
-                            // Les valeurs ÉMISES (`GRDBStore.sourceLabel`), pas
-                            // celles du filtre d'entrée : `ocr` à l'entrée,
-                            // `ocr_accurate` à la sortie.
-                            "source": ["enum": ["native", "ocr_accurate", "transcript"],
-                                       "description": "Origin of the page text. Pass "
-                                           + "source=ocr to keep only scanned pages."],
-                            "engine": ["type": "string"],
-                            "fuzzy_distance": ["type": "integer"],
                             "relevance_pct": [
                                 "type": "integer",
-                                "description": "This hit's score as a share of the "
-                                    + "BEST-SCORING hit of this reply, 0 to 100. "
-                                    + "Relative, not absolute: 100 means \"nothing "
-                                    + "here scores higher\", never \"the answer\", "
-                                    + "and it cannot be compared across queries. "
-                                    + "The order of the list can differ from it "
-                                    + "(under quorum the exact pages come first). "
-                                    + "It is the number the command line prints.",
+                                "description": "Score as a share of the best hit of "
+                                    + "this reply; not comparable across queries.",
+                            ] as [String: Any],
+                            "slide": ["type": "integer",
+                                      "description": "Slide number: cite it, not the page."],
+                            "embedded_image": [
+                                "type": "integer",
+                                "description": "Nth picture stored in the file, read by "
+                                    + "OCR: not a page anyone can find.",
                             ] as [String: Any],
                             "time_seconds": [
-                                "type": ["integer", "null"],
-                                "description": "Where this excerpt is in the "
-                                    + "recording, in seconds from the start — for a "
-                                    + "transcribed page only, null everywhere else. "
-                                    + "Cite it (\"at 12 min 40\") rather than the "
-                                    + "page: a page covers ten minutes of speech. "
-                                    + "The link carries it too.",
+                                "type": "integer",
+                                "description": "Moment in a recording: cite it, not the page.",
                             ] as [String: Any],
-                            "slide": [
-                                "type": ["integer", "null"],
-                                "description": "Slide number, for a slideshow "
-                                    + "(.pptx, .odp) — null for everything else. "
-                                    + "Cite the slide, not the page: the pictures "
-                                    + "embedded in the file are pages too, and they "
-                                    + "come after the slides.",
-                            ] as [String: Any],
-                            "embedded_image": [
-                                "type": ["integer", "null"],
-                                "description": "This page is not a page of the "
-                                    + "document but the Nth picture embedded in it, "
-                                    + "read by text recognition. Null when the page "
-                                    + "is a page.",
-                            ] as [String: Any],
+                            "source": ["enum": ["ocr", "transcript"]],
+                            "fuzzy_distance": ["type": "integer"],
                             "why": [
-                                "type": ["object", "null"],
-                                "description": "Why this page is here, computed on the "
-                                    + "SNIPPET, so it never claims a word is "
-                                    + "MISSING: a lexical hit carries every positive "
-                                    + "word by construction. kind: exact = found by your "
-                                    + "words (terms_found), partial = some of them "
-                                    + "(under quorum), fuzzy = a close spelling "
-                                    + "(typed / found / distance). terms_missing only "
-                                    + "ever comes from the app, which reads the whole "
-                                    + "page. Null when there is nothing honest to say.",
+                                "type": "object",
+                                "description": "Only when the page is not an exact "
+                                    + "match: partial (quorum) or fuzzy.",
                                 "properties": [
                                     "kind": ["enum": ["exact", "partial", "fuzzy"]],
                                     "terms_found": ["type": "array",
                                                     "items": ["type": "string"]],
-                                    "terms_missing": ["type": "array",
-                                                      "items": ["type": "string"]],
                                     "typed": ["type": "string"],
                                     "found": ["type": "string"],
                                     "distance": ["type": "integer"],
+                                    "table_of_contents": ["type": "boolean"],
                                 ] as [String: Any],
                             ] as [String: Any],
                         ] as [String: Any],
                     ] as [String: Any],
                 ] as [String: Any],
+                "documents": [
+                    "type": "object",
+                    "description": "The documents of hits and name_matches, keyed by doc_id.",
+                    "additionalProperties": document,
+                ] as [String: Any],
                 "total_pages": ["type": "integer"] as [String: Any],
                 "total_docs": ["type": "integer"] as [String: Any],
                 "totals_approximate": [
                     "type": "boolean",
-                    "description": "True when the counts were capped: the real totals are "
-                        + "at least these.",
-                ] as [String: Any],
-                "documents": [
-                    "type": "object",
-                    "description": "The documents of these hits, once each, keyed by "
-                        + "doc_id: path, abs_path, folder, ext, n_pages, hits (how "
-                        + "many hits of this reply come from it) and link (page 1 — "
-                        + "for another page replace &page=N). Filled under "
-                        + "compact: true, empty otherwise.",
-                ] as [String: Any],
-                "facets": [
-                    "type": ["object", "null"],
-                    "description": "Counts by the requested facet, value to count. "
-                        + "Null when no facet was asked, and on every page after "
-                        + "the first: a cursor does not recompute them.",
-                ] as [String: Any],
-                "note": [
-                    "type": ["string", "null"],
-                    "description": "What limits these results.",
+                    "description": "Counts were capped: the real totals are at least these.",
                 ] as [String: Any],
                 "name_matches": [
-                    "type": "array",
-                    "description": "Documents whose FILE NAME answers the query, at "
-                        + "most five. A separate channel: they are not pages, they do "
-                        + "not appear in hits and they do not change total_pages. "
-                        + "Empty array when no file name matches.",
-                    "items": [
-                        "type": "object",
-                        "required": ["doc_id", "path", "link"],
-                        "properties": [
-                            "doc_id": ["type": "integer"],
-                            "path": ["type": "string"],
-                            "abs_path": ["type": ["string", "null"]],
-                            "folder": ["type": "string"],
-                            "ext": ["type": "string"],
-                            "n_pages": ["type": "integer"],
-                            "link": ["type": "string",
-                                     "description": "fouine:// link to page 1."],
-                        ] as [String: Any],
-                    ] as [String: Any],
+                    "type": "array", "items": ["type": "integer"],
+                    "description": "doc_ids whose FILE NAME matches (five at most); "
+                        + "not pages.",
                 ] as [String: Any],
-                "fuzzy_fallback": [
-                    "type": "boolean",
-                    "description": "True when the exact search found nothing and the "
-                        + "query was replayed once tolerating typos over every "
-                        + "document. That is the REPLAY only: for results widened "
-                        + "in the ordinary pass, read fuzzy_expanded — it is the "
-                        + "flag that covers both.",
-                ] as [String: Any],
+                "note": ["type": "string",
+                         "description": "What limits these results."] as [String: Any],
                 "quorum": [
                     "type": "boolean",
-                    "description": "Fewer than ten pages carried EVERY word, so the "
-                        + "search also returned pages carrying most of them: the "
-                        + "head of the list is complete, the tail is not.",
+                    "description": "Fewer than ten pages carried every word: the tail "
+                        + "of the list carries only most of them.",
                 ] as [String: Any],
                 "fuzzy_expanded": [
                     "type": "boolean",
-                    "description": "At least one hit carries a spelling CLOSE to a "
-                        + "word you asked for, not the word itself. Read that hit's "
-                        + "fuzzy_distance and why.found before quoting it. Always "
-                        + "present, in both modes.",
+                    "description": "Some hits carry a spelling close to a word asked "
+                        + "for, not the word.",
                 ] as [String: Any],
-                "has_more": ["type": "boolean"] as [String: Any],
-                "next_cursor": ["type": ["string", "null"]] as [String: Any],
+                "fuzzy_fallback": [
+                    "type": "boolean",
+                    "description": "The exact search found nothing; the query was "
+                        + "replayed tolerating typos.",
+                ] as [String: Any],
+                "facets": ["type": "object"] as [String: Any],
+                "next_cursor": ["type": "string"] as [String: Any],
                 "truncated": [
                     "type": "boolean",
-                    "description": "The response hit the size limit and was shortened.",
+                    "description": "Shortened to fit the size limit.",
                 ] as [String: Any],
-                "elapsed_ms": ["type": "number"] as [String: Any],
             ] as [String: Any],
         ]
     }
@@ -365,13 +260,13 @@ public final class SearchTool: MCPTool {
     // MARK: - Appel
 
     public func call(arguments: [String: Any]) throws -> ToolResult {
-        let started = DispatchTime.now().uptimeNanoseconds
         let text = (arguments["query"] as? String) ?? ""
         let limit = min(Self.maxLimit, max(1, ToolSupport.int(arguments, "limit",
                                                               Self.defaultLimit)))
-        let snippetChars = min(Self.maxSnippetChars,
-                               max(80, ToolSupport.int(arguments, "snippet_chars",
-                                                       Self.defaultSnippetChars)))
+        let snippetWords = min(Self.maxSnippetWords,
+                               max(Self.minSnippetWords,
+                                   ToolSupport.int(arguments, "snippet_words",
+                                                   SearchQuery.agentSnippetWords)))
         let offset = try ToolSupport.offset(from: arguments)
 
         // Une requête refusée est une erreur d'OUTIL (`isError`), pas une
@@ -437,6 +332,7 @@ public final class SearchTool: MCPTool {
             plan.query.fuzzy = mode
         }
         plan.query.snippetMarkers = Self.markers(arguments)
+        plan.query.snippetWords = snippetWords
 
         do {
             // `dossier:Xyz` — ou `folder: "Xyz"` — qui ne nomme aucune racine
@@ -467,11 +363,10 @@ public final class SearchTool: MCPTool {
             let facets = try Self.facets(
                 key: ToolSupport.string(arguments, "facet"), offset: offset,
                 plan: plan, store: store)
-            return ToolResult(try lexical(
+            return try lexical(
                 plan: plan, rawQuery: text,
-                limit: limit, offset: offset, snippetChars: snippetChars,
-                arguments: arguments, started: started,
-                note: nil, facets: facets))
+                limit: limit, offset: offset,
+                arguments: arguments, facets: facets)
         } catch let error as JSONRPCError {
             throw error
         } catch {
@@ -526,65 +421,82 @@ public final class SearchTool: MCPTool {
 
     private func lexical(plan: (query: SearchQuery, negative: String?),
                          rawQuery: String,
-                         limit: Int, offset: Int, snippetChars: Int,
-                         arguments: [String: Any], started: UInt64,
-                         note: String?,
-                         facets: [String: Any]?) throws -> [String: Any] {
+                         limit: Int, offset: Int,
+                         arguments: [String: Any],
+                         facets: (name: String, counts: [(String, Int)])?) throws
+        -> ToolResult {
         let results = try store.search(plan.query, excludingDocsMatching: plan.negative)
         let hasMore = results.hits.count > limit
         let hits = Array(results.hits.prefix(limit))
 
-        let rows = try documentRows(for: hits.map(\.docID))
-        let meta = try store.pageMeta(for: hits.map { (docID: $0.docID, page: $0.page) })
-        let notes = Self.notes(note, Self.veryCommonWordNote(results.totalsApproximate),
-                               Self.fuzzyFallbackNote(results.fuzzyFallback),
-                               Self.fuzzyExpandedNote(results.fuzzyExpanded,
-                                                      fallback: results.fuzzyFallback),
-                               Self.quorumNote(results.quorum))
+        let rows = try documentRows(for: hits.map(\.docID)
+                                    + results.nameMatches.map(\.id))
+        let notes = [Self.veryCommonWordNote(results.totalsApproximate),
+                     Self.fuzzyFallbackNote(results.fuzzyFallback),
+                     Self.fuzzyExpandedNote(results.fuzzyExpanded,
+                                            fallback: results.fuzzyFallback),
+                     Self.quorumNote(results.quorum)].compactMap { $0 }
         let words = HitExplanation.words(ofQuery: rawQuery)
-        let names = try Self.nameMatches(results.nameMatches, rows: nameRows(results))
         // Tout ce qui coûte une LECTURE est calculé ici, avant `ToolBudget.fit`
         // qui refabrique la charge utile jusqu'à une dizaine de fois pour la
         // faire tenir : une sonde par essai serait une sonde de trop.
         let extras = try decorations(
             for: hits.map { (docID: $0.docID, page: $0.page, source: $0.source,
                              snippet: $0.snippet) },
-            rows: rows, arguments: arguments, query: plan.query)
+            rows: rows, query: plan.query)
         let relevance = HitRelevance.percentages(bm25: hits.map(\.score))
 
-        let (payload, truncated) = ToolBudget.fit(textChars: snippetChars,
-                                                  count: hits.count) { chars, count in
-            var entries: [[String: Any]] = []
-            for (rank, hit) in hits.prefix(count).enumerated() {
-                let rowid = Schema.ftsRowID(docID: hit.docID, page: hit.page)
-                var entry = self.pageEntry(docID: hit.docID, page: hit.page,
-                                           rows: rows, extras: extras)
-                entry["snippet"] = String(hit.snippet.prefix(chars))
-                entry["bm25"] = ToolSupport.decimal(hit.score, places: 4)
-                entry["relevance_pct"] = relevance[rank]
-                entry["source"] = ToolSupport.source(hit.source)
-                entry["engine"] = ToolSupport.engine(meta[rowid]?.engine ?? .none)
-                entry["fuzzy_distance"] = hit.fuzzyDistance
-                entry["why"] = Self.why(words, text: hit.snippet,
-                                        fuzzyDistance: hit.fuzzyDistance,
-                                        tableOfContents: hit.tableOfContents,
-                                        quorum: results.quorum)
-                entries.append(entry)
-            }
-            return self.envelope(
-                hits: entries, totalPages: results.totalPages,
-                totalDocs: results.totalDocs,
-                totalsApproximate: results.totalsApproximate,
-                note: notes,
-                nameMatches: names, fuzzyFallback: results.fuzzyFallback,
-                fuzzyExpanded: results.fuzzyExpanded,
-                quorum: results.quorum,
-                documents: self.documentMap(entries, rows: rows, extras: extras),
-                facets: facets,
-                hasMore: hasMore || entries.count < hits.count,
-                offset: offset, arguments: arguments, started: started)
+        let digestHits: [SearchDigest.Hit] = hits.enumerated().map { rank, hit in
+            let rowid = ToolSupport.rowid(docID: hit.docID, page: hit.page)
+            let label = PageLayout.page(hit.page, ext: rows[hit.docID]?.record.ext ?? "",
+                                        textPages: extras.textPages[hit.docID])
+            return SearchDigest.Hit(
+                docID: hit.docID, page: hit.page, snippet: hit.snippet,
+                relevancePct: relevance[rank], source: hit.source,
+                fuzzyDistance: hit.fuzzyDistance,
+                slide: label.slide, embeddedImage: label.embeddedImage,
+                timeSeconds: rowid.flatMap { extras.times[$0] },
+                explanation: Self.why(words, text: hit.snippet,
+                                      fuzzyDistance: hit.fuzzyDistance,
+                                      quorum: results.quorum),
+                tableOfContents: hit.tableOfContents)
         }
-        return truncated ? payload.merging(["truncated": true]) { _, new in new } : payload
+        let documents = Set(rows.keys).map {
+            SearchDigest.Document(id: $0, record: rows[$0]?.record, links: links)
+        }
+        var digest = SearchDigest(
+            hits: digestHits, documents: documents,
+            nameMatches: results.nameMatches.map(\.id),
+            totalPages: results.totalPages, totalDocs: results.totalDocs,
+            totalsApproximate: results.totalsApproximate, notes: notes,
+            quorum: results.quorum, fuzzyFallback: results.fuzzyFallback,
+            fuzzyExpanded: results.fuzzyExpanded, facet: facets)
+
+        // LE PLAFOND porte sur le JSON compté deux fois (`Budget.fitsResponse`) :
+        // le bloc texte est plus court que le JSON, la mesure reste prudente.
+        // Les extraits d'abord, les pages ensuite ; le curseur suit les pages
+        // réellement rendues.
+        var chosen: (chars: Int, count: Int) = (Int.max, hits.count)
+        let (_, truncated) = ToolBudget.fit(textChars: 800,
+                                            count: hits.count) { chars, count in
+            chosen = (chars, count)
+            var trial = digest
+            trial.more = Self.more(hasMore || count < hits.count,
+                                   offset: offset + count, arguments: arguments)
+            return trial.json(snippetLimit: chars, hitLimit: count)
+        }
+        digest.hits = Array(digest.hits.prefix(chosen.count))
+        digest.truncated = truncated
+        digest.more = Self.more(hasMore || chosen.count < hits.count,
+                                offset: offset + chosen.count, arguments: arguments)
+        let limit = chosen.chars == 800 ? nil : chosen.chars
+        return ToolResult(digest.json(snippetLimit: limit),
+                          text: digest.text(snippetLimit: limit))
+    }
+
+    static func more(_ wanted: Bool, offset: Int,
+                     arguments: [String: Any]) -> SearchDigest.More? {
+        wanted ? .cursor(Cursor.encode(offset: offset, arguments: arguments)) : nil
     }
 
     /// Les notes se CUMULENT : un repli sur le lexical et un mot très fréquent
@@ -628,97 +540,25 @@ public final class SearchTool: MCPTool {
         quorum ? SearchAdvice.quorum : nil
     }
 
-    // MARK: - Canal des noms de fichier (PR-02)
-
-    /// Les documents dont le NOM répond, en clés du contrat. Une entrée par
-    /// document, jamais mêlée aux `hits` : un nom ne désigne aucune page, et
-    /// `page: 1` du lien est un point d'entrée, pas un résultat.
-    static func nameMatches(_ documents: [DocumentListing],
-                            rows: [Int64: DocRow]) throws -> [[String: Any]] {
-        documents.map { doc in
-            var entry = ToolSupport.pageFields(rows[doc.id], docID: doc.id, page: 1)
-            entry["doc_id"] = doc.id
-            entry["n_pages"] = doc.nPages
-            return entry
-        }
-    }
-
-    private func nameRows(_ results: SearchResults) throws -> [Int64: DocRow] {
-        try documentRows(for: results.nameMatches.map(\.id))
-    }
-
-    /// L'objet `why` d'un hit (A1-08), ou `null`.
+    /// L'explication d'un hit (A1-08), ou `nil`.
     ///
-    /// Calculé sur l'EXTRAIT et non sur la page relue : le coût est nul, et
-    /// c'est l'extrait que le modèle a sous les yeux. `null` — et non une clé
-    /// absente — quand il n'y a rien d'honnête à dire : un champ absent
-    /// n'apprend rien à un modèle, c'est la règle de tout ce fichier.
+    /// Calculée sur l'EXTRAIT et non sur la page relue : le coût est nul, et
+    /// c'est l'extrait que le modèle a sous les yeux. `SearchDigest` ne la
+    /// PUBLIE que quand elle dit autre chose que « exact » (lot AG1) : un hit
+    /// exact porte ses mots surlignés dans l'extrait, les répéter coûtait une
+    /// trentaine de caractères par page.
     ///
     /// `textIsWholePage: false` : sur un extrait, l'absence d'un mot ne prouve
-    /// rien, et un hit lexical porte de toute façon TOUS les mots positifs
-    /// (`a AND b`). `terms_missing` n'apparaît donc jamais ici — le prétendre
-    /// ferait conclure au modèle que le corpus ne traite qu'à moitié du sujet.
+    /// rien, et un hit lexical porte de toute façon TOUS les mots positifs.
+    /// `terms_missing` n'apparaît donc jamais ici.
     ///
-    /// `quorum` (PM-14) : la passe de quorum a relâché le ET, et le
-    /// raisonnement ci-dessus tombe — une page peut ne porter que trois des
-    /// neuf mots. `HitExplanation` rend alors `partial` avec ce que l'extrait
-    /// montre, et toujours aucun manque : un extrait ne prouve pas une absence.
-    /// Sans ce drapeau, le serveur annonçait `exact` avec les neuf mots.
+    /// `quorum` (PM-14) : la passe de quorum a relâché le ET — une page peut ne
+    /// porter que trois des neuf mots. `HitExplanation` rend alors `partial`
+    /// avec ce que l'extrait montre, et toujours aucun manque.
     static func why(_ words: [QueryWord], text: String, fuzzyDistance: Int,
-                    tableOfContents: Bool = false,
-                    quorum: Bool = false) -> Any {
+                    quorum: Bool = false) -> HitExplanation? {
         HitExplanation(words: words, text: text, fuzzyDistance: fuzzyDistance,
                        textIsWholePage: false, quorum: quorum)
-            .map { HitExplanation.json($0, tableOfContents: tableOfContents) as Any }
-            ?? NSNull()
-    }
-
-    // MARK: - Habillage commun
-
-    private func envelope(hits: [[String: Any]], totalPages: Int, totalDocs: Int,
-                          totalsApproximate: Bool,
-                          note: String?,
-                          nameMatches: [[String: Any]] = [],
-                          fuzzyFallback: Bool = false,
-                          fuzzyExpanded: Bool = false,
-                          quorum: Bool = false,
-                          documents: [String: Any] = [:],
-                          facets: [String: Any]? = nil,
-                          hasMore: Bool, offset: Int,
-                          arguments: [String: Any], started: UInt64) -> [String: Any] {
-        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-        var payload: [String: Any] = [
-            "hits": hits,
-            "total_pages": totalPages,
-            "total_docs": totalDocs,
-            "totals_approximate": totalsApproximate,
-            "note": note.map { $0 as Any } ?? NSNull(),
-            // LES DEUX CLÉS DU LOT MP1. Elles sont TOUJOURS présentes, comme
-            // tout ce fichier : un champ absent n'apprend rien à un modèle —
-            // `name_matches: []` dit « aucun nom ne répond », une clé manquante
-            // laisserait croire que le canal n'existe pas.
-            "name_matches": nameMatches,
-            "fuzzy_fallback": fuzzyFallback,
-            // Le drapeau qui MANQUAIT (PM-13) : `fuzzy_fallback` ne dit que le
-            // repli, et onze pages d'orthographes approchées sortaient en mode
-            // ordinaire sans que rien ne le signale.
-            "fuzzy_expanded": fuzzyExpanded,
-            // Un chemin par DOCUMENT plutôt qu'un par hit (PM-24, PM-28) :
-            // rempli sous `compact`, vide sinon — et toujours présent, comme
-            // tout ce fichier.
-            "documents": documents,
-            "facets": facets.map { $0 as Any } ?? NSNull(),
-            // TOUJOURS PRÉSENTE elle aussi (lot RK2) : `quorum: false` dit que
-            // chaque page rendue porte tous les mots, ce qu'un modèle doit
-            // pouvoir lire sans avoir à le supposer.
-            "quorum": quorum,
-            "has_more": hasMore,
-            "elapsed_ms": ToolSupport.decimal(elapsed),
-        ]
-        payload["next_cursor"] = hasMore
-            ? Cursor.encode(offset: offset + hits.count, arguments: arguments) as Any
-            : NSNull()
-        return payload
     }
 
     /// Les lignes `docs` des hits, une sonde par document (clé primaire).
@@ -738,13 +578,12 @@ public final class SearchTool: MCPTool {
     /// exactement les mêmes nombres.
     static func facets(key name: String?, offset: Int,
                        plan: (query: SearchQuery, negative: String?),
-                       store: ReadOnlyStore) throws -> [String: Any]? {
+                       store: ReadOnlyStore) throws
+        -> (name: String, counts: [(String, Int)])? {
         guard let name, offset == 0, let key = Self.facetKey(name) else { return nil }
         let counts = try store.facets(plan.query, by: key,
                                       excludingDocsMatching: plan.negative)
-        var out: [String: Any] = [:]
-        for (value, count) in counts where !value.isEmpty { out[value] = count }
-        return [name: out]
+        return (name, counts.filter { !$0.0.isEmpty })
     }
 
     /// `modified_year` PLUTÔT QUE `year` : les deux facettes d'année répondaient
@@ -777,14 +616,11 @@ public final class SearchTool: MCPTool {
         let textPages: [Int64: Int]
         /// Moment de la page transcrite, en secondes, par rowid.
         let times: [Int64: Int]
-        /// `compact` : les chemins quittent les hits pour `documents`.
-        let compact: Bool
     }
 
     private func decorations(
         for pages: [(docID: Int64, page: Int, source: PageSource, snippet: String)],
-        rows: [Int64: DocRow], arguments: [String: Any],
-        query: SearchQuery) throws -> Decorations {
+        rows: [Int64: DocRow], query: SearchQuery) throws -> Decorations {
         // 1. La frontière diapositives / images incorporées, pour les seuls
         //    documents concernés : une requête, rien pour un PDF.
         let containers = Set(pages.map(\.docID)).filter {
@@ -819,55 +655,6 @@ public final class SearchTool: MCPTool {
                 }
             }
         }
-        return Decorations(textPages: textPages, times: times,
-                           compact: ToolSupport.bool(arguments, "compact", false))
-    }
-
-    /// Les champs d'identité d'un hit : `doc_id`, `page`, ce que la page
-    /// DÉSIGNE, et — hors `compact` — les chemins et le lien.
-    private func pageEntry(docID: Int64, page: Int,
-                           rows: [Int64: DocRow],
-                           extras: Decorations) -> [String: Any] {
-        let rowid = ToolSupport.rowid(docID: docID, page: page)
-        let time = rowid.flatMap { extras.times[$0] }
-        var entry: [String: Any] = extras.compact
-            ? [:]
-            : ToolSupport.pageFields(rows[docID], docID: docID, page: page,
-                                     time: time)
-        entry["doc_id"] = docID
-        entry["page"] = page
-        entry["time_seconds"] = time.map { $0 as Any } ?? NSNull()
-        let label = PageLayout.page(page, ext: rows[docID]?.record.ext ?? "",
-                                    textPages: extras.textPages[docID])
-        entry["slide"] = label.slide.map { $0 as Any } ?? NSNull()
-        entry["embedded_image"] = label.embeddedImage.map { $0 as Any } ?? NSNull()
-        return entry
-    }
-
-    /// Les documents de ces hits, une fois chacun (`compact`).
-    ///
-    /// LES DEUX CONSTATS EN UNE CLÉ : les trois chemins pesaient 56 % d'une
-    /// réponse de dix hits (PM-24), et une liste plate faisait lire « trois
-    /// sources » là où un même cours occupait trois places (PM-28). Un objet
-    /// indexé par `doc_id` répond aux deux : le chemin est écrit une fois, et
-    /// `hits` dit combien de fois ce document a répondu.
-    private func documentMap(_ entries: [[String: Any]], rows: [Int64: DocRow],
-                             extras: Decorations) -> [String: Any] {
-        guard extras.compact else { return [:] }
-        var counts: [Int64: Int] = [:]
-        var order: [Int64] = []
-        for entry in entries {
-            guard let id = entry["doc_id"] as? Int64 else { continue }
-            if counts[id] == nil { order.append(id) }
-            counts[id, default: 0] += 1
-        }
-        var out: [String: Any] = [:]
-        for id in order {
-            var fields = ToolSupport.pageFields(rows[id], docID: id, page: 1)
-            fields["n_pages"] = rows[id]?.record.nPages ?? 0
-            fields["hits"] = counts[id] ?? 0
-            out[String(id)] = fields
-        }
-        return out
+        return Decorations(textPages: textPages, times: times)
     }
 }

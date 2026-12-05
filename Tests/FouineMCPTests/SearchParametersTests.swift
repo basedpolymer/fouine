@@ -81,7 +81,7 @@ final class SearchParametersTests: XCTestCase {
         let off = try payload(index,
             #"{"query":"electrolyze","limit":50,"fuzzy":"off"}"#)
         XCTAssertEqual((off["hits"] as? [Any])?.count, 0)
-        XCTAssertEqual(off["fuzzy_expanded"] as? Bool, false)
+        XCTAssertNil(off["fuzzy_expanded"], "absent = rien d'approché (lot AG1)")
     }
 
     // MARK: - `facet`
@@ -92,9 +92,9 @@ final class SearchParametersTests: XCTestCase {
             #"{"query":"electrolyse","limit":50,"facet":"ext"}"#)
         let facets = try XCTUnwrap(payload["facets"] as? [String: Any])
         XCTAssertEqual(facets["ext"] as? [String: Int], ["pdf": 6])
-        // Sans paramètre, la clé est nulle — et jamais absente.
+        // Sans paramètre, pas de clé (lot AG1).
         let sans = try self.payload(index, #"{"query":"electrolyse"}"#)
-        XCTAssertTrue(sans["facets"] is NSNull, "\(sans["facets"] ?? "absente")")
+        XCTAssertNil(sans["facets"])
     }
 
     /// `modified_year` est le nom exposé : l'autre année — celle que le
@@ -110,39 +110,47 @@ final class SearchParametersTests: XCTestCase {
         XCTAssertEqual((facets["modified_year"] as? [String: Int])?.values.reduce(0, +), 6)
     }
 
-    // MARK: - `compact`
+    // MARK: - La forme courte (lot AG1, ex-`compact`)
 
-    func testCompactSortLesCheminsDesHitsEtRegroupeParDocument() throws {
+    /// `compact` est devenu la forme ordinaire : les chemins quittent les hits,
+    /// chaque document est écrit une fois.
+    func testLesCheminsSontParDocumentEtPasParHit() throws {
         let index = try TempIndex()
-        let plein = try payload(index, #"{"query":"electrolyse","limit":10}"#)
-        XCTAssertTrue((plein["documents"] as? [String: Any])?.isEmpty ?? false,
-                      "hors compact, la clé est présente et vide")
-        let compact = try payload(index,
-            #"{"query":"electrolyse","limit":10,"compact":true}"#)
-        let hits = try XCTUnwrap(compact["hits"] as? [[String: Any]])
-        for key in ["path", "abs_path", "link", "folder", "ext"] {
-            XCTAssertTrue(hits.allSatisfy { $0[key] == nil },
-                          "\(key) reste dans un hit compact")
-        }
-        XCTAssertTrue(hits.allSatisfy { $0["snippet"] != nil && $0["doc_id"] != nil })
+        let reply = try payload(index, #"{"query":"electrolyse","limit":10}"#)
+        let hits = try XCTUnwrap(reply["hits"] as? [[String: Any]])
+        XCTAssertEqual(Set(hits.flatMap(\.keys)),
+                       ["doc_id", "page", "snippet", "relevance_pct"],
+                       "un champ absent vaut sa valeur ordinaire")
 
-        let documents = try XCTUnwrap(compact["documents"] as? [String: Any])
+        let documents = try XCTUnwrap(reply["documents"] as? [String: Any])
         XCTAssertEqual(Set(documents.keys), ["1", "2"])
         let premier = try XCTUnwrap(documents["1"] as? [String: Any])
+        // Le volume « TEST-VOL » n'est pas monté : le chemin DANS le volume,
+        // et la clé qui le dit.
         XCTAssertEqual(premier["path"] as? String, "Users/essai/Livres/document-1.pdf")
-        XCTAssertEqual(premier["link"] as? String, "fouine://open?doc=1&page=1")
-        XCTAssertEqual(premier["n_pages"] as? Int, 3)
-        XCTAssertEqual(premier["hits"] as? Int, 3, "trois hits viennent de ce document")
+        XCTAssertEqual(premier["unmounted"] as? Bool, true)
+        XCTAssertEqual(premier["pages"] as? Int, 3)
+        XCTAssertNil(premier["link"], "sans --links, pas de lien")
     }
 
-    /// L'économie est la raison d'être du paramètre (PM-24 : 56 % d'une réponse
-    /// de dix hits partait en chemins).
-    func testCompactRaccourcitLaReponse() throws {
-        let index = try TempIndex()
-        let plein = try payload(index, #"{"query":"electrolyse","limit":10}"#)
-        let compact = try payload(index,
-            #"{"query":"electrolyse","limit":10,"compact":true}"#)
-        XCTAssertLessThan(Budget.size(of: compact), Budget.size(of: plein))
+    /// `compact` n'existe plus : le schéma le refuse comme tout argument inconnu.
+    func testCompactNExistePlus() throws {
+        let object = try call(try TempIndex(),
+                              #"{"query":"electrolyse","compact":true}"#)
+        XCTAssertNotNil(object["error"], "\(object)")
+    }
+
+    /// `snippet_words` ÉLARGIT l'extrait : c'est ce que `snippet_chars`, qui ne
+    /// faisait que couper, ne savait pas faire.
+    func testSnippetWordsElargitLExtrait() throws {
+        let index = try TempIndex(documents: 1, pagesPerDocument: 1, pageChars: 3_000)
+        func length(_ words: Int) throws -> Int {
+            let reply = try payload(index,
+                #"{"query":"electrolyse","limit":1,"snippet_words":\#(words)}"#)
+            return ((reply["hits"] as? [[String: Any]])?.first?["snippet"]
+                as? String)?.count ?? 0
+        }
+        XCTAssertGreaterThan(try length(64), try length(8))
     }
 
     // MARK: - `marks`
@@ -167,13 +175,13 @@ final class SearchParametersTests: XCTestCase {
 
     // MARK: - Le curseur couvre les nouveaux paramètres
 
-    /// Un curseur pris sous `compact: true` ne peut pas servir à une recherche
-    /// qui ne l'est pas : l'empreinte porte TOUS les arguments, défauts compris.
+    /// Un curseur pris sous `marks: brackets` ne peut pas servir à une
+    /// recherche qui ne l'est pas : l'empreinte porte TOUS les arguments.
     func testLeCurseurRefuseUnAutreJeuDeParametres() throws {
         let index = try TempIndex()
-        let compact = try payload(index,
-            #"{"query":"electrolyse","limit":2,"compact":true}"#)
-        let cursor = try XCTUnwrap(compact["next_cursor"] as? String)
+        let marked = try payload(index,
+            #"{"query":"electrolyse","limit":2,"marks":"brackets"}"#)
+        let cursor = try XCTUnwrap(marked["next_cursor"] as? String)
         let object = try call(index,
             #"{"query":"electrolyse","limit":2,"cursor":"\#(cursor)"}"#)
         let error = try XCTUnwrap(object["error"] as? [String: Any])

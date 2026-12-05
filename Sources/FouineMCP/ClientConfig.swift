@@ -182,10 +182,15 @@ public enum MCPClientConfigurator {
     /// `--folders` est ÉCRIT LÀ et nulle part ailleurs : c'est la seule façon
     /// qu'un périmètre survive au redémarrage du client, qui relance le
     /// serveur lui-même avec cette ligne.
-    public static func serverArgs(folders: [String]) -> [String] {
+    ///
+    /// `--links` (lot AG1) : pour Claude Desktop seulement, qui affiche le lien
+    /// `fouine://` cliquable. Dans un terminal, il ne coûterait que des jetons.
+    public static func serverArgs(folders: [String], links: Bool = false) -> [String] {
+        var args = ["mcp", "--stdio"]
         let kept = folders.filter { !$0.isEmpty }
-        guard !kept.isEmpty else { return ["mcp", "--stdio"] }
-        return ["mcp", "--stdio", "--folders", kept.joined(separator: ",")]
+        if !kept.isEmpty { args += ["--folders", kept.joined(separator: ",")] }
+        if links { args.append("--links") }
+        return args
     }
 
     /// Le périmètre lu dans une configuration DÉJÀ écrite, `nil` s'il n'y en a
@@ -208,6 +213,7 @@ public enum MCPClientConfigurator {
         backupExtension: String = "fouine-bak",
         binaryPath: String,
         folders: [String] = [],
+        links: Bool = false,
         dryRun: Bool,
         fileManager: FileManager = .default
     ) -> (result: ClientConfigResult, previewJSON: String?) {
@@ -261,7 +267,7 @@ public enum MCPClientConfigurator {
         let wantedFolders = folders.filter { !$0.isEmpty }.isEmpty
             ? (existingArgs.flatMap { Self.folders(inArgs: $0) } ?? [])
             : folders
-        let wantedArgs = serverArgs(folders: wantedFolders)
+        let wantedArgs = serverArgs(folders: wantedFolders, links: links)
         if let existingFouine = mcpServers["fouine"] as? [String: Any],
            let existingCmd = existingFouine["command"] as? String, existingCmd == binaryPath,
            let existingArgs, existingArgs == wantedArgs {
@@ -735,6 +741,7 @@ public enum MCPClientConfigurator {
                     configFileURL: configFile,
                     binaryPath: resolution.path,
                     folders: folders,
+                    links: true,
                     dryRun: dryRun,
                     fileManager: fileManager
                 )
@@ -797,5 +804,177 @@ public enum MCPClientConfigurator {
         }
 
         return (resolution, reports)
+    }
+}
+
+// MARK: - Où Fouine est branché (lot AG1)
+
+/// Ce qu'une configuration de client dit de Fouine, SANS RIEN ÉCRIRE.
+///
+/// POURQUOI. Le 26/11/2026, l'entrée de Claude Code avait disparu sans que
+/// rien ne le dise, et l'extension de Claude Desktop passait pour un doublon :
+/// on la croyait servir aussi Claude Code au terminal, ce qu'elle ne fait pas.
+/// `fouine mcp status` répond à « où Fouine est-il branché ? » en une commande.
+public struct ClientPresence: Sendable, Equatable {
+    public enum State: String, Sendable {
+        case configured
+        case notConfigured = "not_configured"
+        case notInstalled = "not_installed"
+        case unreadable
+    }
+    public let client: String
+    public let state: State
+    /// La ligne de commande écrite (`command` puis `args`), quand il y en a une.
+    public let command: [String]?
+    /// Ce qu'il faut savoir de plus : fichier illisible, extension trouvée…
+    public let detail: String?
+
+    public init(client: String, state: State, command: [String]? = nil,
+                detail: String? = nil) {
+        self.client = client
+        self.state = state
+        self.command = command
+        self.detail = detail
+    }
+
+    public var json: [String: Any] {
+        var out: [String: Any] = ["client": client, "state": state.rawValue]
+        if let command { out["command"] = command }
+        if let detail { out["detail"] = detail }
+        return out
+    }
+}
+
+extension MCPClientConfigurator {
+
+    /// L'état de chaque client, dans l'ordre de `fouine mcp install`, plus
+    /// l'extension de Claude Desktop. Lecture seule : `claude mcp get` est la
+    /// seule commande lancée, et elle n'écrit rien.
+    public static func inspect(homeURL: URL,
+                               fileManager: FileManager = .default,
+                               commandRunner: CommandRunner = defaultCommandRunner,
+                               claudePathOverride: String? = nil) -> [ClientPresence] {
+        var out: [ClientPresence] = []
+        let claudeDir = homeURL.appendingPathComponent(
+            "Library/Application Support/Claude", isDirectory: true)
+        out.append(inspectJSON(client: MCPClientTarget.claudeDesktop.rawValue,
+                               directory: claudeDir,
+                               file: claudeDir.appendingPathComponent(
+                                   "claude_desktop_config.json"),
+                               fileManager: fileManager))
+        out.append(desktopExtension(claudeDir: claudeDir, fileManager: fileManager))
+        out.append(inspectClaudeCode(
+            claude: claudePathOverride ?? findExecutableOnPath("claude",
+                                                                fileManager: fileManager),
+            commandRunner: commandRunner))
+        let cursor = homeURL.appendingPathComponent(".cursor", isDirectory: true)
+        out.append(inspectJSON(client: MCPClientTarget.cursor.rawValue, directory: cursor,
+                               file: cursor.appendingPathComponent("mcp.json"),
+                               fileManager: fileManager))
+        out.append(inspectCodex(homeURL: homeURL, fileManager: fileManager))
+        let antigravity = antigravityDirectory(homeURL: homeURL, fileManager: fileManager)
+            ?? homeURL.appendingPathComponent(".gemini/config", isDirectory: true)
+        out.append(inspectJSON(client: MCPClientTarget.antigravity.rawValue,
+                               directory: antigravity,
+                               file: antigravity.appendingPathComponent("mcp_config.json"),
+                               fileManager: fileManager))
+        return out
+    }
+
+    static func inspectJSON(client: String, directory: URL, file: URL,
+                            fileManager: FileManager) -> ClientPresence {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDir),
+              isDir.boolValue else {
+            return ClientPresence(client: client, state: .notInstalled)
+        }
+        guard fileManager.fileExists(atPath: file.path) else {
+            return ClientPresence(client: client, state: .notConfigured)
+        }
+        guard let data = try? Data(contentsOf: file),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else {
+            return ClientPresence(client: client, state: .unreadable,
+                                  detail: "invalid JSON in \(file.path)")
+        }
+        guard let entry = (root["mcpServers"] as? [String: Any])?["fouine"]
+                as? [String: Any] else {
+            return ClientPresence(client: client, state: .notConfigured)
+        }
+        let command = [(entry["command"] as? String) ?? "?"]
+            + ((entry["args"] as? [String]) ?? [])
+        return ClientPresence(client: client, state: .configured, command: command,
+                              detail: (entry["disabled"] as? Bool) == true
+                                ? "disabled in \(file.lastPathComponent)" : nil)
+    }
+
+    /// L'extension `.mcpb` : un dossier `Claude Extensions/<id>.fouine`, son
+    /// réglage `isEnabled` à côté. Elle ne sert QUE Claude Desktop.
+    static func desktopExtension(claudeDir: URL, fileManager: FileManager) -> ClientPresence {
+        let client = "claude-desktop-extension"
+        let folder = claudeDir.appendingPathComponent("Claude Extensions", isDirectory: true)
+        guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path) else {
+            return ClientPresence(client: client, state: .notInstalled)
+        }
+        guard let id = names.first(where: { $0.hasSuffix(".fouine") }) else {
+            return ClientPresence(client: client, state: .notInstalled)
+        }
+        let manifestURL = folder.appendingPathComponent(id)
+            .appendingPathComponent("manifest.json")
+        let manifest = (try? Data(contentsOf: manifestURL))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let settingsURL = claudeDir.appendingPathComponent("Claude Extensions Settings")
+            .appendingPathComponent(id + ".json")
+        let settings = (try? Data(contentsOf: settingsURL))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let enabled = (settings?["isEnabled"] as? Bool) ?? true
+        // La version, pas la commande (`${__dirname}/bin/fouine`, qui ne dit
+        // rien) : une extension restée en arrière de l'application est le cas
+        // à voir.
+        var detail = "version " + ((manifest?["version"] as? String) ?? "?")
+        if !enabled { detail += ", disabled in Claude Desktop" }
+        return ClientPresence(client: client, state: .configured, detail: detail)
+    }
+
+    static func inspectClaudeCode(claude: String?,
+                                  commandRunner: CommandRunner) -> ClientPresence {
+        let client = MCPClientTarget.claudeCode.rawValue
+        guard let claude else { return ClientPresence(client: client, state: .notInstalled) }
+        guard let result = try? commandRunner(claude, ["mcp", "get", "fouine"]) else {
+            return ClientPresence(client: client, state: .unreadable,
+                                  detail: "could not run \(claude) mcp get fouine")
+        }
+        guard result.status == 0 else {
+            return ClientPresence(client: client, state: .notConfigured)
+        }
+        // `claude mcp get` imprime des lignes « Scope: … », « Command: … »,
+        // « Args: … » : on garde les trois, telles quelles.
+        let kept = result.stdout.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix("Scope:") || $0.hasPrefix("Command:")
+                      || $0.hasPrefix("Args:") }
+        return ClientPresence(client: client, state: .configured,
+                              detail: kept.isEmpty ? nil : kept.joined(separator: " · "))
+    }
+
+    static func inspectCodex(homeURL: URL, fileManager: FileManager) -> ClientPresence {
+        let client = MCPClientTarget.codex.rawValue
+        let dir = homeURL.appendingPathComponent(".codex", isDirectory: true)
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: dir.path, isDirectory: &isDir),
+              isDir.boolValue else {
+            return ClientPresence(client: client, state: .notInstalled)
+        }
+        let file = dir.appendingPathComponent("config.toml")
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else {
+            return ClientPresence(client: client, state: .notConfigured)
+        }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let range = codexBlockRange(in: lines) else {
+            return ClientPresence(client: client, state: .notConfigured)
+        }
+        let entry = codexEntry(in: lines[range])
+        return ClientPresence(client: client, state: .configured,
+                              command: [entry.command ?? "?"] + (entry.args ?? []))
     }
 }

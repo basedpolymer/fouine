@@ -50,32 +50,26 @@ final class ReadRecetteTests: XCTestCase {
         let docID = try aDocumentID()
         let result = try Recette.run(["read", "\(docID)", "1"], database: database)
         XCTAssertEqual(result.status, 0, result.describe)
-        XCTAssertTrue(result.stdout.contains("[\(docID)]"), result.stdout)
-        XCTAssertTrue(result.stdout.contains("page 1"), result.stdout)
-        XCTAssertTrue(result.stdout.contains("native"), result.stdout)
+        // `[id] nom · p.1/N`, puis le texte (lot AG1) : la provenance n'est
+        // dite que quand elle n'est pas le texte natif.
+        let header = result.stdout.split(separator: "\n").first.map(String.init) ?? ""
+        XCTAssertTrue(header.hasPrefix("[\(docID)] "), result.stdout)
+        XCTAssertTrue(header.contains(" · p.1/"), result.stdout)
+        XCTAssertFalse(header.contains("native"), result.stdout)
         XCTAssertTrue(result.stdout.contains("corpus jetable"), result.stdout)
     }
 
-    /// EXACTEMENT les clés de `fouine_read_page` : un script écrit pour
-    /// l'assistant lit la CLI sans traduction.
+    /// Les clés de `fouine_read_page`, tirées du même `PageReading` (lot AG1) :
+    /// le texte et ce qui change sa lecture, rien d'autre. Un champ absent
+    /// vaut sa valeur ordinaire.
     func testReadJSONCarriesTheKeysOfTheMCPTool() throws {
         let docID = try aDocumentID()
         let payload = try json(["read", "\(docID)", "1", "--json"])
-        for key in ["doc_id", "page", "path", "abs_path", "folder", "ext", "link",
-                    "page_count", "text", "chars", "total_chars", "truncated",
-                    "next_offset", "source", "engine", "ocr_confidence", "note"] {
-            XCTAssertNotNil(payload[key], "clé « \(key) » absente : \(payload.keys)")
-        }
+        XCTAssertEqual(Set(payload.keys), ["doc_id", "page", "page_count", "text"],
+                       "page native entière : \(payload.keys)")
         XCTAssertEqual(payload["doc_id"] as? Int, Int(docID))
         XCTAssertEqual(payload["page"] as? Int, 1)
-        XCTAssertEqual(payload["source"] as? String, "native")
         XCTAssertFalse((payload["text"] as? String ?? "").isEmpty)
-        XCTAssertEqual(payload["chars"] as? Int,
-                       (payload["text"] as? String ?? "").count)
-        XCTAssertTrue((payload["link"] as? String ?? "").hasPrefix("fouine://"))
-        // Page entière rendue : rien à continuer.
-        XCTAssertEqual(payload["truncated"] as? Bool, false)
-        XCTAssertTrue(payload["next_offset"] is NSNull)
     }
 
 
@@ -83,9 +77,9 @@ final class ReadRecetteTests: XCTestCase {
     func testReadSlicesALongPageAndAnnouncesTheNextOffset() throws {
         let docID = try aDocumentID()
         let head = try json(["read", "\(docID)", "1", "--max-chars", "200", "--json"])
-        XCTAssertEqual(head["truncated"] as? Bool, true)
         let next = try XCTUnwrap(head["next_offset"] as? Int)
         XCTAssertEqual(next, 200)
+        XCTAssertNotNil(head["total_chars"] as? Int, "la taille du reste est dite")
 
         let rest = try json(["read", "\(docID)", "1", "--max-chars", "200",
                              "--offset", "\(next)", "--json"])
@@ -119,13 +113,11 @@ final class ReadRecetteTests: XCTestCase {
             json(["list", "--json", "--limit", "500"])["documents"]
                 as? [[String: Any]])
         XCTAssertFalse(documents.isEmpty)
-        for document in documents {
-            XCTAssertNotNil(document["error"], "la clé est TOUJOURS présente")
-        }
-        // Un document INDEXÉ n'a rien à dire : `null`, et non une chaîne vide.
-        let indexed = documents.filter { $0["state"] as? String == "indexed" }
+        // Un document INDEXÉ n'a rien à dire : ni `state`, ni `error` (lot
+        // AG1, un champ absent vaut sa valeur ordinaire).
+        let indexed = documents.filter { $0["state"] == nil }
         XCTAssertFalse(indexed.isEmpty)
-        XCTAssertTrue(indexed.allSatisfy { $0["error"] is NSNull })
+        XCTAssertTrue(indexed.allSatisfy { $0["error"] == nil })
         // La base jetable porte un `.pages` sans aperçu : c'est le cas qui
         // justifie la clé, et sa cause doit être lisible sans seconde commande.
         let failed = documents.filter { $0["state"] as? String == "failed" }
@@ -138,7 +130,7 @@ final class ReadRecetteTests: XCTestCase {
         let text = try Recette.run(["list", "--limit", "500"], database: database)
         XCTAssertEqual(text.status, 0, text.describe)
         let cause = try XCTUnwrap(failed.first?["error"] as? String)
-        XCTAssertTrue(text.stdout.contains("failed · " + cause), text.stdout)
+        XCTAssertTrue(text.stdout.contains("failed: " + cause), text.stdout)
     }
 
     // MARK: - PM-25 : la facette renommée

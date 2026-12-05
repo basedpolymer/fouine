@@ -27,8 +27,7 @@ final class CorpusSearchTests: XCTestCase {
         let payload = try Recette.search(fixture.query, database: database,
                                          extra: ["--fuzzy", "off"], limit: 500)
 
-        let expectedPath = fixture.path.hasPrefix("/")
-            ? String(fixture.path.dropFirst()) : fixture.path
+        let expectedPath = Recette.absolute(fixture.path)
         let ofThisBook = payload.hits.filter { $0.path == expectedPath }
         XCTAssertFalse(ofThisBook.isEmpty,
                        "aucune page du livre T1 dans les résultats — "
@@ -39,7 +38,7 @@ final class CorpusSearchTests: XCTestCase {
                        "le critère porte sur CE livre : aucune autre page ne doit "
                        + "sortir (§8.1 T1)")
         for hit in ofThisBook {
-            XCTAssertEqual(hit.source, fixture.expectedSource ?? "native")
+            XCTAssertEqual(hit.source, Recette.sourceLabel(fixture.expectedSource ?? "native"))
             XCTAssertEqual(hit.fuzzyDistance, 0)
         }
 
@@ -69,8 +68,7 @@ final class CorpusSearchTests: XCTestCase {
         let fixture = try Recette.requireFixture("T2")
         let payload = try Recette.search(fixture.query, database: database,
                                          extra: ["--fuzzy", "off"], limit: 500)
-        let expectedPath = fixture.path.hasPrefix("/")
-            ? String(fixture.path.dropFirst()) : fixture.path
+        let expectedPath = Recette.absolute(fixture.path)
         let pages = Set(payload.hits.filter { $0.path == expectedPath }.map(\.page))
         for page in fixture.expectedPages ?? [93] {
             XCTAssertTrue(pages.contains(page),
@@ -113,9 +111,6 @@ final class CorpusSearchTests: XCTestCase {
         // chemin absolu (§5.2, contrôle implicite du §8.1 T4).
         XCTAssertNil(buckets["Users"], "étiquette « Users » : le label de racine "
                      + "n'est pas utilisé (§5.2)")
-        for hit in payload.hits {
-            XCTAssertNotEqual(hit.folder, "Users")
-        }
     }
 
     // MARK: - T5 · exclusion
@@ -274,11 +269,12 @@ final class CorpusSearchTests: XCTestCase {
             "polymere", database: database,
             extra: ["--fuzzy", "on", "--fuzzy-scope", "all"], limit: 500)
 
-        // D-R1 : le classement ordonne par score scalaire r_final croissant (bm25 négatif,
-        // plus bas = meilleur). La clause « fuzzy_distance = 0 d'abord » saute.
-        let scores = payload.hits.map(\.score)
-        XCTAssertEqual(scores, scores.sorted(),
-                       "les scores doivent être croissants (plus bas = meilleur)")
+        // D-R1 : le classement ordonne par score scalaire r_final ; la
+        // pertinence rendue (lot AG1, sans `score`) en est le reflet et ne
+        // peut donc que DÉCROÎTRE le long de la liste.
+        let relevance = payload.hits.map(\.relevancePct)
+        XCTAssertEqual(relevance, relevance.sorted(by: >),
+                       "la pertinence doit décroître le long des résultats")
 
         // Aucune page en double (GROUP BY doc_id, page du §5.5.3).
         let keys = payload.hits.map { "\($0.docID):\($0.page)" }
@@ -334,14 +330,12 @@ final class CorpusSearchTests: XCTestCase {
         let fixture = try Recette.requireFixture("T1")
         let page1 = try Recette.search(fixture.query, database: database,
                                        extra: ["--offset", "0"], limit: 2)
-        XCTAssertEqual(page1.offset, 0)
         XCTAssertEqual(page1.hits.count, min(2, page1.totalPages))
 
         if page1.totalPages > 2 {
             XCTAssertEqual(page1.hasMore, true)
             let page2 = try Recette.search(fixture.query, database: database,
                                            extra: ["--offset", "2"], limit: 2)
-            XCTAssertEqual(page2.offset, 2)
             let keys1 = Set(page1.hits.map { "\($0.docID):\($0.page)" })
             let keys2 = Set(page2.hits.map { "\($0.docID):\($0.page)" })
             XCTAssertTrue(keys1.isDisjoint(with: keys2),
@@ -350,7 +344,6 @@ final class CorpusSearchTests: XCTestCase {
             let lastOffset = page1.totalPages
             let pageEnd = try Recette.search(fixture.query, database: database,
                                              extra: ["--offset", "\(lastOffset)"], limit: 2)
-            XCTAssertEqual(pageEnd.offset, lastOffset)
             XCTAssertEqual(pageEnd.hasMore, false)
         } else {
             XCTAssertEqual(page1.hasMore, false)
@@ -396,8 +389,7 @@ final class CorpusSearchTests: XCTestCase {
                        + "le canal des noms doit le rendre")
         XCTAssertLessThanOrEqual(names.count, 5, "cinq documents au plus")
         for match in names {
-            XCTAssertTrue(match.link.hasSuffix("page=1"),
-                          "un nom mène à la première page : \(match.link)")
+            XCTAssertTrue(match.path.hasPrefix("/"), "chemin absolu : \(match.path)")
             let base = ((match.path as NSString).lastPathComponent as NSString)
                 .deletingPathExtension
                 .folding(options: [.diacriticInsensitive, .caseInsensitive],
@@ -412,7 +404,7 @@ final class CorpusSearchTests: XCTestCase {
         let text = try Recette.run(["search", probe.word, "--fuzzy", "off",
                                     "--limit", "5"], database: database)
         XCTAssertEqual(text.status, 0, text.describe)
-        XCTAssertTrue(text.stdout.contains("whose name matches:"), text.describe)
+        XCTAssertTrue(text.stdout.contains("file names that match:"), text.describe)
     }
 
     /// PR-03, PR-04 · `near:` et `folder:` rendent exactement ce que rendent
@@ -485,7 +477,9 @@ final class CorpusSearchTests: XCTestCase {
         XCTAssertGreaterThan(decoded.totalPages, 0)
         XCTAssertTrue(decoded.hits.allSatisfy { $0.fuzzyDistance > 0 },
                       "chaque page vient d'une orthographe proche")
-        XCTAssertTrue(typo.stderr.contains("No exact match"), typo.describe)
+        // La note est DANS la réponse (lot AG1), plus sur stderr : un agent
+        // qui ne lit que la sortie la voit.
+        XCTAssertTrue(typo.stdout.contains("No exact match"), typo.describe)
 
         // Et « jamais » veut dire jamais.
         let off = try Recette.run(["search", word, "--json", "--fuzzy", "off"],

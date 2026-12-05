@@ -53,7 +53,9 @@ final class ManifestTests: XCTestCase {
         XCTAssertEqual(config["command"] as? String, "${__dirname}/bin/fouine")
         // `--stdio` est OBLIGATOIRE : `fouine mcp` sans transport échoue en
         // validation (Sources/fouine/CommandsMCP.swift).
-        XCTAssertEqual(config["args"] as? [String], ["mcp", "--stdio"])
+        // `--links` (lot AG1) : Claude Desktop affiche le lien `fouine://`
+        // cliquable, c'est le seul client à qui il sert.
+        XCTAssertEqual(config["args"] as? [String], ["mcp", "--stdio", "--links"])
 
         let env = try XCTUnwrap(config["env"] as? [String: String])
         XCTAssertEqual(env["FOUINE_DB"], "${user_config.database}")
@@ -94,7 +96,9 @@ final class ManifestTests: XCTestCase {
     /// parcours que celui figé par `Transcripts/tools-list.jsonl`.
     func testToolsMatchWhatTheServerAdvertises() throws {
         let index = try TempIndex()
-        let server = try index.makeServer()
+        // Le serveur TEL QUE L'EXTENSION LE LANCE, avec `--links` : la
+        // description de `fouine_search` dit alors comment citer le lien.
+        let server = try index.makeServer(links: true)
 
         _ = server.handle(Data("""
             {"jsonrpc":"2.0","id":1,"method":"initialize",\

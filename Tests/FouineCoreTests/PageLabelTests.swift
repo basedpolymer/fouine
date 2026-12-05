@@ -78,9 +78,10 @@ final class PageLabelTests: XCTestCase {
                                          pages: [0, 4, 99]).isEmpty)
     }
 
-    /// La clé est TOUJOURS présente dans la charge utile, `null` compris : un
-    /// modèle ne peut pas deviner ce qu'une clé absente voudrait dire.
-    func testTheKeyIsAlwaysThereEvenWhenThereIsNoLabel() throws {
+    /// Pas d'étiquette, pas de clé (lot AG1) : un champ absent vaut sa valeur
+    /// ordinaire, et le schéma de sortie le dit une fois pour toutes. Une
+    /// étiquette présente, elle, est dans le JSON ET dans l'en-tête du texte.
+    func testTheKeyIsAbsentWhenThereIsNoLabel() throws {
         let db = try makeDB()
         let id = try addDoc(db, relPath: "Users/essai/Livres/livre.pdf")
         try db.store.setPageCount(id, 2)
@@ -89,9 +90,11 @@ final class PageLabelTests: XCTestCase {
         let reading = try PageReading.load(store: db.store, docID: id, page: 1,
                                            maxChars: 500, contextPages: 1)
         let json = reading.json()
-        XCTAssertTrue(json.keys.contains("page_label"))
-        XCTAssertTrue(json["page_label"] is NSNull)
+        XCTAssertNil(json["page_label"])
         let context = try XCTUnwrap(json["context"] as? [[String: Any]])
-        XCTAssertTrue(context[0]["page_label"] is NSNull)
+        XCTAssertNil(context[0]["page_label"])
+        XCTAssertTrue(reading.text { "--offset \($0)" }
+                        .hasPrefix("[\(id)] livre.pdf · p.1/2\n"),
+                      reading.text { "--offset \($0)" })
     }
 }

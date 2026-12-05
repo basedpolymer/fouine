@@ -33,23 +33,21 @@ final class NameChannelTests: XCTestCase {
     func testTheNameChannelAnswersBesideThePages() throws {
         let index = try TempIndex(documents: 2, pagesPerDocument: 1)
         let payload = try payload(index.makeServer(), query: "document-1")
-        let names = try XCTUnwrap(payload["name_matches"] as? [[String: Any]])
-        XCTAssertEqual(names.count, 1)
-        XCTAssertEqual(names[0]["doc_id"] as? Int64 ?? -1, 1)
-        XCTAssertEqual(names[0]["path"] as? String,
+        // Des IDENTIFIANTS (lot AG1) : le document est écrit une fois, dans
+        // `documents`, qu'il réponde par son nom, par ses pages ou les deux.
+        XCTAssertEqual(payload["name_matches"] as? [Int64], [1])
+        let documents = try XCTUnwrap(payload["documents"] as? [String: [String: Any]])
+        XCTAssertEqual(documents["1"]?["path"] as? String,
                        "Users/essai/Livres/document-1.pdf")
-        // Le lien mène à la PAGE 1 : un nom ne désigne aucune page, et c'est le
-        // point d'entrée du document.
-        XCTAssertEqual(names[0]["link"] as? String, "fouine://open?doc=1&page=1")
-        XCTAssertEqual(payload["fuzzy_fallback"] as? Bool, false)
+        XCTAssertNil(payload["fuzzy_fallback"])
     }
 
-    /// Aucun nom ne répond : la clé est là, vide. Un champ ABSENT n'apprend
-    /// rien à un modèle — c'est la règle de tout le fichier `SearchTool`.
-    func testTheKeyIsThereEvenWhenNoNameAnswers() throws {
+    /// Aucun nom ne répond : pas de clé (lot AG1, un champ absent vaut sa
+    /// valeur ordinaire).
+    func testTheKeyIsAbsentWhenNoNameAnswers() throws {
         let index = try TempIndex()
         let payload = try payload(index.makeServer(), query: "electrolyse")
-        XCTAssertEqual((payload["name_matches"] as? [[String: Any]])?.count, 0)
+        XCTAssertNil(payload["name_matches"])
     }
 
     /// `electrolyze` n'existe nulle part ; `electrolyse` est sur toutes les

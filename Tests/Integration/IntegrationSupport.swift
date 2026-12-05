@@ -78,32 +78,33 @@ struct FixtureFile: Decodable {
     let fixtures: [String: FixtureCase]
 }
 
-// MARK: - Schéma JSON de `fouine search` (§4.3, gelé)
+// MARK: - Schéma JSON de `fouine search` (§4.3, forme courte du lot AG1)
+//
+// Un champ absent vaut sa valeur ordinaire : pas de `source` = texte natif,
+// pas de `fuzzy_distance` = mot exact. Le chemin est écrit UNE fois par
+// document, dans `documents` ; le décodage le recopie sur chaque hit pour que
+// les recettes comparent des chemins comme avant.
 
-struct SearchHit: Decodable {
+struct SearchHit {
     let docID: Int64
+    /// Le chemin ABSOLU du document (ou le chemin dans le volume, s'il est
+    /// démonté).
     let path: String
-    let folder: String
     let page: Int
-    let score: Double
+    let relevancePct: Int
+    /// `native`, `ocr` ou `transcript`.
     let source: String
-    let engine: String
     let fuzzyDistance: Int
     let snippet: String
-    /// Le lien `fouine://` qui rouvre Fouine sur cette page (lot INT-L1).
-    let link: String
+}
 
-    enum CodingKeys: String, CodingKey {
-        case docID = "doc_id"
-        case path, folder, page, score, source, engine, snippet, link
-        case fuzzyDistance = "fuzzy_distance"
-    }
+struct NameMatch {
+    let docID: Int64
+    let path: String
 }
 
 struct SearchPayload: Decodable {
-    let query: String
-    let offset: Int?
-    let hasMore: Bool?
+    let nextOffset: Int?
     let elapsedMS: Double
     let totalPages: Int
     let totalDocs: Int
@@ -116,26 +117,57 @@ struct SearchPayload: Decodable {
     /// tolérant les fautes (lot MP1, C2-08). Absent quand cela n'a pas eu lieu.
     let fuzzyFallback: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case query, hits, facets, offset
-        case hasMore = "has_more"
+    var hasMore: Bool { nextOffset != nil }
+
+    private struct Document: Decodable { let path: String }
+    private struct RawHit: Decodable {
+        let doc_id: Int64
+        let page: Int
+        let relevance_pct: Int
+        let source: String?
+        let fuzzy_distance: Int?
+        let snippet: String
+    }
+    private enum CodingKeys: String, CodingKey {
+        case hits, facets, documents
+        case nextOffset = "next_offset"
         case elapsedMS = "elapsed_ms"
         case totalPages = "total_pages"
         case totalDocs = "total_docs"
         case nameMatches = "name_matches"
         case fuzzyFallback = "fuzzy_fallback"
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let documents = try c.decode([String: Document].self, forKey: .documents)
+        func path(_ id: Int64) -> String { documents[String(id)]?.path ?? "" }
+        nextOffset = try c.decodeIfPresent(Int.self, forKey: .nextOffset)
+        elapsedMS = try c.decode(Double.self, forKey: .elapsedMS)
+        totalPages = try c.decode(Int.self, forKey: .totalPages)
+        totalDocs = try c.decode(Int.self, forKey: .totalDocs)
+        facets = try c.decodeIfPresent([String: [String: Int]].self, forKey: .facets)
+        fuzzyFallback = try c.decodeIfPresent(Bool.self, forKey: .fuzzyFallback)
+        hits = try c.decode([RawHit].self, forKey: .hits).map {
+            SearchHit(docID: $0.doc_id, path: path($0.doc_id), page: $0.page,
+                      relevancePct: $0.relevance_pct, source: $0.source ?? "native",
+                      fuzzyDistance: $0.fuzzy_distance ?? 0, snippet: $0.snippet)
+        }
+        nameMatches = try c.decodeIfPresent([Int64].self, forKey: .nameMatches)?
+            .map { NameMatch(docID: $0, path: path($0)) }
+    }
 }
 
-struct NameMatch: Decodable {
-    let docID: Int64
-    let path: String
-    let folder: String
-    let link: String
+extension Recette {
+    /// Le chemin d'une fixture tel que la recherche le rend : absolu.
+    static func absolute(_ path: String) -> String {
+        path.hasPrefix("/") ? path : "/" + path
+    }
 
-    enum CodingKeys: String, CodingKey {
-        case path, folder, link
-        case docID = "doc_id"
+    /// Le mot de provenance d'une fixture (`ocr_accurate`, …) tel que la
+    /// recherche le rend : `ocr` pour toute lecture sur l'image.
+    static func sourceLabel(_ source: String) -> String {
+        source.hasPrefix("ocr") ? "ocr" : source
     }
 }
 

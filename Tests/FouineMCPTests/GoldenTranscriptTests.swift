@@ -20,6 +20,7 @@
 
 import Foundation
 import XCTest
+import FouineCore
 import FouineMCP
 import FouineMCPKit
 
@@ -122,13 +123,12 @@ final class GoldenTranscriptTests: XCTestCase {
         let text = String(decoding: response, as: UTF8.self)
         XCTAssertFalse(text.contains("9999999"),
                        "dix-sept chiffres significatifs dans la réponse : \(text)")
-        // Et le ratio du budget reste un NOMBRE JSON, pas une chaîne :
-        // `outputSchema` annonce `"type": "number"`.
-        let payload = try JSONMatch.object(response)
-        let structured = ((payload["result"] as? [String: Any])?["structuredContent"]
-                           as? [String: Any]) ?? [:]
-        let budget = try XCTUnwrap(structured["disk_budget"] as? [String: Any])
-        XCTAssertNotNil(budget["ratio_now"] as? NSNumber)
+        // Le dernier décimal publié, `ocr_confidence` de `fouine_read_page`,
+        // passe par `JSONNumber.rounded` : il sort court, et reste un NOMBRE
+        // JSON (`outputSchema` annonce `"type": "number"`).
+        let data = try JSONSerialization.data(
+            withJSONObject: ["ocr_confidence": JSONNumber.rounded(16.63, places: 2)])
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"ocr_confidence":16.63}"#)
     }
 
     // MARK: - Lecture des fichiers

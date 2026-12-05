@@ -4,63 +4,6 @@ import Foundation
 import ArgumentParser
 import FouineCore
 
-/// Le CONTRAT GELÉ d'un résultat (§4.3), en un seul endroit — constat CM-22.
-/// UN SEUL constructeur : deux constructeurs voisins avaient divergé parce que
-/// rien ne les obligeait à se ressembler, et un script qui lisait
-/// `hits[].folder` cassait selon le mode de recherche.
-enum SearchJSON {
-
-    /// `score` est ARRONDI À 4 DÉCIMALES (constat CM-21) : la CLI publiait
-    /// 17 chiffres significatifs (`-39.03995683050397`) dans un contrat gelé
-    /// dont d'autres programmes dépendent — ce sont 17 chiffres qui bougeront
-    /// au premier changement de FTS5. C'est la même grandeur, et désormais le
-    /// même arrondi, que le `bm25` de l'outil MCP.
-    ///
-    /// `score` reste OPTIONNEL dans la signature : le contrat gelé l'annonce
-    /// ainsi, et inventer un 0 serait un chiffre faux.
-    /// - Parameters:
-    ///   - relevancePct: la pertinence RELATIVE (`HitRelevance`) — celle que la
-    ///     sortie texte imprime depuis toujours et que le JSON taisait.
-    ///   - time: le moment de l'extrait dans l'enregistrement, pour une page
-    ///     transcrite seulement ; `link` le porte aussi (`&t=`).
-    ///   - slide / embeddedImage: ce que la page DÉSIGNE (`PageLayout`).
-    static func hit(docID: Int64, path: String, folder: String, page: Int,
-                    score: Double?, source: String, engine: String,
-                    fuzzyDistance: Int, snippet: String,
-                    link: String, relevancePct: Int,
-                    time: Int?, slide: Int?, embeddedImage: Int?)
-        -> [String: Any] {
-        var entry: [String: Any] = [
-            "doc_id": docID,
-            "path": path,
-            "folder": folder,
-            "page": page,
-            "source": source,
-            "engine": engine,
-            "fuzzy_distance": fuzzyDistance,
-            "snippet": snippet,
-            // Le lien qui rouvre Fouine sur CETTE page (lot INT-L1) : `path`
-            // est relatif au volume et ne ramène nulle part tout seul.
-            "link": link,
-            // `bm25` À CÔTÉ DE `score`, MÊME NOMBRE (lot CL2, constat PM-16b).
-            // Le serveur MCP appelle `bm25` ce que la CLI appelle `score` : un
-            // programme qui lit les deux surfaces devait connaître les deux
-            // noms du même nombre. `score` RESTE — le §4.3 est gelé —, et c'est
-            // LUI qui est déprécié : « score » ne dit pas de quelle échelle il
-            // parle, alors que `bm25` nomme la sienne. Contrairement à lui,
-            // `bm25` est TOUJOURS présent, `null` pour une page rendue par le
-            // seul canal du sens : une clé absente n'apprend rien.
-            "bm25": score.map { JSONNumber.rounded($0, places: 4) as Any } ?? NSNull(),
-            "relevance_pct": relevancePct,
-            "time_seconds": time.map { $0 as Any } ?? NSNull(),
-            "slide": slide.map { $0 as Any } ?? NSNull(),
-            "embedded_image": embeddedImage.map { $0 as Any } ?? NSNull(),
-        ]
-        if let score { entry["score"] = JSONNumber.rounded(score, places: 4) }
-        return entry
-    }
-}
-
 struct SearchCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "search",
@@ -105,15 +48,21 @@ struct SearchCommand: ParsableCommand {
 
         When the exact search finds nothing, the query is replayed once
         tolerating typos over every document (`fuzzy_fallback` in JSON); the
-        documents whose FILE NAME matches are listed on their own line
-        (`name_matches`).
+        documents whose FILE NAME matches are listed first (`name_matches`).
+
+        Output: pages grouped under their document, `[doc_id] path (N p.)`,
+        then one line per page: `p.N relevance% snippet`, with `(slide N)`,
+        `(picture N in the file)` or `(at mm:ss)` when that is what to cite,
+        and `[ocr]` for text read by OCR. `fouine read <doc_id> <page>` reads
+        a page. This text is also the most compact form for an AI agent;
+        `--json` is for programs (compact when not printed to a terminal).
         """)
 
     @Argument(help: "Query.")
     var query: String
 
-    @Option(name: .long, help: "Number of pages returned (50 by default).")
-    var limit: Int = 50
+    @Option(name: .long, help: "Number of pages returned (10 by default).")
+    var limit: Int = 10
 
     @Option(name: .long, help: "Number of pages to skip (0 by default).")
     var offset: Int = 0
@@ -156,6 +105,10 @@ struct SearchCommand: ParsableCommand {
     @Option(name: .long,
             help: "What surrounds the matched words in a snippet: guillemets (default), brackets, asterisks or none.")
     var mark: MarkArg = .guillemets
+
+    @Option(name: .customLong("snippet-words"),
+            help: "Words of context in each snippet, 8 to 64 (24 by default).")
+    var snippetWords: Int = SearchQuery.agentSnippetWords
 
     @Flag(name: .customLong("no-proximity"),
           help: "Disable the phrase, proximity and file-name ranking bonuses (calibration).")
@@ -201,6 +154,9 @@ struct SearchCommand: ParsableCommand {
         // `--offset` : sortie 64.
         guard limit >= 0 else {
             throw ValidationError("Limit must be non-negative.")
+        }
+        guard snippetWords >= 8, snippetWords <= 64 else {
+            throw ValidationError("--snippet-words must be between 8 and 64.")
         }
         // Une date illisible est une erreur d'ARGUMENT (64), pas une recherche
         // sans borne : filtrer sur rien du tout en silence ferait annoncer un
@@ -293,6 +249,7 @@ struct SearchCommand: ParsableCommand {
             // trouvé — d'où la valeur portée par la requête plutôt que par un
             // paramètre de sortie.
             q.snippetMarkers = mark.value
+            q.snippetWords = snippetWords
             let results = try store.search(q, excludingDocsMatching: negative)
             let hasMore = results.hits.count > limit
             let trimmedHits = Array(results.hits.prefix(limit))
@@ -307,29 +264,17 @@ struct SearchCommand: ParsableCommand {
             let facets = try facet.map {
                 try store.facets(q, by: $0.value, excludingDocsMatching: negative)
             }
-            // LE REPLI EST DIT AVANT LES RÉSULTATS, sur l'ERREUR STANDARD, ET
-            // DANS LES DEUX MODES : c'est le contexte dans lequel les résultats
-            // se lisent (« Villeurbanne » n'est pas « Villeurbane »), et
-            // quelqu'un qui lit du JSON dans son terminal doit le voir aussi.
-            // stderr laisse la sortie exploitable telle quelle par un tube — la
-            // même règle que les autres avertissements de contexte.
-            if results.fuzzyFallback { CLI.warn(SearchAdvice.fuzzyFallback) }
-            // LE QUORUM SE DIT AU MÊME ENDROIT, et pour la même raison : ce qui
-            // suit les pages strictes ne porte pas tous les mots demandés.
-            if results.quorum { CLI.warn(SearchAdvice.quorum) }
-            // L'EXPANSION ORDINAIRE SE DIT AUSSI (lot MC1, PM-13). Pas en même
-            // temps que le repli : celui-ci est déjà une phrase sur les
-            // orthographes proches, et deux avertissements pour un seul fait
-            // se lisent comme deux faits.
-            if results.fuzzyExpanded, !results.fuzzyFallback {
-                CLI.warn(SearchAdvice.fuzzyExpanded)
-            }
-
+            // LE REPLI, LE QUORUM ET L'EXPANSION SONT DITS AVANT LES RÉSULTATS,
+            // dans les deux modes : ce sont les `note:` qui suivent la ligne de
+            // totaux (texte) et la clé `note` (JSON). Ils partaient aussi sur
+            // l'erreur standard, que l'outil Bash d'un agent lit avec la
+            // sortie : deux fois la même phrase (lot AG1).
+            let digest = try digest(store: store, results: trimmedResults,
+                                    facets: facets, hasMore: hasMore)
             if json {
-                try emitJSON(store: store, results: trimmedResults, facets: facets,
-                             offset: offset, hasMore: hasMore)
+                try CLI.printJSON(digest.json())
             } else {
-                try emitText(store: store, results: trimmedResults, facets: facets)
+                print(digest.text())
             }
         }
     }
@@ -385,25 +330,9 @@ struct SearchCommand: ParsableCommand {
     /// lexical les porte tous, par construction ; `terms_missing` n'apparaît
     /// donc jamais ici, seule l'application (qui lit la page) peut le dire.
     private func why(words: [QueryWord], text: String, fuzzyDistance: Int,
-                     tableOfContents: Bool = false,
-                     quorum: Bool = false) -> [String: Any]? {
+                     quorum: Bool = false) -> HitExplanation? {
         HitExplanation(words: words, text: text, fuzzyDistance: fuzzyDistance,
                        textIsWholePage: false, quorum: quorum)
-            .map { HitExplanation.json($0, tableOfContents: tableOfContents) }
-    }
-
-    /// Le lien `fouine://` d'une page, forme choisie par `DeepLink.link` — le
-    /// point unique du dépôt, partagé avec l'application et le serveur MCP :
-    /// trois surfaces qui citeraient la même page autrement produiraient trois
-    /// citations qu'on ne peut pas rapprocher.
-    private static func link(_ row: DocRow?, docID: Int64, page: Int,
-                             time: Int? = nil) -> String {
-        let absolute = row.flatMap { r -> String? in
-            try? VolumeResolver.absolutePath(volUUID: r.record.volUUID,
-                                             relPath: r.record.relPath).path
-        }
-        return DeepLink.link(absolutePath: absolute, docID: docID,
-                             page: page, time: time).absoluteString
     }
 
     // MARK: - Ce que chaque résultat porte en plus (lot CL2 ; PM-19, PM-22)
@@ -471,188 +400,56 @@ struct SearchCommand: ParsableCommand {
         return Decorations(textPages: textPages, times: times)
     }
 
-    // MARK: - Sorties
+    // MARK: - Sortie (lot AG1)
 
-    private func metadata(_ store: GRDBStore, _ results: SearchResults)
-        throws -> (folders: [Int64: String], engines: [Int64: OCREngineID],
-                   rows: [Int64: DocRow]) {
-        var folders: [Int64: String] = [:]
-        // Les lignes `docs` sont RETENUES : `folder` et le lien `fouine://`
-        // (lot INT-L1) en viennent tous les deux, et une seconde sonde par
-        // document pour le seul volume serait payée pour rien.
+    /// La page de résultats dans la forme courte partagée avec `fouine_search`
+    /// (`SearchDigest`) : chemin absolu une fois par document, champs par
+    /// défaut omis, texte et JSON tirés du même objet. Le contrat d'avant
+    /// (`score`, `bm25`, `engine`, `link`, `path` relatif au volume…) est
+    /// retiré — décision du 05/12/2026, sans rétro-compatibilité.
+    private func digest(store: GRDBStore, results: SearchResults,
+                        facets: [(String, Int)]?, hasMore: Bool) throws -> SearchDigest {
         var rows: [Int64: DocRow] = [:]
-        for id in Set(results.hits.map(\.docID)) {
-            let row = try store.docRow(id: id)
-            rows[id] = row
-            folders[id] = row?.record.topFolder ?? ""
+        for id in Set(results.hits.map(\.docID) + results.nameMatches.map(\.id)) {
+            rows[id] = try store.docRow(id: id)
         }
-        let keys = results.hits.map { (docID: $0.docID, page: $0.page) }
-        let meta = try store.pageMeta(for: keys)
-        var engines: [Int64: OCREngineID] = [:]
-        for (rowid, value) in meta { engines[rowid] = value.engine }
-        return (folders, engines, rows)
-    }
-
-    private func emitJSON(store: GRDBStore, results: SearchResults,
-                          facets: [(String, Int)]?,
-                          offset: Int, hasMore: Bool) throws {
-        let (folders, engines, rows) = try metadata(store, results)
         let words = explanationWords
-        // LE MÊME TYPE QUE LA SORTIE TEXTE ET QUE LE SERVEUR (`HitRelevance`) :
-        // la formule vivait ici, à la main, et le JSON ne la publiait pas.
         let relevance = HitRelevance.percentages(bm25: results.hits.map(\.score))
         let extras = try decorations(
             store: store,
             pages: results.hits.map { (docID: $0.docID, page: $0.page,
                                        source: $0.source, snippet: $0.snippet) },
             rows: rows)
-        let hits: [[String: Any]] = results.hits.enumerated().map { rank, hit in
-            let rowid = Schema.ftsRowID(docID: hit.docID, page: hit.page)
-            let time = extras.time(docID: hit.docID, page: hit.page)
+        let hits: [SearchDigest.Hit] = results.hits.enumerated().map { rank, hit in
             let label = extras.label(docID: hit.docID, page: hit.page, rows: rows)
-            // LE constructeur du contrat gelé (CM-21, CM-22) : `score` y est
-            // arrondi une fois pour toutes.
-            var entry = SearchJSON.hit(
-                docID: hit.docID, path: hit.path,
-                folder: folders[hit.docID] ?? "", page: hit.page,
-                score: hit.score,
-                source: GRDBStore.sourceLabel(hit.source.rawValue),
-                engine: GRDBStore.engineLabel(engines[rowid] ?? .none),
-                fuzzyDistance: hit.fuzzyDistance, snippet: hit.snippet,
-                // Forme `doc` quand le volume n'est pas monté ; `&t=` quand la
-                // page est une transcription.
-                link: Self.link(rows[hit.docID], docID: hit.docID, page: hit.page,
-                                time: time),
-                relevancePct: relevance[rank], time: time,
-                slide: label.slide, embeddedImage: label.embeddedImage)
-            if let why = self.why(words: words, text: hit.snippet,
-                                  fuzzyDistance: hit.fuzzyDistance,
-                                  tableOfContents: hit.tableOfContents,
-                                  quorum: results.quorum) {
-                entry["why"] = why
-            }
-            return entry
+            return SearchDigest.Hit(
+                docID: hit.docID, page: hit.page, snippet: hit.snippet,
+                relevancePct: relevance[rank], source: hit.source,
+                fuzzyDistance: hit.fuzzyDistance,
+                slide: label.slide, embeddedImage: label.embeddedImage,
+                timeSeconds: extras.time(docID: hit.docID, page: hit.page),
+                explanation: why(words: words, text: hit.snippet,
+                                 fuzzyDistance: hit.fuzzyDistance,
+                                 quorum: results.quorum),
+                tableOfContents: hit.tableOfContents)
         }
-        var payload: [String: Any] = [
-            "query": query,
-            "offset": offset,
-            "has_more": hasMore,
-            "elapsed_ms": JSONNumber.rounded(results.elapsedMS, places: 2),
-            "total_pages": results.totalPages,
-            "total_docs": results.totalDocs,
-            "hits": hits,
-        ]
-        // LES DEUX CLÉS DU LOT MP1, ADDITIVES. `fuzzy_fallback` n'apparaît que
-        // s'il a eu lieu — ce qui est affiché n'est alors plus ce qui a été
-        // demandé, et un script qui l'ignore lit au moins les mêmes hits
-        // qu'avant. `name_matches` est toujours là quand il y a des noms : c'est
-        // un CANAL, pas une note sur les résultats.
-        if results.fuzzyFallback { payload["fuzzy_fallback"] = true }
-        // LA MÊME MÉCANIQUE POUR LE QUORUM (lot RK2) : la clé n'apparaît que
-        // s'il a eu lieu, et elle dit que les pages qui suivent la tête ne
-        // portent pas tous les mots.
-        if results.quorum { payload["quorum"] = true }
-        // `fuzzy_expanded` (lot MC1, PM-13) : additive comme les deux
-        // au-dessus. Elle dit qu'une partie des résultats porte une
-        // orthographe PROCHE du mot tapé — ce que `fuzzy_fallback`, qui ne
-        // parle que du repli, laissait deviner hit par hit.
-        if results.fuzzyExpanded { payload["fuzzy_expanded"] = true }
-        if !results.nameMatches.isEmpty {
-            payload["name_matches"] = try results.nameMatches.map { doc in
-                [
-                    "doc_id": doc.id,
-                    "path": doc.relPath,
-                    "folder": doc.topFolder,
-                    "link": Self.link(try store.docRow(id: doc.id),
-                                      docID: doc.id, page: 1),
-                ] as [String: Any]
-            }
-        }
-        // Le filtre de provenance est publié : sans lui, deux exécutions dont
-        // les totaux diffèrent seraient indiscernables dans un journal.
-        if let source { payload["source"] = source.rawValue }
-        if results.totalsApproximate { payload["totals_approximate"] = true }
-        if let facets, let key = facet {
-            var buckets: [String: Int] = [:]
-            for (name, count) in facets { buckets[name] = count }
-            payload["facets"] = [key.rawValue: buckets]
-        }
-        try CLI.printJSON(payload)
-    }
-
-    private func formatCount(_ count: Int) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.groupingSeparator = " "
-        return f.string(from: NSNumber(value: count)) ?? "\(count)"
-    }
-
-    private func emitText(store: GRDBStore, results: SearchResults,
-                          facets: [(String, Int)]?) throws {
-        let pagesStr = results.totalsApproximate
-            ? "> \(formatCount(results.totalPages))"
-            : "\(results.totalPages)"
-        let docsStr = results.totalsApproximate
-            ? "> \(formatCount(results.totalDocs))"
-            : "\(results.totalDocs)"
-        print("\(pagesStr) page(s) in \(docsStr) document(s) "
-              + String(format: "in %.2f ms", results.elapsedMS))
-        // Le total borné dit que le mot est PARTOUT — et c'est aussi ce qui
-        // vient de coûter sept secondes de `ORDER BY bm25` (A1m-08). Le dire
-        // avant les résultats : le geste qui répare est un second mot.
-        if results.totalsApproximate { print(SearchAdvice.veryCommonWord) }
-        // LES NOMS DE FICHIER, sur leur propre ligne : ce sont des DOCUMENTS,
-        // pas des pages, et ils ne se mélangent donc pas aux résultats.
-        if !results.nameMatches.isEmpty {
-            let names = results.nameMatches
-                .map { ($0.relPath as NSString).lastPathComponent }
-                .joined(separator: " · ")
-            print("\(results.nameMatches.count) document(s) whose name matches: "
-                  + names)
-        }
-        if results.hits.isEmpty { print("no result"); return }
-        let (folders, _, _) = try metadata(store, results)
-
-        // LE TYPE, PAS LA FORMULE (lot CL2, § « Pour MC4 et CL2 » de MC2) : le
-        // même pourcentage se calculait ici à la main et là-bas dans
-        // `HitRelevance` — deux copies qui n'avaient rien pour rester
-        // identiques, comme `score` et `bm25` avant elles. Le chiffre imprimé
-        // ne bouge pas ; il a désormais un seul auteur, et il est publié.
-        var percentages: [Int64: Int] = [:]
-        let relevance = HitRelevance.percentages(bm25: results.hits.map(\.score))
-        for (rank, hit) in results.hits.enumerated() {
-            percentages[Schema.ftsRowID(docID: hit.docID, page: hit.page)] =
-                relevance[rank]
-        }
-        for group in ResultGrouping.group(results.hits) {
-            let folder = folders[group.docID] ?? ""
-            print("")
-            print("• [\(group.docID)] \(folder) · \(group.path)")
-            // « loaded » et non « matched » : le compte porte sur les hits
-            // rendus (limite de la requête), pas sur toutes les pages du document
-            // qui répondent (audit A12).
-            print("  \(group.pageCount) page(s) loaded, first page "
-                  + "\(group.firstPage)")
-            for hit in group.hits {
-                let pct = percentages[Schema.ftsRowID(docID: hit.docID,
-                                                      page: hit.page)] ?? 100
-                let fuzzy = hit.fuzzyDistance > 0 ? "  ~d\(hit.fuzzyDistance)" : ""
-                let src = GRDBStore.sourceLabel(hit.source.rawValue)
-                // Colonnes calées à la main : `%-5d` et `%3d` de
-                // `String(format:)` liraient un `Int` sur 32 bits (CM-05), et
-                // le seul service qu'ils rendaient ici était l'alignement.
-                let page = "\(hit.page)".padding(toLength: max(5, "\(hit.page)".count),
-                                                 withPad: " ", startingAt: 0)
-                let pctText = String(repeating: " ",
-                                     count: max(0, 3 - "\(pct)".count)) + "\(pct)"
-                let excerpt = hit.snippet.replacingOccurrences(of: "\n", with: " ")
-                print("    p.\(page) \(pctText)%  \(excerpt) [\(src)]\(fuzzy)")
-            }
-        }
-        if let facets, let key = facet, !facets.isEmpty {
-            print("")
-            print("facet \(key.rawValue):")
-            for (name, count) in facets { print("  \(name)  \(count)") }
-        }
+        let notes = [results.totalsApproximate ? SearchAdvice.veryCommonWord : nil,
+                     results.fuzzyFallback ? SearchAdvice.fuzzyFallback : nil,
+                     results.fuzzyExpanded && !results.fuzzyFallback
+                        ? SearchAdvice.fuzzyExpanded : nil,
+                     results.quorum ? SearchAdvice.quorum : nil].compactMap { $0 }
+        return SearchDigest(
+            hits: hits,
+            documents: rows.map { SearchDigest.Document(id: $0.key,
+                                                        record: $0.value.record,
+                                                        links: false) },
+            nameMatches: results.nameMatches.map(\.id),
+            totalPages: results.totalPages, totalDocs: results.totalDocs,
+            totalsApproximate: results.totalsApproximate, notes: notes,
+            quorum: results.quorum, fuzzyFallback: results.fuzzyFallback,
+            fuzzyExpanded: results.fuzzyExpanded,
+            facet: facet.flatMap { key in facets.map { (key.rawValue, $0) } },
+            more: hasMore ? .offset(offset + results.hits.count) : nil,
+            elapsedMS: results.elapsedMS)
     }
 }

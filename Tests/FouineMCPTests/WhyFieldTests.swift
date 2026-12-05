@@ -15,7 +15,7 @@ final class WhyFieldTests: XCTestCase {
         let why = SearchTool.why(HitExplanation.words(ofQuery: "electrolyse"),
                                  text: "«electrolyse» enthalpie page 1",
                                  fuzzyDistance: 0)
-        let object = try XCTUnwrap(why as? [String: Any])
+        let object = HitExplanation.json(try XCTUnwrap(why))
         XCTAssertEqual(object["kind"] as? String, "exact")
         XCTAssertEqual(object["terms_found"] as? [String], ["electrolyse"])
     }
@@ -27,21 +27,38 @@ final class WhyFieldTests: XCTestCase {
         let why = SearchTool.why(
             HitExplanation.words(ofQuery: "electrolyse enthalpie"),
             text: "…«electrolyse» du sel fondu…", fuzzyDistance: 0)
-        let object = try XCTUnwrap(why as? [String: Any])
+        let object = HitExplanation.json(try XCTUnwrap(why))
         XCTAssertEqual(object["kind"] as? String, "exact")
         XCTAssertEqual(object["terms_found"] as? [String],
                        ["electrolyse", "enthalpie"])
         XCTAssertNil(object["terms_missing"])
     }
 
-    func testWhyIsNullRatherThanAbsentWhenThereIsNothingToSay() {
-        // Un champ ABSENT n'apprend rien à un modèle : c'est la règle de tout
-        // `SearchTool`, et elle vaut aussi pour `why`. Ici la page a été
-        // appariée par une VARIANTE que l'extrait ne montre pas : impossible de
-        // dire laquelle, donc on se tait.
+    func testWhyIsAbsentWhenThereIsNothingToSay() {
+        // Ici la page a été appariée par une VARIANTE que l'extrait ne montre
+        // pas : impossible de dire laquelle, donc on se tait.
         let why = SearchTool.why(HitExplanation.words(ofQuery: "catalyseur"),
                                  text: "…suite du paragraphe…", fuzzyDistance: 1)
-        XCTAssertTrue(why is NSNull)
+        XCTAssertNil(why)
+    }
+
+    /// `SearchDigest` ne publie `why` que quand il dit autre chose qu'« exact »
+    /// (lot AG1) : un hit exact a ses mots surlignés dans l'extrait.
+    func testAnExactHitCarriesNoWhy() {
+        let exact = SearchDigest.Hit(docID: 1, page: 1, snippet: "«a»", relevancePct: 100,
+                                     source: .native, fuzzyDistance: 0,
+                                     explanation: .exact(terms: ["a"]))
+        let partial = SearchDigest.Hit(docID: 1, page: 2, snippet: "«a»", relevancePct: 90,
+                                       source: .native, fuzzyDistance: 0,
+                                       explanation: .partial(found: ["a"], missing: []))
+        let digest = SearchDigest(hits: [exact, partial],
+                                  documents: [.init(id: 1, path: "/a.pdf", mounted: true,
+                                                    pages: 2)],
+                                  totalPages: 2, totalDocs: 1)
+        let hits = digest.json()["hits"] as? [[String: Any]] ?? []
+        XCTAssertNil(hits.first?["why"])
+        XCTAssertEqual((hits.last?["why"] as? [String: Any])?["kind"] as? String, "partial")
+        XCTAssertTrue(digest.text().contains("p.2 90% «a» [partial]"), digest.text())
     }
 
     func testNotesCumulate() {

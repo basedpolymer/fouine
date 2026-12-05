@@ -15,6 +15,24 @@ The authoritative version number lives in the `VERSION` file and in
 `Sources/FouineCore/Version.swift`; the two must agree (`make check-version`).
 See `RELEASING.md`.
 
+## [1.2.0] — unreleased
+
+### Changed
+
+- **Assistants use far fewer tokens to search your documents.** Results come
+  back in a short form: each document's path once, nothing repeated, nothing
+  empty. Ten results now take a third of the space, with snippets twice as
+  long. *(AG1)*
+- The JSON of `fouine search`, `fouine read` and `fouine list` follows the same
+  short form; scripts that read it need updating. `fouine search` returns 10
+  results by default. *(AG1)*
+- Links that reopen a page in Fouine are only given to Claude Desktop, which
+  makes them clickable. *(AG1)*
+
+### Added
+
+- `fouine mcp status` shows which assistants Fouine is plugged into. *(AG1)*
+
 ## [1.1.1] — 2026-10-23
 
 ### Changed

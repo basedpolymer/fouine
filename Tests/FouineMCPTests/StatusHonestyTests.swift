@@ -34,20 +34,12 @@ final class StatusHonestyTests: XCTestCase {
                 as? [String: Any])
 
         XCTAssertEqual(agent["healthy"] as? Bool, false)
-        // `alive` et `stale` sont CEUX de la ligne de commande : c'est la
-        // contradiction qui disparaît, pas une seconde lecture de la table.
-        XCTAssertEqual(agent["alive"] as? Bool, false)
-        XCTAssertEqual(agent["stale"] as? Bool, true)
-        XCTAssertEqual(agent["report_detail"] as? String, "SIGTERM received")
-        XCTAssertEqual(agent["report_phase"] as? String, "stopped")
-        // L'ÂGE, à la seconde près mais pas à la seconde figée : entre la
-        // fabrication de la base et l'appel, une machine chargée passe la
-        // seconde suivante, et le test rougissait sur « 94 ≠ 93 » (lot BT1).
-        // Ce qui compte est que l'âge soit PUBLIÉ et CALCULÉ depuis
-        // `updatedAt` — ni nul, ni absent, ni l'instant présent.
-        let age = try XCTUnwrap(agent["last_report_seconds"] as? Int)
-        XCTAssertGreaterThanOrEqual(age, 93, "âge publié : \(age) s")
-        XCTAssertLessThan(age, 120, "âge publié : \(age) s")
+        // DEUX CLÉS (lot AG1) : le verdict, et la phrase qui dit ce que
+        // l'agent a rapporté en dernier — la phase et son détail en anglais.
+        XCTAssertEqual(Set(agent.keys), ["healthy", "summary"])
+        let summary = agent["summary"] as? String ?? ""
+        XCTAssertTrue(summary.hasSuffix(" — stopped: SIGTERM received"),
+                      summary)
     }
 
     /// Aucun rapport : personne n'a jamais armé la mise à jour automatique, ou
@@ -61,8 +53,8 @@ final class StatusHonestyTests: XCTestCase {
             statusTool(index).call(arguments: [:]).structured["agent"]
                 as? [String: Any])
         XCTAssertEqual(agent["healthy"] as? Bool, true)
-        XCTAssertNil(agent["alive"])
-        XCTAssertNil(agent["stale"])
+        XCTAssertFalse((agent["summary"] as? String ?? "").contains(" — "),
+                       "aucun rapport : rien à citer")
     }
 
     // MARK: - Le budget (PM-32)

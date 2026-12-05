@@ -120,13 +120,13 @@ final class ScopeTests: XCTestCase {
         XCTAssertEqual(labels, ["Livres", "M2SU"])
     }
 
-    /// La clé est TOUJOURS là : `null` sans périmètre, l'objet sinon. Une clé
-    /// absente n'apprend rien à un agent qui ne trouve pas un document.
+    /// Absente sans périmètre (lot AG1 : un champ absent vaut sa valeur
+    /// ordinaire), l'objet sinon — et le texte le dit en toutes lettres.
     func testStatusPublishesTheScope() throws {
         let index = try ScopedIndex()
         let whole = try structured(try call("fouine_status", [:],
                                             on: index.makeServer(folders: nil)))
-        XCTAssertTrue(whole["scope"] is NSNull, String(describing: whole["scope"]))
+        XCTAssertNil(whole["scope"], String(describing: whole["scope"]))
         XCTAssertEqual(whole["documents"] as? Int, 6)
 
         let scoped = try structured(try call("fouine_status", [:],
@@ -136,10 +136,12 @@ final class ScopeTests: XCTestCase {
         // `documents` compte DANS le périmètre — annoncer six documents quand
         // on n'en sert que deux ferait conclure au modèle qu'il a mal cherché.
         XCTAssertEqual(scoped["documents"] as? Int, 2)
-        // `pages_indexed` reste celui de tout l'index, et la note le dit.
+        // `pages_indexed` reste celui de tout l'index, et le texte le dit.
         XCTAssertEqual(scoped["pages_indexed"] as? Int, 12)
-        XCTAssertTrue((scope["note"] as? String ?? "").contains("pages_indexed"),
-                      String(describing: scope["note"]))
+        let text = try XCTUnwrap(((try call("fouine_status", [:],
+            on: index.makeServer(folders: ["Livres"]))["content"] as? [[String: Any]])?
+            .first?["text"]) as? String)
+        XCTAssertTrue(text.contains("scope: only Livres"), text)
     }
 
     /// L'étiquette est canonisée comme partout ailleurs (`FolderCheck`) : une
@@ -161,10 +163,13 @@ final class ScopeTests: XCTestCase {
         let payload = try structured(try call("fouine_search",
                                               ["query": "electrolyse", "limit": 50],
                                               on: server))
-        let folders = (payload["hits"] as? [[String: Any]])?
-            .compactMap { $0["folder"] as? String }
-        XCTAssertFalse(folders?.isEmpty ?? true, "la recherche doit rendre des pages")
-        XCTAssertEqual(Set(folders ?? []), ["Livres"])
+        XCTAssertFalse((payload["hits"] as? [Any])?.isEmpty ?? true,
+                       "la recherche doit rendre des pages")
+        // Le dossier se lit dans le chemin du document (lot AG1).
+        let paths = (payload["documents"] as? [String: [String: Any]])?.values
+            .compactMap { $0["path"] as? String } ?? []
+        XCTAssertFalse(paths.isEmpty)
+        XCTAssertTrue(paths.allSatisfy { $0.contains("/Livres/") }, "\(paths)")
     }
 
     /// Un `folder` hors périmètre est refusé avec la phrase de `FolderCheck`,
@@ -237,9 +242,11 @@ final class ScopeTests: XCTestCase {
         let server = index.makeServer(folders: ["Livres", "M2SU"])
         let payload = try structured(try call("fouine_list_documents",
                                               ["limit": 50], on: server))
-        let folders = (payload["documents"] as? [[String: Any]])?
-            .compactMap { $0["folder"] as? String }
-        XCTAssertEqual(Set(folders ?? []), ["Livres", "M2SU"])
+        let paths = (payload["documents"] as? [[String: Any]])?
+            .compactMap { $0["path"] as? String } ?? []
+        XCTAssertEqual(paths.count, 4)
+        XCTAssertTrue(paths.allSatisfy { $0.contains("/Livres/") || $0.contains("/M2SU/") },
+                      "\(paths)")
         XCTAssertEqual(payload["total"] as? Int, 4)
     }
 

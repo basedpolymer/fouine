@@ -61,7 +61,8 @@ fouine mcp install
 The command looks for your applications and configures the server:
 
 - Claude Desktop: updates `claude_desktop_config.json` in Application Support
-  (backup first as `.fouine-bak`, atomic write);
+  (backup first as `.fouine-bak`, atomic write), with `--links` so that answers
+  carry clickable [links](#citing-a-page);
 - Claude Code: runs `claude mcp add --scope user fouine -- <path> mcp --stdio`
   if the `claude` client is on the `PATH`;
 - Cursor: configures `~/.cursor/mcp.json`;
@@ -79,8 +80,26 @@ have added to it, such as an `env` block. The command uses
 configuration survives app updates.
 
 Useful options: `--client claude-desktop` (or `claude-code`, `cursor`, `codex`,
-`antigravity`) targets one client; `--dry-run` shows what would be written
-without touching a file; `--json` prints a machine-readable result.
+`antigravity`) targets one client; `--folders <labels>` serves only some roots
+(see [restricting what an assistant can see](#restricting-what-an-assistant-can-see));
+`--dry-run` shows what would be written without touching a file; `--json` prints
+a machine-readable result.
+
+`fouine mcp status` shows where Fouine is plugged in, client by client, without
+changing anything:
+
+```
+$ fouine mcp status
+claude-desktop: not in claude_desktop_config.json
+claude-desktop-extension: installed · version 1.2.0
+claude-code: configured · Scope: User config (available in all your projects) · Command: /usr/local/bin/fouine · Args: mcp --stdio
+cursor: not installed
+codex: not installed
+antigravity: configured (/usr/local/bin/fouine mcp --stdio)
+```
+
+Run it when an assistant no longer finds Fouine: a client update or a reset
+of its settings can remove the entry, and nothing else says so.
 
 ### Claude Desktop, the `.mcpb` extension
 
@@ -110,14 +129,17 @@ If you prefer to configure it by hand, in
   "mcpServers": {
     "fouine": {
       "command": "/usr/local/bin/fouine",
-      "args": ["mcp", "--stdio"]
+      "args": ["mcp", "--stdio", "--links"]
     }
   }
 }
 ```
 
 This assumes the command line is installed (Settings ▸ Advanced ▸ "Install the
-command line tool…"). Restart Claude Desktop.
+command line tool…"). Restart Claude Desktop. `--links` gives each document its
+`fouine://` address, which Claude Desktop shows as a link; leave it out for a
+client that shows plain text, where an address costs about 150 characters per
+document for nothing.
 
 The server's log is in `~/Library/Logs/Claude/mcp-server-fouine.log`. Look there
 first when something goes wrong, whichever way you installed it.
@@ -133,8 +155,11 @@ command to run; without it, `mcp` and `--stdio` are read as options of the
 client, and the command either fails or registers a server that does not start.
 Check with `claude mcp list`.
 
-Claude Code does not install `.mcpb` extensions: use the command above, with
-`/usr/local/bin/fouine` installed (or the full path inside the app).
+Claude Code does not install `.mcpb` extensions, and the extension installed in
+Claude Desktop does not serve Claude Code, not even in a terminal on the same
+Mac: each client reads its own list of servers. Use the command above, with
+`/usr/local/bin/fouine` installed (or the full path inside the app), or
+`fouine mcp install --client claude-code`. `fouine mcp status` shows both.
 
 ### Cursor
 
@@ -247,7 +272,7 @@ the scope already written.
 What is outside the scope does not exist for that server:
 
 - `fouine_status.roots` lists only the served roots, and `scope` carries them
-  (`null` without the option);
+  (absent without the option);
 - `fouine_search` never returns a page from elsewhere. A `folder` outside the
   scope is refused with a message naming only the served roots, the same refusal
   an invented label gets. A `lang` outside the scope is refused the same way, and
@@ -258,16 +283,13 @@ What is outside the scope does not exist for that server:
 - `fouine_list_documents` lists and counts the scope only.
 
 `documents` in `fouine_status` is the count inside the scope; `pages_indexed`
-still describes the whole index, which `scope.note` states explicitly. A label that names no root does not stop the
+still describes the whole index, and the text form says so. A label that names no root does not stop the
 server: it starts, and every tool returns an error naming the roots that exist.
 `fouine mcp` on a readable index, however, exits with code 64 before answering
 anything.
 
 ```json
-"scope": {
-  "folders": ["Livres", "M2SU"],
-  "note": "This server only serves these roots; anything else is invisible to it. …"
-}
+"scope": {"folders": ["Livres", "M2SU"]}
 ```
 
 This is a reading scope: the documents stay indexed, searched by the app and
@@ -283,19 +305,24 @@ file at the top of the root. See
 
 | Tool | What it answers |
 |---|---|
-| `fouine_status` | what is in the index, and is anything missing from it right now? |
 | `fouine_search` | which pages talk about this? (and, per hit, what the page really is: a slide, a moment in a recording, a picture inside a file) |
 | `fouine_read_page` | what does this page say, exactly, and what does "page N" actually mean here? |
-| `fouine_list_documents` | what is in the index, and why is this document missing? |
+| `fouine_list_documents` | what is in a folder, what changed recently, and why is this document missing? |
+| `fouine_status` | is anything missing from the index right now? |
 
-That is also the order in which an assistant should discover them, and the order
-of `tools/list`.
+An assistant starts with `fouine_search`, reads with `fouine_read_page`, and
+calls `fouine_status` only when a search finds less than expected.
 
-Each tool returns its result twice: in `structuredContent`, validated by its
-`outputSchema`, and in a `content` block of type `text` that carries the same
-JSON, serialised. The specification recommends this, and it lets a client that
-does not handle structured output work anyway. It is also why the size limit
-counts the payload twice.
+Each tool returns its result in two forms with the same content. The `content`
+block carries a text form written for a model: one line per document, one line
+per page, nothing repeated. `structuredContent` carries short JSON, validated by
+the tool's `outputSchema`, for programs: scripts, and agents that call tools from
+code ("code mode"). Claude Code and Claude Desktop give the model the text form.
+
+The JSON follows one rule: **an absent field has its ordinary value**. A hit
+with no `slide` is not a slide, a page with no `source` is native text, a reply
+with no `quorum` means every page carries every word. The `outputSchema` states
+this once, so no reply has to spell out `null`, `false` or `0`.
 
 All four carry the same annotations: `readOnlyHint: true`, `destructiveHint:
 false`, `idempotentHint: true`, `openWorldHint: false`. A client reads them
@@ -307,89 +334,55 @@ these tools can modify anything, and they only reach your index.
 ```json
 {"jsonrpc":"2.0","id":4,"method":"tools/call",
  "params":{"name":"fouine_search",
-           "arguments":{"query":"electrolyse","limit":2}}}
+           "arguments":{"query":"electrolyse","limit":3}}}
 ```
+
+The text form:
+
+```
+196 pages in 52 documents
+[851] /Users/…/UE de spécialisation de M2.pdf (324 p.)
+  p.28 100% …«Électrolyse» chlore-soude / «électrolyse» du chlorate de sodium…
+[782] /Users/…/Chimie tout-en-un PC-PC (2019).pdf (1053 p.)
+  p.390 95% …Sous quelle forme récupère-t-on le fer en fin d'«électrolyse»?… [ocr]
+[780] /Users/…/CAPES Tome 2 - Chimie.pdf (800 p.)
+  p.340 73% …la synthèse électrochimique est la seule voie possible. • «Électrolyse»…
+more: cursor="eyJmIjoiNWQzN2FmMDY4ZjlmZDZhYTI2NTQ3YTliIiwibyI6MywidiI6MX0"
+```
+
+The JSON:
 
 ```json
 {
+  "total_pages": 196, "total_docs": 52,
   "hits": [
-    {"doc_id": 116, "page": 286,
-     "path": "Users/…/Modern Aspects of Electrochemistry No. 26.pdf",
-     "abs_path": "/Users/…/Modern Aspects of Electrochemistry No. 26.pdf",
-     "folder": "Books", "ext": "pdf",
-     "link": "fouine://open?path=/Users/…/Modern%20Aspects…pdf&page=286",
-     "snippet": "…La Physicochemie des Bains d'«Electrolyse» de l'Aluminium…",
-     "bm25": -9.9472, "relevance_pct": 100, "source": "native",
-     "engine": "none", "fuzzy_distance": 0,
-     "time_seconds": null, "slide": null, "embedded_image": null,
-     "why": {"kind": "exact", "terms_found": ["electrolyse"]}},
-    {"doc_id": 63, "page": 6, "…": "…",
-     "bm25": -9.7413, "relevance_pct": 98,
-     "why": {"kind": "exact", "terms_found": ["electrolyse"]}}
+    {"doc_id": 851, "page": 28, "relevance_pct": 100,
+     "snippet": "…«Électrolyse» chlore-soude / «électrolyse» du chlorate de sodium…"},
+    {"doc_id": 782, "page": 390, "relevance_pct": 95, "source": "ocr",
+     "snippet": "…Sous quelle forme récupère-t-on le fer en fin d'«électrolyse»?…"},
+    {"doc_id": 780, "page": 340, "relevance_pct": 73,
+     "snippet": "…la synthèse électrochimique est la seule voie possible. • «Électrolyse»…"}
   ],
-  "total_pages": 53, "total_docs": 18, "totals_approximate": false,
-  "note": null,
-  "name_matches": [], "fuzzy_fallback": false, "fuzzy_expanded": false,
-  "quorum": false, "documents": {}, "facets": null, "has_more": true,
-  "next_cursor": "eyJmIjoiMGExZjEzY2Q5NTc1YmFlNWQ2YzliZjcwIiwibyI6MywidiI6MX0",
-  "elapsed_ms": 214.02
+  "documents": {
+    "851": {"path": "/Users/…/UE de spécialisation de M2.pdf", "pages": 324},
+    "782": {"path": "/Users/…/Chimie tout-en-un PC-PC (2019).pdf", "pages": 1053},
+    "780": {"path": "/Users/…/CAPES Tome 2 - Chimie.pdf", "pages": 800}
+  },
+  "next_cursor": "eyJmIjoiNWQzN2FmMDY4ZjlmZDZhYTI2NTQ3YTliIiwibyI6MywidiI6MX0"
 }
 ```
 
-### `fouine_status`
-
-Health and coverage of the index. An assistant should call it first: it gives the
-number of documents and pages in the index, how many scanned pages are still
-waiting to be read (`ocr_queue`), and whether a folder is missing because its
-volume is not mounted. It has two optional parameters, `include_roots` and
-`include_agent`, both `true` by default.
-
-The fields that need an explanation:
-
-- `ocr_queue` is the number of scanned pages still waiting for text
-  recognition. Their text is not searchable yet, so read it before concluding
-  that a folder has nothing to say.
-- `disk_budget` gives the size of the index (`bytes`), the budget
-  (`budget_bytes`, 2.5 GB), and where the index stands against it (`ratio_now`,
-  `level`: `ok`, `near`, `over`). `pages_at_budget` estimates how many pages the
-  index would hold when it reaches the budget, and is `null` on an empty index.
-  Nothing stops at 100 %: `level` is a warning, not a failure. **Read
-  `disk_budget.level` before advising to add folders**: on a corpus already
-  `over` budget, every new folder makes the index larger still.
-- `write_lock`: another Fouine process (the app, the agent, a command) is writing
-  to the index. That blocks no read, because SQLite's WAL allows concurrent
-  readers. The field explains why a count can change between two calls.
-- `agent.report_detail` describes what the background agent is doing, in
-  English. The database stores a language-neutral token, which each surface
-  renders in its own language; an unknown token, from an agent of another
-  version, is passed through as it is.
-- `agent.healthy`, `agent.alive` and `agent.stale` give the same verdict as
-  `fouine status --json` on the command line. `healthy` is false when the agent
-  has published a report but is no longer registered with launchd: it ran and
-  it is gone. It stays true when no report exists at all, because nobody ever
-  turned automatic updates on, which is a setting and not a fault.
-- `roots[].path` is `null` when the volume is not mounted, which answers "why have
-  my archives disappeared?".
-- `scope` is `null` when the whole index is served, and otherwise names the only
-  roots this server serves (`fouine mcp --folders`). `documents` is then the count
-  inside that scope, while `pages_indexed` stays index-wide. See
-  [restricting what an assistant can see](#restricting-what-an-assistant-can-see).
-
-`write_lock` is read on every call. Everything else is cached for 60 s, and the
-agent report has its own 60 s cache, because asking launchd can take up to
-500 ms; `include_agent: false` skips it.
-
 ### `fouine_search`
 
-Full-text search, with typing mistakes tolerated. It returns pages, not
-documents: the `(doc_id, page)` pair is the key the next two tools take.
+Full-text search, with typing mistakes tolerated. It returns pages, grouped
+under their document: the `(doc_id, page)` pair is what `fouine_read_page` takes.
 
 | Parameter | Default | Effect |
 |---|---|---|
-| `query` | *required* | bare words = AND, `"phrase"` = exact, `term*` = prefix (4 letters minimum), `-term` = exclude the whole document, `pres:5` (or `near:5`) = within 5 words, `dossier:X` (or `folder:X`) and `ext:pdf` = filters. Never `AND`, `OR` or `NOT`: words are already combined with AND. Any other `word:value` is refused, with the list of filters. `nom:X` (or `name:X`) searches file names only, and on its own returns one line per document; `texte:X` (or `body:X`) searches pages only. Curly quotes count as straight quotes |
+| `query` | *required* | bare words = AND, `"phrase"` = exact, `term*` = prefix (4 letters minimum), `-term` = exclude the whole document, `near:5 a b` = within 5 words. Filters: `folder:X`, `ext:pdf`, `name:X` (file names only; on its own, one line per document), `body:X` (page text only), `path:X`, and `-folder:`, `-ext:`, `-name:`, `-path:` to exclude. The French forms (`dossier:`, `nom:`, `texte:`, `chemin:`, `pres:`) work too. Never `AND`, `OR` or `NOT`: words are already combined with AND. Any other `word:value` is refused, with the list of filters. Curly quotes count as straight quotes |
 | `limit` | `10` | 1 to 50 pages |
 | `cursor` | none | the `next_cursor` of a previous result |
-| `folder` | none | one root label (see `fouine_status.roots`); an unknown label is refused by name |
+| `folder` | none | one root label (see `fouine_status`); an unknown label is refused by name |
 | `ext` | none | one extension, without the dot |
 | `lang` | none | documents written in that language (ISO 639-1); `und` = undetermined |
 | `source` | none | pages whose text has that origin: `native`, `ocr` or `transcript` |
@@ -397,9 +390,8 @@ documents: the `(doc_id, page)` pair is the key the next two tools take.
 | `since` | none | only documents modified on or after that date, `YYYY-MM-DD`. A date written any other way is a tool error naming the format, never a filter silently dropped |
 | `fuzzy` | `auto` | `off`, `auto` (widen only when the exact search finds fewer than 20 pages) or `on` |
 | `facet` | none | also count the results by `doc_year`, `modified_year`, `folder`, `ext`, `source` or `lang`, returned in `facets`. First page only |
-| `compact` | `false` | move the paths out of the hits and into `documents`, one entry per document |
+| `snippet_words` | `24` | words in each snippet, 8 to 64. More words give more context per hit; fewer, a shorter reply |
 | `marks` | `guillemets` | what surrounds the matched words in a snippet: `«…»`, `brackets`, `asterisks` or `none` |
-| `snippet_chars` | `240` | limit on each snippet, 80 to 800 characters. It cuts, it does not widen |
 
 `folder`, `ext` and `lang` are real filters: they enter the query, and the
 totals follow them.
@@ -419,8 +411,9 @@ find the right ones
 
 `source` is the only filter that applies to the page rather than the document:
 one PDF can contain typed pages and scanned pages, and `"source": "ocr"` returns
-only the second kind, in the totals, the facets and `name_matches` too. A document without a single page of that origin does not
-match a query restricted to it. The three values partition the pages.
+only the second kind, in the totals, the facets and `name_matches` too. A
+document without a single page of that origin does not match a query restricted
+to it. The three values partition the pages.
 
 The two years answer two different questions. `facet: "doc_year"` counts the
 year each document carries (its own date, present on most of them);
@@ -430,79 +423,56 @@ that is when the files were last touched. Facets are computed on the first page
 of results only: they describe the whole search, not the slice, and a cursor
 would recompute the same numbers at the cost of a full scan.
 
-`compact: true` solves two problems at once. Ten hits usually come from three or
-four documents, and a flat list makes a model read "ten sources"; and the three
-paths (`path`, `abs_path`, `link`) make up more than half of a normal reply.
-Under `compact`, each hit keeps `doc_id`, `page`, `snippet` and the scores, and
-`documents` lists each document once: `path`, `abs_path`, `folder`, `ext`,
-`n_pages`, `hits` (how many hits of this reply come from it) and `link` to its
-page 1. The link of another page is that link with `&page=N` (plus
-`&t=<time_seconds>` for a recording). Measured: 10 hits over eight documents,
-21 752 → 18 408 bytes; 7 hits from one document, 13 346 → 7 224.
+Reading the output. A hit always carries `doc_id`, `page`, `snippet` and
+`relevance_pct`; `documents` gives each document once, keyed by its `doc_id`,
+with its absolute `path` and its number of `pages`. Everything else appears only
+when it says something:
 
-Reading the output:
-
-- `name_matches` is a second channel: the documents whose file name matches,
-  five at most, with a `link` to their page 1. They are not pages, so they are
-  counted in neither `hits` nor `total_pages`. The key is always present, and
-  empty when no name matches, because an absent field tells a model nothing.
-- `fuzzy_fallback` is `true` when the exact search returned nothing and the query
-  was run once more, tolerating typos across every document. It covers that
-  second run only. **`fuzzy_expanded` is the flag to read**: it is `true` whenever
-  a hit contains a spelling close to a word asked for rather than the word
-  itself, since the ordinary pass also widens below twenty exact pages. What
-  comes back is then not the literal answer to the question asked: each hit
-  carries its `fuzzy_distance`, its `why` says `fuzzy` and names what was
-  `found`, and `note` reports it.
-- `quorum` is `true` when fewer than ten pages contained all the words and the
-  search also returned the pages that contain most of them. The top of the list
-  contains every word, the rest does not: for a model, that is the difference
-  between "these pages answer" and "these pages cover part of the subject". The
-  key is always present, and the command line reports the quorum exactly as
-  this server does. A hit that comes from it says `why: {"kind":
-  "partial"}` with the words its snippet shows, never `exact` with words the page
-  may not contain.
-- `bm25` is FTS5's raw score. It is negative, unbounded, and not comparable
-  between queries. It is a sort key, not a relevance out of 100.
-- `relevance_pct` is the readable one: this hit's score as a share of the
-  best-scoring hit of this reply, 0 to 100, the number the command line prints.
-  It is relative and says nothing absolute: 100 means "nothing here scores
-  higher", never "the answer", and two queries cannot be compared through it.
-  The order of the list can differ from it: under
-  `quorum`, the pages that contain every word stay at the top.
+- `relevance_pct` is this hit's score as a share of the best-scoring hit of this
+  reply, 0 to 100, the number the command line prints. It is relative: 100 means
+  "nothing here scores higher", never "the answer", and two queries cannot be
+  compared through it. Under `quorum`, the pages that contain every word stay at
+  the top whatever their percentage.
+- `slide`, `embedded_image` and `time_seconds` say what the page really is, and
+  the text form puts them on the page's line: `p.2 (slide 2)`, `p.170 (picture
+  117 in the file)`, `p.1 (at 12:40)`. A page of a recording covers about ten
+  minutes of speech, so the moment of the excerpt is what to cite. In a
+  slideshow (`.pptx`, `.odp`), the pictures embedded in the file are pages too,
+  numbered after the slides: a 53-slide deck has 202 pages.
+- `source` is `ocr` (text read from the image) or `transcript` (speech); a page
+  of native text has none. The text form says `[ocr]` or `[transcript]`.
+- `fuzzy_distance` and `why` appear when the page does not carry the exact words
+  asked for. `why.kind` is `partial` (some of the words, under `quorum`) or
+  `fuzzy` (`typed`, `found`, `distance`); an exact hit has its words highlighted
+  in the snippet and needs no explanation. The text form says `[partial]` or
+  `[close spelling: …]`.
+- `name_matches` lists the documents whose file name matches, five at most, by
+  `doc_id`; their paths are in `documents`. They are not pages, so they are
+  counted in neither `hits` nor `total_pages`.
+- `note` carries advice when the results have a limit worth knowing ("very
+  common word — add a second word to narrow the search", the fallback below).
+  Notes accumulate, separated by "·".
+- `fuzzy_expanded: true`: a hit contains a spelling close to a word asked for
+  rather than the word itself. `fuzzy_fallback: true`: the exact search returned
+  nothing and the query was run once more, tolerating typos across every
+  document. Either way, what comes back is not the literal answer to the
+  question asked.
+- `quorum: true`: fewer than ten pages contained all the words, and the search
+  also returned the pages that contain most of them. The top of the list
+  contains every word, the rest does not.
+- `totals_approximate: true` appears beyond 50 000 pages found: the totals are
+  then capped, and the real ones are *at least* that.
 - `total_pages` counts plurals with singulars, so `polymer` also counts the pages
   that only say "polymers".
-- `totals_approximate` is `true` beyond 50 000 pages found: the totals are then
-  capped, and the real ones are *at least* that. `note` then carries "very
-  common word — add a second word to narrow the search". Notes accumulate,
-  separated by "·".
-- `link` reopens Fouine on that page, which is what makes an answer citable. For
-  a transcribed page it carries `&t=<seconds>` and reopens at the right moment.
-- `time_seconds`, `slide` and `embedded_image` say what the page really is. A
-  page of a recording covers about ten minutes of speech, so `time_seconds` (the
-  moment of the excerpt, `null` for anything not transcribed) is what to cite:
-  "at 12 min 40", not "page 2". In a slideshow (`.pptx`, `.odp`), the pictures
-  embedded in the file are pages too, numbered after the slides: a 53-slide deck
-  has 202 pages. `slide` gives the slide number, `embedded_image` says "this is
-  the Nth picture in the file, read by text recognition", and both are `null`
-  for a PDF, whose pages are pages. The boundary is read from the index, and no
-  migration was needed.
-- `why` gives the reason the page is there: `kind` is `exact` (`terms_found`
-  lists the words), `partial` (some of them, under `quorum`) or `fuzzy`
-  (`typed`, `found`, `distance`). It is computed on the snippet, so it never
-  concludes that a word is missing: an exact hit contains every positive word by
-  construction, and the snippet often shows only one. `terms_missing` comes only
-  from the app, which reads the whole page. `why` is `null` when the snippet
-  supports no verdict.
+- `next_cursor` is there when more pages follow. The cursor is opaque and
+  carries a fingerprint of the arguments: pass it back with the same arguments.
+  A cursor taken from another query is refused (`-32602`), which is better than
+  silently returning page 2 of a different search.
 - A refused query is a tool error (`isError: true`), not a JSON-RPC error. The
   `query` argument is a valid string; what the model must rewrite is its
   content. A `-32602` breaks out of the tool loop in several clients, while an
   `isError` puts the sentence where the model reads it and tries again. The
   command line makes the same choice: exit 64 (usage), never 1.
-- `has_more` / `next_cursor`: the cursor is opaque and carries a fingerprint of
-  the arguments. Pass it back with the same arguments; a cursor taken from
-  another query is refused (`-32602`), which is better than silently returning
-  page 2 of a different search.
 
 ### `fouine_read_page`
 
@@ -511,26 +481,28 @@ original file. Parameters: `doc_id` and `page` (required, `page` is 1-indexed),
 `max_chars` (8 000 by default, 200 to 40 000, per page), `offset` (0), and
 `context_pages` (0 to 2 pages before and after).
 
+The text form is one header line, then the page:
+
+```
+[780] CAPES Tome 2 - Chimie.pdf · p.340/800 · printed "338"
+…the text of the page…
+```
+
+- The header says what to cite when it is not the rank of the page: `printed
+  "xi"` (the number printed on the page), `slide 12`, `picture 117 in the file`,
+  `at 12:40`, and `ocr 93%` for a page read from the image. The JSON carries the
+  same as `page_label`, `slide`, `embedded_image`, `time_seconds`, `source` and
+  `ocr_confidence`, each only when it applies.
 - An average page is about 2 500 characters, so the 8 000 default covers almost
-  every page in one call.
-- For a longer page, pass `next_offset` back as `offset` until it is `null`.
-  `total_chars` always gives the whole length.
+  every page in one call. A longer page ends with `(N characters left: offset=…)`;
+  the JSON then carries `next_offset` and `total_chars`. Pass `next_offset` back
+  as `offset` until it is no longer there.
 - Context pages come back closest first (p−1, p+1, p−2, p+2), which is what
   survives if the answer has to be shortened.
-- `ocr_confidence` has a value only for a recognised page. In the output,
-  `source` carries the exact value from the table (`native`, `ocr_accurate`,
-  `transcript`); the input filter `ocr` of `fouine_search` returns
-  `ocr_accurate` pages.
 - A page that exists but whose text was never indexed, such as an image still
   waiting for recognition, comes back as a success, with empty text and a
   `note`. Asking for a page the document does not have is a tool error instead:
   `no page 340 in document 780 (it has 312 pages)`.
-- Four fields say what "page N" really is, because this is the page an
-  assistant is about to quote: `slide` and `embedded_image` for a slideshow,
-  `time_seconds` for a recording (the same as in `fouine_search`, and the `link`
-  carries `&t=`), plus `page_label`, the number printed on the page when it
-  differs from its rank. All four are always present, `null` when they do not
-  apply; the context pages carry them too.
 - `page_label` is read from the PDF itself, which no other page read does.
   Measured against the same index: a page of a 428-page book goes from 12 ms to
   142 ms, a 1 173-page one from 11 ms to 238 ms (medians of three, interleaved).
@@ -538,58 +510,93 @@ original file. Parameters: `doc_id` and `page` (required, `page` is 1-indexed),
   `fouine_search` does not carry it.
 - `page_label` has one limit: a book whose printed number appears only in the
   running head, with no `/PageLabels` dictionary in the file. PDFKit then returns
-  the rank, and the field is `null` rather than a wrong number. This was measured
-  on a real book where page 233 of the index prints "234". A book with roman
-  front matter, on the other hand, is handled: rank 12 comes back as `xi` or
-  `3`. Of 25 books of more than twelve pages, 11 (44 %) have such a shift.
+  the rank, and nothing is said rather than a wrong number. This was measured on
+  a real book where page 233 of the index prints "234". A book with roman front
+  matter, on the other hand, is handled: rank 12 comes back as `xi` or `3`. Of 25
+  books of more than twelve pages, 11 (44 %) have such a shift.
 
 This tool shares its whole implementation with `fouine read` on the command
-line: same reading, same slicing, same keys.
+line: same reading, same slicing, same two forms.
 
 ### `fouine_list_documents`
 
 The contents of the index, with filters. With `state: "failed"`, it answers "why
 is this document not showing up?" in one call. Parameters: `folder`, `ext`,
 `path_contains` (a path fragment, matched literally), `state` (`indexed` by
-default, or `failed`, `skipped`, `pending`, `any`), `limit` (50, up to 200),
+default, or `failed`, `skipped`, `pending`, `any`), `limit` (20, up to 200),
 `cursor`, `order` (`path`, `pages`, `recent`).
 
-- The four states: `indexed` (the text is in the index), `failed` (the
-  extraction failed, and `error` gives the reason), `skipped` (too big, or a
-  format not supported), `pending` (seen by the crawler, not extracted yet).
+```
+37 documents
+[2408] /Users/…/Reptation - le serpent dans le tube.srt · 0 p. · modified 2026-09-28 · failed: extraction: empty subtitle file
+```
+
+- Each document carries `doc_id`, `path`, `pages` and `modified` (the day the
+  file was last changed, `YYYY-MM-DD` in UTC, what `order: "recent"` sorts on).
+- The four states: `indexed` (the text is in the index, and the field is then
+  absent), `failed` (the extraction failed, and `error` gives the reason),
+  `skipped` (too big, or a format not supported), `pending` (seen by the
+  crawler, not extracted yet).
 - `total` is the number of documents the filter keeps, not the number returned.
 - `ocr_pages` gives how many pages come from text recognition. A page
   transcribed from a recording does not count in it.
-- `modified` is when the file was last changed, ISO 8601 in UTC. It is what
-  `order: "recent"` sorts on, so an assistant can see the date it sorts by.
-  `fouine list --json` returns the same instant in the machine's own time zone;
-  this server writes every timestamp in UTC, so that they can be compared with
-  one another. It has nothing to do with `doc_date`.
-- `doc_date` is the date the document carries (`YYYY-MM-DD`, UTC), read from its
+- `doc_date` is the date the document carries (`YYYY-MM-DD`), read from its
   metadata at extraction: PDF `CreationDate`, EPUB `dc:date`, office
   `dcterms:created`, EXIF `DateTimeOriginal`, an email's `Date:` header. It has
-  nothing to do with the file's date, and it is `null` when the document carries
-  none. That is a minority: on a real corpus of 1 883 documents, 1 390 (74 %)
-  have one. `fouine_search`'s `facet: "doc_year"` counts them.
+  nothing to do with the file's date. On a real corpus of 1 883 documents, 1 390
+  (74 %) have one. `fouine_search`'s `facet: "doc_year"` counts them.
+
+`fouine list` on the command line prints the same lines and the same keys.
+
+### `fouine_status`
+
+Health and coverage of the index: the number of documents and pages, how many
+scanned pages are still waiting to be read, which folders are served and whether
+their volume is mounted. It has two optional parameters, `include_roots` and
+`include_agent`, both `true` by default.
+
+```
+5851 documents · 476895 pages · 0 pages waiting for OCR
+index /Users/…/fouine.db: 2.83 GB, budget 2.50 GB (over)
+roots: Livres /Users/…/Livres · M2SU /Users/…/Documents/M2SU
+agent: registered, running (pid 812, last report 40 s ago) — idle: OCR queue empty
+```
+
+- `ocr_queue` is the number of scanned pages still waiting for text
+  recognition. Their text is not searchable yet, so read it before concluding
+  that a folder has nothing to say.
+- `disk_budget` gives the size of the index (`bytes`), the budget
+  (`budget_bytes`, 2.5 GB) and `level`: `ok`, `near` or `over`. Nothing stops at
+  100 %: `level` is a warning, not a failure. **Read it before advising to add
+  folders**: on a corpus already `over` budget, every new folder makes the index
+  larger still.
+- `roots[]` gives each served root, its `label` and `path`, with `unmounted:
+  true` when its volume is not mounted, which answers "why have my archives
+  disappeared?".
+- `agent` says, in one sentence, whether the background agent that keeps the
+  index up to date is healthy (`healthy`, `summary`). `healthy` is false when
+  the agent has published a report but is no longer registered with launchd: it
+  ran and it is gone. It stays true when no report exists at all, because nobody
+  ever turned automatic updates on, which is a setting and not a fault.
+- `write_lock` appears while another Fouine process (the app, the agent, a
+  command) is writing to the index. That blocks no read, because SQLite's WAL
+  allows concurrent readers. It explains why a count can change between two
+  calls.
+- `scope` appears when the server serves only some roots (`fouine mcp
+  --folders`). `documents` is then the count inside that scope, while
+  `pages_indexed` stays index-wide. See
+  [restricting what an assistant can see](#restricting-what-an-assistant-can-see).
+
+`write_lock` is read on every call. Everything else is cached for 60 s, and the
+agent report has its own 60 s cache, because asking launchd can take up to
+500 ms; `include_agent: false` skips it.
 
 ---
 
 ## Citing a page
 
-The three tools that return a page or a document carry a `link` field, a `fouine://` address
-that reopens Fouine on exactly that page. That is what makes an assistant's
-answer verifiable. The citation to write is:
-
-```
-Organic Chemistry — volume 2.pdf, page 87
-fouine://open?path=/Users/…/Organic%20Chemistry.pdf&page=87
-```
-
-The file name, the page, then the link alone on its line (Mail, Notes and word
-processors only make an address clickable when nothing follows it).
-
-**"Page N" is not always what the reader will look for.** Three cases, all
-returned by `fouine_search` itself, plus one from `fouine_read_page`:
+The citation to write is the file name and the page, or what the hit shows
+instead of the page:
 
 | The hit carries | Cite | Rather than |
 |---|---|---|
@@ -598,27 +605,39 @@ returned by `fouine_search` itself, plus one from `fouine_read_page`:
 | `embedded_image: 117` | "a picture inside the file" | page 170, which the reader will never find by flipping through slides |
 | `page_label: "xi"` (read page only) | "page xi" | page 12: the rank in the file, not what is printed on the paper |
 
-For a book with front matter, use `fouine_read_page`, which returns
-`page_label`: the number printed on the page when it differs from its rank (`xi`
-for rank 12). It is deliberately absent from `fouine_search`, because it requires
-opening the PDF, which is fine once and not ten times. One case is not covered: a
-book whose number appears only in the running head, with no `/PageLabels` in the
-file. `page_label` is then `null` rather than wrong, and the link, which is right
-in every case, takes the reader to the page.
+For a book with front matter, use `fouine_read_page`, whose header gives the
+number printed on the page when it differs from its rank (`printed "xi"` for
+rank 12). It is deliberately absent from `fouine_search`, because it requires
+opening the PDF, which is fine once and not ten times.
+
+**Links.** A `fouine://` address reopens Fouine on exactly the cited page, which
+makes an answer verifiable in one click. It is only worth its length where the
+client turns it into a link, so the server writes links only when started with
+`--links`. `fouine mcp install` adds it for Claude Desktop, and the `.mcpb`
+extension carries it. Under `--links`, each document of a search carries its
+link, without a page; the citation appends `&page=N` (or `&t=<time_seconds>` for
+a recording):
+
+```
+Organic Chemistry — volume 2.pdf, page 87
+fouine://open?path=/Users/…/Organic%20Chemistry.pdf&page=87
+```
+
+The file name, the page, then the link alone on its line (Mail, Notes and word
+processors only make an address clickable when nothing follows it).
+`fouine_read_page` gives the link of the page itself, and
+`fouine_list_documents` the link of each document.
 
 There are two forms, in order of preference:
 
 | Form | When | What it is worth |
 |---|---|---|
-| `fouine://open?path=<absolute path>&page=<n>` | the document's volume is mounted (`abs_path` not null) | survives reindexing, a restored database, a change of machine |
-| `fouine://open?doc=<id>&page=<n>` | the volume is not mounted | valid only on this machine and this index: `doc_id` is a row identifier, reassigned by an index rebuilt from scratch |
+| `fouine://open?path=<absolute path>&page=<n>` | the document's volume is mounted | survives reindexing, a restored database, a change of machine |
+| `fouine://open?doc=<id>&page=<n>` | the volume is not mounted (`unmounted: true`) | valid only on this machine and this index: `doc_id` is a row identifier, reassigned by an index rebuilt from scratch |
 
-The server picks the form automatically; there is nothing to request.
-`fouine_list_documents` returns a link without a page, because a listing names
-documents rather than pages. A link can also carry the query (`&q=…`), and the
-app then highlights the words of the citation again.
-
-On a machine without the app, the link does nothing: `Fouine.app` declares the
+The server picks the form automatically. A link can also carry the query
+(`&q=…`), and the app then highlights the words of the citation again. On a
+machine without the app, the link does nothing: `Fouine.app` declares the
 scheme, not the server.
 
 ---
@@ -637,19 +656,11 @@ scheme, not the server.
   *text* Fouine extracted or recognised, plus the absolute path of the file.
   Opening the PDF is up to you. A search server that returned whole documents
   would leak context and raise copyright issues.
-- It never returns an unlimited answer. Each answer stays under 60 000
-  characters (~20 000 tokens), counted on the message as the client receives it,
-  so both copies of the payload, the text block and the structured object.
-  Beyond that, snippets are shortened first, then items are dropped, and the
-  answer carries `truncated: true` with a cursor when the tool paginates. A
-  truncation is never silent, and the JSON is never cut in half. Counting both
-  copies matters: counted once, `fouine_list_documents` at 200 would send 115 484
-  characters on the wire, twice the limit, without setting `truncated`; counted
-  twice, the same call returns 57 720 and sets it. The `content` block is still
-  sent next to `structuredContent`, although the specification only recommends
-  it and it doubles the cost of every answer. It will be dropped once real
-  clients show they can do without it, because a structured-only server would
-  return nothing readable to clients older than structured output.
+- It never returns an unlimited answer. Each answer stays under about 60 000
+  characters (~20 000 tokens) for its two forms together. Beyond that, snippets
+  are shortened first, then items are dropped, and the answer says so
+  (`truncated: true`, "(shortened to fit the size limit)") with a cursor when the
+  tool paginates. A truncation is never silent, and the JSON is never cut in half.
 - It does not go out on the network, ever. The connections Fouine can make are
   listed in [privacy](privacy.md), and none of them comes from the server.
 
@@ -670,6 +681,21 @@ then the median of four:
 | `fouine_list_documents` | 102.7 ms | 64.8 ms |
 
 Resident memory is 5.8 MiB at startup and 15.7 MiB after the first search.
+
+What an assistant reads, measured on an index of 5 851 documents (476 895
+pages). The text form is what Claude Code and Claude Desktop pass to the model;
+a token is about three to four characters.
+
+| What | Text form | JSON |
+|---|---:|---:|
+| the four tool definitions (`tools/list`, read once per session) | n/a | 11 676 characters, 5 051 without the output schemas |
+| `fouine_search`, 10 hits | 2 612 | 3 232 |
+| `fouine_read_page`, one page | 2 744 | 2 798 |
+| `fouine_list_documents`, 10 documents | 1 853 | 2 133 |
+| `fouine_status` | 503 | 666 |
+
+Two parameters trade size for context: `limit` on `fouine_search` (10 by
+default) and `snippet_words` (24 by default; 12 halves the snippets).
 
 ---
 
@@ -770,17 +796,17 @@ always opens the standard index. To avoid the situation, `fouine backup
 <destination>` makes a copy that is already clean, whereas `cp` copies one file
 out of three.
 
-### `abs_path` is `null`
+### A path does not start with `/`, and the document says `unmounted: true`
 
 The document is on a volume that is not mounted: an unplugged external drive, a
 disconnected network share. Fouine stores paths relative to their volume so that
 an index survives a change of mount point; without the volume, the absolute path
-cannot be rebuilt.
+cannot be rebuilt, and the path shown is the one inside the volume.
 
-Results still come back, since the text is in the index, readable and citable;
-only the path is missing. `fouine_status` shows which root is concerned: look for
-`roots[].volume_mounted: false`. Plug the volume back in and `abs_path` returns,
-with no reindexing.
+Results still come back, since the text is in the index, readable and citable.
+`fouine_status` shows which root is concerned: look for `roots[].unmounted:
+true`. Plug the volume back in and the absolute path returns, with no
+reindexing.
 
 ### "cursor does not match these arguments"
 

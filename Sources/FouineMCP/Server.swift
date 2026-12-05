@@ -70,14 +70,19 @@ public final class MCPServer {
         /// Ce qui est hors de cette liste n'existe pas pour ce serveur : ni
         /// dans `roots`, ni dans une recherche, ni sous son `doc_id` (lot IG1).
         public var folders: [String]?
+        /// Rendre le lien `fouine://` de chaque document (`--links`, lot AG1).
+        /// Pour une application qui l'affiche cliquable — Claude Desktop ; dans
+        /// un terminal, ~150 caractères par document que personne n'ouvre.
+        public var links: Bool
 
         public init(databaseURL: URL, logLevel: LogLevel = .info,
                     schemaCacheTTL: TimeInterval = 60,
-                    folders: [String]? = nil) {
+                    folders: [String]? = nil, links: Bool = false) {
             self.databaseURL = databaseURL
             self.logLevel = logLevel
             self.schemaCacheTTL = schemaCacheTTL
             self.folders = folders
+            self.links = links
         }
     }
 
@@ -86,14 +91,15 @@ public final class MCPServer {
         ResultEnvelope.ServerInfo(name: "fouine", title: "Fouine", version: version)
     }
 
-    /// Le mot d'accueil qu'un client peut montrer au modèle. Court, et il dit la
-    /// seule chose qu'un agent doit savoir avant d'appeler : c'est un index
-    /// local, en lecture seule.
+    /// Le mot d'accueil qu'un client montre au modèle — Claude Code le met
+    /// dans CHAQUE session, outils chargés ou non. Il dit donc ce qu'un agent
+    /// doit savoir pour ne pas gaspiller d'appel (lot AG1) : quoi chercher ici,
+    /// par où commencer, et que l'index est local et en lecture seule.
     public static let instructions =
-        "Fouine is a local full-text index of the user's own documents. "
-        + "This server is read-only: it never writes to the index, never starts "
-        + "an indexing pass, and never returns the original files — only the text "
-        + "Fouine extracted or OCRed. Nothing leaves the machine."
+        "Fouine is a local full-text index of the user's own documents (PDFs, "
+        + "scans read by OCR, slides, recordings, notes). Start with fouine_search; "
+        + "fouine_status only when results look incomplete. Read-only: it returns "
+        + "the text Fouine extracted, never the files, and nothing leaves the machine."
 
     private let options: Options
     private let log: StderrLog
@@ -121,14 +127,15 @@ public final class MCPServer {
         self.store = store
         self.statusTool = makeStatusTool(store)
         // L'ORDRE EST CELUI DE `tools/list`, et il est celui du parcours qu'un
-        // agent doit faire : savoir ce qu'il y a (status), chercher, lire, et
-        // lister quand il ne trouve rien.
+        // agent doit faire : chercher, lire, lister, et l'état seulement quand
+        // une recherche trouve moins que prévu (lot AG1). Un modèle appelle
+        // volontiers le premier outil de la liste.
         self.router = Router(
             registry: ToolRegistry([
+                SearchTool(store: store, links: options.links),
+                ReadPageTool(store: store, links: options.links),
+                ListDocumentsTool(store: store, links: options.links),
                 statusTool,
-                SearchTool(store: store),
-                ReadPageTool(store: store),
-                ListDocumentsTool(store: store),
             ]),
             serverInfo: Self.serverInfo(version: version),
             instructions: Self.instructions,
@@ -154,6 +161,7 @@ public final class MCPServer {
         if let folders = options.folders, !folders.isEmpty {
             fields.append("folders=" + folders.joined(separator: ","))
         }
+        if options.links { fields.append("links") }
         if let refusal = openRefusal() {
             fields.append("schema=?")
             fields.append(refusal)

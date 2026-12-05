@@ -33,12 +33,15 @@ public final class StatusTool: MCPTool {
 
     public let name = "fouine_status"
     public let title = "Fouine index status"
+    // PLUS « CALL THIS FIRST » (lot AG1) : un agent qui veut chercher cherche,
+    // et la recherche refuse d'elle-même un dossier inconnu en nommant les
+    // vrais. L'état sert quand un résultat surprend — c'est là qu'il évite de
+    // conclure « le corpus n'en parle pas » sur un disque débranché.
     public let description =
-        "Health and coverage of the Fouine index: how many documents and pages, "
-        + "OCR backlog, disk budget, roots, and whether another process is "
-        + "writing. Call this first: it tells you whether a folder is missing "
-        + "because its volume is not mounted, and read disk_budget.level and "
-        + "ocr_queue before concluding that a folder has nothing to say."
+        "State of the Fouine index: documents and pages, roots (and whether their "
+        + "disk is mounted), pages still waiting for OCR, disk budget, background "
+        + "agent. Call it when a search finds less than expected, before "
+        + "concluding that a folder has nothing on the subject."
 
     private let store: ReadOnlyStore
     private let launchdProbe: () -> LaunchdAgentResult
@@ -66,19 +69,13 @@ public final class StatusTool: MCPTool {
 
     public var inputSchema: [String: Any] {
         [
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
             "additionalProperties": false,
             "properties": [
-                "include_roots": [
-                    "type": "boolean", "default": true,
-                    "description": "Include the list of indexed roots and their state.",
-                ] as [String: Any],
+                "include_roots": ["type": "boolean", "default": true] as [String: Any],
                 "include_agent": [
                     "type": "boolean", "default": true,
-                    "description": "Include the background agent report. Costs up to "
-                        + "500 ms on a cold call (it queries launchd); set it to false "
-                        + "if you only need counts.",
+                    "description": "The background agent report; up to 500 ms cold.",
                 ] as [String: Any],
             ] as [String: Any],
         ]
@@ -88,75 +85,61 @@ public final class StatusTool: MCPTool {
         [
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
-            "required": ["database", "documents", "pages_indexed", "read_only"],
+            "description": "An absent field has its ordinary value: no write_lock = "
+                + "nobody is writing, no scope = the whole index is served.",
+            "required": ["documents", "pages_indexed", "ocr_queue", "database"],
             "properties": [
-                "database": [
-                    "type": "object",
-                    "properties": [
-                        "path": ["type": "string"],
-                        "bytes": ["type": "integer"],
-                        "schema_version": ["type": "integer"],
-                    ] as [String: Any],
-                ] as [String: Any],
+                "database": ["type": "string"] as [String: Any],
                 "documents": ["type": "integer"] as [String: Any],
+                "pages_indexed": ["type": "integer"] as [String: Any],
+                "ocr_queue": ["type": "integer",
+                              "description": "Scanned pages not searchable yet."]
+                    as [String: Any],
                 "scope": [
-                    "type": ["object", "null"],
-                    "description": "Null when the whole index is served. "
-                        + "Otherwise the only roots this server serves "
-                        + "(fouine mcp --folders): everything else is invisible "
-                        + "to it, including by doc_id.",
+                    "type": "object",
+                    "description": "Only these roots are served (fouine mcp --folders); "
+                        + "documents counts them, pages_indexed the whole index.",
                     "properties": [
                         "folders": ["type": "array",
                                     "items": ["type": "string"]] as [String: Any],
-                        "note": ["type": "string"],
                     ] as [String: Any],
                 ] as [String: Any],
-                "pages_indexed": ["type": "integer"] as [String: Any],
-                "ocr_queue": ["type": "integer"] as [String: Any],
                 "roots": [
                     "type": "array",
                     "items": [
                         "type": "object",
                         "properties": [
-                            "id": ["type": "integer"],
                             "label": ["type": "string"],
-                            "path": ["type": ["string", "null"],
-                                     "description": "Absolute path, null if the volume is not mounted."],
-                            "enabled": ["type": "boolean"],
-                            "volume_mounted": ["type": "boolean"],
-                            "pages": ["type": "integer",
-                                      "description": "Indexed pages under this root."],
+                            "path": ["type": "string"],
+                            "unmounted": ["type": "boolean"],
+                            "disabled": ["type": "boolean"],
                         ] as [String: Any],
                     ] as [String: Any],
                 ] as [String: Any],
                 "disk_budget": [
                     "type": "object",
-                    "description": "What the index weighs and where the budget "
-                        + "stands. Nothing stops at 100 %: level is a warning, "
-                        + "not a fault.",
+                    "description": "level is a warning, not a fault: nothing stops at 100 %.",
                     "properties": [
+                        "level": ["enum": ["ok", "near", "over"]],
                         "bytes": ["type": "integer"],
                         "budget_bytes": ["type": "integer"],
-                        "ratio_now": ["type": "number"],
-                        "pages_at_budget": ["type": ["integer", "null"]],
-                        "level": ["enum": ["ok", "near", "over"]],
                     ] as [String: Any],
                 ] as [String: Any],
                 "write_lock": [
                     "type": "object",
-                    "description": "Another Fouine process writing to the index. Reads are "
-                        + "never blocked by it.",
+                    "description": "Another Fouine process is writing; reads still work.",
                     "properties": [
-                        "held": ["type": "boolean"],
-                        "role": ["type": ["string", "null"]],
-                        "pid": ["type": ["integer", "null"]],
-                        "since": ["type": ["string", "null"]],
+                        "role": ["type": "string"],
+                        "pid": ["type": "integer"],
+                        "since": ["type": "string"],
                     ] as [String: Any],
                 ] as [String: Any],
-                "agent": ["type": "object"] as [String: Any],
-                "read_only": [
-                    "type": "boolean",
-                    "description": "Always true: this server never writes to the index.",
+                "agent": [
+                    "type": "object",
+                    "properties": [
+                        "healthy": ["type": "boolean"],
+                        "summary": ["type": "string"],
+                    ] as [String: Any],
                 ] as [String: Any],
             ] as [String: Any],
         ]
@@ -177,14 +160,67 @@ public final class StatusTool: MCPTool {
             return .failure("cannot read the Fouine index: " + MCPText.describe(error))
         }
         if !includeRoots { payload.removeValue(forKey: "roots") }
-        payload["agent"] = includeAgent ? agentJSON() : ["queried": false]
+        if includeAgent { payload["agent"] = agentJSON() }
         // HORS DU CACHE, délibérément. C'est le champ le plus volatil de la
         // sortie — et le seul dont un agent se serve pour décider s'il doit
-        // réessayer. Le rendre vieux d'une minute lui ferait attendre un verrou
-        // rendu depuis longtemps, ou croire libre une base qu'on vient de
-        // prendre. Le coût est la lecture d'un fichier de soixante octets.
-        payload["write_lock"] = writeLockJSON()
-        return ToolResult(payload)
+        // réessayer. Le coût est la lecture d'un fichier de soixante octets.
+        if let lock = writeLockJSON() { payload["write_lock"] = lock }
+        return ToolResult(payload, text: Self.text(payload))
+    }
+
+    /// La forme des modèles : cinq lignes au plus.
+    ///
+    ///     5849 documents · 476885 pages · 0 pages waiting for OCR
+    ///     index /Users/…/fouine.db: 2.83 GB, budget 2.5 GB (over)
+    ///     roots: Livres /Users/mathis/Livres · Archives (volume not mounted)
+    ///     agent: registered but silent (no report for 15 min) — …
+    ///     being written by the agent (pid 706) since 2026-12-05T14:08:15Z
+    static func text(_ payload: [String: Any]) -> String {
+        var lines: [String] = []
+        let documents = payload["documents"] as? Int ?? 0
+        let pages = payload["pages_indexed"] as? Int ?? 0
+        let queue = payload["ocr_queue"] as? Int ?? 0
+        lines.append("\(documents) documents · \(pages) pages · "
+                     + "\(queue) pages waiting for OCR")
+        if let scope = payload["scope"] as? [String: Any],
+           let folders = scope["folders"] as? [String] {
+            lines.append("scope: only " + folders.joined(separator: ", ")
+                         + " (documents counts them, pages the whole index)")
+        }
+        var index = "index " + (payload["database"] as? String ?? "?")
+        if let disk = payload["disk_budget"] as? [String: Any],
+           let bytes = disk["bytes"] as? Int, let budget = disk["budget_bytes"] as? Int {
+            index += ": \(gigabytes(bytes)), budget \(gigabytes(budget))"
+                + " (\(disk["level"] as? String ?? "?"))"
+        }
+        lines.append(index)
+        if let roots = payload["roots"] as? [[String: Any]], !roots.isEmpty {
+            lines.append("roots: " + roots.map { root in
+                var out = (root["label"] as? String ?? "?") + " "
+                    + (root["path"] as? String ?? "")
+                if root["unmounted"] as? Bool == true { out += " (volume not mounted)" }
+                if root["disabled"] as? Bool == true { out += " (disabled)" }
+                return out
+            }.joined(separator: " · "))
+        }
+        if let agent = payload["agent"] as? [String: Any],
+           let summary = agent["summary"] as? String {
+            lines.append("agent: " + summary)
+        }
+        if let lock = payload["write_lock"] as? [String: Any] {
+            lines.append("being written by \(lock["role"] as? String ?? "?") "
+                         + "(pid \(lock["pid"] as? Int ?? 0))"
+                         + ((lock["since"] as? String).map { " since " + $0 } ?? "")
+                         + "; reads still work")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Octets décimaux, comme le budget de la SPEC et le Finder.
+    static func gigabytes(_ bytes: Int) -> String {
+        let value = Double(bytes)
+        if value < 1e9 { return String(format: "%.1f MB", value / 1e6) }
+        return String(format: "%.2f GB", value / 1e9)
     }
 
     // MARK: - Instantané
@@ -202,36 +238,28 @@ public final class StatusTool: MCPTool {
         let pages = stats["pages_indexed"] ?? 0
 
         // LE PÉRIMÈTRE (lot IG1). `documents` devient le compte DANS le
-        // périmètre : c'est la seule surface où le serveur dit combien il sert,
-        // et annoncer 1 883 documents quand on n'en sert que 412 ferait
+        // périmètre : annoncer 1 883 documents quand on n'en sert que 412 ferait
         // conclure au modèle que sa recherche a manqué quelque chose.
-        // `pages_indexed` reste celui de tout l'index — aucune lecture ne
-        // compte les pages d'un dossier sans les parcourir — et la clé `scope`
-        // le DIT, plutôt que de laisser deviner.
+        // `pages_indexed` reste celui de tout l'index, et `scope` le DIT.
         let served = try store.servedFolders()
+        // PM-32 : le budget disque, sans lecture de plus (`stats()` est lu).
+        // Trois clés sur cinq (lot AG1) : le niveau et les deux tailles.
+        let budget = StatusJSON.diskBudgetJSON(StatusJSON.diskForecast(stats: stats))
         var payload: [String: Any] = [
-            "database": [
-                "path": store.databaseURL.path,
-                "bytes": store.databaseBytes(),
-                "schema_version": (try? store.schemaVersion()) ?? Schema.version,
-            ] as [String: Any],
-            "scope": Self.scopeJSON(served),
+            "database": store.databaseURL.path,
             "documents": served == nil
                 ? (stats["docs_total"] ?? 0)
                 : try store.countDocuments(DocumentFilter()),
             "pages_indexed": pages,
             "ocr_queue": try store.ocrQueueLength(),
             "roots": try rootsJSON(),
-            // PM-32 : l'objet que la ligne de commande publiait et que le
-            // serveur taisait. Il ne coûte AUCUNE lecture de plus — `stats()`
-            // est déjà lu ci-dessus — et c'est lui qu'un assistant doit voir
-            // avant de conseiller d'indexer davantage : sur la base du
-            // propriétaire, `level = "over"`.
-            "disk_budget": StatusJSON.diskBudgetJSON(
-                StatusJSON.diskForecast(stats: stats)),
-            "read_only": true,
+            "disk_budget": [
+                "level": budget["level"] ?? "ok",
+                "bytes": budget["bytes"] ?? 0,
+                "budget_bytes": budget["budget_bytes"] ?? 0,
+            ] as [String: Any],
         ]
-        payload["agent"] = [String: Any]()   // remplacé par `call`
+        if let served { payload["scope"] = ["folders": served] }
 
         mutex.lock()
         cached = (payload, now())
@@ -240,21 +268,6 @@ public final class StatusTool: MCPTool {
     }
 
     // MARK: - Morceaux
-
-    /// Ce que le serveur a le droit de servir, ou `null` quand c'est tout
-    /// l'index (lot IG1). La clé est TOUJOURS présente : une clé absente
-    /// n'apprend rien, et un agent qui ne trouve pas un document doit pouvoir
-    /// distinguer « il n'existe pas » de « ce serveur ne sert que ces
-    /// dossiers-là ».
-    private static func scopeJSON(_ served: [String]?) -> Any {
-        guard let served else { return NSNull() }
-        return [
-            "folders": served,
-            "note": "This server only serves these roots; anything else is "
-                + "invisible to it. documents is the count inside this scope, "
-                + "while pages_indexed still describes the whole index.",
-        ] as [String: Any]
-    }
 
     /// Les racines, avec leur chemin ABSOLU — `docs.rel_path` est relatif au
     /// volume et ne veut rien dire pour un client. Volume démonté : `path` est
@@ -265,13 +278,15 @@ public final class StatusTool: MCPTool {
             let mounted = VolumeResolver.mountPoint(forVolumeUUID: root.volUUID) != nil
             let absolute = try? VolumeResolver.absolutePath(volUUID: root.volUUID,
                                                             relPath: root.relPath)
-            return [
-                "id": Int(root.id),
+            // Un champ absent vaut sa valeur ordinaire (lot AG1) : monté,
+            // activé. Volume démonté : le chemin DANS le volume.
+            var out: [String: Any] = [
                 "label": root.label,
-                "path": absolute.map { $0.path as Any } ?? NSNull(),
-                "enabled": root.enabled,
-                "volume_mounted": mounted,
+                "path": absolute?.path ?? root.relPath,
             ]
+            if !mounted { out["unmounted"] = true }
+            if !root.enabled { out["disabled"] = true }
+            return out
         }
     }
 
@@ -281,16 +296,13 @@ public final class StatusTool: MCPTool {
     /// détenteur dont le processus a disparu (plantage, `kill -9`) est rendu
     /// `held: false` — on ne nomme jamais un détenteur incertain, c'est la même
     /// règle que `LockHolder.parse`.
-    private func writeLockJSON() -> [String: Any] {
-        let empty: [String: Any] = ["held": false, "role": NSNull(),
-                                    "pid": NSNull(), "since": NSNull()]
+    private func writeLockJSON() -> [String: Any]? {
         guard let data = FileManager.default.contents(atPath: store.lockFileURL.path),
               !data.isEmpty,
               let holder = LockHolder.parse(String(decoding: data, as: UTF8.self)),
               holder.isAlive
-        else { return empty }
+        else { return nil }
         return [
-            "held": true,
             "role": holder.role.rawValue,
             "pid": Int(holder.pid),
             "since": ISO8601DateFormatter().string(from: holder.since),
@@ -313,42 +325,22 @@ public final class StatusTool: MCPTool {
         let report = LaunchdAgentProbe.evaluate(result: launchdProbe(),
                                                 status: status ?? nil,
                                                 now: now())
-        var json = report.json
-        json["healthy"] = report.isHealthy
-        json["summary"] = report.displayText
-        // Ce que l'agent DIT qu'il fait, en anglais : le `detail` stocké est un
-        // jeton sans langue (`AgentStatusDetail`), et un modèle n'a rien à
-        // faire de « pages-queued(20226) » (audit A1m-10).
-        if let detail = status?.detail, !detail.isEmpty {
-            json["report_detail"] = AgentStatusDetail.english(detail)
-        }
-        // `alive` et `stale`, LES MÊMES QUE `fouine status --json` (PM-17) : ce
-        // sont les propriétés de `AgentStatusRecord` que la ligne de commande
-        // publie, pas une seconde lecture de la table. C'est ce qui rendait la
-        // contradiction visible — MCP `healthy: true` contre CLI
-        // `alive: false, stale: true` sur la même seconde et la même base.
+        // DEUX CLÉS (lot AG1) : le verdict et la phrase, qui porte le geste.
+        // Les quinze champs du rapport — état launchd, pid, code de sortie… —
+        // sont ceux de `fouine doctor` ; un modèle n'en tirait rien de plus.
+        var summary = report.displayText
+        // Ce que l'agent DIT qu'il fait, en anglais (audit A1m-10) : la phase,
+        // et le détail quand il y en a un (« walking the folders: M2SU »).
         if let status {
-            json["alive"] = status.isAlive
-            json["stale"] = status.isStale(at: now())
+            let detail = status.detail.isEmpty
+                ? "" : ": " + AgentStatusDetail.english(status.detail)
+            summary += " — \(status.phase.english)\(detail)"
         }
+        let json: [String: Any] = ["healthy": report.isHealthy, "summary": summary]
 
         mutex.lock()
         cachedAgent = (json, now())
         mutex.unlock()
         return json
-    }
-}
-
-extension StatusTool {
-    /// Un pourcentage à deux décimales, LISIBLE.
-    ///
-    /// `JSONSerialization` sérialise un `Double` sur dix-sept chiffres
-    /// significatifs dès que la valeur n'est pas représentable exactement en
-    /// binaire : `16.63` y sort en `16.629999999999999`. Ce n'est pas un détail
-    /// de présentation — c'est un serveur d'agent, et le modèle recopiera ce
-    /// nombre tel quel dans sa phrase à l'utilisateur. Un `NSDecimalNumber`
-    /// construit depuis le texte formaté sort par sa représentation décimale.
-    static func percentage(_ value: Double) -> NSDecimalNumber {
-        NSDecimalNumber(string: String(format: "%.2f", value))
     }
 }

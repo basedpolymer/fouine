@@ -57,12 +57,13 @@ final class SearchHonestyTests: XCTestCase {
 
     // MARK: - `fuzzy_expanded` (PM-13)
 
-    /// La clé est TOUJOURS là, comme `quorum` et `name_matches` : « aucune
-    /// orthographe approchée » est une information, une clé absente n'en est
-    /// pas une.
-    func testLaCleEstLaMemeQuandRienNEstApproche() throws {
+    /// Rien d'approché : pas de clé (lot AG1). Le schéma de sortie dit qu'un
+    /// champ absent vaut sa valeur ordinaire, une fois pour toutes.
+    func testRienNEstApprocheEtLaCleEstAbsente() throws {
         let payload = try payload(try TempIndex(), #"{"query":"electrolyse"}"#)
-        XCTAssertEqual(payload["fuzzy_expanded"] as? Bool, false)
+        XCTAssertNil(payload["fuzzy_expanded"])
+        XCTAssertNil(payload["quorum"])
+        XCTAssertNil(payload["name_matches"])
     }
 
     func testUneOrthographeApprocheeEstAnnonceeEtExpliquee() throws {
@@ -99,13 +100,11 @@ final class SearchHonestyTests: XCTestCase {
         store.releaseWriteLock()
 
         let tout = try payload(index, #"{"query":"document","limit":5}"#)
-        XCTAssertEqual(Set((tout["name_matches"] as? [[String: Any]] ?? [])
-            .compactMap { $0["doc_id"] as? Int64 }), [1, video])
+        XCTAssertEqual(Set(tout["name_matches"] as? [Int64] ?? []), [1, video])
 
         let transcrit = try payload(index,
             #"{"query":"document","limit":5,"source":"transcript"}"#)
-        XCTAssertEqual((transcrit["name_matches"] as? [[String: Any]] ?? [])
-            .compactMap { $0["doc_id"] as? Int64 }, [video],
+        XCTAssertEqual(transcrit["name_matches"] as? [Int64] ?? [], [video],
             "un PDF n'a pas une seule page de parole : il ne répond pas à une "
             + "requête qui n'en veut que")
     }
@@ -114,6 +113,6 @@ final class SearchHonestyTests: XCTestCase {
         let index = try TempIndex(documents: 1, pagesPerDocument: 1)
         let payload = try payload(index,
             #"{"query":"document","limit":5,"since":"2030-01-01"}"#)
-        XCTAssertEqual((payload["name_matches"] as? [[String: Any]])?.count, 0)
+        XCTAssertNil(payload["name_matches"])
     }
 }

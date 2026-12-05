@@ -27,57 +27,54 @@ public final class ListDocumentsTool: MCPTool {
     public let name = "fouine_list_documents"
     public let title = "List indexed documents"
     public let description =
-        "List the documents Fouine knows about, with filters. Use it to see what is "
-        + "indexed before searching, or with state: \"failed\" to find out why a "
-        + "document is missing (the error field says what went wrong)."
+        "List indexed documents, with filters: what is in a folder, the most "
+        + "recent files, or with state \"failed\" why a document is missing "
+        + "(its error says why)."
 
     static let maxLimit = 200
-    static let defaultLimit = 50
+    /// 20 et non plus 50 (lot AG1) : une ligne par document, et un agent qui
+    /// parcourt demande la suite par le curseur.
+    static let defaultLimit = 20
 
     private let store: ReadOnlyStore
+    private let links: Bool
 
-    public init(store: ReadOnlyStore) {
+    public init(store: ReadOnlyStore, links: Bool = false) {
         self.store = store
+        self.links = links
     }
 
     // MARK: - Schémas
 
     public var inputSchema: [String: Any] {
         [
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
             "additionalProperties": false,
             "properties": [
-                "folder": ["type": "string",
-                           "description": "One root label (see fouine_status.roots)."]
+                "folder": ["type": "string", "description": "Root label."]
                     as [String: Any],
-                "ext": ["type": "string", "description": "Extension, without the dot."]
+                "ext": ["type": "string", "description": "Extension, no dot."]
                     as [String: Any],
-                "path_contains": [
-                    "type": "string", "maxLength": 200,
-                    "description": "Substring of the path, matched literally.",
-                ] as [String: Any],
+                "path_contains": ["type": "string", "maxLength": 200]
+                    as [String: Any],
                 "state": [
                     "type": "string",
                     "enum": ["indexed", "failed", "skipped", "pending", "any"],
                     "default": "indexed",
-                    "description": "indexed = text is in the index; failed = extraction "
-                        + "failed (read error); skipped = too large or unsupported; "
-                        + "pending = seen but not extracted yet.",
+                    "description": "failed = extraction error; skipped = too large or "
+                        + "unsupported; pending = not extracted yet.",
                 ] as [String: Any],
                 "limit": [
                     "type": "integer", "minimum": 1, "maximum": Self.maxLimit,
                     "default": Self.defaultLimit,
                 ] as [String: Any],
-                "cursor": [
-                    "type": "string",
-                    "description": "Opaque cursor from a previous result's next_cursor.",
-                ] as [String: Any],
+                "cursor": ["type": "string",
+                           "description": "next_cursor of the previous call."]
+                    as [String: Any],
                 "order": [
-                    "type": "string",
-                    "enum": ["path", "pages", "recent"], "default": "path",
-                    "description": "path = alphabetical; pages = longest first; "
-                        + "recent = most recently modified first.",
+                    "type": "string", "enum": ["path", "pages", "recent"],
+                    "default": "path",
+                    "description": "recent = most recently modified file first.",
                 ] as [String: Any],
             ] as [String: Any],
         ]
@@ -87,46 +84,39 @@ public final class ListDocumentsTool: MCPTool {
         [
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
-            "required": ["documents", "has_more", "total"],
+            "description": "An absent field has its ordinary value: no state = "
+                + "indexed, no ocr_pages = 0.",
+            "required": ["documents", "total"],
             "properties": [
                 "documents": [
                     "type": "array",
                     "items": [
                         "type": "object",
+                        "required": ["doc_id", "path", "pages", "modified"],
                         "properties": [
                             "doc_id": ["type": "integer"],
                             "path": ["type": "string",
-                                     "description": "Path relative to the volume."],
-                            "abs_path": ["type": ["string", "null"]],
-                            "link": ["type": "string",
-                                     "description": "fouine:// link that reopens "
-                                         + "Fouine on this document."],
-                            "folder": ["type": "string"],
-                            "ext": ["type": "string"],
+                                     "description": "Absolute path; the path inside "
+                                         + "the volume when unmounted is true."],
+                            "unmounted": ["type": "boolean"],
                             "pages": ["type": "integer"],
-                            "modified": [
-                                "type": "string",
-                                "description": "When the FILE was last modified "
-                                    + "(ISO 8601, UTC). This is what order: \"recent\" "
-                                    + "sorts on. Not the date the document carries: "
-                                    + "that is doc_date.",
-                            ],
-                            "state": ["type": "string",
-                                      "enum": ["indexed", "failed", "skipped", "pending"]],
-                            "error": ["type": ["string", "null"],
-                                      "description": "Why extraction failed."],
-                            "ocr_pages": ["type": "integer",
-                                          "description": "Pages whose text came from OCR."],
+                            "modified": ["type": "string",
+                                         "description": "Day the FILE last changed, "
+                                             + "YYYY-MM-DD (UTC)."],
+                            "doc_date": ["type": "string",
+                                         "description": "Date the document carries."],
+                            "state": ["enum": ["failed", "skipped", "pending"]],
+                            "error": ["type": "string"],
+                            "ocr_pages": ["type": "integer"],
+                            "link": ["type": "string"],
                         ] as [String: Any],
                     ] as [String: Any],
                 ] as [String: Any],
                 "total": ["type": "integer",
-                          "description": "Documents matching the filter, all pages."]
+                          "description": "Documents matching the filter."]
                     as [String: Any],
-                "has_more": ["type": "boolean"] as [String: Any],
-                "next_cursor": ["type": ["string", "null"]] as [String: Any],
+                "next_cursor": ["type": "string"] as [String: Any],
                 "truncated": ["type": "boolean"] as [String: Any],
-                "elapsed_ms": ["type": "number"] as [String: Any],
             ] as [String: Any],
         ]
     }
@@ -134,7 +124,6 @@ public final class ListDocumentsTool: MCPTool {
     // MARK: - Appel
 
     public func call(arguments: [String: Any]) throws -> ToolResult {
-        let started = DispatchTime.now().uptimeNanoseconds
         let limit = min(Self.maxLimit, max(1, ToolSupport.int(arguments, "limit",
                                                               Self.defaultLimit)))
         let offset = try ToolSupport.offset(from: arguments)
@@ -155,98 +144,43 @@ public final class ListDocumentsTool: MCPTool {
                                                limit: limit + 1, offset: offset)
             let hasMore = rows.count > limit
             let page = Array(rows.prefix(limit))
-            let ids = page.map(\.id)
-            let ocr = try store.ocrPageCounts(forDocIDs: ids)
+            let ocr = try store.ocrPageCounts(forDocIDs: page.map(\.id))
+            let paths = DocumentEntry.absolutePaths(page)
+            let entries = page.map {
+                DocumentEntry.make($0, absolutePath: paths[$0.id],
+                                   ocrPages: ocr[$0.id] ?? 0, links: links)
+            }
 
             // Le budget ne raccourcit pas d'extrait ici — il n'y en a pas : un
             // listage trop gros perd des LIGNES, et le curseur les rend.
+            var kept = entries.count
             let (payload, truncated) = ToolBudget.fit(textChars: 80,
-                                                      count: page.count) { _, count in
-                let documents: [[String: Any]] = page.prefix(count).map { row in
-                    // Le chemin absolu sert DEUX champs : `abs_path` et le
-                    // lien. Une seule résolution — `VolumeResolver` énumère
-                    // les volumes montés à chaque appel.
-                    let absolute = ToolSupport.absolutePath(volUUID: row.volUUID,
-                                                            relPath: row.relPath)
-                    return [
-                        "doc_id": row.id,
-                        "path": row.relPath,
-                        "abs_path": absolute.map { $0 as Any } ?? NSNull(),
-                        // SANS page : un listage désigne des documents, et un
-                        // lien qui prétendrait à la page 1 mentirait sur ce
-                        // qui a été trouvé.
-                        "link": ToolSupport.link(absolutePath: absolute,
-                                                 docID: row.id, page: nil),
-                        "folder": row.topFolder,
-                        "ext": row.ext,
-                        "pages": row.nPages,
-                        // PM-16a : `fouine list --json` la portait, le serveur
-                        // non. Un agent qui demandait `order: "recent"` triait
-                        // sur une date qu'il ne voyait jamais, donc sans
-                        // pouvoir dire « ce cours date de mardi ».
-                        "modified": ListDocumentsTool.instant(row.mtime),
-                        "state": ToolSupport.state(row.state),
-                        "error": row.err.map { $0 as Any } ?? NSNull(),
-                        // La date INSCRITE DANS LE DOCUMENT (schéma v9,
-                        // constat PR-07), en jour civil. Clé ADDITIVE et
-                        // toujours présente : `null` dit « ce document n'en
-                        // porte pas », ce qui est le cas le plus fréquent, et
-                        // un modèle n'a pas à deviner ce qu'une clé absente
-                        // voudrait dire. Rien à voir avec la date du fichier.
-                        "doc_date": row.docDate.map {
-                            ListDocumentsTool.day($0) as Any
-                        } ?? NSNull(),
-                        "ocr_pages": ocr[row.id] ?? 0,
-                    ]
-                }
-                let more = hasMore || documents.count < page.count
-                let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started)
-                    / 1_000_000
+                                                      count: entries.count) { _, count in
+                kept = count
                 var out: [String: Any] = [
-                    "documents": documents,
+                    "documents": entries.prefix(count).map(\.json),
                     "total": total,
-                    "has_more": more,
-                    "elapsed_ms": ToolSupport.decimal(elapsed),
                 ]
-                out["next_cursor"] = more
-                    ? Cursor.encode(offset: offset + documents.count,
-                                    arguments: arguments) as Any
-                    : NSNull()
+                if hasMore || count < entries.count {
+                    out["next_cursor"] = Cursor.encode(offset: offset + count,
+                                                       arguments: arguments)
+                }
                 return out
             }
             var out = payload
             if truncated { out["truncated"] = true }
-            return ToolResult(out)
+            var lines = ["\(total) document\(total == 1 ? "" : "s")"]
+            for entry in entries.prefix(kept) {
+                lines.append(entry.line)
+                if let link = entry.json["link"] as? String { lines.append("  link: " + link) }
+            }
+            if truncated { lines.append("(shortened to fit the size limit)") }
+            if let cursor = out["next_cursor"] as? String {
+                lines.append("more: cursor=\"\(cursor)\"")
+            }
+            return ToolResult(out, text: lines.joined(separator: "\n"))
         } catch {
             return .failure("cannot list documents: " + MCPText.describe(error))
         }
-    }
-
-    /// `modified`, en UTC — et c'est le seul écart assumé avec `fouine list
-    /// --json`, qui rend le même INSTANT dans le fuseau de la machine.
-    ///
-    /// Deux raisons. Un client MCP n'est pas forcément sur cette machine, et
-    /// tout ce que ce serveur horodate déjà est en UTC (`write_lock.since`) :
-    /// une seule convention par surface, sans quoi un modèle compare des
-    /// heures qui ne se comparent pas. Et un décalage local rendrait les transcriptions
-    /// « golden » dépendantes du fuseau de la machine qui les rejoue.
-    static func instant(_ epoch: Double) -> String {
-        isoFormatter.string(from: Date(timeIntervalSince1970: epoch))
-    }
-
-    /// Partagé : `ISO8601DateFormatter()` est un objet cher, et un listage en
-    /// rend jusqu'à deux cents.
-    private static let isoFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-
-    /// `AAAA-MM-JJ`, en UTC : `doc_date` porte un JOUR civil écrit à midi UTC
-    /// (`DocumentDate`), et le rendre dans le fuseau de la machine le décalerait
-    /// d'un jour pour la moitié du globe.
-    static func day(_ epoch: Double) -> String {
-        let civil = DocumentDate.civil(epoch)
-        return String(format: "%04d-%02d-%02d", civil.year, civil.month, civil.day)
     }
 }

@@ -1,21 +1,20 @@
 # search-lexical.jsonl — `fouine_search` sans modèle sémantique, contre la base
 # jetable de deux documents et six pages.
 #
-# `elapsed_ms` porte `"<any>"` : c'est une durée. TOUT LE RESTE est figé, et en
-# particulier les champs sémantiques à `null` — un modèle qui lit
-# `semantic_stats: null` sait que le canal vectoriel n'a pas répondu, là où un
-# champ ABSENT ne lui apprend rien.
+# La forme COURTE (lot AG1) : chaque hit dit doc_id, page, extrait et
+# pertinence ; le chemin est écrit UNE fois par document, dans `documents`. Un
+# champ absent vaut sa valeur ordinaire (texte natif, mot exact, pas de quorum),
+# et le schéma de sortie le dit une fois pour toutes.
 
 > {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}
 < {"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"instructions":"<any>","protocolVersion":"2025-06-18","serverInfo":{"name":"fouine","title":"Fouine","version":"1.0.0-test"}}}
 
-# 1. La première page de résultats. `bm25` vaut 0 ici et ce n'est pas un bogue :
-#    le terme est sur les six pages de l'index jetable, donc son IDF est nul.
-#    `abs_path` est NUL parce que le volume "TEST-VOL" n'est pas monté — c'est
-#    exactement l'état d'un disque externe débranché, et les hits sortent quand
+# 1. La première page de résultats. Le volume "TEST-VOL" n'est pas monté —
+#    c'est exactement l'état d'un disque externe débranché : le document porte
+#    son chemin DANS le volume et `unmounted: true`, et les hits sortent quand
 #    même.
 > {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":2}}}
-< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{},"elapsed_ms":"<any>","facets":null,"fuzzy_expanded":false,"fuzzy_fallback":false,"has_more":true,"hits":[{"abs_path":null,"bm25":0,"doc_id":1,"embedded_image":null,"engine":"none","ext":"pdf","folder":"Livres","fuzzy_distance":0,"link":"fouine://open?doc=1&page=1","page":1,"path":"Users/essai/Livres/document-1.pdf","relevance_pct":100,"slide":null,"snippet":"«electrolyse» enthalpie page 1 du document 1","source":"native","time_seconds":null,"why":{"kind":"exact","terms_found":["electrolyse"]}},{"abs_path":null,"bm25":0,"doc_id":1,"embedded_image":null,"engine":"none","ext":"pdf","folder":"Livres","fuzzy_distance":0,"link":"fouine://open?doc=1&page=2","page":2,"path":"Users/essai/Livres/document-1.pdf","relevance_pct":100,"slide":null,"snippet":"«electrolyse» enthalpie page 2 du document 1","source":"native","time_seconds":null,"why":{"kind":"exact","terms_found":["electrolyse"]}}],"name_matches":[],"next_cursor":"<any>","note":null,"quorum":false,"total_docs":2,"total_pages":6,"totals_approximate":false}}}
+< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"1":{"pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true}},"hits":[{"doc_id":1,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 1"},{"doc_id":1,"page":2,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 2 du document 1"}],"next_cursor":"<any>","total_docs":2,"total_pages":6}}}
 
 # 2. La page suivante, par le curseur rendu ci-dessus. Le décalage est DANS le
 #    jeton ; les autres arguments doivent être identiques, et l'empreinte le
@@ -27,12 +26,12 @@
 #    client a eu ce qu'il voulait. Un filtre qui ne correspond à aucune racine
 #    rend zéro hit, pas une erreur.
 > {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","folder":"Cours"}}}
-< {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{},"elapsed_ms":"<any>","facets":null,"fuzzy_expanded":false,"fuzzy_fallback":false,"has_more":false,"hits":[],"name_matches":[],"next_cursor":null,"note":null,"quorum":false,"total_docs":0,"total_pages":0,"totals_approximate":false}}}
+< {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{},"hits":[],"total_docs":0,"total_pages":0}}}
 
 # 4. `doc_ids` — « rechercher dans les résultats ». Les totaux suivent le
 #    filtre : 3 pages dans 1 document, pas 6 dans 2.
 > {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","doc_ids":[2],"limit":1}}}
-< {"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{},"elapsed_ms":"<any>","facets":null,"fuzzy_expanded":false,"fuzzy_fallback":false,"has_more":true,"hits":[{"abs_path":null,"bm25":0,"doc_id":2,"embedded_image":null,"engine":"none","ext":"pdf","folder":"Livres","fuzzy_distance":0,"link":"fouine://open?doc=2&page=1","page":1,"path":"Users/essai/Livres/document-2.pdf","relevance_pct":100,"slide":null,"snippet":"«electrolyse» enthalpie page 1 du document 2","source":"native","time_seconds":null,"why":{"kind":"exact","terms_found":["electrolyse"]}}],"name_matches":[],"next_cursor":"<any>","note":null,"quorum":false,"total_docs":1,"total_pages":3,"totals_approximate":false}}}
+< {"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"2":{"pages":3,"path":"Users/essai/Livres/document-2.pdf","unmounted":true}},"hits":[{"doc_id":2,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 2"}],"next_cursor":"<any>","total_docs":1,"total_pages":3}}}
 
 # 5. Une requête que l'analyseur refuse est une erreur d'OUTIL (`isError`), avec
 #    le message ANGLAIS de `QueryError` — le même que la CLI, qui sort en 64.

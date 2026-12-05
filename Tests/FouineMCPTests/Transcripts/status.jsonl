@@ -2,31 +2,26 @@
 # six pages (voir TempIndex).
 #
 # Les valeurs qui dépendent de la machine portent `"<any>"` : chemin de la base
-# temporaire, taille en octets. Tout le reste est FIGÉ, y compris les nuls :
-# `semantic.model_id: null` n'est pas la même chose qu'un champ absent, et un
-# modèle qui lit la sortie fait la différence.
-#
-# `index_freshness` est NUL ici, et ce n'est plus un reste de la PR 1 : aucun
-# appel de cette séance ne demande de sémantique, donc le serveur n'a chargé
-# aucun index — c'est exactement ce que ces deux clés doivent dire.
-# `SemanticFreshnessTests` éprouve la bascule.
+# temporaire, taille en octets. Tout le reste est FIGÉ. Depuis le lot AG1, un
+# champ absent vaut sa valeur ordinaire (le schéma de sortie le dit) : pas de
+# `scope` sans périmètre, pas de `write_lock` quand personne n'écrit.
 
 > {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}
 < {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fouine","title":"Fouine","version":"1.0.0-test"},"instructions":"<any>"}}
 
-# 1. L'appel complet. `content` porte le MÊME JSON que `structuredContent`,
-#    sérialisé : c'est ce que la spec recommande pour la rétrocompatibilité.
+# 1. L'appel complet. `content` porte le TEXTE que lit le modèle (lot AG1),
+#    `structuredContent` le JSON court des programmes : même contenu.
 > {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fouine_status","arguments":{}}}
-< {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"<any>"}],"structuredContent":{"database":{"path":"<any>","bytes":"<any>","schema_version":10},"documents":2,"scope":null,"pages_indexed":6,"ocr_queue":0,"roots":[],"disk_budget":{"bytes":"<any>","budget_bytes":2500000000,"ratio_now":0,"pages_at_budget":"<any>","level":"ok"},"write_lock":{"held":false,"role":null,"pid":null,"since":null},"agent":{"registered":false,"status":"not_registered","healthy":true,"summary":"not registered"},"read_only":true}}}
+< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"agent":{"healthy":true,"summary":"not registered"},"database":"<any>","disk_budget":{"budget_bytes":2500000000,"bytes":"<any>","level":"ok"},"documents":2,"ocr_queue":0,"pages_indexed":6,"roots":[]}}}
 
 # 2. `include_roots: false` retire la clé `roots`, et rien d'autre.
 > {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fouine_status","arguments":{"include_roots":false}}}
-< {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"<any>"}],"structuredContent":{"database":{"path":"<any>","bytes":"<any>","schema_version":10},"documents":2,"scope":null,"pages_indexed":6,"ocr_queue":0,"disk_budget":{"bytes":"<any>","budget_bytes":2500000000,"ratio_now":0,"pages_at_budget":"<any>","level":"ok"},"write_lock":{"held":false,"role":null,"pid":null,"since":null},"agent":{"registered":false,"status":"not_registered","healthy":true,"summary":"not registered"},"read_only":true}}}
+< {"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"agent":{"healthy":true,"summary":"not registered"},"database":"<any>","disk_budget":{"budget_bytes":2500000000,"bytes":"<any>","level":"ok"},"documents":2,"ocr_queue":0,"pages_indexed":6}}}
 
-# 3. `include_agent: false` évite les 5 s de `launchctl print` et le DIT — un
-#    `agent: {}` laisserait croire à un agent sans état.
+# 3. `include_agent: false` évite les 5 s de `launchctl print` : la clé
+#    `agent` n'est pas rendue, puisqu'elle n'a pas été demandée.
 > {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fouine_status","arguments":{"include_roots":false,"include_agent":false}}}
-< {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"<any>"}],"structuredContent":{"database":{"path":"<any>","bytes":"<any>","schema_version":10},"documents":2,"scope":null,"pages_indexed":6,"ocr_queue":0,"disk_budget":{"bytes":"<any>","budget_bytes":2500000000,"ratio_now":0,"pages_at_budget":"<any>","level":"ok"},"write_lock":{"held":false,"role":null,"pid":null,"since":null},"agent":{"queried":false},"read_only":true}}}
+< {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"database":"<any>","disk_budget":{"budget_bytes":2500000000,"bytes":"<any>","level":"ok"},"documents":2,"ocr_queue":0,"pages_indexed":6}}}
 
 # 4. Un argument du mauvais TYPE : -32602, avec le chemin exact du fautif.
 #    Erreur de REQUÊTE, donc erreur JSON-RPC — pas un isError.
@@ -41,7 +36,7 @@
 #    -32602, et le message ÉNUMÈRE ce qu'il expose vraiment, ce qui permet à un
 #    modèle de se corriger au coup suivant plutôt que d'abandonner.
 > {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"fouine_index","arguments":{}}}
-< {"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Invalid params: unknown tool \"fouine_index\" — this server exposes: fouine_status, fouine_search, fouine_read_page, fouine_list_documents","data":{"reason":"unknown tool \"fouine_index\" — this server exposes: fouine_status, fouine_search, fouine_read_page, fouine_list_documents"}}}
+< {"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Invalid params: unknown tool \"fouine_index\" — this server exposes: fouine_search, fouine_read_page, fouine_list_documents, fouine_status","data":{"reason":"unknown tool \"fouine_index\" — this server exposes: fouine_search, fouine_read_page, fouine_list_documents, fouine_status"}}}
 
 # 7. `tools/call` sans nom d'outil.
 > {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"arguments":{}}}

@@ -63,12 +63,13 @@ public struct Budget {
 
     /// Est-ce que cette charge utile tient dans une réponse d'outil ?
     ///
-    /// FOIS DEUX. Un `CallToolResult` porte la charge utile deux fois : le bloc
-    /// `content` texte, que lisent les clients qui ne connaissent pas la sortie
-    /// structurée, et `structuredContent`, que valide `outputSchema`. Compter
-    /// une seule copie — ce que faisait le code jusqu'au constat CM-09 —
-    /// laissait passer 115 484 caractères sur le fil pour un plafond annoncé à
-    /// 60 000, sans jamais poser `truncated`.
+    /// FOIS DEUX. Un `CallToolResult` porte deux formes du même contenu : le
+    /// bloc `content`, en texte, et `structuredContent`, que valide
+    /// `outputSchema`. Le texte n'est pas plus long que le JSON (chez Fouine,
+    /// la forme texte du lot AG1 en est une version sans clés) : compter le
+    /// JSON deux fois borne la somme. Compter une seule copie — ce que faisait
+    /// le code jusqu'au constat CM-09 — laissait passer 115 484 caractères sur
+    /// le fil pour un plafond annoncé à 60 000, sans jamais poser `truncated`.
     public static func fitsResponse(_ payload: [String: Any]) -> Bool {
         size(of: payload) * 2 <= responseCharacters
     }

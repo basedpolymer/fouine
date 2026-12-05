@@ -1,20 +1,11 @@
-// SearchContractTests.swift — ce que `fouine search --json` publie depuis le
-// lot CL2, et ce que `--hybrid` fait d'un périmètre sans vecteur.
-// Propriété : A-Recette. Constats PM-16, PM-06, PM-19, PM-22.
+// SearchContractTests.swift — ce que `fouine search --json` et `fouine read
+// --json` publient : la forme COURTE du lot AG1, tirée de `SearchDigest` et de
+// `PageReading`, les mêmes objets que le serveur MCP.
+// Propriété : A-Recette. Constats PM-16, PM-19, PM-22.
 //
-// POURQUOI UNE SUITE À PART. Les clés vérifiées ici sont celles que le SERVEUR
-// MCP publie déjà : `bm25`, `relevance_pct`, `time_seconds`, `slide`,
-// `embedded_image`, `semantic_scope`. Deux surfaces qui répondent de la même
-// base doivent en dire la même chose, et c'est ce rapprochement — pas la
-// recherche elle-même, éprouvée ailleurs — qui est l'objet de ces tests.
-//
-// ═══ LE PÉRIMÈTRE DU SENS SE TESTE SANS LE MODÈLE ═══════════════════════════
-//
-// C'est tout l'intérêt de PM-06 : `--hybrid` sur un périmètre sans vecteur ne
-// doit RIEN charger. La seconde classe pose donc des vecteurs à la main sur un
-// document, en demande les voisins d'un autre, et vérifie que la réponse est
-// lexicale et qu'elle le dit — sur une machine où le modèle e5 n'est pas
-// installé comme sur une machine où il l'est.
+// Deux surfaces qui répondent de la même base doivent en dire la même chose,
+// et c'est ce rapprochement — pas la recherche elle-même, éprouvée ailleurs —
+// qui est l'objet de ces tests. Un champ absent vaut sa valeur ordinaire.
 
 import Foundation
 import XCTest
@@ -48,7 +39,14 @@ final class SearchContractTests: XCTestCase {
         XCTAssertEqual(result.status, 0, result.describe)
         let object = try JSONSerialization.jsonObject(with: Data(result.stdout.utf8))
         let payload = try XCTUnwrap(object as? [String: Any])
-        return try XCTUnwrap(payload["hits"] as? [[String: Any]])
+        // Le chemin est écrit une fois par document : on le recopie sur
+        // chaque hit pour les recherches de ce fichier.
+        let documents = payload["documents"] as? [String: [String: Any]] ?? [:]
+        return try XCTUnwrap(payload["hits"] as? [[String: Any]]).map { hit in
+            var hit = hit
+            if let id = hit["doc_id"] as? Int { hit["path"] = documents["\(id)"]?["path"] }
+            return hit
+        }
     }
 
     // MARK: - `--mark` : ce qui entoure les mots trouvés
@@ -82,26 +80,25 @@ final class SearchContractTests: XCTestCase {
 
     // MARK: - Les clés de citation, les mêmes que celles de l'assistant
 
-    /// `bm25` porte le même nombre que `score`, `relevance_pct` est celui de la
-    /// sortie texte, et les trois clés qui disent ce qu'une page DÉSIGNE sont
-    /// toujours présentes — `null` quand la question ne se pose pas.
-    func testEveryHitCarriesTheCitationKeysOfTheAssistantServer() throws {
+    /// Un hit dit `doc_id`, `page`, `snippet`, `relevance_pct`, et seulement
+    /// ce qui sort de l'ordinaire. Ni `score` ni `bm25` : la pertinence est le
+    /// chiffre qu'imprime la sortie texte.
+    func testEveryHitIsShortAndSaysOnlyWhatIsNotOrdinary() throws {
         let entries = try hits(["search", "chromatographie", "--json",
                                 "--limit", "10"])
         XCTAssertFalse(entries.isEmpty)
+        let allowed: Set<String> = ["doc_id", "page", "snippet", "relevance_pct",
+                                    "slide", "embedded_image", "time_seconds",
+                                    "source", "fuzzy_distance", "why", "path"]
         for entry in entries {
-            for key in ["bm25", "relevance_pct", "time_seconds", "slide",
-                        "embedded_image"] {
+            XCTAssertTrue(Set(entry.keys).isSubset(of: allowed), "\(entry.keys)")
+            for key in ["doc_id", "page", "snippet", "relevance_pct"] {
                 XCTAssertNotNil(entry[key], "clé « \(key) » absente : \(entry.keys)")
             }
-            let score = try XCTUnwrap((entry["score"] as? NSNumber)?.doubleValue)
-            let bm25 = try XCTUnwrap((entry["bm25"] as? NSNumber)?.doubleValue)
-            XCTAssertEqual(score, bm25, accuracy: 1e-9,
-                           "`bm25` est le même nombre que `score`")
             let pct = try XCTUnwrap(entry["relevance_pct"] as? Int)
             XCTAssertTrue((0...100).contains(pct), "pertinence hors bornes : \(pct)")
-            // Rien de tout cela n'est un enregistrement : le moment est nul.
-            XCTAssertTrue(entry["time_seconds"] is NSNull, "\(entry)")
+            // Rien de tout cela n'est un enregistrement : pas de moment.
+            XCTAssertNil(entry["time_seconds"], "\(entry)")
         }
         // Le premier de la liste est la référence du pourcentage.
         XCTAssertEqual(entries.first?["relevance_pct"] as? Int, 100)
@@ -130,19 +127,19 @@ final class SearchContractTests: XCTestCase {
             "le corpus versionné porte un .pptx : \(entries)")
         XCTAssertEqual(slide["slide"] as? Int, slide["page"] as? Int,
                        "les trois pages du .pptx sont ses trois diapositives")
-        XCTAssertTrue(slide["embedded_image"] is NSNull,
-                      "ce .pptx ne porte aucune image incorporée")
+        XCTAssertNil(slide["embedded_image"],
+                     "ce .pptx ne porte aucune image incorporée")
 
         // Un PDF n'est pas un conteneur : ses pages sont ses pages.
         let pdf = try XCTUnwrap(try hits(["search", "markovnikov", "--json",
                                           "--limit", "5"]).first)
-        XCTAssertTrue(pdf["slide"] is NSNull, "\(pdf)")
-        XCTAssertTrue(pdf["embedded_image"] is NSNull, "\(pdf)")
+        XCTAssertNil(pdf["slide"], "\(pdf)")
+        XCTAssertNil(pdf["embedded_image"], "\(pdf)")
     }
 
-    /// `fouine read --json` cite la page comme `fouine_read_page` : les quatre
-    /// clés qui disent ce qu'elle DÉSIGNE, sur la page lue ET sur ses voisines
-    /// — c'est là que se lit la page qu'on va citer.
+    /// `fouine read --json` cite la page comme `fouine_read_page` : ce qu'elle
+    /// DÉSIGNE, sur la page lue ET sur ses voisines — c'est là que se lit la
+    /// page qu'on va citer.
     func testReadJSONSaysWhatThePageAndItsNeighboursDesignate() throws {
         let raw = try Recette.sqlite(
             "SELECT id FROM docs WHERE rel_path LIKE '%diapositives.pptx'",
@@ -155,23 +152,16 @@ final class SearchContractTests: XCTestCase {
         let payload = try XCTUnwrap(try JSONSerialization.jsonObject(
             with: Data(result.stdout.utf8)) as? [String: Any])
 
-        for key in ["page_label", "slide", "embedded_image", "time_seconds"] {
-            XCTAssertNotNil(payload[key], "clé « \(key) » absente : \(payload.keys)")
-        }
         XCTAssertEqual(payload["slide"] as? Int, 2,
                        "la deuxième page du diaporama est sa deuxième diapositive")
-        XCTAssertTrue(payload["embedded_image"] is NSNull, "\(payload)")
-        // Rien de transcrit ici : le moment est nul, et le lien n'a pas de `t=`.
-        XCTAssertTrue(payload["time_seconds"] is NSNull, "\(payload)")
-        XCTAssertFalse((payload["link"] as? String ?? "").contains("&t="), "\(payload)")
+        XCTAssertNil(payload["embedded_image"], "\(payload)")
+        // Rien de transcrit ici : pas de moment, et la CLI ne rend pas de lien.
+        XCTAssertNil(payload["time_seconds"], "\(payload)")
+        XCTAssertNil(payload["link"], "\(payload)")
 
         let context = try XCTUnwrap(payload["context"] as? [[String: Any]])
         XCTAssertFalse(context.isEmpty, "une page voisine au moins")
         for neighbour in context {
-            for key in ["page_label", "slide", "embedded_image", "time_seconds"] {
-                XCTAssertNotNil(neighbour[key],
-                                "clé « \(key) » absente d'une page de contexte")
-            }
             XCTAssertEqual(neighbour["slide"] as? Int, neighbour["page"] as? Int)
         }
     }
