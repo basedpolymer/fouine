@@ -15,28 +15,20 @@ The authoritative version number lives in the `VERSION` file and in
 `Sources/FouineCore/Version.swift`; the two must agree (`make check-version`).
 See `RELEASING.md`.
 
-## [1.2.0] — unreleased
+## [1.2.0] — 2026-12-05
 
 ### Changed
 
-- **Assistants use far fewer tokens to search your documents.** Results come
-  back in a short form: each document's path once, nothing repeated, nothing
-  empty. Ten results now take a third of the space, with snippets twice as
-  long. *(AG1)*
-- The JSON of `fouine search`, `fouine read` and `fouine list` follows the same
-  short form; scripts that read it need updating. `fouine search` returns 10
-  results by default. *(AG1)*
-- Links that reopen a page in Fouine are only given to Claude Desktop, which
-  makes them clickable. *(AG1)*
+- **The assistants don't use nearly as many tokens to look into your documents now**. Results are given back in a **concise** format, where each document's path appears **once**, with **nothing repeated or empty**. The new format is **3 times smaller** than the old one when returning **10 results**, and it shows **double length snippets**.
+- The **same format** is applied to the JSON outputs of `fouine search`, `fouine read` and `fouine list`, which means **some scripts may need to be modified**. `fouine search` **returns 10 results by default**.
+- **Click to open a page in Fouine** links are now only sent to Claude Desktop (the one which makes them **clickable**).
 
 ### Added
 
-- **Anki cards look like cards** in the preview: the question, the answer in
-  blue, the formulas drawn, the picture of the course. *(PV2)*
-- **Markdown files show formatted**, formulas included; "Text" shows the
-  source. *(PV2)*
-- Code files are coloured as in an editor. *(PV2)*
-- `fouine mcp status` shows which assistants Fouine is plugged into. *(AG1)*
+- **The Anki cards are rendered** as cards in the preview (question, blue answer, formulas rendered, picture of the course).
+- **Markdown files are rendered** (with formulas), the **source is displayed as well** in "Text".
+- **Code files are syntax highlighted**.
+- `fouine mcp status` displays **which assistants Fouine is used in**.
 
 ## [1.1.1] — 2026-10-23
 
@@ -614,6 +606,7 @@ and searches them, on your Mac, without sending anything anywhere.
   by where it lives — Fouine's own copy folder — and its link must use its
   application's scheme (`notes:`, `bear:`). *(AN2)*
 
+[1.2.0]: https://github.com/basedpolymer/fouine/releases/tag/v1.2.0
 [1.1.1]: https://github.com/basedpolymer/fouine/releases/tag/v1.1.1
 [1.1.0]: https://github.com/basedpolymer/fouine/releases/tag/v1.1.0
 [1.0.3]: https://github.com/basedpolymer/fouine/releases/tag/v1.0.3
