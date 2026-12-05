@@ -53,6 +53,12 @@ struct PageTextContent: Equatable {
     /// Les images de la carte Anki affichée, lues dans le dossier de médias
     /// d'Anki (lot AN1). Vide pour tout autre document.
     var images: [URL] = []
+    /// Le langage d'un fichier source, pour sa coloration (lot PV2).
+    var language: CodeLanguage? = nil
+    /// Les champs de la carte Anki affichée, bornes de trous comprises (lot
+    /// PV2) : l'aperçu la montre alors comme une carte. Vide pour tout autre
+    /// document, et pour une carte trop longue pour tenir sur une page.
+    var cardFields: [String] = []
 }
 
 extension PageTextContent {
@@ -67,7 +73,8 @@ extension PageTextContent {
     func renderKey(identity: HitKey?, terms: [HighlightTerm]) -> String {
         let shown = identity.map { "\($0.docID)#\($0.page)" } ?? "-"
         let termIDs = terms.map(\.id).joined(separator: "·")
-        return "\(shown)|\(text.count)|\(text.hashValue)|\(monospaced)|\(termIDs)"
+        return "\(shown)|\(text.count)|\(text.hashValue)|\(monospaced)|"
+            + "\(language?.id ?? "-")|\(termIDs)"
     }
 }
 
@@ -100,6 +107,9 @@ enum PreviewContent: Equatable {
     case pdf(PDFDocumentBox)
     case image(ImageBox)
     case text(PageTextContent)
+    /// Un fichier Markdown : mis en forme par Fouine, ou sa source, au choix
+    /// de l'en-tête (lot PV2). Tout vient du texte indexé de la page.
+    case markdown(PageTextContent)
     /// Le document tel que macOS le dessine (lot PV1), et le texte indexé de la
     /// page quand il existe : l'en-tête laisse passer de l'un à l'autre, et
     /// seul le texte porte la mise en évidence des mots cherchés.
@@ -573,7 +583,9 @@ final class PreviewModel: ObservableObject {
             // fichier, et la vue les masque.
             if let indexed = await loadPageText(docID: row.id, page: page, ext: ext),
                !Task.isCancelled {
-                content = .text(indexed)
+                // Le Markdown se met en forme sans le fichier : il vient de la
+                // base, comme le texte.
+                content = self.route == .markdown ? .markdown(indexed) : .text(indexed)
                 // SANS CETTE PHRASE, le texte nu passait pour l'aperçu normal
                 // du document (lot PV1) : une lettre mise en page s'affichait
                 // en caractères bruts, sans que rien ne dise que le disque est
@@ -651,6 +663,19 @@ final class PreviewModel: ObservableObject {
                         url: url, rootLabel: rootLabel,
                         fallback: String(localized: "unreadable file"), roots: roots)
 
+        case .markdown:
+            let indexed = await loadPageText(docID: row.id, page: page, ext: ext)
+            if Task.isCancelled { return }
+            if let indexed {
+                content = .markdown(indexed)
+            } else if FileManager.default.isReadableFile(atPath: url.path) {
+                content = .unsupported(ext)
+            } else {
+                content = Self.unavailableState(
+                    url: url, rootLabel: rootLabel,
+                    fallback: String(localized: "unreadable file"), roots: roots)
+            }
+
         case .quickLook, .text:
             let indexed = await loadPageText(docID: row.id, page: page, ext: ext)
             if Task.isCancelled { return }
@@ -713,14 +738,17 @@ final class PreviewModel: ObservableObject {
         // la passe suivante relise le fichier.
         let visible = SourceLinks.strippingHeader(text)
         let pages = (try? await service.textPages(docID: docID)) ?? [page]
-        let images = await ankiImages(page: page, ext: ext)
+        let card = await ankiCard(page: page, ext: ext)
         return PageTextContent(text: visible, pages: pages,
                                fromOCR: provenance?.isOCR ?? false,
                                // Une carte, une note sont de la prose : la
                                // chasse fixe du Markdown ne leur apprend rien.
                                monospaced: sourceDocument == nil
                                    && Self.monospacedExtensions.contains(ext),
-                               images: images)
+                               images: card.images,
+                               language: sourceDocument == nil
+                                   ? CodeLanguage.forExtension(ext) : nil,
+                               cardFields: card.fields)
     }
 
     /// Le chemin d'un paquet Anki recopié SOUS le dossier « Anki » des copies,
@@ -731,34 +759,41 @@ final class PreviewModel: ObservableObject {
         return (document.folders + [fileURL.lastPathComponent]).joined(separator: "/")
     }
 
-    /// Les images de la carte de la page `page` (lot AN1).
+    /// Les champs et les images de la carte de la page `page` (lots AN1, PV2).
     ///
-    /// Les noms sont relus dans le FICHIER recopié, par `MaterializedText.pages`
-    /// — la fonction même de l'extracteur, donc la même numérotation, cartes
-    /// longues comprises —, puisque l'index n'en garde rien. Les images, elles,
+    /// Relus dans le FICHIER recopié, par `MaterializedText.pages` — la
+    /// fonction même de l'extracteur, donc la même numérotation, cartes longues
+    /// comprises —, puisque l'index ne garde ni les noms d'images, ni les
+    /// frontières des champs, ni les réponses des trous. Les images, elles,
     /// viennent du dossier `collection.media` d'Anki, en lecture : si Anki les a
     /// effacées, la carte s'affiche sans elles. Hors du fil principal : un
     /// paquet de mille cartes se relit en quelques millisecondes, mais se relit.
-    private func ankiImages(page: Int, ext: String) async -> [URL] {
-        guard let relative = ankiRelativePath(ext: ext), let fileURL else { return [] }
+    private func ankiCard(page: Int, ext: String) async -> (fields: [String], images: [URL]) {
+        guard let relative = ankiRelativePath(ext: ext), let fileURL else { return ([], []) }
         return await Task.detached(priority: .userInitiated) {
             guard let text = try? String(contentsOf: fileURL, encoding: .utf8),
-                  MaterializedText.isMaterialized(text) else { return [] }
+                  MaterializedText.isMaterialized(text) else { return ([], []) }
             let pages = MaterializedText.pages(text, limit: ExtractLimits().pageSplitChars)
-            guard page >= 1, page <= pages.count,
-                  let media = AnkiSource().mediaFolder(forCopiedDeck: relative)
-            else { return [] }
-            return pages[page - 1].images.compactMap {
-                AnkiSource.mediaFile(named: $0, in: media)
-            }
+            guard page >= 1, page <= pages.count else { return ([], []) }
+            let shown = pages[page - 1]
+            let images = AnkiSource().mediaFolder(forCopiedDeck: relative).map { media in
+                shown.images.compactMap { AnkiSource.mediaFile(named: $0, in: media) }
+            } ?? []
+            return (shown.fields, images)
         }.value
     }
 
     /// Formats où la disposition du texte porte du sens : balisage, code,
     /// tableaux. Les autres (epub, docx, rtf, djvu, pdf) sont de la prose et se
     /// lisent mieux dans la police de lecture du système.
-    private static let monospacedExtensions: Set<String> =
-        ["html", "htm", "xml", "md", "markdown", "csv", "json", "txt", "log"]
+    ///
+    /// Les fichiers TECHNIQUES de l'extracteur de texte (lot INT-F1 : code,
+    /// scripts, réglages) s'y ajoutent (lot PV2) : ils s'affichaient dans la
+    /// police de lecture, l'indentation écrasée.
+    static let monospacedExtensions: Set<String> =
+        Set(["html", "htm", "xml", "md", "markdown", "csv", "tsv", "json", "txt",
+             "log", "tex"])
+            .union(PlainTextExtractor.sourceExtensions)
 
     /// Le texte de la page affichée, par quelque voie qu'elle se montre
     /// (lot PV1) : c'est lui que le navigateur de pages parcourt, et lui que
@@ -766,6 +801,7 @@ final class PreviewModel: ObservableObject {
     var pageTextContent: PageTextContent? {
         switch content {
         case .text(let page):            return page
+        case .markdown(let page):        return page
         case .quickLook(_, let page):    return page
         case .media(_, let page):        return page
         default:                         return nil
@@ -802,6 +838,7 @@ final class PreviewModel: ObservableObject {
                 // la flèche « page suivante ».
                 switch self.content {
                 case .quickLook(let url, _): self.content = .quickLook(url: url, text: loaded)
+                case .markdown:              self.content = .markdown(loaded)
                 case .media(let url, _):     self.content = .media(url: url, text: loaded)
                 default:                     self.content = .text(loaded)
                 }

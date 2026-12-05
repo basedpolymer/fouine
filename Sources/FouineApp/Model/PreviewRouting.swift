@@ -30,13 +30,16 @@ enum PreviewRoute: Equatable {
     case media
     /// Le Coup d'œil du système, qui DESSINE ce format.
     case quickLook
+    /// Le Markdown, mis en forme par Fouine depuis le texte indexé (lot PV2) :
+    /// le Coup d'œil n'en montrerait que les caractères.
+    case markdown
     /// Le texte indexé : le système ne dessine pas ce format, ou n'en montrerait
     /// que les mêmes caractères.
     case text
 
     /// Le mode proposé d'emblée. Le sélecteur « Document | Texte » de l'en-tête
     /// laisse passer de l'un à l'autre dans les deux cas.
-    var showsDocumentFirst: Bool { self == .quickLook }
+    var showsDocumentFirst: Bool { self == .quickLook || self == .markdown }
 }
 
 /// Ce que le Coup d'œil de macOS sait faire des formats que Fouine indexe.
@@ -104,12 +107,17 @@ enum PreviewRouting {
     /// Sons et vidéos.
     static let media: Set<String> = MediaExtractor.supportedExtensions
 
+    /// Le Markdown que Fouine met en forme lui-même (lot PV2). `mdx` n'y est
+    /// pas : ses composants JSX s'afficheraient en texte au milieu de la page.
+    static let markdown: Set<String> = ["md", "markdown", "mkd"]
+
     /// La voie d'un format. `ext` est comparée en minuscules.
     static func route(ext: String) -> PreviewRoute {
         let ext = ext.lowercased()
         if ext == "pdf" { return .pdf }
         if media.contains(ext) { return .media }
         if renderedAsImage.contains(ext) { return .image }
+        if markdown.contains(ext) { return .markdown }
         return QuickLookPreview.rendersNatively.contains(ext) ? .quickLook : .text
     }
 }

@@ -28,6 +28,15 @@
 // dans le fichier, par la MÊME fonction (`pages`) que l'extracteur — c'est ce
 // qui garantit que l'image montrée est celle de la carte affichée, même quand
 // une carte longue occupe plusieurs pages.
+//
+// LES CHAMPS ET LES TROUS D'UNE CARTE (lot PV2). L'aperçu montre une carte
+// comme une carte — recto, verso, réponse du trou en évidence —, et il ne le
+// peut que si le fichier dit où passent les champs et où sont les réponses.
+// Une ligne `<!-- fouine-field -->` sépare deux champs ; les réponses sont
+// bornées par deux caractères à usage privé (U+E000, U+E001). L'extracteur
+// retire l'une et les autres : la ligne devient la ligne vide qui séparait
+// déjà les champs, les bornes disparaissent, et le texte indexé est
+// exactement celui d'avant.
 
 import Foundation
 
@@ -45,6 +54,24 @@ public enum MaterializedText {
     /// Le commentaire qui nomme une image de la carte.
     public static let imageMarker = "fouine-image:"
 
+    /// La ligne qui sépare deux champs d'une carte (lot PV2).
+    public static let fieldLine = "<!-- fouine-field -->"
+
+    /// Les bornes de la réponse d'un trou, dans le fichier seulement (lot PV2).
+    public static let clozeOpen: Unicode.Scalar = "\u{E000}"
+    public static let clozeClose: Unicode.Scalar = "\u{E001}"
+
+    /// `text` sans les bornes des réponses de trous.
+    public static func withoutClozeBounds(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { $0 == clozeOpen || $0 == clozeClose })
+        else { return text }
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: text.unicodeScalars.filter {
+            $0 != clozeOpen && $0 != clozeClose
+        })
+        return String(scalars)
+    }
+
     /// La ligne qui nomme une image, telle que la source l'écrit.
     public static func imageLine(_ name: String) -> String {
         "<!-- \(imageMarker) \(name) -->"
@@ -55,6 +82,16 @@ public enum MaterializedText {
     public struct Page: Equatable, Sendable {
         public let text: String
         public let images: [String]
+        /// Les champs de la carte, bornes de trous comprises, quand elle tient
+        /// sur CETTE page seule ; vide pour une carte longue, que l'aperçu
+        /// montre alors en texte (lot PV2).
+        public let fields: [String]
+
+        public init(text: String, images: [String], fields: [String] = []) {
+            self.text = text
+            self.images = images
+            self.fields = fields
+        }
     }
 
     /// Le texte vient-il d'un fichier recopié par une source applicative ?
@@ -83,23 +120,37 @@ public enum MaterializedText {
         withoutHeader(text).components(separatedBy: pageBreak).flatMap { segment -> [Page] in
             var images: [String] = []
             var body = segment
-            if segment.contains(imageMarker) {
+            var fields: [[Substring]] = [[]]
+            if segment.contains(imageMarker) || segment.contains(fieldLine) {
                 var kept: [Substring] = []
                 for line in segment.split(separator: "\n", omittingEmptySubsequences: false) {
                     if let name = imageName(inLine: line) {
                         images.append(name)
+                    } else if line.trimmingCharacters(in: .whitespaces) == fieldLine {
+                        // La ligne vide qui séparait les champs avant PV2.
+                        kept.append("")
+                        fields.append([])
                     } else {
                         kept.append(line)
+                        fields[fields.count - 1].append(line)
                     }
                 }
                 body = kept.joined(separator: "\n")
+            } else {
+                fields = [segment.split(separator: "\n", omittingEmptySubsequences: false)]
             }
-            let texts = TextPagination.paginate(body, limit: limit)
+            let texts = TextPagination.paginate(withoutClozeBounds(body), limit: limit)
             // Un segment vide garde son emplacement : la numérotation des pages
             // suivantes ne doit pas dépendre d'une carte sans texte.
             guard !texts.isEmpty else { return [Page(text: "", images: images)] }
+            let card = texts.count == 1
+                ? fields.map { $0.joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                : []
             return texts.enumerated().map {
-                Page(text: $0.element, images: $0.offset == 0 ? images : [])
+                Page(text: $0.element, images: $0.offset == 0 ? images : [],
+                     fields: card)
             }
         }
     }

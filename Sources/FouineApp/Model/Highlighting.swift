@@ -222,8 +222,12 @@ enum TextHighlighter {
         let occurrences: Int
     }
 
+    /// - Parameter language: le langage d'un fichier source (lot PV2) : ses
+    ///   mots-clés, chaînes et commentaires prennent leur COULEUR de texte, et
+    ///   les mots cherchés gardent leur FOND par-dessus.
     static func attributed(_ raw: String, terms: [HighlightTerm],
-                           monospaced: Bool) -> Result {
+                           monospaced: Bool,
+                           language: CodeLanguage? = nil) -> Result {
         let truncated = raw.count > maxCharacters
         let text = truncated ? String(raw.prefix(maxCharacters)) : raw
         let font: Font = monospaced ? .system(.body, design: .monospaced) : .body
@@ -231,30 +235,44 @@ enum TextHighlighter {
         var marks = ranges(in: text, terms: terms)
         let capped = marks.count > maxOccurrences
         if capped { marks.removeSubrange(maxOccurrences...) }
+        let syntax = language.map { CodeSyntax.spans(in: text, language: $0) } ?? []
+
+        // UNE PASSE SUR LES FRONTIÈRES des deux jeux de plages, triés et
+        // disjoints chacun de leur côté : chaque morceau porte au plus une
+        // occurrence et au plus une couleur de syntaxe. Poser les couleurs
+        // après coup sur l'`AttributedString` coûterait un parcours d'index
+        // par jeton.
+        var cuts: [String.Index] = [text.startIndex, text.endIndex]
+        for mark in marks { cuts += [mark.range.lowerBound, mark.range.upperBound] }
+        for span in syntax { cuts += [span.range.lowerBound, span.range.upperBound] }
+        cuts = Array(Set(cuts)).sorted()
 
         var out = AttributedString()
-        var cursor = text.startIndex
-        for mark in marks {
-            // Les plages sont triées et disjointes (voir `ranges`), mais un
-            // texte réécrit sous les pieds ne coûte qu'une garde.
-            guard mark.range.lowerBound >= cursor else { continue }
-            var before = AttributedString(text[cursor..<mark.range.lowerBound])
-            before.font = font
-            out += before
-            var run = AttributedString(text[mark.range])
-            run.font = font.bold()
-            run.backgroundColor = TermPalette.wash(mark.colorIndex)
+        var m = 0
+        var k = 0
+        for (lower, upper) in zip(cuts, cuts.dropFirst()) where lower < upper {
+            while m < marks.count, marks[m].range.upperBound <= lower { m += 1 }
+            while k < syntax.count, syntax[k].range.upperBound <= lower { k += 1 }
+            let mark = m < marks.count && marks[m].range.lowerBound <= lower
+                ? marks[m] : nil
+            let kind = k < syntax.count && syntax[k].range.lowerBound <= lower
+                ? syntax[k].kind : nil
+            var run = AttributedString(text[lower..<upper])
+            if let mark {
+                run.font = font.bold()
+                run.backgroundColor = TermPalette.wash(mark.colorIndex)
+            } else {
+                run.font = kind == .keyword ? font.weight(.semibold) : font
+            }
+            if let kind { run.foregroundColor = CodeSyntax.color(kind) }
             out += run
-            cursor = mark.range.upperBound
         }
-        var tail = AttributedString(text[cursor...])
-        tail.font = font
-        out += tail
         return Result(text: out, truncated: truncated, capped: capped,
                       occurrences: marks.count)
     }
 
-    private struct Mark {
+    /// Une occurrence surlignée : la plage, et la couleur de son terme.
+    struct Mark {
         let range: Range<String.Index>
         let colorIndex: Int
     }
@@ -263,7 +281,7 @@ enum TextHighlighter {
     /// termes qui se recouvrent (« poly » et « polymère ») produiraient sinon
     /// des plages imbriquées, qu'on ne peut pas concaténer en un seul flux.
     /// La première trouvée gagne, ce qui privilégie le début du texte.
-    private static func ranges(in text: String,
+    static func ranges(in text: String,
                                terms: [HighlightTerm]) -> [Mark] {
         var marks: [Mark] = []
         for term in terms where term.text.count >= 2 {

@@ -243,7 +243,7 @@ struct PreviewPane: View {
     /// L'aperçu montre-t-il le texte indexé, avec ses mots en évidence ?
     private var showsIndexedText: Bool {
         switch preview.content {
-        case .text:                    return true
+        case .text, .markdown:         return true
         case .quickLook(_, let text):  return text != nil
                                            && viewMode.mode(for: preview.route) == .text
         default:                       return false
@@ -363,7 +363,7 @@ struct PreviewPane: View {
     /// plus — il n'y aurait rien derrière « Texte ».
     @ViewBuilder
     private var modePicker: some View {
-        if case .quickLook(_, let text) = preview.content, text != nil {
+        if hasTwoModes {
             Picker("How to show this document", selection: Binding(
                 get: { viewMode.mode(for: preview.route) },
                 set: { viewMode.choice = $0 })) {
@@ -375,14 +375,34 @@ struct PreviewPane: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
-                // LE SURLIGNAGE NE SUIT PAS DANS « DOCUMENT » : c'est macOS qui
-                // dessine la page, et Fouine n'a pas la main dessus. Le dire
-                // ici évite de chercher des couleurs qui ne viendront pas.
-                .help("The words you searched for are highlighted in “Text” only.")
+                // LE SURLIGNAGE NE SUIT PAS DANS « DOCUMENT » quand c'est macOS
+                // qui dessine la page : Fouine n'a pas la main dessus. Le dire
+                // ici évite de chercher des couleurs qui ne viendront pas. Le
+                // Markdown, lui, est mis en forme par Fouine (lot PV2).
+                .help(isMarkdown
+                      ? String(localized: "“Document” shows the Markdown formatted, “Text” its source. Your search words are highlighted in both.")
+                      : String(localized: "The words you searched for are highlighted in “Text” only."))
                 .accessibilityLabel("How to show this document")
-                .accessibilityHint("“Document” shows the page as macOS draws it; “Text” shows the text Fouine indexed, with your search words highlighted.")
+                .accessibilityHint(isMarkdown
+                      ? String(localized: "“Document” shows the Markdown formatted, “Text” its source. Your search words are highlighted in both.")
+                      : String(localized: "“Document” shows the page as macOS draws it; “Text” shows the text Fouine indexed, with your search words highlighted."))
                 .accessibilityIdentifier("preview.mode")
         }
+    }
+
+    /// « Document » et « Texte » n'existent tous deux que pour un document que
+    /// le Coup d'œil dessine ET dont le texte est en base, et pour le Markdown.
+    private var hasTwoModes: Bool {
+        switch preview.content {
+        case .quickLook(_, let text): return text != nil
+        case .markdown:               return true
+        default:                      return false
+        }
+    }
+
+    private var isMarkdown: Bool {
+        if case .markdown = preview.content { return true }
+        return false
     }
 
     /// Numéro de page, et — pour l'aperçu texte d'un document multipage — les
@@ -554,9 +574,27 @@ struct PreviewPane: View {
                     .accessibilityIdentifier("preview.pdf")
             }
         case .text(let page):
-            TextPreviewView(page: page, terms: search.terms,
-                            identity: preview.loadedKey,
-                            onCounts: { preview.noteTextOccurrences($0) })
+            // Une carte Anki qui tient sur sa page se montre comme une carte
+            // (lot PV2) ; une carte longue, en texte, images dessous (AN1).
+            if !page.cardFields.isEmpty {
+                AnkiCardPreviewView(page: page, terms: search.terms,
+                                    identity: preview.loadedKey, title: preview.title,
+                                    onCounts: { preview.noteTextOccurrences($0) })
+            } else {
+                TextPreviewView(page: page, terms: search.terms,
+                                identity: preview.loadedKey,
+                                onCounts: { preview.noteTextOccurrences($0) })
+            }
+        case .markdown(let page):
+            if viewMode.mode(for: preview.route) == .text {
+                TextPreviewView(page: page, terms: search.terms,
+                                identity: preview.loadedKey,
+                                onCounts: { preview.noteTextOccurrences($0) })
+            } else {
+                MarkdownPreviewView(page: page, terms: search.terms,
+                                    identity: preview.loadedKey, title: preview.title,
+                                    onCounts: { preview.noteTextOccurrences($0) })
+            }
         case .quickLook(let url, let page):
             // Le texte n'existe pas toujours (un document que Fouine n'a pas su
             // lire) : le Coup d'œil, lui, sait le montrer quand même.

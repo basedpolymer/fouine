@@ -166,22 +166,26 @@ Le panneau de droite montre la page trouvée. Son en-tête porte le nom du docum
 et, en dessous, le chemin abrégé, comme dans la liste des résultats. Le chemin
 complet est dans l'infobulle, et nulle part ailleurs.
 
-L'aperçu prend l'une de quatre formes, selon le document :
+L'aperçu prend l'une de cinq formes, selon le document :
 
 | Ce qu'on voit | Pour quels documents |
 |---|---|
 | La page du PDF, avec les mots surlignés | `.pdf` |
 | Une image de la page, rendue depuis le fichier | archives de bandes dessinées, `.docx`, `.pptx`, `.xlsx`, images, maquettes Figma et InDesign |
 | Le document tel que macOS le dessine | `.rtf`, `.doc`, `.odt`, Pages, Numbers, Keynote, pages web, `.csv`, `.tsv`, `.svg`, `.ai`, anciens `.xls` et `.ppt` |
-| Le texte retenu par Fouine, mots cherchés en évidence | tout le reste : EPUB, DjVu, carnets, sous-titres, boîtes aux lettres, fichiers texte et code |
+| La page mise en forme par Fouine, mots cherchés en évidence : titres, listes, tableaux, code, formules | Markdown (`.md`) |
+| Le texte retenu par Fouine, mots cherchés en évidence | tout le reste : EPUB, DjVu, carnets, sous-titres, boîtes aux lettres, fichiers texte et code ; le code est coloré comme dans un éditeur |
 
 Quand les deux existent, un sélecteur **Document | Texte** au-dessus de l'aperçu
 passe de l'un à l'autre. « Document », c'est ce que montre la barre d'espace du
 Finder : la mise en page, les images, les couleurs. Vos mots n'y sont pas mis en
 évidence, car c'est macOS qui dessine la page et Fouine ne peut pas la marquer ;
-l'infobulle du sélecteur le précise. Votre choix vaut pour tous les documents
-jusqu'à ce que vous quittiez Fouine. Il n'est pas enregistré dans les réglages :
-un choix fait il y a des mois ne peut donc pas changer l'affichage à votre insu.
+l'infobulle du sélecteur le précise. Un fichier Markdown est mis en forme par
+Fouine, à partir du texte retenu : « Document » y montre la page mise en forme,
+mots cherchés en évidence, et « Texte » sa source. Votre choix vaut pour tous
+les documents jusqu'à ce que vous quittiez Fouine. Il n'est pas enregistré dans
+les réglages : un choix fait il y a des mois ne peut donc pas changer
+l'affichage à votre insu.
 
 Pour les documents que macOS dessine (`.rtf`, `.doc`, `.odt`, Pages, pages
 web…), le mode « Document » commence toujours à la première page : macOS assure
@@ -897,9 +901,12 @@ cherchez un paquet par son nom, comme un fichier. Anki peut rester ouvert pendan
 que Fouine le lit, et une carte ajoutée il y a une minute est trouvée à la mise à
 jour suivante. Dans l'aperçu, le bouton devient **Ouvrir dans Anki**. Anki pour
 Mac ne peut pas ouvrir une carte donnée depuis l'extérieur : le bouton ouvre
-donc Anki, où la carte est à une recherche. L'aperçu montre le texte de la carte,
-puis ses images, lues dans le dossier d'Anki lui-même ; une image effacée dans
-Anki n'est simplement pas montrée. Les mots écrits dans une image ne sont pas
+donc Anki, où la carte est à une recherche. L'aperçu montre la carte comme Anki :
+la question, un trait, puis le reste, avec la réponse d'un texte à trous en
+bleu, les formules dessinées, la ligne « Source : » en gris et les images de la
+carte, lues dans le dossier d'Anki lui-même. Un clic sur une image l'ouvre en
+grand. Une image effacée dans Anki n'est simplement pas montrée, et une carte
+trop longue pour une page s'affiche en texte. Les mots écrits dans une image ne sont pas
 cherchés, seulement le texte de la carte. Les sons, indices et étiquettes restent
 dans Anki.
 

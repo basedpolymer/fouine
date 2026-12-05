@@ -82,6 +82,31 @@ final class MaterializedTextTests: XCTestCase {
     /// Les noms d'images d'une carte ne sont PAS dans le texte indexé, et ils
     /// restent attachés à la PREMIÈRE page de leur carte, même longue : c'est ce
     /// que l'aperçu relit.
+    /// Les champs et les trous d'une carte (lot PV2) : la ligne de champ
+    /// redevient la ligne vide d'avant, les bornes disparaissent du texte, et
+    /// l'aperçu retrouve les deux.
+    func testFieldLinesAndClozeBoundsLeaveTheTextButNotTheCard() throws {
+        let card = "Quelle base ?\n\n\u{E000}NaOH\u{E001}\n<!-- fouine-field -->\n"
+            + "Extra\nSource : cours.pdf, p. 3\n<!-- fouine-image: p3.png -->\n"
+        let text = header + card + "\u{0C}" + String(repeating: "long. ", count: 900) + "\n"
+        let pages = MaterializedText.pages(text, limit: ExtractLimits().pageSplitChars)
+        XCTAssertEqual(pages.first?.text, "Quelle base ?\n\nNaOH\n\nExtra\nSource : cours.pdf, p. 3\n")
+        XCTAssertEqual(pages.first?.fields,
+                       ["Quelle base ?\n\n\u{E000}NaOH\u{E001}",
+                        "Extra\nSource : cours.pdf, p. 3"])
+        XCTAssertEqual(pages.first?.images, ["p3.png"])
+        XCTAssertGreaterThan(pages.count, 2)
+        XCTAssertTrue(pages.dropFirst().allSatisfy { $0.fields.isEmpty },
+                      "une carte sur plusieurs pages se montre en texte")
+
+        let result = try extract(text)
+        XCTAssertEqual(result.pages.first?.text, "Quelle base ?\n\nNaOH\n\nExtra\nSource : cours.pdf, p. 3\n")
+        XCTAssertFalse(result.pages.contains {
+            $0.text.contains("fouine-field")
+                || $0.text.unicodeScalars.contains { $0 == "\u{E000}" || $0 == "\u{E001}" }
+        })
+    }
+
     func testImageLinesLeaveTheTextAndStayWithTheirCard() throws {
         let long = String(repeating: "courbe de titrage. ", count: 400)
         let text = header + "# Paquet\n\ncarte 1\n<!-- fouine-image: p139.png -->\n"

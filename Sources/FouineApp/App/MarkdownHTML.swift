@@ -141,8 +141,8 @@ enum MarkdownHTML {
     private static func heading(_ line: String) -> (Int, String)? {
         var level = 0
         var rest = Substring(line)
-        while rest.first == "#", level < 5 { level += 1; rest = rest.dropFirst() }
-        guard (1...4).contains(level), rest.first == " " else { return nil }
+        while rest.first == "#", level < 7 { level += 1; rest = rest.dropFirst() }
+        guard (1...6).contains(level), rest.first == " " else { return nil }
         return (level, String(rest.dropFirst()).trimmingCharacters(in: .whitespaces))
     }
 
@@ -355,6 +355,8 @@ enum MarkdownHTML {
             }
         }
         carrier += String(rest)
+        var formulas: [(tex: String, display: Bool)] = []
+        carrier = settingAsideMath(carrier, into: &formulas)
 
         var html = markup(escape(carrier))
         for (index, code) in codes.enumerated() {
@@ -362,7 +364,75 @@ enum MarkdownHTML {
                 of: placeholder(index),
                 with: "<code>" + escape(code) + "</code>")
         }
-        return html
+        return restoringMath(html, formulas)
+    }
+
+    // MARK: - Formules (lot PV2)
+
+    /// LES FORMULES SONT MISES DE CÔTÉ comme le code en ligne : `$a_1 * b_2$`
+    /// ne doit ni devenir une emphase ni perdre ses soulignés. Elles reviennent
+    /// dans un `<span class="math">` dont le TEXTE est la source LaTeX : la page
+    /// qui charge KaTeX la dessine (`KaTeXAssets`), une autre — le guide — la
+    /// montre telle quelle.
+    ///
+    /// `$…$` suit la règle de Pandoc : pas de blanc juste après le `$`
+    /// ouvrant ni juste avant le fermant, pas de chiffre collé après lui —
+    /// « de 5 $ à 10 $ » reste du texte.
+    static func settingAsideMath(
+        _ text: String, into formulas: inout [(tex: String, display: Bool)]
+    ) -> String {
+        guard text.contains("$") || text.contains("\\(") || text.contains("\\[")
+        else { return text }
+        var out = text
+        for (expression, display) in mathPatterns {
+            var rebuilt = ""
+            var cursor = out.startIndex
+            let range = NSRange(out.startIndex..., in: out)
+            for match in expression.matches(in: out, range: range) {
+                guard let whole = Range(match.range, in: out),
+                      let tex = Range(match.range(at: 1), in: out) else { continue }
+                rebuilt += out[cursor..<whole.lowerBound]
+                rebuilt += mathPlaceholder(formulas.count)
+                formulas.append((String(out[tex]), display))
+                cursor = whole.upperBound
+            }
+            rebuilt += out[cursor...]
+            out = rebuilt
+        }
+        return out
+    }
+
+    private static let mathPatterns: [(NSRegularExpression, Bool)] = {
+        func expression(_ pattern: String) -> NSRegularExpression {
+            try! NSRegularExpression(pattern: pattern)
+        }
+        return [
+            (expression(#"\$\$([\s\S]+?)\$\$"#), true),
+            (expression(#"\\\[([\s\S]+?)\\\]"#), true),
+            (expression(#"\\\(([\s\S]+?)\\\)"#), false),
+            (expression(#"(?<![\\$\w])\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?![\w$])"#), false),
+        ]
+    }()
+
+    private static func mathPlaceholder(_ index: Int) -> String {
+        "\u{FFFC}m\(index)\u{FFFC}"
+    }
+
+    /// Les formules remises à leur place dans `html`, chacune dans son
+    /// `<span class="math">`, source échappée. `clean` passe sur la source
+    /// avant : la carte Anki y retire les bornes d'un trou posé DANS une
+    /// formule, que KaTeX ne saurait pas lire.
+    static func restoringMath(_ html: String,
+                              _ formulas: [(tex: String, display: Bool)],
+                              clean: (String) -> String = { $0 }) -> String {
+        var out = html
+        for (index, formula) in formulas.enumerated() {
+            let kind = formula.display ? "math display" : "math"
+            out = out.replacingOccurrences(
+                of: mathPlaceholder(index),
+                with: "<span class=\"\(kind)\">" + escape(clean(formula.tex)) + "</span>")
+        }
+        return out
     }
 
     /// U+FFFC (« objet ») encadre le numéro : ce n'est ni un caractère de mot
@@ -379,6 +449,9 @@ enum MarkdownHTML {
             try! NSRegularExpression(pattern: pattern)
         }
         return [
+            // Une image n'est JAMAIS chargée (aucune ressource du réseau ni du
+            // disque) : son texte de remplacement la nomme.
+            (expression(#"!\[([^\]\n]*)\]\(([^)\s]+)\)"#), "<span class=\"image\">$1</span>"),
             (expression(#"\[([^\]\n]+)\]\(([^)\s]+)\)"#), "<a href=\"$2\">$1</a>"),
             // Les emphases traversent les retours à la ligne : dans un
             // paragraphe replié à 80 colonnes, `*Ajouter au\npresse-papiers*`
@@ -423,6 +496,7 @@ enum MarkdownHTML {
     border-top: 1px solid var(--rule); }
     h3 { font-size: 1.12em; margin: 1.5em 0 .4em; }
     h4 { font-size: 1em; margin: 1.3em 0 .3em; color: var(--muted); }
+    h5, h6 { font-size: .92em; margin: 1.2em 0 .3em; color: var(--muted); }
     p, ul, ol, table, pre, blockquote { margin: 0 0 1em; }
     li { margin: .25em 0; }
     a { color: var(--link); }

@@ -481,6 +481,11 @@ ci-bundle: check-no-stray-app bundle
 	             exit 1; }; \
 	    echo "   Contents/Resources/$$f ($$(wc -c < "$(APP)/Contents/Resources/$$f" | tr -d ' ') octets)"; \
 	 done
+	@echo "== KaTeX livré dans le bundle (PV2)"
+	@for f in katex.min.js katex.min.css mhchem.min.js LICENSE fonts/KaTeX_Main-Regular.woff2; do \
+	    test -s "$(APP)/Contents/Resources/katex/$$f" \
+	        || { echo "ci-bundle : $(APP)/Contents/Resources/katex/$$f absent ou vide" >&2; exit 1; }; \
+	 done
 	@echo "== lipo"
 	lipo -archs "$(APP)/Contents/MacOS/Fouine"
 	lipo -archs "$(APP)/Contents/MacOS/FouineAgent"

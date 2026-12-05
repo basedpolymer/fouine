@@ -14,6 +14,7 @@ import Foundation
 import SQLite3
 import XCTest
 import FouineCore
+import FouineExtract
 @testable import FouineIndex
 
 /// Une collection Anki écrite par une connexion qui RESTE OUVERTE, comme Anki.
@@ -176,6 +177,23 @@ final class AnkiTextTests: XCTestCase {
 
     /// Les champs vides ne laissent pas de lignes blanches, et ni leurs noms ni
     /// les étiquettes ne sont écrits.
+    /// Le texte du fichier recopié (lot PV2) : les champs séparés par leur
+    /// ligne, les réponses des trous bornées — et, marques retirées, le texte
+    /// cherchable exact.
+    func testNoteMarkupSeparatesFieldsAndBoundsClozeAnswers() {
+        let fields = "L'{{c1::éthanol::alcool}} bout à {{c2::78 °C}}\u{1F}\u{1F}<b>Extra</b>"
+        XCTAssertEqual(AnkiText.noteMarkup(fields: fields),
+                       "L'\u{E000}éthanol\u{E001} bout à \u{E000}78 °C\u{E001}\n"
+                           + "<!-- fouine-field -->\nExtra")
+        XCTAssertEqual(
+            MaterializedText.withoutClozeBounds(AnkiText.noteMarkup(fields: fields))
+                .replacingOccurrences(of: "\n<!-- fouine-field -->\n", with: "\n\n"),
+            AnkiText.noteText(fields: fields))
+        // Un rectangle d'occlusion n'a pas de réponse : pas de bornes vides.
+        XCTAssertEqual(AnkiText.noteMarkup(fields: "{{c1::image-occlusion:rect:left=1}}Schéma"),
+                       "Schéma")
+    }
+
     func testNoteTextJoinsTheNonEmptyFields() {
         XCTAssertEqual(AnkiText.noteText(fields: "Capitale du Pérou\u{1F}\u{1F}<b>Lima</b>"),
                        "Capitale du Pérou\n\nLima")
@@ -266,9 +284,12 @@ final class AnkiSourceTests: XCTestCase {
         let organique = documents[0]
         XCTAssertEqual(organique.title, "Organique")
         XCTAssertNil(organique.openURL)
+        // Les champs séparés par leur ligne, la réponse du trou bornée (lot
+        // PV2) : c'est ce que l'aperçu relit pour montrer une carte.
         XCTAssertEqual(organique.text.components(separatedBy: "\u{0C}"),
-                       ["L'éthanol bout à 78 °C\n",
-                        "Nom du groupe –OH ?\n\nhydroxyle\n<!-- fouine-image: oh.png -->\n"],
+                       ["L'\u{E000}éthanol\u{E001} bout à 78 °C\n",
+                        "Nom du groupe –OH ?\n<!-- fouine-field -->\nhydroxyle\n"
+                            + "<!-- fouine-image: oh.png -->\n"],
                        "une note par page, dans l'ordre de création ; l'image seule est sautée")
         XCTAssertEqual(organique.modified.timeIntervalSince1970, 1_789_000_500)
 
@@ -295,7 +316,7 @@ final class AnkiSourceTests: XCTestCase {
 
         let documents = try source().notes()
         XCTAssertEqual(documents.map(\.relativePath), ["Langues/Allemand.md"])
-        XCTAssertEqual(documents.first?.text, "der Hund\n\nle chien\n")
+        XCTAssertEqual(documents.first?.text, "der Hund\n<!-- fouine-field -->\nle chien\n")
     }
 
     /// Plusieurs profils : un dossier chacun. Un seul : pas de niveau inutile.
@@ -507,6 +528,13 @@ final class AnkiSourceTests: XCTestCase {
 
         let lima = try scratchIndex.store.search(SearchQuery(fts: "Lima"))
         XCTAssertEqual(lima.hits.first?.page, 1)
+        // La réponse d'un trou se cherche comme un mot ordinaire : ses bornes
+        // ne sont pas dans l'index (lot PV2).
+        let ethanol = try scratchIndex.store.search(SearchQuery(fts: "éthanol"))
+        XCTAssertEqual(ethanol.hits.count, 1)
+        XCTAssertFalse(ethanol.hits.contains {
+            $0.snippet.unicodeScalars.contains { $0 == "\u{E000}" || $0 == "\u{E001}" }
+        })
         // L'indice d'un trou et le nom d'un son ne sont pas cherchables.
         XCTAssertEqual(try scratchIndex.store.search(SearchQuery(fts: "alcool")).hits.count, 0)
         XCTAssertEqual(try scratchIndex.store.search(SearchQuery(fts: "mp3")).hits.count, 0)

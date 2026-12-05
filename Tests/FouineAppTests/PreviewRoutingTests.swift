@@ -27,9 +27,14 @@ final class PreviewRoutingTests: XCTestCase {
         }
         // Il n'en montrerait que l'icône, ou que les mêmes caractères : le
         // texte indexé d'abord.
-        for ext in ["epub", "djvu", "txt", "md", "ipynb", "srt", "mbox", "tex"] {
+        for ext in ["epub", "djvu", "txt", "ipynb", "srt", "mbox", "tex", "swift"] {
             XCTAssertEqual(PreviewRouting.route(ext: ext), .text, ext)
         }
+        // Fouine met le Markdown en forme lui-même, document d'abord (PV2).
+        for ext in ["md", "markdown", "MKD"] {
+            XCTAssertEqual(PreviewRouting.route(ext: ext), .markdown, ext)
+        }
+        XCTAssertTrue(PreviewRoute.markdown.showsDocumentFirst)
     }
 
     /// Une extension arrive telle que le système l'a écrite.

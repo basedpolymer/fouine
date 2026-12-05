@@ -22,6 +22,42 @@ really linked. Updating them is a step of `RELEASING.md`.
 
 ---
 
+## KaTeX 0.19.1 — MIT
+
+* Source: <https://github.com/KaTeX/KaTeX>, npm package `katex@0.19.1`
+  (integrity `sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==`).
+* Copyright (c) 2013-2020 Khan Academy and other contributors
+* Shipped: `katex.min.js`, `katex.min.css`, `contrib/mhchem.min.js` (as
+  `mhchem.min.js`) and the `woff2` fonts, unmodified, in
+  `Fouine.app/Contents/Resources/katex/`. They draw the formulas of the
+  document preview, offline.
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2013-2020 Khan Academy and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
 ## GRDB.swift 7.11.1 — MIT
 
 * Source: <https://github.com/groue/GRDB.swift>

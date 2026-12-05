@@ -70,7 +70,8 @@ struct TextPreviewView: View {
         .task(id: renderKey) {
             let shown = TextSoftBreaks.insert(page.text)
             rendered = TextHighlighter.attributed(shown, terms: terms,
-                                                  monospaced: page.monospaced)
+                                                  monospaced: page.monospaced,
+                                                  language: page.language)
             // Sur le texte AFFICHÉ — coupures invisibles comprises, tronqué
             // comme le surlignage : un compte qui inclurait la partie coupée
             // annoncerait des mots qu'on ne peut pas trouver à l'écran.

@@ -1,9 +1,9 @@
 // CommandsLicenses.swift — `fouine licenses` (SPEC §4.3, audit B1-10 / B1-22).
 // Propriété : A-Pack.
 //
-// POURQUOI CETTE COMMANDE EXISTE. Fouine redistribue trois paquets tiers :
+// POURQUOI CETTE COMMANDE EXISTE. Fouine redistribue quatre composants tiers :
 // GRDB (MIT) et swift-argument-parser (Apache-2.0) liés statiquement, Sparkle
-// (MIT) embarqué en XCFramework. MIT exige que la notice de copyright
+// (MIT) embarqué en XCFramework, KaTeX (MIT) dans les ressources de l'app. MIT exige que la notice de copyright
 // accompagne toute copie du logiciel ; Apache-2.0 § 4(a) exige qu'une copie de
 // la licence soit remise au destinataire. Jusqu'au 02/09/2026 rien n'était
 // livré : ni fichier de notices à la racine, ni copie dans le bundle, ni dans
@@ -73,6 +73,13 @@ struct LicensesCommand: ParsableCommand {
                licence: "MIT (plus the licences of its bundled components)",
                copyright: "Copyright (c) 2006-2013 Andy Matuschak and others",
                url: "https://github.com/sparkle-project/Sparkle"),
+        // Pas dans `Package.resolved` : recopié tel que publié sur npm, sous
+        // Packaging/katex/ (lot PV2), pour les formules de l'aperçu.
+        Notice(name: "KaTeX",
+               version: "0.19.1",
+               licence: "MIT",
+               copyright: "Copyright (c) 2013-2020 Khan Academy and other contributors",
+               url: "https://github.com/KaTeX/KaTeX"),
     ]
 
     func run() {

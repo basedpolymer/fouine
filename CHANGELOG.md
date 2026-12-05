@@ -31,6 +31,11 @@ See `RELEASING.md`.
 
 ### Added
 
+- **Anki cards look like cards** in the preview: the question, the answer in
+  blue, the formulas drawn, the picture of the course. *(PV2)*
+- **Markdown files show formatted**, formulas included; "Text" shows the
+  source. *(PV2)*
+- Code files are coloured as in an editor. *(PV2)*
 - `fouine mcp status` shows which assistants Fouine is plugged into. *(AG1)*
 
 ## [1.1.1] — 2026-10-23

@@ -154,6 +154,25 @@ for guide in "docs/app.md:Guide.en.md" "docs/fr/app.md:Guide.fr.md"; do
     cp "$ROOT/$src" "$APP/Contents/Resources/$dest"
 done
 
+# ─── KaTeX : les formules de l'aperçu (lot PV2) ─────────────────────────────
+# L'aperçu met en forme le Markdown et les cartes Anki, et leurs formules
+# `\( … \)`, `$ … $` passent par KaTeX (MIT), recopié tel que publié sur npm
+# sous Packaging/katex/ (version et empreinte : THIRD_PARTY_LICENSES.md).
+# Aucune ressource n'est chargée du réseau : `KaTeXAssets` lit ces fichiers et
+# les pose dans la page.
+#
+# Même sévérité que le guide : sans eux, l'aperçu montre les formules en
+# LaTeX brut, et rien ne dirait pourquoi.
+for f in katex.min.js katex.min.css mhchem.min.js LICENSE; do
+    if [ ! -s "$ROOT/Packaging/katex/$f" ]; then
+        echo "bundle.sh : Packaging/katex/$f absent ou vide — les formules" \
+             "de l'aperçu ne seraient pas rendues (lot PV2)." >&2
+        exit 1
+    fi
+done
+mkdir -p "$APP/Contents/Resources/katex"
+ditto "$ROOT/Packaging/katex" "$APP/Contents/Resources/katex"
+
 # ─── Localisation : String Catalogs → .lproj (palier 3.2, audit U1) ────────
 # Fouine parle anglais (langue de base) et français (traduction). Les deux
 # catalogues .xcstrings sont la SOURCE ; ce que macOS lit, ce sont les .strings

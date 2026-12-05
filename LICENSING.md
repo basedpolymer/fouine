@@ -27,7 +27,7 @@ published DMG.
 
 ## The redistributed third-party components
 
-Three packages travel inside the binary or beside it. Their full notices are in
+Four packages travel inside the binary or beside it. Their full notices are in
 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md), copied into
 `Fouine.app/Contents/Resources/` and into the disk image.
 
@@ -36,8 +36,9 @@ Three packages travel inside the binary or beside it. Their full notices are in
 | [GRDB.swift](https://github.com/groue/GRDB.swift) | 7.11.1 | MIT | statically linked |
 | [swift-argument-parser](https://github.com/apple/swift-argument-parser) | 1.8.2 | Apache-2.0 | statically linked (CLI) |
 | [Sparkle](https://github.com/sparkle-project/Sparkle) | 2.9.6 | MIT (plus its own components' licences) | binary XCFramework, in `Contents/Frameworks/` |
+| [KaTeX](https://github.com/KaTeX/KaTeX) | 0.19.1 | MIT | script, style sheet and fonts, unmodified, in `Contents/Resources/katex/` (copied from `Packaging/katex/`) |
 
-None of those three prevents distributing Fouine under a closed licence: MIT
+None of those four prevents distributing Fouine under a closed licence: MIT
 and Apache-2.0 are permissive, they require their notices to accompany the
 software and nothing more, and they impose neither opening nor redistributing
 the combined work. The only obligation that follows is the one

@@ -158,22 +158,25 @@ The right-hand pane shows the page found. Its header gives the document's name
 and, under it, the shortened path, as in the results list. The full path is in
 the tooltip and nowhere else.
 
-The preview takes one of four forms, depending on the document:
+The preview takes one of five forms, depending on the document:
 
 | What you see | For which documents |
 |---|---|
 | The page of the PDF, with the words highlighted | `.pdf` |
 | An image of the page, rendered from the file | comic archives, `.docx`, `.pptx`, `.xlsx`, images, Figma and InDesign files |
 | The document as macOS draws it | `.rtf`, `.doc`, `.odt`, Pages, Numbers, Keynote, web pages, `.csv`, `.tsv`, `.svg`, `.ai`, old `.xls` and `.ppt` |
-| The text Fouine kept, with your words picked out | everything else: EPUB, DjVu, notebooks, subtitles, mailboxes, text and code files |
+| The page formatted by Fouine, with your words picked out: headings, lists, tables, code, formulas | Markdown (`.md`) |
+| The text Fouine kept, with your words picked out | everything else: EPUB, DjVu, notebooks, subtitles, mailboxes, text and code files; code is coloured as in an editor |
 
 When both exist, a **Document | Text** selector above the preview switches
 between them. "Document" is what the Finder's space bar shows: the layout, the
 pictures, the colours. Your search words are not highlighted there, because
 macOS draws that page and Fouine cannot mark it; the selector's tooltip says so.
-Your choice applies to every document until you quit Fouine. It is not saved in
-the settings, so a choice made months ago cannot change what you see without you
-noticing.
+A Markdown file is formatted by Fouine, from the text it kept: there,
+"Document" shows the page formatted, your words highlighted, and "Text" shows
+its source. Your choice applies to every document until you quit Fouine. It is
+not saved in the settings, so a choice made months ago cannot change what you
+see without you noticing.
 
 For the documents macOS draws (`.rtf`, `.doc`, `.odt`, Pages, web pages…),
 "Document" mode always starts at the first page: macOS does the rendering and
@@ -840,9 +843,11 @@ as a word of its cards; look for a deck by its name, as you would a file. Anki
 can stay open while Fouine reads it, and a card added a minute ago is found at
 the next update. In the preview, the button becomes **Open in Anki**. Anki for
 Mac cannot open a given card from outside, so the button opens Anki, where the
-card is one search away. The preview shows the text of the card, then its
-pictures, read from Anki's own folder; a picture deleted in Anki is simply not
-shown. The words inside a picture are not searched, only the text of the card.
+card is one search away. The preview shows the card as Anki does: the question,
+a line, then the rest, with the answer of a cloze in blue, the formulas drawn,
+the "Source:" line in grey and the card's pictures, read from Anki's own folder.
+Click a picture to open it full size. A picture deleted in Anki is simply not
+shown, and a card too long for one page shows as text. The words inside a picture are not searched, only the text of the card.
 Sounds, hints and tags stay in Anki.
 
 Notion and Craft have no box, because their notes cannot be read on this Mac.

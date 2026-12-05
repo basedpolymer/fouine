@@ -17414,6 +17414,23 @@
           }
         }
       }
+    },
+    "“Document” shows the Markdown formatted, “Text” its source. Your search words are highlighted in both.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Document” shows the Markdown formatted, “Text” its source. Your search words are highlighted in both."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« Document » montre le Markdown mis en forme, « Texte » sa source. Les mots cherchés sont mis en évidence dans les deux."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

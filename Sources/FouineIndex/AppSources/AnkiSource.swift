@@ -272,7 +272,9 @@ public struct AnkiSource: AppSource {
             // Une note sans carte (Anki la supprime à « Vérifier la base ») n'a
             // pas de paquet : elle n'a nulle part où aller.
             guard let id = row[0].intValue, let deck = deckOfNote[id] else { return }
-            let text = AnkiText.noteText(fields: row[2].stringValue ?? "")
+            // Le texte tel que le fichier le porte : champs séparés, réponses
+            // des trous bornées (lot PV2). L'extracteur en retire les marques.
+            let text = AnkiText.noteMarkup(fields: row[2].stringValue ?? "")
             // Une carte qui n'est qu'une image n'a rien à chercher.
             guard !text.isEmpty else { return }
             let fields = row[2].stringValue ?? ""

@@ -43,9 +43,22 @@ public enum AnkiText {
             .joined(separator: "\n\n")
     }
 
-    /// Le texte d'un champ.
-    public static func fieldText(_ html: String) -> String {
-        var text = resolvingCloze(html)
+    /// Le texte d'une note tel que son fichier recopié le porte (lot PV2) : les
+    /// champs séparés par `MaterializedText.fieldLine`, les réponses des trous
+    /// bornées. `MaterializedText.pages` retire les deux, et l'index lit alors
+    /// exactement `noteText`.
+    public static func noteMarkup(fields: String) -> String {
+        fields.split(separator: fieldSeparator, omittingEmptySubsequences: false)
+            .map { fieldText(String($0), markingCloze: true) }
+            .filter { !MaterializedText.withoutClozeBounds($0).isEmpty }
+            .joined(separator: "\n" + MaterializedText.fieldLine + "\n")
+    }
+
+    /// Le texte d'un champ. `markingCloze` borne les réponses des trous
+    /// (`MaterializedText.clozeOpen`, `clozeClose`) : c'est ce qui permet à
+    /// l'aperçu de les montrer comme Anki le fait.
+    public static func fieldText(_ html: String, markingCloze: Bool = false) -> String {
+        var text = resolvingCloze(html, marking: markingCloze)
         if text.contains("[") {
             text = replacing(soundTag, in: text, with: "")
             text = replacing(mathTag, in: text, with: " ")
@@ -86,7 +99,7 @@ public enum AnkiText {
     }
 
     /// Les trous remplacés par leur réponse.
-    static func resolvingCloze(_ text: String) -> String {
+    static func resolvingCloze(_ text: String, marking: Bool = false) -> String {
         guard text.contains("{{c"), let innermostCloze else { return text }
         var current = text
         // Chaque tour retire au moins un trou : le nombre d'ouvertures borne la
@@ -98,8 +111,13 @@ public enum AnkiText {
             let mutable = NSMutableString(string: current)
             for match in matches.reversed() {
                 let content = mutable.substring(with: match.range(at: 1))
-                mutable.replaceCharacters(in: match.range,
-                                          with: clozeAnswer(content))
+                let answer = clozeAnswer(content)
+                mutable.replaceCharacters(
+                    in: match.range,
+                    with: marking && !answer.isEmpty
+                        ? String(MaterializedText.clozeOpen) + answer
+                            + String(MaterializedText.clozeClose)
+                        : answer)
             }
             current = mutable as String
         }
