@@ -739,7 +739,7 @@ struct ScannedPagesWithoutText: Equatable {
         var out: [Line] = []
         if noText > 0 {
             out.append(Line(
-                title: String(localized: "\(noText) scanned page(s) with no text Fouine could recognize"),
+                title: String(localized: "\(noText) scanned page(s) with no text Fouine could recognise"),
                 explanation: String(localized: "Usually blank pages, pictures or drawings.")))
         }
         if uncertain > 0 {
@@ -759,7 +759,7 @@ struct ScannedPagesWithoutText: Equatable {
     /// Les deux clés à VARIATION DE PLURIEL (`%lld`) : un « 1 pages » se lit
     /// comme une coquille. Exposées pour que le test l'exige — le processus de
     /// test n'embarque pas le catalogue et ne peut pas comparer les phrases.
-    static let pluralKeys = ["%lld scanned page(s) with no text Fouine could recognize",
+    static let pluralKeys = ["%lld scanned page(s) with no text Fouine could recognise",
                              "%lld scanned page(s) read with uncertain letters"]
 }
 

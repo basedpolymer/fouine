@@ -98,11 +98,11 @@ struct SidebarView: View {
             // qu'on est en train de changer peut ne plus rien en dire.
             Text("This search runs: \(saved.query)")
         }
-        .alert("Remove this folder?", isPresented: Binding(
+        .alert(Text("Remove “\(dialog?.root.label ?? "")”?"), isPresented: Binding(
             get: { dialog?.isRemove == true },
             set: { if !$0 { dialog = nil } }
         ), presenting: dialog?.root) { root in
-            Button("Remove", role: .destructive) {
+            Button("Remove folder", role: .destructive) {
                 Task { await app.removeRoot(root) }
             }
             Button("Cancel", role: .cancel) {}

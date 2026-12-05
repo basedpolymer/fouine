@@ -137,7 +137,7 @@ enum ExternalOpen {
         guard let fileURL, isPDF(fileURL), let page, page >= 1 else {
             return String(localized: "Open in the default application")
         }
-        return String(localized: "Open in the default application — at page \(page) when it can")
+        return String(localized: "Open in the default application, at page \(page) if it allows it")
     }
 
     /// Ce que la lecture d'écran ajoute au nom du bouton.

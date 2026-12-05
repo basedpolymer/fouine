@@ -98,22 +98,22 @@ enum PageCountAffordance: Equatable {
         if unit == .card {
             switch self {
             case .loadedOnly:
-                return String(localized: "Cards loaded for this deck. The count of matched cards arrives with the facets.")
+                return String(localized: "Cards loaded for this deck. The number of cards found appears once the filters have loaded.")
             case .complete:
-                return String(localized: "Cards of this deck matched by the query.")
+                return String(localized: "Cards found in this deck.")
             case .counts(let loaded, let matched):
-                return String(localized: "Cards of this deck matched by the query: \(Format.integer(matched)). Loaded in the list: \(Format.integer(loaded)).")
+                return String(localized: "Cards found in this deck: \(Format.integer(matched)). Loaded in the list: \(Format.integer(loaded)).")
             case .gesture:
                 return String(localized: "Fouine first shows the best cards of each deck, so that a single one does not fill the whole list. Click to see every card found in this deck.")
             }
         }
         switch self {
         case .loadedOnly:
-            return String(localized: "Pages loaded for this document. The count of matched pages arrives with the facets.")
+            return String(localized: "Pages loaded for this document. The number of pages found appears once the filters have loaded.")
         case .complete:
-            return String(localized: "Pages of this document matched by the query.")
+            return String(localized: "Pages found in this document.")
         case .counts(let loaded, let matched):
-            return String(localized: "\(loaded) page(s) loaded out of \(matched) matched by the query in this document.")
+            return String(localized: "\(loaded) page(s) loaded out of \(matched) found in this document.")
         case .gesture:
             return String(localized: "Fouine first shows the best pages of each document, so that a single one does not fill the whole list. Click to see every page found in this document.")
         }

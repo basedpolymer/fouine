@@ -290,7 +290,7 @@ struct IgnoreRulesSheet: View {
             saveError = nil
             namingFile = false
         } catch {
-            saveError = String(localized: "Saving failed: \(ErrorText.describe(error))")
+            saveError = String(localized: "Changes not saved (\(ErrorText.describe(error))). Try again.")
         }
     }
 }

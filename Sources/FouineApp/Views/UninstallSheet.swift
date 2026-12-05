@@ -67,7 +67,7 @@ struct UninstallSheet: View {
     @ViewBuilder
     private func always(_ plan: Uninstaller.Plan) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Background indexing is stopped, and Fouine waits until it has finished writing to the index.", systemImage: "bolt.slash")
+            Label("Automatic index updates are turned off, once the update under way has finished writing to the index.", systemImage: "bolt.slash")
                 .fixedSize(horizontal: false, vertical: true)
             cli(plan.cli)
         }
@@ -84,7 +84,7 @@ struct UninstallSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
         case .manual(let link, let command):
             VStack(alignment: .leading, spacing: 3) {
-                Label("`\(link.deletingLastPathComponent().path)` is not writable by Fouine, and the application never asks for an administrator password. The command below will be copied to the clipboard:", systemImage: "terminal")
+                Label("Fouine cannot write to `\(link.deletingLastPathComponent().path)`, and the application never asks for an administrator password. The command below will be copied to the clipboard:", systemImage: "terminal")
                     .fixedSize(horizontal: false, vertical: true)
                 Text(verbatim: command)
                     .font(.caption.monospaced())
@@ -122,7 +122,7 @@ struct UninstallSheet: View {
                 isOn: $options.deleteIndex)
             box(targets: [plan.logs],
                 title: "Delete the logs",
-                detail: Text("What background indexing wrote about its own runs. Nothing from your documents is in there."),
+                detail: Text("What automatic index updates wrote about their own runs. Nothing from your documents is in there."),
                 isOn: $options.deleteLogs)
             box(targets: [plan.preferences],
                 title: "Delete the preferences",

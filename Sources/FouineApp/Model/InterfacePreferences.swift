@@ -142,7 +142,7 @@ final class InterfacePreferences: ObservableObject {
         } catch {
             // On ne fait PAS mentir la case : on la remet où le système la
             // laisse, et on dit la cause à la fin, entre parenthèses.
-            loginNotice = String(localized: "Fouine could not change this setting (\((error as NSError).localizedDescription)).")
+            loginNotice = String(localized: "Fouine could not change this setting (\((error as NSError).localizedDescription)). Change it in System Settings ▸ General ▸ Login Items & Extensions.")
             Task { await refreshLoginItem() }
         }
     }

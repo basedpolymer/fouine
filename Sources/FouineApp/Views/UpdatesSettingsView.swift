@@ -135,6 +135,6 @@ struct UpdatesSettingsView: View {
         guard let feed = updates.feedURL else {
             return String(localized: "No update address is configured in this copy of Fouine.")
         }
-        return String(localized: "The address contacted, and the only one, is \(feed.absoluteString).")
+        return String(localized: "Fouine contacts only this address: \(feed.absoluteString).")
     }
 }

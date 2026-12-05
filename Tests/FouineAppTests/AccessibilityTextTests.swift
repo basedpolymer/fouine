@@ -89,7 +89,7 @@ final class AccessibilityTextTests: XCTestCase {
     // MARK: - Facettes
 
     func testFacetteLibelleEtValeur() {
-        XCTAssertEqual(AccessibilityText.facetLabel("md"), "Facet md")
+        XCTAssertEqual(AccessibilityText.facetLabel("md"), "Filter md")
         XCTAssertEqual(AccessibilityText.facetValue(pages: 12), "12 pages")
         XCTAssertEqual(AccessibilityText.facetHint(.ext, selected: false),
                        "Adds this value to the file types filter.")
@@ -105,9 +105,9 @@ final class AccessibilityTextTests: XCTestCase {
         XCTAssertEqual(AccessibilityText.groupValue(loaded: 200, matched: nil),
                        "200 loaded pages")
         XCTAssertEqual(AccessibilityText.groupValue(loaded: 200, matched: 400),
-                       "200 loaded pages of 400 matched pages")
+                       "200 loaded pages of 400 pages found")
         XCTAssertEqual(AccessibilityText.groupValue(loaded: 3, matched: 3),
-                       "3 matched pages")
+                       "3 pages found")
     }
 
     // MARK: - Lignes de résultat
@@ -161,7 +161,7 @@ final class AccessibilityTextTests: XCTestCase {
         let preview = Provenance(source: .ocrAccurate, engine: .external).label
         let spoken = AccessibilityText.textSource(.ocrAccurate, engine: .external)
         XCTAssertEqual(preview, spoken)
-        XCTAssertEqual(preview, String(localized: "scanned, recognised before Fouine"))
+        XCTAssertEqual(preview, String(localized: "scanned, text already in the file"))
     }
 
     /// Les marqueurs « » du snippet FTS5 se prononcent : ils sautent.

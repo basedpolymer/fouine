@@ -99,7 +99,7 @@ struct OpenFailureView: View {
                 .font(.system(size: 48))
                 .foregroundStyle(.orange)
 
-            Text("Can't open the index")
+            Text("Cannot open the index")
                 .font(.title2.weight(.semibold))
 
             Text(diagnosis.readableMessage)
@@ -130,7 +130,7 @@ struct OpenFailureView: View {
                 // geste principal est de le refaire, et « Réessayer » passe au
                 // second plan pour ne pas laisser croire le contraire.
                 if diagnosis == .tooOld {
-                    Button("Build the Index Again…") {
+                    Button("Build the index again…") {
                         confirmingRebuild = true
                     }
                     .buttonStyle(.borderedProminent)
@@ -154,12 +154,12 @@ struct OpenFailureView: View {
                 }
 
                 if let backup = app.availableBackupURL() {
-                    Button("Restore Backup “\(backup.lastPathComponent)”") {
+                    Button("Restore the backup “\(backup.lastPathComponent)”") {
                         confirmingRestoreURL = backup
                     }
                     .accessibilityIdentifier("openFailure.restoreNearby")
                 } else {
-                    Button("Restore Backup…") {
+                    Button("Restore a backup…") {
                         chooseAndRestoreBackup()
                     }
                     .accessibilityIdentifier("openFailure.restoreCustom")
@@ -178,24 +178,24 @@ struct OpenFailureView: View {
         .sheet(item: $diagnosticOutput) { output in
             DiagnosticSheet(output: output)
         }
-        .alert("Restoring this backup will replace the current index. Continue?", isPresented: Binding(
+        .alert(Text("Restore the backup “\(confirmingRestoreURL?.lastPathComponent ?? "")”?"), isPresented: Binding(
                 get: { confirmingRestoreURL != nil },
                 set: { if !$0 { confirmingRestoreURL = nil } }
             ),
             presenting: confirmingRestoreURL
         ) { url in
-            Button("Restore", role: .destructive) {
+            Button("Restore backup", role: .destructive) {
                 Task { await restore(from: url) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("The current index is not deleted: it is kept next to the restored one.")
+            Text("It replaces the current index, which is kept next to it.")
         }
         // La suppression de l'index passe TOUJOURS par une confirmation qui dit
         // ce qui sera perdu, et ce qui ne le sera pas — aucun document n'est
         // touché, c'est le point qui inquiète.
         .alert("Build the index again?", isPresented: $confirmingRebuild) {
-            Button("Build Again", role: .destructive) {
+            Button("Build again", role: .destructive) {
                 Task { await rebuildIndex() }
             }
             Button("Cancel", role: .cancel) {}
@@ -239,7 +239,7 @@ struct OpenFailureView: View {
         } catch {
             app.restoreNotice = RestoreNotice(
                 title: String(localized: "Index not deleted"),
-                message: String(localized: "Fouine could not delete the old index: \((error as NSError).localizedDescription)"))
+                message: String(localized: "Fouine could not delete the old index: \((error as NSError).localizedDescription) Choose “Show in Finder”, quit Fouine, move the index to the Trash, then open Fouine again."))
         }
     }
 
@@ -251,7 +251,7 @@ struct OpenFailureView: View {
         } catch {
             app.restoreNotice = RestoreNotice(
                 title: String(localized: "Backup not restored"),
-                message: String(localized: "The copy failed: \((error as NSError).localizedDescription) The current index was left in place."))
+                message: String(localized: "The copy failed: \((error as NSError).localizedDescription) The current index was left in place. Check that the disk has free space, then try again."))
         }
     }
 

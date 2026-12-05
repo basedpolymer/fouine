@@ -326,7 +326,7 @@ struct IgnoreRulesDraft {
 
     static func savedText(automaticUpdates: Bool) -> String {
         automaticUpdates
-            ? String(localized: "Saved. Fouine applies the change on its own within a few minutes.")
+            ? String(localized: "Saved. The change applies within a few minutes.")
             : String(localized: "Saved. The change applies at the next update.")
     }
 }

@@ -361,7 +361,7 @@ struct FouineDesktopApp: App {
                 }
                 .disabled(!Uninstaller.isAvailable)
                 .help(Uninstaller.isAvailable
-                      ? String(localized: "Turns background indexing off, deletes the index and the settings you choose, and moves Fouine to the Trash. No indexed folder is touched.")
+                      ? String(localized: "Turns automatic index updates off, deletes the index and the settings you choose, and moves Fouine to the Trash. No indexed folder is touched.")
                       : String(localized: "Only available from the installed application: “swift run FouineApp” has nothing to uninstall."))
             }
             // Menu Fichier ▸ Exporter les résultats… (audit U4). ⇧⌘E est

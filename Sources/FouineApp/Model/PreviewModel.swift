@@ -526,7 +526,7 @@ final class PreviewModel: ObservableObject {
             guard let row else {
                 self.content = .unavailable(
                     title: String(localized: "Document not found in the index"),
-                    detail: String(localized: "Document \(String(hit.docID)) no longer exists. Run an indexing pass to refresh the list."),
+                    detail: String(localized: "Document \(String(hit.docID)) no longer exists. Choose “Update now” to refresh the list."),
                     actions: [.indexNow])
                 return
             }
@@ -597,7 +597,7 @@ final class PreviewModel: ObservableObject {
             // Le geste est de rebrancher le disque — aucun bouton ne le fait.
             // Celui qu'on propose est celui d'APRÈS : resonder les dossiers.
             content = .unavailable(
-                title: String(localized: "Volume not mounted"),
+                title: String(localized: "Disk not plugged in"),
                 detail: String(localized: "The disk holding “\(rootLabel)” is not plugged in. Plug it back in: results stay searchable without it, only the preview is missing."),
                 actions: [.retestRoots])
             return
@@ -893,12 +893,12 @@ final class PreviewModel: ObservableObject {
             // autorisation de confidentialité (A2-11).
             return .unavailable(
                 title: String(localized: "File not found"),
-                detail: String(localized: "\(url.path)\n\nThe document has been moved, renamed or deleted since the last indexing pass. Run “Index now” to bring the index up to date; the other results stay usable."),
+                detail: String(localized: "\(url.path)\n\nThe document has been moved, renamed or deleted since the last update. Choose “Update now” to bring the index up to date. The other results stay usable."),
                 actions: [.revealExpectedLocation(path: url.path), .indexNow])
         }
         // Le fichier est là et se refuse : c'est bien une histoire de droits.
         return .unavailable(
-            title: String(localized: "Preview impossible"),
+            title: String(localized: "Preview failed"),
             detail: String(localized: "\(url.lastPathComponent) — \(fallback)"),
             actions: [.openPrivacySettings, .retestRoots])
     }
@@ -916,7 +916,7 @@ final class PreviewModel: ObservableObject {
             }
             guard let document = PDFDocument(url: url) else {
                 return .failure(
-                    String(localized: "Unreadable PDF: PDFDocument(url:) returned nil"))
+                    String(localized: "This PDF cannot be shown here. Open it in its own application."))
             }
             return .success(PDFDocumentBox(document: document, url: url))
         }.value
@@ -1006,7 +1006,7 @@ final class PreviewModel: ObservableObject {
                 // le message anglais du cœur.
                 self.rereadNotice = WriteLock.isBusy(error)
                     ? String(localized: "The index is being updated. Try again in a moment.")
-                    : String(localized: "Fouine could not schedule this page to be read again.")
+                    : String(localized: "Fouine could not schedule this page to be read again. Try again in a moment.")
             }
         }
     }

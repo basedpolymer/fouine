@@ -66,7 +66,7 @@ enum CLIInstaller {
                 try fm.removeItem(at: link)
             } else if fm.fileExists(atPath: link.path) {
                 return Outcome(
-                    title: String(localized: "Installation impossible"),
+                    title: String(localized: "Installation failed"),
                     message: String(localized: "`\(link.path)` already exists and is not a symbolic link. Remove it yourself if you want Fouine to replace it."),
                     command: nil)
             }
@@ -89,7 +89,7 @@ enum CLIInstaller {
         NSPasteboard.general.setString(command, forType: .string)
         return Outcome(
             title: String(localized: "To finish in Terminal"),
-            message: String(localized: "\(link.deletingLastPathComponent().path) is not writable by Fouine, and the app never asks for an administrator password. The command below has been copied to the clipboard:\n\n\(command)"),
+            message: String(localized: "Fouine cannot write to \(link.deletingLastPathComponent().path), and the app never asks for an administrator password. The command below has been copied to the clipboard:\n\n\(command)"),
             command: command)
     }
 }

@@ -186,13 +186,13 @@ private struct GeneralSettingsTab: View {
             // « Recherche » : c'est une façon dont Fouine se comporte sous les
             // doigts, comme les deux cases au-dessus, et le seul onglet de
             // recherche existant ne parle que du sens.
-            Toggle("Search as I type", isOn: $interface.searchesAsYouType)
+            Toggle("Search as you type", isOn: $interface.searchesAsYouType)
             Text("Results appear as you type. Off, press Return to search.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Toggle("Open Fouine when I log in", isOn: Binding(
+            Toggle("Open Fouine at login", isOn: Binding(
                 get: { interface.opensAtLogin },
                 set: { interface.setOpensAtLogin($0) }
             ))
@@ -227,7 +227,7 @@ private struct GeneralSettingsTab: View {
     private var notifications: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Notifications").font(.headline)
-            Toggle("Tell me when the scanned pages are all read", isOn: Binding(
+            Toggle("Notify when every scanned page is read", isOn: Binding(
                 get: { notifyOn },
                 // Le setter n'est appelé que par le GESTE de l'utilisateur :
                 // remettre `notifyOn` à zéro plus bas ne le rappelle pas, et
@@ -446,17 +446,17 @@ private struct FoldersSettingsTab: View {
         }
         .padding(16)
         .task { await settings.loadAppSources() }
-        .alert("Rename label", isPresented: Binding(
+        .alert("Rename this folder", isPresented: Binding(
             get: { renaming != nil }, set: { if !$0 { renaming = nil } }
         ), presenting: renaming) { root in
-            TextField("Label", text: $draftLabel)
+            TextField("Name", text: $draftLabel)
             Button("Rename") {
                 let wanted = draftLabel
                 Task { await app.renameRoot(root, to: wanted) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("The label is this folder's name in the “Folders” facet and in “folder:…” queries.")
+            Text("This name is how the folder appears in the “Folders” list and in “folder:…” searches. Documents already indexed follow the new name.")
         }
         // Une FEUILLE et non une alerte : la liste des règles, trois gestes et
         // une phrase de conséquence ne tiennent pas dans une alerte. Elle ne
@@ -555,7 +555,7 @@ private struct FoldersSettingsTab: View {
             .labelsHidden()
             .help(root.record.enabled
                   ? "Folder watched and indexed"
-                  : "Folder ignored; its index stays searchable")
+                  : "Folder paused: its documents stay searchable")
             // Sans libellé, VoiceOver annonçait « case à cocher, cochée » et
             // rien d'autre : ni le dossier, ni ce que la case fait (BU-14).
             .accessibilityLabel(Text("Index “\(root.label)”"))
@@ -613,7 +613,7 @@ private struct FoldersSettingsTab: View {
                             [URL(fileURLWithPath: path)])
                     }
                     .disabled(root.absolutePath == nil)
-                    Button("Rename label…") {
+                    Button("Rename…") {
                         draftLabel = root.label
                         renaming = root
                     }
@@ -639,9 +639,9 @@ private struct FoldersSettingsTab: View {
     private func confirmRemoval(_ root: RootStatus) {
         let alert = NSAlert()
         alert.messageText = String(localized: "Remove “\(root.label)”?")
-        alert.informativeText = String(localized: "The folder will be removed and its whole index deleted: documents, pages, and the text already read from its scans. Your files are not modified. To keep the index, disable the folder instead of removing it.")
+        alert.informativeText = String(localized: "The folder will be removed and its whole index deleted: documents, pages, and the text already read from its scans. Your files are not modified. To keep the index, pause the folder instead of removing it.")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: String(localized: "Remove"))
+        alert.addButton(withTitle: String(localized: "Remove folder"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task { await app.removeRoot(root) }
@@ -733,7 +733,7 @@ private struct IndexingSettingsTab: View {
     /// ici pour les conditions.
     private var conditions: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("When to update automatically").font(.headline)
+            Text("Automatic index updates").font(.headline)
             Toggle(isOn: Binding(
                 get: { app.backgroundIndexing },
                 set: { app.setBackgroundIndexing($0) }
@@ -767,7 +767,10 @@ private struct IndexingSettingsTab: View {
                 .accessibilityIdentifier("indexDetails.automatic.message")
             }
 
-            Text("These three conditions stop Fouine from taking the Mac, or the battery, away from you. Unticking one lets it work anyway.")
+            Text("Read scanned pages")
+                .font(.subheadline.weight(.semibold))
+                .padding(.top, 4)
+            Text("Reading scanned pages is the heaviest work. These three conditions pause it to spare the Mac and its battery. Other documents keep being updated.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -775,9 +778,9 @@ private struct IndexingSettingsTab: View {
             SettingCheck(spec: SettingKeys.agentRequireAC,
                          title: "Only when the Mac is plugged in")
             SettingCheck(spec: SettingKeys.agentPauseOnLowPower,
-                         title: "Not in Low Power Mode")
+                         title: "Pause in Low Power Mode")
             SettingCheck(spec: SettingKeys.agentPauseOnThermal,
-                         title: "Not when the Mac is hot")
+                         title: "Pause while the Mac is hot")
         }
     }
 
@@ -907,7 +910,7 @@ private struct AdvancedSettingsTab: View {
             // automatique : il ne nomme plus « auto » ni « toujours », deux
             // valeurs d'un sélecteur qui n'est pas sur cet écran (réserve du
             // lot UX3), et il dit le repli, qui est ce que l'utilisateur voit.
-            Text("Scanned pages carry most wrong letters. When a search finds nothing, Fouine also tries close spellings in every document.")
+            Text("Most misread letters come from scanned pages. When a search finds nothing, Fouine also tries close spellings in every document.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

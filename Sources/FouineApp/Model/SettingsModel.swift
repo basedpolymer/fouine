@@ -137,7 +137,7 @@ final class SettingsModel: ObservableObject {
         case SettingKeys.ocrLanguages.key:
             return String(localized: "Languages Fouine expects on scanned pages, most likely first.")
         case SettingKeys.ocrJobs.key:
-            return String(localized: "How many scanned pages are read at once (1 to 4; beyond that, fewer pages get read, not more).")
+            return String(localized: "How many scanned pages are read at once, from 1 to 4. Beyond 4, fewer pages get read, not more.")
         case SettingKeys.extractJobs.key:
             return String(localized: "How many documents are read at once when you ask Fouine to update the index (1 to 4).")
         case SettingKeys.extractImages.key:
@@ -149,7 +149,7 @@ final class SettingsModel: ObservableObject {
         case SettingKeys.transcribeMaxMinutes.key:
             return String(localized: "Longest recording Fouine will write down, in minutes. Beyond it, only the title and the chapters are indexed.")
         case SettingKeys.agentExtractJobs.key:
-            return String(localized: "How many documents are read at once in the background (2 by default, so the Mac stays responsive).")
+            return String(localized: "How many documents are read at once in the background. The default, 2, keeps the Mac responsive.")
         case SettingKeys.agentOCRBudgetMinutes.key:
             return String(localized: "How long each batch of scanned pages lasts, in minutes. Fouine checks that the Mac is free before each batch.")
         case SettingKeys.agentPollSeconds.key:
@@ -402,11 +402,11 @@ final class SettingsModel: ObservableObject {
     /// ce lot), la date seule vaut mieux que rien.
     static func handoverSummary(at seconds: Double, count: Int) -> String {
         guard seconds > 0 else {
-            return String(localized: "Not handed over yet")
+            return String(localized: "Not sent to Spotlight yet")
         }
         let when = Date(timeIntervalSince1970: seconds)
             .formatted(date: .abbreviated, time: .shortened)
-        let line = String(localized: "Last handover on \(when)")
+        let line = String(localized: "Last sent to Spotlight on \(when)")
         guard count > 0 else { return line }
         return line + " · " + String(localized: "\(count) document(s)")
     }
@@ -434,7 +434,7 @@ final class SettingsModel: ObservableObject {
             self.spotlightWorking = false
             if let failure {
                 self.noticeTitle = String(localized: "Spotlight")
-                self.notice = String(localized: "Fouine could not update Spotlight (\(failure))")
+                self.notice = String(localized: "Fouine could not update Spotlight (\(failure)). Try again with “Update Spotlight now”.")
             } else if let announce {
                 self.noticeTitle = String(localized: "Spotlight")
                 self.notice = announce

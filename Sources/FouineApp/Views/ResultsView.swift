@@ -176,7 +176,7 @@ struct ResultsView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Clear the query")
+                    .accessibilityLabel("Clear the search")
                     .accessibilityIdentifier("search.clear")
                 }
                 historyMenu
@@ -216,7 +216,7 @@ struct ResultsView: View {
                           .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Divider()
             if search.history.isEmpty {
-                Text("No recent query")
+                Text("No recent search")
             } else {
                 ForEach(search.history, id: \.self) { entry in
                     // `Text(verbatim:)` et non `Button("…")` : une requête
@@ -228,7 +228,7 @@ struct ResultsView: View {
                         Text(verbatim: entry)
                     }
                     .accessibilityLabel(AccessibilityText.historyLabel(entry))
-                    .accessibilityHint("Runs this query again.")
+                    .accessibilityHint("Runs this search again.")
                     .accessibilityIdentifier("history.entry.\(entry)")
                 }
                 Divider()
@@ -240,14 +240,14 @@ struct ResultsView: View {
             // le nom du symbole SF : VoiceOver lisait « clock point arrow
             // point circlepath ». Le titre du `Label` devient ce titre-là ;
             // `.iconOnly` garde le pictogramme seul à l'écran.
-            Label("Query history", systemImage: "clock.arrow.circlepath")
+            Label("Search history", systemImage: "clock.arrow.circlepath")
                 .labelStyle(.iconOnly)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Query history")
-        .accessibilityLabel("Query history")
-        .accessibilityHint("The last \(search.history.count) queries run, each one click away.")
+        .help("Search history")
+        .accessibilityLabel("Search history")
+        .accessibilityHint("The last \(search.history.count) searches, each one click away.")
         .accessibilityIdentifier("search.history")
     }
 
@@ -266,7 +266,7 @@ struct ResultsView: View {
                             .controlSize(.small)
                             .font(.callout)
                             .accessibilityLabel(String(localized: "Suggestion \(term)"))
-                            .accessibilityHint("Replaces the last word of the query and runs the search again.")
+                            .accessibilityHint("Replaces the last word of the search and runs it again.")
                             .accessibilityIdentifier("search.suggestion.\(term)")
                     }
                 }
@@ -421,7 +421,7 @@ struct ResultsView: View {
                 // à requête vide ; 856 pt avec la ligne du repli en flou).
                 // Ici la place ne manque jamais en hauteur : le cadre suffit.
                 // Pièges connus, « la colonne des résultats qui déborde ».
-                Text("Type a query: the index stays searchable even when a folder is unavailable.")
+                Text("Type your search: the index stays searchable even when a folder is unavailable.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -580,11 +580,11 @@ struct ResultsView: View {
         if !search.excludedTerms.isEmpty {
             Text("· except \(search.excludedTerms.map { String(localized: "“\($0)”") }.joined(separator: ", "))")
                 .foregroundStyle(.orange)
-                .help("Any document containing one of these terms is discarded entirely, including its pages that answer the query.")
+                .help("Any document containing one of these terms is discarded entirely, including its pages that answer the search.")
                 // La couleur orange portait seule le fait qu'une exclusion
                 // raccourcit la liste : le libellé le dit.
                 .accessibilityLabel(String(localized: "Exclusions: \(search.excludedTerms.joined(separator: ", "))"))
-                .accessibilityHint("Any document containing one of these terms is discarded entirely, including its pages that answer the query.")
+                .accessibilityHint("Any document containing one of these terms is discarded entirely, including its pages that answer the search.")
                 .accessibilityIdentifier("results.exclusions")
         }
     }

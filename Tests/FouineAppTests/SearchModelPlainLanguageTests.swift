@@ -104,6 +104,17 @@ final class SearchModelPlainLanguageTests: XCTestCase {
         }
     }
 
+    /// Chaque filtre se nomme dans la langue de l'interface : une fenêtre
+    /// anglaise qui répondait « dossier:, nom:, chemin: » apprenait des mots
+    /// qu'aucun autre texte anglais de l'app n'emploie (relecture du 05/12/2026).
+    func testAFilterIsNamedInTheInterfaceLanguage() {
+        XCTAssertEqual(ErrorText.prefixName("dossier:/folder:", languageCode: "en"), "folder:")
+        XCTAssertEqual(ErrorText.prefixName("dossier:/folder:", languageCode: "fr"), "dossier:")
+        XCTAssertEqual(ErrorText.prefixName("chemin:/path:", languageCode: "fr-FR"), "chemin:")
+        XCTAssertEqual(ErrorText.prefixName("ext:", languageCode: "fr"), "ext:")
+        XCTAssertEqual(ErrorText.prefixName("ext:", languageCode: nil), "ext:")
+    }
+
     /// `-texte:` EXISTE et ne s'exclut pas (lot MN2) : la phrase ne prétend
     /// plus que ce n'est pas un filtre. Elle nomme ceux qui s'excluent, sans
     /// leurs alias, et le geste qui écarte un mot.
@@ -115,7 +126,7 @@ final class SearchModelPlainLanguageTests: XCTestCase {
         await run(model, "azote -texte:reacteur")
         XCTAssertEqual(model.errorText,
                        "“texte:” cannot be excluded. The filters that can are "
-                       + "dossier:, ext:, nom:, chemin:. To leave out a word, write -word.")
+                       + "folder:, ext:, name:, path:. To leave out a word, write -word.")
         XCTAssertTrue(model.hits.isEmpty)
     }
 

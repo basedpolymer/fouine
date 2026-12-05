@@ -52,19 +52,19 @@
         }
       }
     },
-    "%@\n\nThe document has been moved, renamed or deleted since the last indexing pass. Run “Index now” to bring the index up to date; the other results stay usable.": {
+    "%@\n\nThe document has been moved, renamed or deleted since the last update. Choose “Update now” to bring the index up to date. The other results stay usable.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@\n\nThe document has been moved, renamed or deleted since the last indexing pass. Run “Index now” to bring the index up to date; the other results stay usable."
+            "value": "%@\n\nThe document has been moved, renamed or deleted since the last update. Choose “Update now” to bring the index up to date. The other results stay usable."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@\n\nLe document a été déplacé, renommé ou supprimé depuis la dernière indexation. Relancez « Indexer maintenant » pour remettre l’index à jour ; les autres résultats restent utilisables."
+            "value": "%@\n\nLe document a été déplacé, renommé ou supprimé depuis la dernière mise à jour. Choisissez « Mettre à jour maintenant » pour remettre l’index à jour. Les autres résultats restent utilisables."
           }
         }
       }
@@ -120,53 +120,53 @@
         }
       }
     },
-    "%@ could not be deleted: %@": {
+    "%@ could not be deleted: %@ Delete it yourself in the Finder.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ could not be deleted: %@"
+            "value": "%@ could not be deleted: %@ Delete it yourself in the Finder."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ n’a pas pu être supprimé : %@"
+            "value": "%@ n’a pas pu être supprimé : %@ Supprimez-le vous-même dans le Finder."
           }
         }
       }
     },
-    "%@ could not be moved to the Trash: %@": {
+    "%@ could not be moved to the Trash: %@ Move it to the Trash yourself in the Finder.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ could not be moved to the Trash: %@"
+            "value": "%@ could not be moved to the Trash: %@ Move it to the Trash yourself in the Finder."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ n’a pas pu être mis à la corbeille : %@"
+            "value": "%@ n’a pas pu être mis à la corbeille : %@ Mettez-le vous-même à la corbeille dans le Finder."
           }
         }
       }
     },
-    "%@ could not be removed: %@": {
+    "%@ could not be removed: %@ Remove it yourself.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ could not be removed: %@"
+            "value": "%@ could not be removed: %@ Remove it yourself."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ n’a pas pu être retiré : %@"
+            "value": "%@ n’a pas pu être retiré : %@ Retirez-le vous-même."
           }
         }
       }
@@ -358,13 +358,54 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld carte pour l’instant"
+                  "value": "%lld carte chargée"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld cartes pour l’instant"
+                  "value": "%lld cartes chargées"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld cards found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld card found"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cards found"
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld carte trouvée"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartes trouvées"
                 }
               }
             }
@@ -529,23 +570,6 @@
         }
       }
     },
-    "%@ is not writable by Fouine, and the app never asks for an administrator password. The command below has been copied to the clipboard:\n\n%@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ is not writable by Fouine, and the app never asks for an administrator password. The command below has been copied to the clipboard:\n\n%@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ n’est pas inscriptible par Fouine, et l’app ne demande jamais de mot de passe administrateur. La commande ci-dessous a été copiée dans le presse-papiers :\n\n%2$@"
-          }
-        }
-      }
-    },
     "%lld h": {
       "extractionState": "manual",
       "localizations": {
@@ -638,47 +662,6 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "%lld cartes chargées"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld matched cards": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld matched card"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld matched cards"
-                }
-              }
-            }
-          }
-        },
-        "fr": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld carte touchée"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld cartes touchées"
                 }
               }
             }
@@ -1094,13 +1077,13 @@
         }
       }
     },
-    "%lld page(s) loaded out of %lld matched by the query in this document.": {
+    "%lld page(s) loaded out of %lld found in this document.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@loaded@ out of %#@matched@ by the query in this document."
+            "value": "%#@loaded@ out of %#@matched@ found in this document."
           },
           "substitutions": {
             "loaded": {
@@ -1148,7 +1131,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@loaded@ sur %#@matched@ par la requête dans ce document."
+            "value": "%#@loaded@ sur %#@matched@ dans ce document."
           },
           "substitutions": {
             "loaded": {
@@ -1179,13 +1162,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg touchée"
+                      "value": "%arg trouvée"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg touchées"
+                      "value": "%arg trouvées"
                     }
                   }
                 }
@@ -1625,47 +1608,6 @@
         }
       }
     },
-    "%lld matched pages": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld matched page"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld matched pages"
-                }
-              }
-            }
-          }
-        },
-        "fr": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld page touchée"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld pages touchées"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld of %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1970,7 +1912,7 @@
         }
       }
     },
-    "%lld scanned page(s) with no text Fouine could recognize": {
+    "%lld scanned page(s) with no text Fouine could recognise": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1979,13 +1921,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld scanned page with no text Fouine could recognize"
+                  "value": "%lld scanned page with no text Fouine could recognise"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld scanned pages with no text Fouine could recognize"
+                  "value": "%lld scanned pages with no text Fouine could recognise"
                 }
               }
             }
@@ -2892,7 +2834,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Autorisez d’abord Fouine à lire vos dossiers : elle ne peut pas demander cette autorisation toute seule, fenêtre fermée."
+            "value": "Autorisez d’abord Fouine à lire vos dossiers : l’autorisation ne peut pas être demandée quand la fenêtre est fermée."
           }
         }
       }
@@ -3016,19 +2958,19 @@
         }
       }
     },
-    "Any document containing one of these terms is discarded entirely, including its pages that answer the query.": {
+    "Any document containing one of these terms is discarded entirely, including its pages that answer the search.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Any document containing one of these terms is discarded entirely, including its pages that answer the query."
+            "value": "Any document containing one of these terms is discarded entirely, including its pages that answer the search."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tout document contenant l’un de ces termes est écarté en entier, y compris ses pages qui répondent à la requête."
+            "value": "Tout document contenant l’un de ces termes est écarté en entier, y compris ses pages qui répondent à la recherche."
           }
         }
       }
@@ -3101,121 +3043,325 @@
         }
       }
     },
-    "Automatic updates are not starting": {
+    "automatic index update, since %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic updates are not starting"
+            "value": "automatic index update, since %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mise à jour automatique ne démarre pas"
+            "value": "mise à jour automatique de l’index, depuis %@"
           }
         }
       }
     },
-    "Automatic updates are off. You can still update the index whenever you like.": {
+    "Automatic index updates": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic updates are off. You can still update the index whenever you like."
+            "value": "Automatic index updates"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mise à jour automatique est désactivée. Vous pouvez toujours mettre l’index à jour quand vous le voulez."
+            "value": "Mise à jour automatique de l’index"
           }
         }
       }
     },
-    "Automatic updates are on. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.": {
+    "Automatic index updates are not starting": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic updates are on. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items."
+            "value": "Automatic index updates are not starting"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mise à jour automatique est activée. macOS peut vous demander de confirmer dans Réglages Système ▸ Général ▸ Ouverture."
+            "value": "La mise à jour automatique de l’index ne démarre pas"
           }
         }
       }
     },
-    "Automatic updates are unavailable": {
+    "Automatic index updates are not starting.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic updates are unavailable"
+            "value": "Automatic index updates are not starting."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mise à jour automatique est indisponible"
+            "value": "La mise à jour automatique de l’index ne démarre pas."
           }
         }
       }
     },
-    "Automatic updates are waiting for your approval": {
+    "Automatic index updates are not starting: there are several copies of Fouine on this Mac. Keep only the one in the Applications folder, delete the others, then restart automatic index updates.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic updates are waiting for your approval"
+            "value": "Automatic index updates are not starting: there are several copies of Fouine on this Mac. Keep only the one in the Applications folder, delete the others, then restart automatic index updates."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mise à jour automatique attend votre accord"
+            "value": "La mise à jour automatique de l’index ne démarre pas : il y a plusieurs copies de Fouine sur ce Mac. Ne gardez que celle du dossier Applications, supprimez les autres, puis relancez la mise à jour automatique de l’index."
           }
         }
       }
     },
-    "Automatic updates could not be started. Fouine must be installed in the Applications folder. (%@ — requires a copy signed with a stable Developer ID; impossible from “swift run FouineApp”.)": {
+    "Automatic index updates are off. You can still update the index whenever you like.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic updates could not be started. Fouine must be installed in the Applications folder. (%@ — requires a copy signed with a stable Developer ID; impossible from “swift run FouineApp”.)"
+            "value": "Automatic index updates are off. You can still update the index whenever you like."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mise à jour automatique n’a pas pu démarrer. Fouine doit être installée dans le dossier Applications. (%@ — nécessite une copie signée avec une identité Developer ID stable ; impossible depuis « swift run FouineApp ».)"
+            "value": "La mise à jour automatique de l’index est désactivée. Vous pouvez toujours mettre l’index à jour quand vous le voulez."
           }
         }
       }
     },
-    "Automatic updates have been restarted. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.": {
+    "Automatic index updates are on. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic updates have been restarted. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items."
+            "value": "Automatic index updates are on. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mise à jour automatique a été relancée. macOS peut vous demander de confirmer dans Réglages Système ▸ Général ▸ Ouverture."
+            "value": "La mise à jour automatique de l’index est activée. macOS peut vous demander de confirmer dans Réglages Système ▸ Général ▸ Ouverture."
+          }
+        }
+      }
+    },
+    "Automatic index updates are turned off, once the update under way has finished writing to the index.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates are turned off, once the update under way has finished writing to the index."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à jour automatique de l’index est arrêtée, une fois que celle en cours a fini d’écrire dans l’index."
+          }
+        }
+      }
+    },
+    "Automatic index updates are unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates are unavailable"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à jour automatique de l’index est indisponible"
+          }
+        }
+      }
+    },
+    "Automatic index updates are waiting for your approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates are waiting for your approval"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à jour automatique de l’index attend votre accord"
+          }
+        }
+      }
+    },
+    "Automatic index updates are waiting for your approval in System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates are waiting for your approval in System Settings."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à jour automatique de l’index attend votre accord dans Réglages Système."
+          }
+        }
+      }
+    },
+    "Automatic index updates could not be started. Move Fouine to the Applications folder, open it from there, then try again. (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates could not be started. Move Fouine to the Applications folder, open it from there, then try again. (%@)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à jour automatique de l’index n’a pas pu démarrer. Déplacez Fouine dans le dossier Applications, ouvrez-la depuis ce dossier, puis réessayez. (%@)"
+          }
+        }
+      }
+    },
+    "Automatic index updates could not be turned off: %@ Turn them off in System Settings ▸ General ▸ Login Items & Extensions.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates could not be turned off: %@ Turn them off in System Settings ▸ General ▸ Login Items & Extensions."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à jour automatique de l’index n’a pas pu être arrêtée : %@ Désactivez-la dans Réglages Système ▸ Général ▸ Ouverture et extensions."
+          }
+        }
+      }
+    },
+    "Automatic index updates have been restarted. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates have been restarted. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à jour automatique de l’index a été relancée. macOS peut vous demander de confirmer dans Réglages Système ▸ Général ▸ Ouverture."
+          }
+        }
+      }
+    },
+    "Automatic index updates: off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates: off"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour automatique de l’index : désactivée"
+          }
+        }
+      }
+    },
+    "Automatic index updates: on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates: on"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour automatique de l’index : active"
+          }
+        }
+      }
+    },
+    "Automatic index updates: starting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates: starting…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour automatique de l’index : démarrage…"
+          }
+        }
+      }
+    },
+    "Automatic index updates: state unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates: state unknown"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour automatique de l’index : état inconnu"
+          }
+        }
+      }
+    },
+    "Automatic index updates: the background service was not found.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic index updates: the background service was not found."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour automatique de l’index : le service d’arrière-plan est introuvable."
           }
         }
       }
@@ -3233,176 +3379,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Disponible une fois que Fouine est autorisée à lire vos dossiers."
-          }
-        }
-      }
-    },
-    "background indexing could not be turned off: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "background indexing could not be turned off: %@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "l’indexation en arrière-plan n’a pas pu être arrêtée : %@"
-          }
-        }
-      }
-    },
-    "Background indexing is not starting.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing is not starting."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’indexation en arrière-plan ne démarre pas."
-          }
-        }
-      }
-    },
-    "Background indexing is stopped, and Fouine waits until it has finished writing to the index.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing is stopped, and Fouine waits until it has finished writing to the index."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’indexation en arrière-plan est arrêtée, et Fouine attend qu’elle ait fini d’écrire dans l’index."
-          }
-        }
-      }
-    },
-    "Background indexing is waiting for your approval in System Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing is waiting for your approval in System Settings."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’indexation en arrière-plan attend votre accord dans Réglages Système."
-          }
-        }
-      }
-    },
-    "background indexing, since %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "background indexing, since %@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "indexation en arrière-plan, depuis %@"
-          }
-        }
-      }
-    },
-    "Background indexing: off": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing: off"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indexation en arrière-plan : désactivée"
-          }
-        }
-      }
-    },
-    "Background indexing: on": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing: on"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indexation en arrière-plan : active"
-          }
-        }
-      }
-    },
-    "Background indexing: starting…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing: starting…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indexation en arrière-plan : démarrage…"
-          }
-        }
-      }
-    },
-    "Background indexing: state unknown": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing: state unknown"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indexation en arrière-plan : état inconnu"
-          }
-        }
-      }
-    },
-    "Background indexing: the background service was not found.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing: the background service was not found."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indexation en arrière-plan : le service d’arrière-plan est introuvable."
           }
         }
       }
@@ -3454,6 +3430,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Les deux s’arrêtent à %lld, pour deux raisons différentes. Lire des documents demande beaucoup de mémoire. Lire des pages scannées ne va pas plus vite au-delà : mesuré sur ce genre de Mac, huit à la fois rendent moins de pages par seconde que quatre."
+          }
+        }
+      }
+    },
+    "Build again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build again"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refaire"
+          }
+        }
+      }
+    },
+    "Build the index again…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build the index again…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refaire l’index…"
+          }
+        }
+      }
+    },
+    "Cannot open the index": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot open the index"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible d’ouvrir l’index"
           }
         }
       }
@@ -3526,53 +3553,70 @@
         }
       }
     },
-    "Cards loaded for this deck. The count of matched cards arrives with the facets.": {
+    "Cards found in this deck.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cards loaded for this deck. The count of matched cards arrives with the facets."
+            "value": "Cards found in this deck."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cartes chargées pour ce paquet. Le compte des cartes touchées arrive avec les facettes."
+            "value": "Cartes trouvées dans ce paquet."
           }
         }
       }
     },
-    "Cards of this deck matched by the query.": {
+    "Cards found in this deck: %@. Loaded in the list: %@.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cards of this deck matched by the query."
+            "value": "Cards found in this deck: %@. Loaded in the list: %@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cartes de ce paquet touchées par la requête."
+            "value": "Cartes trouvées dans ce paquet : %1$@. Chargées dans la liste : %2$@."
           }
         }
       }
     },
-    "Cards of this deck matched by the query: %@. Loaded in the list: %@.": {
+    "Cards loaded for this deck. The number of cards found appears once the filters have loaded.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cards of this deck matched by the query: %@. Loaded in the list: %@."
+            "value": "Cards loaded for this deck. The number of cards found appears once the filters have loaded."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cartes de ce paquet touchées par la requête : %1$@. Chargées dans la liste : %2$@."
+            "value": "Cartes chargées pour ce paquet. Le nombre de cartes trouvées s’affiche quand les filtres ont fini de se charger."
+          }
+        }
+      }
+    },
+    "Changes not saved (%@). Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes not saved (%@). Try again."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifications non enregistrées (%@). Réessayez."
           }
         }
       }
@@ -3679,6 +3723,23 @@
         }
       }
     },
+    "Clear the search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear the search"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Effacer la recherche"
+          }
+        }
+      }
+    },
     "Click again to remove this filter.": {
       "extractionState": "manual",
       "localizations": {
@@ -3708,7 +3769,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cliquez la ligne pour écouter ce passage"
+            "value": "Cliquez sur la ligne pour écouter ce passage"
           }
         }
       }
@@ -3951,23 +4012,6 @@
         }
       }
     },
-    "Can't open the index": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can't open the index"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Impossible d’ouvrir l’index"
-          }
-        }
-      }
-    },
     "Cancel": {
       "extractionState": "manual",
       "localizations": {
@@ -3998,23 +4042,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Annulé — "
-          }
-        }
-      }
-    },
-    "Change failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change failed"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changement impossible"
           }
         }
       }
@@ -4151,23 +4178,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Effacer l’historique"
-          }
-        }
-      }
-    },
-    "Clear the query": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear the query"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Effacer la requête"
           }
         }
       }
@@ -4427,6 +4437,23 @@
         }
       }
     },
+    "Disk not plugged in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disk not plugged in"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disque non branché"
+          }
+        }
+      }
+    },
     "Display order of the documents found": {
       "extractionState": "manual",
       "localizations": {
@@ -4478,19 +4505,19 @@
         }
       }
     },
-    "Document %@ no longer exists. Run an indexing pass to refresh the list.": {
+    "Document %@ no longer exists. Choose “Update now” to refresh the list.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Document %@ no longer exists. Run an indexing pass to refresh the list."
+            "value": "Document %@ no longer exists. Choose “Update now” to refresh the list."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le document %@ n’existe plus. Relancez une indexation pour rafraîchir la liste."
+            "value": "Le document %@ n’existe plus. Choisissez « Mettre à jour maintenant » pour rafraîchir la liste."
           }
         }
       }
@@ -4661,6 +4688,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Déposez ici des dossiers venus du Finder pour les faire indexer."
+          }
+        }
+      }
+    },
+    "empty search: give at least one term to search for": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "empty search: give at least one term to search for"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recherche vide : donnez au moins un terme à chercher"
           }
         }
       }
@@ -4937,23 +4981,6 @@
         }
       }
     },
-    "Facet %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Facet %@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Facette %@"
-          }
-        }
-      }
-    },
     "Faint or skewed scans, handwriting, unusual fonts: a search may miss some of their words.": {
       "extractionState": "manual",
       "localizations": {
@@ -5017,7 +5044,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nom de fichier (A → Z)"
+            "value": "Nom du fichier (A → Z)"
           }
         }
       }
@@ -5086,6 +5113,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fichier trop volumineux pour être lu."
+          }
+        }
+      }
+    },
+    "file too large (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "file too large (%@)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "fichier trop volumineux (%@)"
           }
         }
       }
@@ -5260,23 +5304,6 @@
         }
       }
     },
-    "Folder ignored; its index stays searchable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder ignored; its index stays searchable"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dossier ignoré ; son index reste consultable"
-          }
-        }
-      }
-    },
     "Folder not added": {
       "extractionState": "manual",
       "localizations": {
@@ -5290,6 +5317,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dossier non ajouté"
+          }
+        }
+      }
+    },
+    "Folder not changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder not changed"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dossier non modifié"
+          }
+        }
+      }
+    },
+    "Folder not removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder not removed"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dossier non retiré"
+          }
+        }
+      }
+    },
+    "Folder not renamed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder not renamed"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dossier non renommé"
+          }
+        }
+      }
+    },
+    "Folder paused: its documents stay searchable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder paused: its documents stay searchable"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dossier en pause : ses documents restent consultables"
           }
         }
       }
@@ -5358,6 +5453,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dossiers non ajoutés"
+          }
+        }
+      }
+    },
+    "Folders not read: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folders not read: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dossiers non lus : %@"
           }
         }
       }
@@ -5481,6 +5593,40 @@
         }
       }
     },
+    "Fouine cannot write to %@, and the app never asks for an administrator password. The command below has been copied to the clipboard:\n\n%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine cannot write to %@, and the app never asks for an administrator password. The command below has been copied to the clipboard:\n\n%@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine ne peut pas écrire dans %1$@, et l’app ne demande jamais de mot de passe administrateur. La commande ci-dessous a été copiée dans le presse-papiers :\n\n%2$@"
+          }
+        }
+      }
+    },
+    "Fouine cannot write to `%@`, and the application never asks for an administrator password. The command below will be copied to the clipboard:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine cannot write to `%@`, and the application never asks for an administrator password. The command below will be copied to the clipboard:"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine ne peut pas écrire dans `%@`, et l’application ne demande jamais de mot de passe administrateur. La commande ci-dessous sera copiée dans le presse-papiers :"
+          }
+        }
+      }
+    },
     "Fouine checks your folders from time to time and updates the index by itself, even when its window is closed.": {
       "extractionState": "manual",
       "localizations": {
@@ -5515,6 +5661,23 @@
         }
       }
     },
+    "Fouine contacts only this address: %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine contacts only this address: %@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine ne contacte que cette adresse : %@."
+          }
+        }
+      }
+    },
     "Fouine copies the text of your notes into its own folder so it can search them; nothing leaves this Mac.": {
       "extractionState": "manual",
       "localizations": {
@@ -5532,19 +5695,19 @@
         }
       }
     },
-    "Fouine could not change this setting (%@).": {
+    "Fouine could not change this setting (%@). Change it in System Settings ▸ General ▸ Login Items & Extensions.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine could not change this setting (%@)."
+            "value": "Fouine could not change this setting (%@). Change it in System Settings ▸ General ▸ Login Items & Extensions."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine n’a pas pu changer ce réglage (%@)."
+            "value": "Fouine n’a pas pu changer ce réglage (%@). Changez-le dans Réglages Système ▸ Général ▸ Ouverture et extensions."
           }
         }
       }
@@ -5566,19 +5729,36 @@
         }
       }
     },
-    "Fouine could not read this file, without saying why.": {
+    "Fouine could not delete the old index: %@ Choose “Show in Finder”, quit Fouine, move the index to the Trash, then open Fouine again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine could not read this file, without saying why."
+            "value": "Fouine could not delete the old index: %@ Choose “Show in Finder”, quit Fouine, move the index to the Trash, then open Fouine again."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine n’a pas pu lire ce fichier, sans dire pourquoi."
+            "value": "Fouine n’a pas pu supprimer l’ancien index : %@ Choisissez « Afficher dans le Finder », quittez Fouine, mettez l’index à la corbeille, puis rouvrez Fouine."
+          }
+        }
+      }
+    },
+    "Fouine could not read this file, for an unknown reason.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine could not read this file, for an unknown reason."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine n’a pas pu lire ce fichier, pour une raison inconnue."
           }
         }
       }
@@ -5634,36 +5814,36 @@
         }
       }
     },
-    "Fouine could not schedule this page to be read again.": {
+    "Fouine could not schedule this page to be read again. Try again in a moment.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine could not schedule this page to be read again."
+            "value": "Fouine could not schedule this page to be read again. Try again in a moment."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine n’a pas pu programmer la relecture de cette page."
+            "value": "Fouine n’a pas pu programmer la relecture de cette page. Réessayez dans un instant."
           }
         }
       }
     },
-    "Fouine could not update Spotlight (%@)": {
+    "Fouine could not update Spotlight (%@). Try again with “Update Spotlight now”.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine could not update Spotlight (%@)"
+            "value": "Fouine could not update Spotlight (%@). Try again with “Update Spotlight now”."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine n’a pas pu mettre Spotlight à jour (%@)"
+            "value": "Fouine n’a pas pu mettre Spotlight à jour (%@). Réessayez avec « Mettre Spotlight à jour maintenant »."
           }
         }
       }
@@ -5923,19 +6103,36 @@
         }
       }
     },
-    "Fouine must be installed in the Applications folder for automatic updates to work.": {
+    "Fouine must be in the Applications folder for automatic index updates to work. Move it there, open it from there, then try again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine must be installed in the Applications folder for automatic updates to work."
+            "value": "Fouine must be in the Applications folder for automatic index updates to work. Move it there, open it from there, then try again."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine doit être installée dans le dossier Applications pour que la mise à jour automatique fonctionne."
+            "value": "Fouine doit se trouver dans le dossier Applications pour que la mise à jour automatique de l’index fonctionne. Déplacez-la dans ce dossier, ouvrez-la depuis ce dossier, puis réessayez."
+          }
+        }
+      }
+    },
+    "Fouine must be installed in the Applications folder for automatic index updates to work.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine must be installed in the Applications folder for automatic index updates to work."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fouine doit être installée dans le dossier Applications pour que la mise à jour automatique de l’index fonctionne."
           }
         }
       }
@@ -6088,7 +6285,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fouine cherche dans le texte de vos documents (PDF, EPUB, DOCX, pages scannées) et vous rend la page exacte."
+            "value": "Fouine cherche dans le texte de vos documents (PDF, EPUB, DOCX, pages scannées) et vous mène à la page exacte."
           }
         }
       }
@@ -6484,19 +6681,19 @@
         }
       }
     },
-    "How many documents are read at once in the background (2 by default, so the Mac stays responsive).": {
+    "How many documents are read at once in the background. The default, 2, keeps the Mac responsive.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "How many documents are read at once in the background (2 by default, so the Mac stays responsive)."
+            "value": "How many documents are read at once in the background. The default, 2, keeps the Mac responsive."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Combien de documents sont lus à la fois en arrière-plan (2 par défaut, pour que le Mac reste disponible)."
+            "value": "Combien de documents sont lus à la fois en arrière-plan. La valeur par défaut, 2, laisse le Mac disponible."
           }
         }
       }
@@ -6518,19 +6715,19 @@
         }
       }
     },
-    "How many scanned pages are read at once (1 to 4; beyond that, fewer pages get read, not more).": {
+    "How many scanned pages are read at once, from 1 to 4. Beyond 4, fewer pages get read, not more.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "How many scanned pages are read at once (1 to 4; beyond that, fewer pages get read, not more)."
+            "value": "How many scanned pages are read at once, from 1 to 4. Beyond 4, fewer pages get read, not more."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Combien de pages scannées sont lues à la fois (1 à 4 ; au-delà, il s’en lit moins, pas plus)."
+            "value": "Combien de pages scannées sont lues à la fois, de 1 à 4. Au-delà de 4, il s’en lit moins, pas plus."
           }
         }
       }
@@ -6620,19 +6817,19 @@
         }
       }
     },
-    "Image file too light to hold a document": {
+    "Image file too small to hold a document": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Image file too light to hold a document"
+            "value": "Image file too small to hold a document"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fichier image trop léger pour porter un document"
+            "value": "Fichier image trop petit pour contenir un document"
           }
         }
       }
@@ -6819,7 +7016,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Indexer les images des dossiers suivis (photos, scans, fichiers Photoshop et RAW d’appareil photo) et lire le texte qui s’y trouve."
+            "value": "Indexer les images des dossiers surveillés (photos, scans, fichiers Photoshop et RAW d’appareil photo) et lire le texte qui s’y trouve."
           }
         }
       }
@@ -6892,13 +7089,13 @@
         }
       }
     },
-    "Installation impossible": {
+    "Installation failed": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Installation impossible"
+            "value": "Installation failed"
           }
         },
         "fr": {
@@ -6926,36 +7123,53 @@
         }
       }
     },
-    "It may have been moved or renamed, or it is no longer in one of the folders Fouine watches. Run an indexing pass to bring the list up to date.": {
+    "It may have been moved or renamed, or it is no longer in one of the folders Fouine watches. Update the index to bring the list up to date.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It may have been moved or renamed, or it is no longer in one of the folders Fouine watches. Run an indexing pass to bring the list up to date."
+            "value": "It may have been moved or renamed, or it is no longer in one of the folders Fouine watches. Update the index to bring the list up to date."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il a peut-être été déplacé ou renommé, ou il n’est plus dans l’un des dossiers que Fouine surveille. Lancez une mise à jour pour rafraîchir la liste."
+            "value": "Il a peut-être été déplacé ou renommé, ou il n’est plus dans l’un des dossiers que Fouine surveille. Mettez l’index à jour pour rafraîchir la liste."
           }
         }
       }
     },
-    "It reads your files without ever modifying them: no document and no search query ever leaves this Mac.": {
+    "It reads your files without ever modifying them: no document and no search ever leaves this Mac.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It reads your files without ever modifying them: no document and no search query ever leaves this Mac."
+            "value": "It reads your files without ever modifying them: no document and no search ever leaves this Mac."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Elle lit vos fichiers sans jamais les modifier : aucun document, aucune requête de recherche ne quitte ce Mac."
+            "value": "Elle lit vos fichiers sans jamais les modifier : aucun document, aucune recherche ne quitte ce Mac."
+          }
+        }
+      }
+    },
+    "It replaces the current index, which is kept next to it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It replaces the current index, which is kept next to it."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle remplace l’index actuel, qui est gardé à côté."
           }
         }
       }
@@ -7096,19 +7310,19 @@
         }
       }
     },
-    "Keep only the one in the Applications folder, delete the others, then restart automatic updates.": {
+    "Keep only the one in the Applications folder, delete the others, then restart automatic index updates.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep only the one in the Applications folder, delete the others, then restart automatic updates."
+            "value": "Keep only the one in the Applications folder, delete the others, then restart automatic index updates."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ne gardez que celle du dossier Applications, supprimez les autres, puis relancez la mise à jour automatique."
+            "value": "Ne gardez que celle du dossier Applications, supprimez les autres, puis relancez la mise à jour automatique de l’index."
           }
         }
       }
@@ -7160,23 +7374,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Raccourci clavier"
-          }
-        }
-      }
-    },
-    "Label": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Label"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Étiquette"
           }
         }
       }
@@ -7317,19 +7514,19 @@
         }
       }
     },
-    "Last handover on %@": {
+    "Last sent to Spotlight on %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Last handover on %@"
+            "value": "Last sent to Spotlight on %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dernière remise le %@"
+            "value": "Dernier envoi à Spotlight le %@"
           }
         }
       }
@@ -7351,19 +7548,19 @@
         }
       }
     },
-    "Leave the %@ scope": {
+    "Leave “%@”": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Leave the %@ scope"
+            "value": "Leave “%@”"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quitter la portée %@"
+            "value": "Quitter « %@ »"
           }
         }
       }
@@ -7596,6 +7793,57 @@
         }
       }
     },
+    "looking through the folders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "looking through the folders"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "parcours des dossiers"
+          }
+        }
+      }
+    },
+    "looking through the folders…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "looking through the folders…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "parcours des dossiers…"
+          }
+        }
+      }
+    },
+    "looking through “%@”…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "looking through “%@”…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "parcours de « %@ »…"
+          }
+        }
+      }
+    },
     "Looking…": {
       "extractionState": "manual",
       "localizations": {
@@ -7630,13 +7878,13 @@
         }
       }
     },
-    "macOS hasn't allowed Fouine's messages yet": {
+    "macOS has not allowed Fouine's messages yet": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS hasn't allowed Fouine's messages yet"
+            "value": "macOS has not allowed Fouine's messages yet"
           }
         },
         "fr": {
@@ -7824,6 +8072,23 @@
         }
       }
     },
+    "Most misread letters come from scanned pages. When a search finds nothing, Fouine also tries close spellings in every document.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Most misread letters come from scanned pages. When a search finds nothing, Fouine also tries close spellings in every document."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les lettres fausses viennent surtout des pages scannées. Quand une recherche ne trouve rien, Fouine essaie aussi les orthographes proches dans tous les documents."
+          }
+        }
+      }
+    },
     "Name": {
       "extractionState": "manual",
       "localizations": {
@@ -7926,36 +8191,36 @@
         }
       }
     },
-    "Next page carrying text": {
+    "Next page with text": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Next page carrying text"
+            "value": "Next page with text"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Page suivante porteuse de texte"
+            "value": "Page suivante avec du texte"
           }
         }
       }
     },
-    "Next page carrying text.": {
+    "Next page with text.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Next page carrying text."
+            "value": "Next page with text."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Page suivante porteuse de texte."
+            "value": "Page suivante avec du texte."
           }
         }
       }
@@ -8108,7 +8373,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucun dossier indexé. « Ajouter un dossier… » ci-dessous."
+            "value": "Aucun dossier indexé. Utilisez « Ajouter un dossier… » ci-dessous."
           }
         }
       }
@@ -8164,19 +8429,19 @@
         }
       }
     },
-    "No recent query": {
+    "No recent search": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No recent query"
+            "value": "No recent search"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucune requête récente"
+            "value": "Aucune recherche récente"
           }
         }
       }
@@ -8266,40 +8531,6 @@
         }
       }
     },
-    "Not handed over yet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not handed over yet"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aucune remise pour l’instant"
-          }
-        }
-      }
-    },
-    "Not in Low Power Mode": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not in Low Power Mode"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pas en mode économie d’énergie"
-          }
-        }
-      }
-    },
     "not installed on this Mac": {
       "extractionState": "manual",
       "localizations": {
@@ -8334,6 +8565,23 @@
         }
       }
     },
+    "Not sent to Spotlight yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent to Spotlight yet"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rien n’a encore été envoyé à Spotlight"
+          }
+        }
+      }
+    },
     "Not supported here, therefore ignored: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -8347,23 +8595,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Non pris en charge ici, donc ignorés : %@"
-          }
-        }
-      }
-    },
-    "Not when the Mac is hot": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not when the Mac is hot"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pas quand le Mac chauffe"
           }
         }
       }
@@ -8466,6 +8697,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Les notifications exigent l’application installée (Fouine.app) : elles ne fonctionnent pas depuis « swift run FouineApp »."
+          }
+        }
+      }
+    },
+    "Notify when every scanned page is read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notify when every scanned page is read"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prévenir quand toutes les pages scannées sont lues"
           }
         }
       }
@@ -8844,13 +9092,13 @@
         }
       }
     },
-    "Open Fouine when I log in": {
+    "Open Fouine at login": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Fouine when I log in"
+            "value": "Open Fouine at login"
           }
         },
         "fr": {
@@ -8946,19 +9194,19 @@
         }
       }
     },
-    "Open in the default application — at page %lld when it can": {
+    "Open in the default application, at page %lld if it allows it": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open in the default application — at page %lld when it can"
+            "value": "Open in the default application, at page %lld if it allows it"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ouvrir dans l’application par défaut — à la page %lld quand elle le permet"
+            "value": "Ouvrir dans l’application par défaut, à la page %lld si elle le permet"
           }
         }
       }
@@ -9116,19 +9364,19 @@
         }
       }
     },
-    "Opens Privacy & Security, File Access pane.": {
+    "Opens Privacy & Security, Files and Folders pane.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opens Privacy & Security, File Access pane."
+            "value": "Opens Privacy & Security, Files and Folders pane."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ouvre Confidentialité et sécurité, volet Accès aux fichiers."
+            "value": "Ouvre Confidentialité et sécurité, volet Fichiers et dossiers."
           }
         }
       }
@@ -9337,6 +9585,67 @@
         }
       }
     },
+    "Page %lld of %lld pages with text": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page %1$lld of %#@total@"
+          },
+          "substitutions": {
+            "total": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg page with text"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg pages with text"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page %1$lld sur %#@total@"
+          },
+          "substitutions": {
+            "total": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg page avec du texte"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg pages avec du texte"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Pages": {
       "extractionState": "manual",
       "localizations": {
@@ -9350,6 +9659,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pages"
+          }
+        }
+      }
+    },
+    "Pages found in this document.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages found in this document."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages trouvées dans ce document."
+          }
+        }
+      }
+    },
+    "Pages loaded for this document. The number of pages found appears once the filters have loaded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages loaded for this document. The number of pages found appears once the filters have loaded."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages chargées pour ce document. Le nombre de pages trouvées s’affiche quand les filtres ont fini de se charger."
           }
         }
       }
@@ -9384,6 +9727,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mettre en pause"
+          }
+        }
+      }
+    },
+    "Pause in Low Power Mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause in Low Power Mode"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faire une pause en mode économie d’énergie"
+          }
+        }
+      }
+    },
+    "Pause while the Mac is hot": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause while the Mac is hot"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faire une pause quand le Mac chauffe"
           }
         }
       }
@@ -9452,101 +9829,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Page %lld"
-          }
-        }
-      }
-    },
-    "Page %lld of %lld pages carrying text": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page %1$lld of %#@total@"
-          },
-          "substitutions": {
-            "total": {
-              "argNum": 2,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg page carrying text"
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg pages carrying text"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page %1$lld sur %#@total@"
-          },
-          "substitutions": {
-            "total": {
-              "argNum": 2,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg page porteuse de texte"
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg pages porteuses de texte"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Pages loaded for this document. The count of matched pages arrives with the facets.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages loaded for this document. The count of matched pages arrives with the facets."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages chargées pour ce document. Le compte des pages touchées arrive avec les facettes."
-          }
-        }
-      }
-    },
-    "Pages of this document matched by the query.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages of this document matched by the query."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages de ce document touchées par la requête."
           }
         }
       }
@@ -9653,13 +9935,13 @@
         }
       }
     },
-    "Preview impossible": {
+    "Preview failed": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preview impossible"
+            "value": "Preview failed"
           }
         },
         "fr": {
@@ -9772,36 +10054,36 @@
         }
       }
     },
-    "Previous page carrying text": {
+    "Previous page with text": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Previous page carrying text"
+            "value": "Previous page with text"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Page précédente porteuse de texte"
+            "value": "Page précédente avec du texte"
           }
         }
       }
     },
-    "Previous page carrying text.": {
+    "Previous page with text.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Previous page carrying text."
+            "value": "Previous page with text."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Page précédente porteuse de texte."
+            "value": "Page précédente avec du texte."
           }
         }
       }
@@ -9836,23 +10118,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Protégé par un mot de passe."
-          }
-        }
-      }
-    },
-    "Query history": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Query history"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Historique des requêtes"
           }
         }
       }
@@ -9942,6 +10207,23 @@
         }
       }
     },
+    "Read scanned pages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read scanned pages"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lire les pages scannées"
+          }
+        }
+      }
+    },
     "Read scanned pages only when the Mac is plugged in. Unticked, Fouine reads them on battery too, and drains it.": {
       "extractionState": "manual",
       "localizations": {
@@ -10027,19 +10309,19 @@
         }
       }
     },
-    "Reading finished. The pages left could not be counted (the database did not answer). Nothing is lost, starting again picks up here.": {
+    "Reading finished. The pages left could not be counted (the database did not answer). Nothing is lost: the next run picks up here.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reading finished. The pages left could not be counted (the database did not answer). Nothing is lost, starting again picks up here."
+            "value": "Reading finished. The pages left could not be counted (the database did not answer). Nothing is lost: the next run picks up here."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lecture terminée. Les pages restantes n’ont pas pu être comptées (la base n’a pas répondu). Rien n’est perdu, la reprise repartira d’ici."
+            "value": "Lecture terminée. Les pages restantes n’ont pas pu être comptées (la base n’a pas répondu). Rien n’est perdu : la prochaine lecture reprendra ici."
           }
         }
       }
@@ -10119,24 +10401,41 @@
         }
       }
     },
-    "Reading stopped. The pages left could not be counted (the database did not answer). Nothing is lost, starting again picks up here.": {
+    "Reading scanned pages is the heaviest work. These three conditions pause it to spare the Mac and its battery. Other documents keep being updated.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reading stopped. The pages left could not be counted (the database did not answer). Nothing is lost, starting again picks up here."
+            "value": "Reading scanned pages is the heaviest work. These three conditions pause it to spare the Mac and its battery. Other documents keep being updated."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lecture arrêtée. Les pages restantes n’ont pas pu être comptées (la base n’a pas répondu). Rien n’est perdu, la reprise repartira d’ici."
+            "value": "Lire les pages scannées est le travail le plus lourd. Ces trois conditions le mettent en pause pour ménager le Mac et sa batterie. Les autres documents continuent d’être mis à jour."
           }
         }
       }
     },
-    "Reading stopped: %lld scanned page(s) read. Nothing is lost, starting again picks up here.": {
+    "Reading stopped. The pages left could not be counted (the database did not answer). Nothing is lost: the next run picks up here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading stopped. The pages left could not be counted (the database did not answer). Nothing is lost: the next run picks up here."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lecture arrêtée. Les pages restantes n’ont pas pu être comptées (la base n’a pas répondu). Rien n’est perdu : la prochaine lecture reprendra ici."
+          }
+        }
+      }
+    },
+    "Reading stopped: %lld scanned page(s) read. Nothing is lost: the next run picks up here.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -10145,13 +10444,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Reading stopped: %lld scanned page read. Nothing is lost, starting again picks up here."
+                  "value": "Reading stopped: %lld scanned page read. Nothing is lost: the next run picks up here."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Reading stopped: %lld scanned pages read. Nothing is lost, starting again picks up here."
+                  "value": "Reading stopped: %lld scanned pages read. Nothing is lost: the next run picks up here."
                 }
               }
             }
@@ -10163,33 +10462,16 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Lecture arrêtée : %lld page scannée lue. Rien n’est perdu, la reprise repartira d’ici."
+                  "value": "Lecture arrêtée : %lld page scannée lue. Rien n’est perdu : la prochaine lecture reprendra ici."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Lecture arrêtée : %lld pages scannées lues. Rien n’est perdu, la reprise repartira d’ici."
+                  "value": "Lecture arrêtée : %lld pages scannées lues. Rien n’est perdu : la prochaine lecture reprendra ici."
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "Reading the folders failed — %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reading the folders failed — %@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lecture des dossiers impossible — %@"
           }
         }
       }
@@ -10269,19 +10551,19 @@
         }
       }
     },
-    "Recent query: %@": {
+    "Recent search: %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recent query: %@"
+            "value": "Recent search: %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Requête récente : %@"
+            "value": "Recherche récente : %@"
           }
         }
       }
@@ -10320,23 +10602,6 @@
         }
       }
     },
-    "Removal failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Removal failed"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retrait impossible"
-          }
-        }
-      }
-    },
     "Remove": {
       "extractionState": "manual",
       "localizations": {
@@ -10367,6 +10632,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Retirer et supprimer son index…"
+          }
+        }
+      }
+    },
+    "Remove folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove folder"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retirer le dossier"
           }
         }
       }
@@ -10418,23 +10700,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Retirer ce filtre"
-          }
-        }
-      }
-    },
-    "Remove this folder?": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove this folder?"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retirer ce dossier ?"
           }
         }
       }
@@ -10558,57 +10823,6 @@
         }
       }
     },
-    "Rename failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rename failed"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Renommage impossible"
-          }
-        }
-      }
-    },
-    "Rename label": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rename label"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Renommer l’étiquette"
-          }
-        }
-      }
-    },
-    "Rename label…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rename label…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Renommer l’étiquette…"
-          }
-        }
-      }
-    },
     "Rename this folder": {
       "extractionState": "manual",
       "localizations": {
@@ -10660,36 +10874,36 @@
         }
       }
     },
-    "Replaces the last word of the query and runs the search again.": {
+    "Replaces the last word of the search and runs it again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Replaces the last word of the query and runs the search again."
+            "value": "Replaces the last word of the search and runs it again."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remplace le dernier mot de la requête et relance la recherche."
+            "value": "Remplace le dernier mot de la recherche et la relance."
           }
         }
       }
     },
-    "Restart automatic updates": {
+    "Restart index updates": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restart automatic updates"
+            "value": "Restart index updates"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Relancer la mise à jour automatique"
+            "value": "Relancer la mise à jour"
           }
         }
       }
@@ -10711,19 +10925,70 @@
         }
       }
     },
-    "Restoring this backup will replace the current index. Continue?": {
+    "Restore a backup…": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restoring this backup will replace the current index. Continue?"
+            "value": "Restore a backup…"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restaurer cette sauvegarde remplacera l’index actuel. Continuer ?"
+            "value": "Restaurer une sauvegarde…"
+          }
+        }
+      }
+    },
+    "Restore backup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore backup"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restaurer la sauvegarde"
+          }
+        }
+      }
+    },
+    "Restore the backup “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore the backup “%@”"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restaurer la sauvegarde « %@ »"
+          }
+        }
+      }
+    },
+    "Restore the backup “%@”?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore the backup “%@”?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restaurer la sauvegarde « %@ » ?"
           }
         }
       }
@@ -10859,7 +11124,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rend la recherche à tout l’index."
+            "value": "Étend de nouveau la recherche à tout l’index."
           }
         }
       }
@@ -10876,24 +11141,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rend le texte que Fouine a lu sur cette page. Le fichier d’origine n’est pas ouvert."
-          }
-        }
-      }
-    },
-    "Runs this query again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Runs this query again."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Relance cette requête."
+            "value": "Renvoie le texte que Fouine a lu sur cette page. Le fichier d’origine n’est pas ouvert."
           }
         }
       }
@@ -11000,23 +11248,6 @@
         }
       }
     },
-    "Saved. Fouine applies the change on its own within a few minutes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved. Fouine applies the change on its own within a few minutes."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enregistré. Fouine applique le changement d’elle-même dans quelques minutes."
-          }
-        }
-      }
-    },
     "Saved. The change applies at the next update.": {
       "extractionState": "manual",
       "localizations": {
@@ -11034,6 +11265,23 @@
         }
       }
     },
+    "Saved. The change applies within a few minutes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved. The change applies within a few minutes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enregistré. Le changement s’applique dans quelques minutes."
+          }
+        }
+      }
+    },
     "Saves the loaded results as CSV, JSON or Markdown.": {
       "extractionState": "manual",
       "localizations": {
@@ -11047,40 +11295,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enregistre les résultats chargés en CSV, JSON ou Markdown."
-          }
-        }
-      }
-    },
-    "Saving failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saving failed: %@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’enregistrement a échoué : %@"
-          }
-        }
-      }
-    },
-    "Scanned pages carry most wrong letters. When a search finds nothing, Fouine also tries close spellings in every document.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scanned pages carry most wrong letters. When a search finds nothing, Fouine also tries close spellings in every document."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Les lettres fausses viennent surtout des pages scannées. Quand une recherche ne trouve rien, Fouine essaie aussi les orthographes proches dans tous les documents."
           }
         }
       }
@@ -11170,6 +11384,23 @@
         }
       }
     },
+    "scanned, text already in the file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "scanned, text already in the file"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "scanné, texte déjà présent dans le fichier"
+          }
+        }
+      }
+    },
     "Search": {
       "extractionState": "manual",
       "localizations": {
@@ -11187,19 +11418,19 @@
         }
       }
     },
-    "Search as I type": {
+    "Search as you type": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search as I type"
+            "value": "Search as you type"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chercher pendant que je tape"
+            "value": "Chercher pendant la frappe"
           }
         }
       }
@@ -11217,6 +11448,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chercher ${query} dans Fouine"
+          }
+        }
+      }
+    },
+    "Search history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search history"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Historique des recherches"
           }
         }
       }
@@ -11437,7 +11685,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cherche dans le texte de vos documents et rend les pages qui correspondent."
+            "value": "Cherche dans le texte de vos documents et renvoie les pages qui correspondent."
           }
         }
       }
@@ -11551,23 +11799,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Show in Finder"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Afficher dans le Finder"
-          }
-        }
-      }
-    },
-    "Show in the Finder": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show in the Finder"
           }
         },
         "fr": {
@@ -11886,7 +12117,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tri par %1$@ sur les %2$@ premiers résultats chargés. Chargez la suite pour trier plus large."
+            "value": "Tri par %1$@ sur les %2$@ premiers résultats chargés. Chargez la suite pour trier plus de résultats."
           }
         }
       }
@@ -11903,7 +12134,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tri par %@ sur les %@ premiers résultats, sur %@ pages trouvées."
+            "value": "Tri par %@ sur les %@ premiers résultats, parmi %@ pages trouvées."
           }
         }
       }
@@ -12272,23 +12503,6 @@
         }
       }
     },
-    "Tell me when the scanned pages are all read": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tell me when the scanned pages are all read"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Me prévenir quand toutes les pages scannées sont lues"
-          }
-        }
-      }
-    },
     "Text": {
       "extractionState": "manual",
       "localizations": {
@@ -12459,36 +12673,19 @@
         }
       }
     },
-    "The copy failed: %@ The current index was left in place.": {
+    "The copy failed: %@ The current index was left in place. Check that the disk has free space, then try again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The copy failed: %@ The current index was left in place."
+            "value": "The copy failed: %@ The current index was left in place. Check that the disk has free space, then try again."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La copie a échoué : %@ L’index actuel est resté en place."
-          }
-        }
-      }
-    },
-    "The current index is not deleted: it is kept next to the restored one.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The current index is not deleted: it is kept next to the restored one."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’index actuel n’est pas supprimé : il est gardé à côté de celui qui est restauré."
+            "value": "La copie a échoué : %@ L’index actuel est resté en place. Vérifiez qu’il reste de la place sur le disque, puis réessayez."
           }
         }
       }
@@ -12646,19 +12843,19 @@
         }
       }
     },
-    "The folder will be removed and its whole index deleted: documents, pages, and the text already read from its scans. Your files are not modified. To keep the index, disable the folder instead of removing it.": {
+    "The folder will be removed and its whole index deleted: documents, pages, and the text already read from its scans. Your files are not modified. To keep the index, pause the folder instead of removing it.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The folder will be removed and its whole index deleted: documents, pages, and the text already read from its scans. Your files are not modified. To keep the index, disable the folder instead of removing it."
+            "value": "The folder will be removed and its whole index deleted: documents, pages, and the text already read from its scans. Your files are not modified. To keep the index, pause the folder instead of removing it."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le dossier sera retiré et tout son index supprimé : documents, pages, et le texte déjà lu sur ses scans. Vos fichiers ne sont pas modifiés. Pour garder l’index, désactivez le dossier plutôt que de le retirer."
+            "value": "Le dossier sera retiré et tout son index supprimé : documents, pages et texte déjà lu dans ses scans. Vos fichiers ne sont pas modifiés. Pour garder l’index, mettez le dossier en pause plutôt que de le retirer."
           }
         }
       }
@@ -12782,19 +12979,19 @@
         }
       }
     },
-    "The index is being updated (background indexing, since %@)": {
+    "The index is being updated (automatic update, since %@)": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The index is being updated (background indexing, since %@)"
+            "value": "The index is being updated (automatic update, since %@)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "L’index se met à jour (indexation en arrière-plan, depuis %@)"
+            "value": "L’index se met à jour (mise à jour automatique, depuis %@)"
           }
         }
       }
@@ -12901,6 +13098,47 @@
         }
       }
     },
+    "The last %lld searches, each one click away.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The last search, one click away."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The last %lld searches, each one click away."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "La dernière recherche, à relancer en un clic."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Les %lld dernières recherches, à relancer en un clic."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "The log says what happened while the index was updating by itself: folders that could not be read, pages that failed.": {
       "extractionState": "manual",
       "localizations": {
@@ -12931,23 +13169,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Le message vient de Fouine : si Fouine est fermée quand la dernière page est lue, il n’y en a pas."
-          }
-        }
-      }
-    },
-    "The address contacted, and the only one, is %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The address contacted, and the only one, is %@."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’adresse contactée, et la seule, est %@."
           }
         }
       }
@@ -12986,64 +13207,6 @@
         }
       }
     },
-    "The label is this folder's name in the “Folders” facet and in “folder:…” queries.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The label is this folder's name in the “Folders” facet and in “folder:…” queries."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’étiquette est le nom de ce dossier dans la facette « Dossiers » et dans les requêtes « dossier:… »."
-          }
-        }
-      }
-    },
-    "The last %lld queries run, each one click away.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "The last query run, one click away."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "The last %lld queries run, each one click away."
-                }
-              }
-            }
-          }
-        },
-        "fr": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "La dernière requête lancée, à relancer d’un choix."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Les %lld dernières requêtes lancées, à relancer d’un choix."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "The pages left to read could not be counted (the database did not answer).": {
       "extractionState": "manual",
       "localizations": {
@@ -13061,23 +13224,6 @@
         }
       }
     },
-    "The pass goes on. Its progress moves to the sidebar, where you can stop it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The pass goes on. Its progress moves to the sidebar, where you can stop it."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le travail continue. Sa progression passe dans la barre latérale, où vous pouvez l’arrêter."
-          }
-        }
-      }
-    },
     "The privacy permissions you granted stay listed in System Settings; macOS keeps them, and only you can remove them.": {
       "extractionState": "manual",
       "localizations": {
@@ -13090,7 +13236,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les autorisations de confidentialité que vous avez accordées restent listées dans les Réglages Système ; macOS les conserve, et vous seul pouvez les retirer."
+            "value": "Les autorisations de confidentialité que vous avez accordées restent listées dans les Réglages Système ; macOS les conserve, et c’est à vous de les retirer."
           }
         }
       }
@@ -13142,6 +13288,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "La petite icône en haut de l’écran permet de chercher dans vos documents et d’ouvrir Fouine. Elle montre aussi ce que fait l’index. Tant qu’elle est là, fermer la fenêtre ne quitte plus Fouine."
+          }
+        }
+      }
+    },
+    "The update goes on. Its progress moves to the sidebar, where you can stop it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The update goes on. Its progress moves to the sidebar, where you can stop it."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à jour continue. Sa progression passe dans la barre latérale, où vous pouvez l’arrêter."
           }
         }
       }
@@ -13265,23 +13428,6 @@
         }
       }
     },
-    "These three conditions stop Fouine from taking the Mac, or the battery, away from you. Unticking one lets it work anyway.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "These three conditions stop Fouine from taking the Mac, or the battery, away from you. Unticking one lets it work anyway."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ces trois conditions empêchent Fouine de vous prendre le Mac, ou la batterie. En décocher une la laisse travailler quand même."
-          }
-        }
-      }
-    },
     "They are read automatically when the Mac is plugged in and idle.": {
       "extractionState": "manual",
       "localizations": {
@@ -13328,7 +13474,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Elles seront lues dès que le mode Économie d’énergie sera désactivé."
+            "value": "Elles seront lues dès que le mode économie d’énergie sera désactivé."
           }
         }
       }
@@ -13469,13 +13615,13 @@
         }
       }
     },
-    "This file is named like a mailbox but holds no e-mail message.": {
+    "This file is named like a mailbox but holds no email message.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This file is named like a mailbox but holds no e-mail message."
+            "value": "This file is named like a mailbox but holds no email message."
           }
         },
         "fr": {
@@ -13618,6 +13764,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cette page sera relue à la prochaine lecture des scans. Son texte ne changera que si vous venez de cocher sa langue dans Réglages ▸ Indexation."
+          }
+        }
+      }
+    },
+    "This PDF cannot be shown here. Open it in its own application.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This PDF cannot be shown here. Open it in its own application."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce PDF ne peut pas être affiché ici. Ouvrez-le dans son application."
           }
         }
       }
@@ -13782,7 +13945,7 @@
         }
       }
     },
-    "Time is up: %lld scanned page(s) still to read. Starting again picks up here.": {
+    "time is up, %lld item(s) still to read": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -13791,13 +13954,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Time is up: %lld scanned page still to read. Starting again picks up here."
+                  "value": "time is up, %lld item still to read"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Time is up: %lld scanned pages still to read. Starting again picks up here."
+                  "value": "time is up, %lld items still to read"
                 }
               }
             }
@@ -13809,13 +13972,54 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Temps écoulé : %lld page scannée encore à lire. La reprise repartira d’ici."
+                  "value": "temps écoulé, %lld élément encore à lire"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Temps écoulé : %lld pages scannées encore à lire. La reprise repartira d’ici."
+                  "value": "temps écoulé, %lld éléments encore à lire"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Time is up: %lld scanned page(s) still to read. The next run picks up here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Time is up: %lld scanned page still to read. The next run picks up here."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Time is up: %lld scanned pages still to read. The next run picks up here."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Temps écoulé : %lld page scannée encore à lire. La prochaine lecture reprendra ici."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Temps écoulé : %lld pages scannées encore à lire. La prochaine lecture reprendra ici."
                 }
               }
             }
@@ -13891,19 +14095,19 @@
         }
       }
     },
-    "To use Fouine with your AI assistant (Claude, Codex, Antigravity…), ask it to install the Fouine MCP!": {
+    "To use Fouine with your AI assistant (Claude, Codex, Antigravity…), copy this request and paste it to the assistant.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To use Fouine with your AI assistant (Claude, Codex, Antigravity…), ask it to install the Fouine MCP!"
+            "value": "To use Fouine with your AI assistant (Claude, Codex, Antigravity…), copy this request and paste it to the assistant."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pour utiliser Fouine avec votre assistant IA (Claude, Codex, Antigravity…), demandez-lui d’installer le MCP de Fouine !"
+            "value": "Pour utiliser Fouine avec votre assistant IA (Claude, Codex, Antigravity…), copiez cette demande et collez-la dans l’assistant."
           }
         }
       }
@@ -13959,19 +14163,19 @@
         }
       }
     },
-    "Turns background indexing off, deletes the index and the settings you choose, and moves Fouine to the Trash. No indexed folder is touched.": {
+    "Turns automatic index updates off, deletes the index and the settings you choose, and moves Fouine to the Trash. No indexed folder is touched.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turns background indexing off, deletes the index and the settings you choose, and moves Fouine to the Trash. No indexed folder is touched."
+            "value": "Turns automatic index updates off, deletes the index and the settings you choose, and moves Fouine to the Trash. No indexed folder is touched."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arrête l’indexation en arrière-plan, supprime l’index et les réglages que vous choisissez, et met Fouine à la corbeille. Aucun dossier indexé n’est touché."
+            "value": "Arrête la mise à jour automatique de l’index, supprime l’index et les réglages que vous choisissez, et met Fouine à la corbeille. Aucun dossier indexé n’est touché."
           }
         }
       }
@@ -14010,23 +14214,6 @@
         }
       }
     },
-    "Type a query: the index stays searchable even when a folder is unavailable.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type a query: the index stays searchable even when a folder is unavailable."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tapez une recherche : l’index reste consultable même quand un dossier est indisponible."
-          }
-        }
-      }
-    },
     "Type one file name, without a folder: for example INDEX.md.": {
       "extractionState": "manual",
       "localizations": {
@@ -14040,6 +14227,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tapez un seul nom de fichier, sans dossier : par exemple INDEX.md."
+          }
+        }
+      }
+    },
+    "Type your search: the index stays searchable even when a folder is unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type your search: the index stays searchable even when a folder is unavailable."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tapez une recherche : l’index reste consultable même quand un dossier est indisponible."
           }
         }
       }
@@ -14175,7 +14379,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Désinstallation terminée, avec quelque chose à finir"
+            "value": "Désinstallation terminée : il reste quelque chose à faire"
           }
         }
       }
@@ -14210,23 +14414,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "dossier illisible : %1$@ — %2$@. %3$@"
-          }
-        }
-      }
-    },
-    "Unreadable PDF: PDFDocument(url:) returned nil": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unreadable PDF: PDFDocument(url:) returned nil"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PDF illisible : PDFDocument(url:) a rendu nil"
           }
         }
       }
@@ -14391,23 +14578,6 @@
         }
       }
     },
-    "Volume not mounted": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Volume not mounted"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Volume non monté"
-          }
-        }
-      }
-    },
     "Waiting: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -14421,23 +14591,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "En attente : %@"
-          }
-        }
-      }
-    },
-    "walking the folders…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "walking the folders…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "parcours des dossiers…"
           }
         }
       }
@@ -14459,19 +14612,19 @@
         }
       }
     },
-    "What background indexing wrote about its own runs. Nothing from your documents is in there.": {
+    "What automatic index updates wrote about their own runs. Nothing from your documents is in there.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What background indexing wrote about its own runs. Nothing from your documents is in there."
+            "value": "What automatic index updates wrote about their own runs. Nothing from your documents is in there."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ce que l’indexation en arrière-plan a écrit sur ses propres passages. Rien de vos documents ne s’y trouve."
+            "value": "Ce que la mise à jour automatique de l’index a écrit sur ses propres passages. Rien de vos documents ne s’y trouve."
           }
         }
       }
@@ -14591,23 +14744,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "quand tout est lu"
-          }
-        }
-      }
-    },
-    "When to update automatically": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When to update automatically"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quand mettre à jour automatiquement"
           }
         }
       }
@@ -14952,23 +15088,6 @@
         }
       }
     },
-    "`%@` is not writable by Fouine, and the application never asks for an administrator password. The command below will be copied to the clipboard:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "`%@` is not writable by Fouine, and the application never asks for an administrator password. The command below will be copied to the clipboard:"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "`%@` n’est pas inscriptible par Fouine, et l’application ne demande jamais de mot de passe administrateur. La commande ci-dessous sera copiée dans le presse-papiers :"
-          }
-        }
-      }
-    },
     "`%@` now points at this copy of Fouine.\n\nOpen a terminal and try: fouine search \"your term\"\nThe CLI and the app share the same database.": {
       "extractionState": "manual",
       "localizations": {
@@ -15033,47 +15152,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "auto"
-          }
-        }
-      }
-    },
-    "budget exhausted, %lld item(s) left in the queue": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "budget exhausted, %lld item left in the queue"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "budget exhausted, %lld items left in the queue"
-                }
-              }
-            }
-          }
-        },
-        "fr": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "budget épuisé, %lld élément restant en file"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "budget épuisé, %lld éléments restants en file"
-                }
-              }
-            }
           }
         }
       }
@@ -15210,23 +15288,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "date ↓"
-          }
-        }
-      }
-    },
-    "empty query: give at least one term to search for": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "empty query: give at least one term to search for"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "requête vide : donnez au moins un terme à chercher"
           }
         }
       }
@@ -15404,23 +15465,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "échecs"
-          }
-        }
-      }
-    },
-    "file too large (%lld B)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "file too large (%lld B)"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "fichier trop volumineux (%lld o)"
           }
         }
       }
@@ -16163,40 +16207,6 @@
         }
       }
     },
-    "walking the folders": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "walking the folders"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "parcours des dossiers"
-          }
-        }
-      }
-    },
-    "walking “%@”…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "walking “%@”…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "parcours de « %@ »…"
-          }
-        }
-      }
-    },
     "year: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -16435,19 +16445,19 @@
         }
       }
     },
-    "“%@” is not a filter: the filters are dossier:, ext:, pres:, nom: and texte:.": {
+    "“%@” is not a filter: the filters are folder:, ext:, near:, name:, body: and path:.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@” is not a filter: the filters are dossier:, ext:, pres:, nom: and texte:."
+            "value": "“%@” is not a filter: the filters are folder:, ext:, near:, name:, body: and path:."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "« %@ » n’est pas un filtre : les filtres sont dossier:, ext:, pres:, nom: et texte:."
+            "value": "« %@ » n’est pas un filtre : les filtres sont dossier:, ext:, pres:, nom:, texte: et chemin:."
           }
         }
       }
@@ -16663,40 +16673,6 @@
         }
       }
     },
-    "Restore Backup…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore Backup…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restaurer une sauvegarde…"
-          }
-        }
-      }
-    },
-    "Restore Backup “%@”": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore Backup “%@”"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restaurer la sauvegarde « %@ »"
-          }
-        }
-      }
-    },
     "Restore": {
       "extractionState": "manual",
       "localizations": {
@@ -16731,40 +16707,6 @@
         }
       }
     },
-    "Build Again": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Build Again"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Refaire"
-          }
-        }
-      }
-    },
-    "Build the Index Again…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Build the Index Again…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Refaire l’index…"
-          }
-        }
-      }
-    },
     "Build the index again?": {
       "extractionState": "manual",
       "localizations": {
@@ -16778,23 +16720,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Refaire l’index ?"
-          }
-        }
-      }
-    },
-    "Fouine could not delete the old index: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fouine could not delete the old index: %@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fouine n’a pas pu supprimer l’ancien index : %@"
           }
         }
       }
@@ -16829,40 +16754,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "macOS ouvre une autre copie de Fouine. Ne gardez que celle du dossier Applications, supprimez l’autre, puis réessayez."
-          }
-        }
-      }
-    },
-    "Background indexing is not starting: there are several copies of Fouine on this Mac. Keep only the one in the Applications folder, delete the others, then re-register.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background indexing is not starting: there are several copies of Fouine on this Mac. Keep only the one in the Applications folder, delete the others, then re-register."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’indexation en arrière-plan ne démarre pas : il y a plusieurs copies de Fouine sur ce Mac. Ne gardez que celle du dossier Applications, supprimez les autres, puis ré-enregistrez."
-          }
-        }
-      }
-    },
-    "Fouine must be in the Applications folder to index in the background. Move it there, open it from there, then try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fouine must be in the Applications folder to index in the background. Move it there, open it from there, then try again."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fouine doit se trouver dans le dossier Applications pour indexer en arrière-plan. Déplacez-la là, ouvrez-la depuis cet endroit, puis réessayez."
           }
         }
       }
@@ -17258,23 +17149,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Retirer les filtres"
-          }
-        }
-      }
-    },
-    "scanned, recognised before Fouine": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "scanned, recognised before Fouine"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "scanné, reconnu avant Fouine"
           }
         }
       }

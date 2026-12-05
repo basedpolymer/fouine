@@ -480,7 +480,7 @@ def check_format_agreement(path, problems):
                     "sur le premier, les autres noms restent au pluriel.\n"
                     "      → donnez à chaque nom sa `substitution` "
                     "(argNum + formatSpecifier), comme « Page %%lld of %%lld "
-                    "pages carrying text »."
+                    "pages with text »."
                     % (rel, key, lang, len(integers)))
             for name, substitution in sorted(
                     (localization.get("substitutions") or {}).items()):

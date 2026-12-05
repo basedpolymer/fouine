@@ -204,7 +204,7 @@ final class IndexingService: @unchecked Sendable {
         private let progress: @Sendable (IndexingState) -> Void
         private let mutex = NSLock()
         private var state = IndexingState(
-            running: true, phase: String(localized: "walking the folders…"))
+            running: true, phase: String(localized: "looking through the folders…"))
         /// Les documents dont la lecture est EN COURS, dans l'ordre où elle a
         /// commencé — un par fil d'extraction. C'est ce qu'on attend quand on
         /// demande l'arrêt, et donc ce que la phrase doit nommer.
@@ -250,7 +250,7 @@ final class IndexingService: @unchecked Sendable {
         func indexPass(_ event: IndexPassEvent) {
             switch event {
             case .willCrawl(let root):
-                publish { $0.phase = String(localized: "walking “\(root)”…") }
+                publish { $0.phase = String(localized: "looking through “\(root)”…") }
             case .rootFailed(let root, let message):
                 notes.note(String(localized: "“\(root)”: \(message)"))
             case .note(let message):
@@ -517,14 +517,14 @@ final class IndexingService: @unchecked Sendable {
             // forme « \(head) — précision » obligeait à lire un titre collé à
             // une explication, et la traduction héritait de l'ordre anglais.
             return cancelled
-                ? String(localized: "Reading stopped. The pages left could not be counted (the database did not answer). Nothing is lost, starting again picks up here.")
-                : String(localized: "Reading finished. The pages left could not be counted (the database did not answer). Nothing is lost, starting again picks up here.")
+                ? String(localized: "Reading stopped. The pages left could not be counted (the database did not answer). Nothing is lost: the next run picks up here.")
+                : String(localized: "Reading finished. The pages left could not be counted (the database did not answer). Nothing is lost: the next run picks up here.")
         }
         if cancelled {
-            return String(localized: "Reading stopped: \(done) scanned page(s) read. Nothing is lost, starting again picks up here.")
+            return String(localized: "Reading stopped: \(done) scanned page(s) read. Nothing is lost: the next run picks up here.")
         }
         if outcome == .budgetExhausted {
-            return String(localized: "Time is up: \(remaining) scanned page(s) still to read. Starting again picks up here.")
+            return String(localized: "Time is up: \(remaining) scanned page(s) still to read. The next run picks up here.")
         }
         if scoped {
             return done > 0

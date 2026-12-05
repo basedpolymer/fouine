@@ -82,8 +82,8 @@ enum AccessibilityText {
                       : bare(String(localized: "\(n) loaded pages"))
     }
     static func matchedPages(_ n: Int, unit: PageUnit = .page) -> String {
-        unit == .card ? bare(String(localized: "\(n) matched cards"))
-                      : bare(String(localized: "\(n) matched pages"))
+        unit == .card ? bare(String(localized: "\(n) cards found"))
+                      : bare(String(localized: "\(n) pages found"))
     }
     static func foundPages(_ n: Int) -> String {
         bare(String(localized: "\(n) pages found"))
@@ -165,7 +165,7 @@ enum AccessibilityText {
     }
 
     static func facetLabel(_ value: String) -> String {
-        String(localized: "Facet \(value)")
+        String(localized: "Filter \(value)")
     }
 
     /// Les comptes de facette sont des PAGES (`GRDBStore.facets` regroupe par
@@ -270,7 +270,7 @@ enum AccessibilityText {
     // MARK: - Historique
 
     static func historyLabel(_ entry: String) -> String {
-        String(localized: "Recent query: \(entry)")
+        String(localized: "Recent search: \(entry)")
     }
 
     /// Une recherche enregistrée se dit comme telle : sans ce mot, VoiceOver

@@ -119,7 +119,7 @@ struct MenuBarSearchView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear the query")
+                .accessibilityLabel("Clear the search")
                 .accessibilityIdentifier("menubar.search.clear")
             }
         }

@@ -33,7 +33,7 @@ enum AgentPhaseText {
     static func name(_ phase: AgentStatusRecord.Phase) -> String {
         switch phase {
         case .idle:    return String(localized: "idle")
-        case .crawl:   return String(localized: "walking the folders")
+        case .crawl:   return String(localized: "looking through the folders")
         case .extract: return String(localized: "extracting text")
         case .ocr:     return String(localized: "text recognition (OCR)")
         case .waiting: return String(localized: "waiting")
@@ -187,12 +187,12 @@ enum AgentDetailText {
 }
 
 /// Ce que FAIT le détenteur du verrou, tel que l'écran d'échec d'ouverture le
-/// dit : « background indexing, since 10:32 ». Ni « verrou », ni « pid » : le
+/// dit : « automatic index update, since 10:32 ». Ni « verrou », ni « pid » : le
 /// public n'est pas technicien, et l'heure suffit à décider d'attendre.
 enum LockActivityText {
     static func describe(_ holder: LockHolder) -> String {
         switch holder.role {
-        case .agent: return String(localized: "background indexing, since \(holder.clockText)")
+        case .agent: return String(localized: "automatic index update, since \(holder.clockText)")
         case .cli:   return String(localized: "command line, since \(holder.clockText)")
         case .app:   return String(localized: "this application, since \(holder.clockText)")
         }
@@ -246,7 +246,7 @@ enum LanguageNames {
         // ce cas — sa facette ne connaît que `page_src.src` —, d'où le seul
         // libellé qui ne vienne pas de sa table.
         if engine == .external, source != .native, source != .transcript {
-            return String(localized: "scanned, recognised before Fouine")
+            return String(localized: "scanned, text already in the file")
         }
         // L'étiquette du MOTEUR (`GRDBStore.sourceLabel`), celle-là même que
         // la facette « Origine du texte » affiche : passer par elle est ce qui
@@ -340,7 +340,7 @@ enum AppInstallationText {
         case .canRegister:
             return nil
         case .notInApplications:
-            return String(localized: "Fouine must be in the Applications folder to index in the background. Move it there, open it from there, then try again.")
+            return String(localized: "Fouine must be in the Applications folder for automatic index updates to work. Move it there, open it from there, then try again.")
         case .severalCopies:
             return String(localized: "There are several copies of Fouine on this Mac. Keep only the one in the Applications folder, delete the others, then try again.")
         case .notTheDefaultCopy:
@@ -391,13 +391,13 @@ enum ErrorText {
             return String(localized: "database: \(message)")
 
         case .budgetExhausted(let remaining):
-            return String(localized: "budget exhausted, \(remaining) item(s) left in the queue")
+            return String(localized: "time is up, \(remaining) item(s) still to read")
 
         case .unsupported(let ext):
             return String(localized: "unsupported format: .\(ext)")
 
         case .fileTooLarge(let bytes):
-            return String(localized: "file too large (\(bytes) B)")
+            return String(localized: "file too large (\(Format.bytes(Int(bytes))))")
 
         case .extraction(let message):
             return String(localized: "extraction: \(message)")
@@ -434,7 +434,7 @@ enum ErrorText {
         case .prefixTooShort:
             return String(localized: "prefix too short, give at least 4 letters")
         case .emptyQuery:
-            return String(localized: "empty query: give at least one term to search for")
+            return String(localized: "empty search: give at least one term to search for")
         case .exclusionOnly:
             return String(localized: "exclusion alone (-term): add at least one term to search for")
         case .ftsOperator(let word):
@@ -452,17 +452,31 @@ enum ErrorText {
             // n'a rien à confronter.
             return String(localized: "no folder is called “\(asked)”. Yours are: \(known.joined(separator: ", "))")
         case .unknownPrefix(let asked, _):
-            // LES CINQ PRÉFIXES SONT NOMMÉS (lot QP1), sans les alias : ils se
+            // LES SIX PRÉFIXES SONT NOMMÉS (lot QP1), sans les alias : ils se
             // tapent dans les deux langues (`folder:` vaut `dossier:`), mais
-            // afficher dix jetons à quelqu'un qui vient d'en écrire un faux serait lui
-            // demander de choisir au lieu de lui dire quoi taper (PR-04).
-            return String(localized: "“\(asked)” is not a filter: the filters are dossier:, ext:, pres:, nom: and texte:.")
+            // afficher douze jetons à quelqu'un qui vient d'en écrire un faux serait lui
+            // demander de choisir au lieu de lui dire quoi taper (PR-04). Chaque
+            // langue nomme les siens : l'anglais `folder:`, le français `dossier:`.
+            return String(localized: "“\(asked)” is not a filter: the filters are folder:, ext:, near:, name:, body: and path:.")
         case .notExcludable(let asked, let excludable):
             // Les filtres qui s'excluent viennent du cœur, SANS leurs alias
-            // (même règle que ci-dessus) : `dossier:/folder:` se dit `dossier:`.
-            let names = excludable.map { String($0.split(separator: "/").first ?? Substring($0)) }
+            // (même règle que ci-dessus), chacun sous le nom de la langue de
+            // l'interface : `dossier:/folder:` se dit `folder:` en anglais.
+            let names = excludable.map { prefixName($0) }
             return String(localized: "“\(asked)” cannot be excluded. The filters that can are \(names.joined(separator: ", ")). To leave out a word, write -word.")
         }
+    }
+
+    /// Le nom d'un filtre du cœur dans la langue de l'interface. Le cœur range
+    /// chaque paire français d'abord (`QueryParser.knownPrefixLabels`) :
+    /// `dossier:/folder:` donne `dossier:` en français et `folder:` dans toute
+    /// autre langue, l'anglais étant la langue de base ; `ext:` reste `ext:`.
+    static func prefixName(_ label: String,
+                           languageCode: String? = Bundle.main.preferredLocalizations.first)
+    -> String {
+        let aliases = label.split(separator: "/").map(String.init)
+        guard let first = aliases.first, let last = aliases.last else { return label }
+        return languageCode?.hasPrefix("fr") == true ? first : last
     }
 
     // MARK: - SettingsError (fenêtre de réglages, `fouine config set`)
@@ -495,21 +509,21 @@ extension HealthRow.Message {
     var localizedText: String {
         switch self {
         case .backgroundIndexingOn:
-            return String(localized: "Background indexing: on")
+            return String(localized: "Automatic index updates: on")
         case .backgroundIndexingStarting:
-            return String(localized: "Background indexing: starting…")
+            return String(localized: "Automatic index updates: starting…")
         case .backgroundIndexingOff:
-            return String(localized: "Background indexing: off")
+            return String(localized: "Automatic index updates: off")
         case .backgroundIndexingNotStarting:
-            return String(localized: "Background indexing is not starting.")
+            return String(localized: "Automatic index updates are not starting.")
         case .backgroundIndexingSeveralCopies:
-            return String(localized: "Background indexing is not starting: there are several copies of Fouine on this Mac. Keep only the one in the Applications folder, delete the others, then re-register.")
+            return String(localized: "Automatic index updates are not starting: there are several copies of Fouine on this Mac. Keep only the one in the Applications folder, delete the others, then restart automatic index updates.")
         case .backgroundIndexingAwaitingApproval:
-            return String(localized: "Background indexing is waiting for your approval in System Settings.")
+            return String(localized: "Automatic index updates are waiting for your approval in System Settings.")
         case .backgroundIndexingServiceMissing:
-            return String(localized: "Background indexing: the background service was not found.")
+            return String(localized: "Automatic index updates: the background service was not found.")
         case .backgroundIndexingUnknown:
-            return String(localized: "Background indexing: state unknown")
+            return String(localized: "Automatic index updates: state unknown")
 
         case .indexAvailable:
             return String(localized: "Index available")
@@ -521,7 +535,7 @@ extension HealthRow.Message {
                 return String(localized: "The index is being updated (this application, since \(since))")
             }
             switch role {
-            case .agent: return String(localized: "The index is being updated (background indexing, since \(since))")
+            case .agent: return String(localized: "The index is being updated (automatic update, since \(since))")
             case .cli:   return String(localized: "The index is being updated (command line, since \(since))")
             case .app:   return String(localized: "The index is being updated (this application, since \(since))")
             }
@@ -668,8 +682,8 @@ enum IndexStatusText {
         case .addFolder:               return String(localized: "Add a folder…")
         case .openLoginItems:          return String(localized: "Open System Settings")
         case .openPrivacySettings:     return String(localized: "Allow access…")
-        case .revealInstalledCopy:     return String(localized: "Show in the Finder")
-        case .restartAutomaticUpdates: return String(localized: "Restart automatic updates")
+        case .revealInstalledCopy:     return String(localized: "Show in Finder")
+        case .restartAutomaticUpdates: return String(localized: "Restart index updates")
         case .retestFolders:           return String(localized: "Check again")
         }
     }
@@ -735,13 +749,13 @@ enum IndexStatusText {
         case .diskNotPluggedIn(let folder):
             return String(localized: "The disk holding “\(folder)” is not plugged in")
         case .awaitingApproval:
-            return String(localized: "Automatic updates are waiting for your approval")
+            return String(localized: "Automatic index updates are waiting for your approval")
         case .automaticUpdatesNotStarting:
-            return String(localized: "Automatic updates are not starting")
+            return String(localized: "Automatic index updates are not starting")
         case .severalCopies:
             return String(localized: "Several copies of Fouine are installed")
         case .serviceMissing:
-            return String(localized: "Automatic updates are unavailable")
+            return String(localized: "Automatic index updates are unavailable")
         }
     }
 
@@ -760,9 +774,9 @@ enum IndexStatusText {
         case .automaticUpdatesNotStarting:
             return String(localized: "Restarting them usually fixes it. If not, quit and reopen Fouine.")
         case .severalCopies:
-            return String(localized: "Keep only the one in the Applications folder, delete the others, then restart automatic updates.")
+            return String(localized: "Keep only the one in the Applications folder, delete the others, then restart automatic index updates.")
         case .serviceMissing:
-            return String(localized: "Fouine must be installed in the Applications folder for automatic updates to work.")
+            return String(localized: "Fouine must be installed in the Applications folder for automatic index updates to work.")
         }
     }
 
@@ -792,7 +806,7 @@ enum UnreadableReasonText {
     static func describe(raw: String?) -> String {
         guard let reason = UnreadableReason.classify(raw) else {
             guard let raw, !raw.isEmpty else {
-                return String(localized: "Fouine could not read this file, without saying why.")
+                return String(localized: "Fouine could not read this file, for an unknown reason.")
             }
             return raw
         }
@@ -818,7 +832,7 @@ enum UnreadableReasonText {
         case .imageTooSmall:
             return String(localized: "Image too small to hold readable text.")
         case .imageFileTooLight:
-            return String(localized: "Image file too light to hold a document")
+            return String(localized: "Image file too small to hold a document")
         case .scanWithoutTextLayer:
             return String(localized: "This scanned document holds only pictures of its pages. Fouine cannot read DjVu pictures yet: export it as PDF.")
         case .transcriptionEmpty:
@@ -847,7 +861,7 @@ enum UnreadableReasonText {
         case .dataDump:
             return String(localized: "This file is a stream of data, not a readable text.")
         case .notAMailbox:
-            return String(localized: "This file is named like a mailbox but holds no e-mail message.")
+            return String(localized: "This file is named like a mailbox but holds no email message.")
         case .recordingNotWrittenDown:
             return String(localized: "This recording has no title or description, and what is said in it is not written down. Tick “Also write down what is said in them” in Settings ▸ Indexing to search it.")
         case .recordingTooLong:

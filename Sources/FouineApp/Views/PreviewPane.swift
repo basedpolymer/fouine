@@ -429,12 +429,12 @@ struct PreviewPane: View {
                 } label: { Image(systemName: "chevron.left") }
                     .disabled((index ?? 0) <= 0)
                     .help(cards ? String(localized: "Previous card")
-                                : String(localized: "Previous page carrying text"))
+                                : String(localized: "Previous page with text"))
                     // Deux chevrons nus : sans libellé, VoiceOver annonçait
                     // « bouton » deux fois de suite.
                     .accessibilityLabel(cards ? String(localized: "Previous card")
                                               : String(localized: "Previous page"))
-                    .accessibilityHint(cards ? "" : String(localized: "Previous page carrying text."))
+                    .accessibilityHint(cards ? "" : String(localized: "Previous page with text."))
                     .accessibilityIdentifier("preview.previousPage")
                 Text(verbatim: preview.pageUnit.position(preview.page,
                                                          of: content.pages.count))
@@ -442,7 +442,7 @@ struct PreviewPane: View {
                     .foregroundStyle(.secondary)
                     .accessibilityLabel(cards
                         ? String(localized: "Card \(preview.page) of \(content.pages.count)")
-                        : String(localized: "Page \(preview.page) of \(content.pages.count) pages carrying text"))
+                        : String(localized: "Page \(preview.page) of \(content.pages.count) pages with text"))
                     .accessibilityIdentifier("preview.pageNumber")
                 Button {
                     if let i = index, i + 1 < content.pages.count {
@@ -451,10 +451,10 @@ struct PreviewPane: View {
                 } label: { Image(systemName: "chevron.right") }
                     .disabled(index == nil || index! + 1 >= content.pages.count)
                     .help(cards ? String(localized: "Next card")
-                                : String(localized: "Next page carrying text"))
+                                : String(localized: "Next page with text"))
                     .accessibilityLabel(cards ? String(localized: "Next card")
                                               : String(localized: "Next page"))
-                    .accessibilityHint(cards ? "" : String(localized: "Next page carrying text."))
+                    .accessibilityHint(cards ? "" : String(localized: "Next page with text."))
                     .accessibilityIdentifier("preview.nextPage")
             }
             .buttonStyle(.borderless)
@@ -501,8 +501,8 @@ struct PreviewPane: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
                 // Le nom du document reste atteignable, à la demande.
-                .help(Text(verbatim: String(localized: "Leave the \(name) scope")))
-                .accessibilityLabel(String(localized: "Leave the \(name) scope"))
+                .help(Text(verbatim: String(localized: "Leave “\(name)”")))
+                .accessibilityLabel(String(localized: "Leave “\(name)”"))
                 .accessibilityHint("Returns the search to the whole index.")
                 .accessibilityIdentifier("preview.clearScope")
             }

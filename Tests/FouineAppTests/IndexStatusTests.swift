@@ -587,10 +587,10 @@ final class IndexStatusTests: XCTestCase {
             "Manual updates", "Manual updates — %lld scanned page(s) to read",
             "Updating the index", "Reading scanned pages",
             "The index is being updated", "Update now", "Read scanned pages…",
-            "Restart automatic updates", "Check again", "about %lld min left",
+            "Restart index updates", "Check again", "about %lld min left",
             "about %lld h left", "about %lld day(s) left",
             "They will be read once the Mac is plugged in.",
-            "Automatic updates are not starting", "Waiting: %@", "Updated %@ ago",
+            "Automatic index updates are not starting", "Waiting: %@", "Updated %@ ago",
         ]
         for key in keys {
             XCTAssertTrue(catalog.keys.contains(key), "« \(key) » manque au catalogue")

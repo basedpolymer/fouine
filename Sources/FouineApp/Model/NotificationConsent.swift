@@ -35,7 +35,7 @@ enum NotificationConsent {
         var message: String {
             switch self {
             case .notAllowed:
-                return String(localized: "macOS hasn't allowed Fouine's messages yet")
+                return String(localized: "macOS has not allowed Fouine's messages yet")
             case .unavailable:
                 return String(localized: "Notifications require the installed application (Fouine.app): they do not work from “swift run FouineApp”.")
             }

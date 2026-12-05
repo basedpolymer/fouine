@@ -92,7 +92,7 @@ struct IndexingSheet: View {
                     // la barre latérale, qui porte « Arrêter ».
                     Button("Continue in the background") { app.sheet = nil }
                         .keyboardShortcut(.defaultAction)
-                        .help("The pass goes on. Its progress moves to the sidebar, where you can stop it.")
+                        .help("The update goes on. Its progress moves to the sidebar, where you can stop it.")
                 } else {
                     if app.indexing.queued > 0 || app.ocrQueueLength > 0 {
                         // Une seule affectation, pas deux drapeaux (audit A10.6).

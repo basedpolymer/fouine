@@ -86,13 +86,13 @@ final class SpotlightSettingsTests: XCTestCase {
     /// seule preuve visible — elle doit donc dire les trois états.
     func testTheHandoverLineSaysTheThreeStates() {
         XCTAssertEqual(SettingsModel.handoverSummary(at: 0, count: 0),
-                       String(localized: "Not handed over yet"))
+                       String(localized: "Not sent to Spotlight yet"))
 
         // Une remise faite par une version antérieure à ce lot n'a pas de
         // compte : la date seule vaut mieux que rien.
         let dated = SettingsModel.handoverSummary(at: 1_757_000_000, count: 0)
         XCTAssertFalse(dated.contains("·"), dated)
-        XCTAssertNotEqual(dated, String(localized: "Not handed over yet"))
+        XCTAssertNotEqual(dated, String(localized: "Not sent to Spotlight yet"))
 
         let full = SettingsModel.handoverSummary(at: 1_757_000_000, count: 1_527)
         XCTAssertTrue(full.hasPrefix(dated), full)

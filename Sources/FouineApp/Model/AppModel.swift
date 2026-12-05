@@ -594,7 +594,7 @@ final class AppModel: ObservableObject {
                 try store.removeRoot(id: id)
             }.value
         } catch {
-            rootNotice = RootNotice(title: String(localized: "Removal failed"),
+            rootNotice = RootNotice(title: String(localized: "Folder not removed"),
                                     message: ErrorText.describe(error))
             return
         }
@@ -612,7 +612,7 @@ final class AppModel: ObservableObject {
                 try store.setRootEnabled(id: id, enabled)
             }.value
         } catch {
-            rootNotice = RootNotice(title: String(localized: "Change failed"),
+            rootNotice = RootNotice(title: String(localized: "Folder not changed"),
                                     message: ErrorText.describe(error))
             return
         }
@@ -630,7 +630,7 @@ final class AppModel: ObservableObject {
                 _ = try store.setRootLabel(id: id, label)
             }.value
         } catch {
-            rootNotice = RootNotice(title: String(localized: "Rename failed"),
+            rootNotice = RootNotice(title: String(localized: "Folder not renamed"),
                                     message: ErrorText.describe(error))
             return
         }
@@ -755,7 +755,7 @@ final class AppModel: ObservableObject {
         case .failure(let error):
             // La liste précédente est CONSERVÉE (§5.6, « ne jamais vider
             // l'affichage ») et l'échec est nommé au lieu d'être avalé (A10.7).
-            rootsError = String(localized: "Reading the folders failed — \(ErrorText.describe(error))")
+            rootsError = String(localized: "Folders not read: \(ErrorText.describe(error))")
             refreshIndexStatus()
             return
         }
@@ -1228,8 +1228,8 @@ final class AppModel: ObservableObject {
                 agentEnabledAt = nil
             }
             agentMessage = .confirmation(enabled
-                ? String(localized: "Automatic updates are on. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.")
-                : String(localized: "Automatic updates are off. You can still update the index whenever you like."))
+                ? String(localized: "Automatic index updates are on. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.")
+                : String(localized: "Automatic index updates are off. You can still update the index whenever you like."))
         } catch {
             backgroundIndexing = !enabled
             agentMessage = .problem(Self.automaticUpdatesFailure(error))
@@ -1254,7 +1254,7 @@ final class AppModel: ObservableObject {
             try agentService.register()
             agentEnabledAt = Date()
             backgroundIndexing = true
-            agentMessage = .confirmation(String(localized: "Automatic updates have been restarted. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items."))
+            agentMessage = .confirmation(String(localized: "Automatic index updates have been restarted. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items."))
         } catch {
             agentMessage = .problem(Self.automaticUpdatesFailure(error))
         }
@@ -1271,7 +1271,7 @@ final class AppModel: ObservableObject {
     /// recopie dans un rapport de bogue.
     private static func automaticUpdatesFailure(_ error: Error) -> String {
         let cause = (error as NSError).localizedDescription
-        return String(localized: "Automatic updates could not be started. Fouine must be installed in the Applications folder. (\(cause) — requires a copy signed with a stable Developer ID; impossible from “swift run FouineApp”.)")
+        return String(localized: "Automatic index updates could not be started. Move Fouine to the Applications folder, open it from there, then try again. (\(cause))")
     }
 
     // MARK: - Indexation manuelle (§5.6)

@@ -237,7 +237,7 @@ struct TCCBannerView: View {
                 // concaténation produit un `String`, que SwiftUI affiche tel
                 // quel au lieu de le chercher dans le catalogue. Les longues
                 // phrases tiennent donc sur une ligne (docs/i18n.md).
-                .accessibilityHint("Opens Privacy & Security, File Access pane.")
+                .accessibilityHint("Opens Privacy & Security, Files and Folders pane.")
                 .accessibilityIdentifier("tcc.banner.settings")
             Button("Retry") {
                 Task { await app.refreshRoots(probe: true) }

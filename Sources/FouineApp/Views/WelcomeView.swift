@@ -153,7 +153,7 @@ struct WelcomeView: View {
     private var assistantHint: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label {
-                Text("To use Fouine with your AI assistant (Claude, Codex, Antigravity…), ask it to install the Fouine MCP!")
+                Text("To use Fouine with your AI assistant (Claude, Codex, Antigravity…), copy this request and paste it to the assistant.")
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "sparkles")
@@ -196,7 +196,7 @@ struct WelcomeView: View {
         // Ce qui est vrai, et ce qui compte pour l'utilisateur, c'est que
         // rien de SES données ne sort. Le silence réseau à l'indexation est
         // tenu par NetworkSilenceTests, pas par cette phrase.
-        "It reads your files without ever modifying them: no document and no search query ever leaves this Mac.",
+        "It reads your files without ever modifying them: no document and no search ever leaves this Mac.",
         "When you add your first folder, macOS will ask for permission to access it. Without that permission, Fouine cannot index it.",
     ]
 }

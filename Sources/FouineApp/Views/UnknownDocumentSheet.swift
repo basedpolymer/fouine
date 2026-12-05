@@ -50,7 +50,7 @@ struct UnknownDocumentSheet: View {
                     .textSelection(.enabled)
                     .accessibilityIdentifier("sheet.unknownDocument.file")
             }
-            Text("It may have been moved or renamed, or it is no longer in one of the folders Fouine watches. Run an indexing pass to bring the list up to date.")
+            Text("It may have been moved or renamed, or it is no longer in one of the folders Fouine watches. Update the index to bring the list up to date.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

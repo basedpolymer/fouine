@@ -39,7 +39,7 @@ final class AppInstallationTests: XCTestCase {
         XCTAssertEqual(d, .notInApplications)
         XCTAssertFalse(d.allowsRegistration)
         let text = AppInstallationText.describe(d)
-        XCTAssertEqual(text, "Fouine must be in the Applications folder to index in the background. Move it there, open it from there, then try again.")
+        XCTAssertEqual(text, "Fouine must be in the Applications folder for automatic index updates to work. Move it there, open it from there, then try again.")
     }
 
     /// Le piège du 03/09/2026 : la copie du dépôt laissée par `make ci-bundle`

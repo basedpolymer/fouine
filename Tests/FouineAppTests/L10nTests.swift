@@ -85,15 +85,15 @@ final class L10nTests: XCTestCase {
          "unreadable folder: %@ — %@. %@"),
         (FouineError.databaseFailure("disque plein"), "database: %@"),
         (FouineError.budgetExhausted(remaining: 3),
-         "budget exhausted, %lld item(s) left in the queue"),
+         "time is up, %lld item(s) still to read"),
         (FouineError.unsupported(ext: "xyz"), "unsupported format: .%@"),
-        (FouineError.fileTooLarge(bytes: 12), "file too large (%lld B)"),
+        (FouineError.fileTooLarge(bytes: 12), "file too large (%@)"),
         (FouineError.extraction("pdftotext"), "extraction: %@"),
         (FouineError.ocr("Vision"), "OCR: %@"),
         (QueryError.prefixTooShort("sp"),
          "prefix too short, give at least 4 letters"),
         (QueryError.emptyQuery,
-         "empty query: give at least one term to search for"),
+         "empty search: give at least one term to search for"),
         (QueryError.exclusionOnly,
          "exclusion alone (-term): add at least one term to search for"),
         (QueryError.ftsOperator("OR"),
@@ -131,7 +131,7 @@ final class L10nTests: XCTestCase {
         let catalog = try Self.catalog()
         for key in ["the index is being updated (%@) — try again when it is finished",
                     "the index is being updated by another program — try again in a moment",
-                    "background indexing, since %@", "command line, since %@",
+                    "automatic index update, since %@", "command line, since %@",
                     "this application, since %@"] {
             XCTAssertTrue(catalog.keys.contains(key), "« \(key) » manque")
             assertTranslated(key, in: catalog)
@@ -236,7 +236,7 @@ final class L10nTests: XCTestCase {
     /// une par une, pour que la règle générale — une forme de pluriel porte le
     /// nombre — reste vraie partout ailleurs (audit B1-24).
     private static let pluralsWithoutCountInSingular: Set<String> = [
-        "The last %lld queries run, each one click away."
+        "The last %lld searches, each one click away."
     ]
 
     func testPluralKeysCarryBothFormsInBothLanguages() throws {
@@ -297,20 +297,20 @@ final class L10nTests: XCTestCase {
 
         // a. Variation de premier niveau, un seul argument.
         let history = try XCTUnwrap(
-            strings["The last %lld queries run, each one click away."],
+            strings["The last %lld searches, each one click away."],
             "la clé de l'historique a disparu du catalogue")
         for lang in ["en", "fr"] {
             let entry = (history["localizations"] as? [String: Any])?[lang]
             let plural = ((entry as? [String: Any])?["variations"]
                           as? [String: Any])?["plural"] as? [String: Any]
             XCTAssertNotNil(plural,
-                            "« The last %lld queries run » n'a pas de variation "
+                            "« The last %lld searches » n'a pas de variation "
                             + "de pluriel en \(lang) : « Les 1 dernières "
                             + "requêtes lancées » reviendrait")
         }
 
         // b. Substitution sur le SECOND argument.
-        let page = try XCTUnwrap(strings["Page %lld of %lld pages carrying text"],
+        let page = try XCTUnwrap(strings["Page %lld of %lld pages with text"],
                                  "la clé de l'aperçu a disparu du catalogue")
         for lang in ["en", "fr"] {
             let entry = try XCTUnwrap(
@@ -318,7 +318,7 @@ final class L10nTests: XCTestCase {
                     as? [String: Any], lang)
             let substitutions = try XCTUnwrap(
                 entry["substitutions"] as? [String: Any],
-                "« Page %lld of %lld pages carrying text » n'a pas de "
+                "« Page %lld of %lld pages with text » n'a pas de "
                 + "substitution en \(lang) : « Page 1 sur 1 pages » reviendrait")
             let total = try XCTUnwrap(
                 substitutions.values.first as? [String: Any], lang)
@@ -444,9 +444,9 @@ final class L10nTests: XCTestCase {
         let expectedKeys = [
             "Keep the index up to date automatically",
             "Fouine checks your folders from time to time and updates the index by itself, even when its window is closed.",
-            "Automatic updates are on. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.",
-            "Automatic updates are off. You can still update the index whenever you like.",
-            "Automatic updates have been restarted. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.",
+            "Automatic index updates are on. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.",
+            "Automatic index updates are off. You can still update the index whenever you like.",
+            "Automatic index updates have been restarted. macOS may ask you to confirm in System Settings ▸ General ▸ Login Items.",
             "Add a folder first.",
             "Available once Fouine is allowed to read your folders."
         ]
@@ -484,10 +484,10 @@ final class L10nTests: XCTestCase {
     func testHealthAndOpenFailureKeysAreTranslated() throws {
         let catalog = try Self.catalog()
         let expectedKeys = [
-            "Background indexing: on",
-            "Background indexing: off",
+            "Automatic index updates: on",
+            "Automatic index updates: off",
             "Index available",
-            "The index is being updated (background indexing, since %@)",
+            "The index is being updated (automatic update, since %@)",
             "No folder to index",
             "The disk holding “%@” is not plugged in",
             "Fouine is not allowed to read “%@”",

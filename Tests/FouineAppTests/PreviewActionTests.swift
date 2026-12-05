@@ -86,7 +86,7 @@ final class PreviewActionTests: XCTestCase {
         guard case .unavailable(let title, _, _) = content else {
             return XCTFail("état inattendu")
         }
-        XCTAssertEqual(title, "Preview impossible")
+        XCTAssertEqual(title, "Preview failed")
     }
 
     /// Les trois causes rendent trois jeux de gestes DISTINCTS : c'est tout

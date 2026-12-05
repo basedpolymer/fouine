@@ -330,7 +330,7 @@ enum Uninstaller {
         if agent.status != .notRegistered {
             do { try agent.unregister() } catch {
                 outcome.failures.append(
-                    String(localized: "background indexing could not be turned off: \((error as NSError).localizedDescription)"))
+                    String(localized: "Automatic index updates could not be turned off: \((error as NSError).localizedDescription) Turn them off in System Settings ▸ General ▸ Login Items & Extensions."))
             }
         }
         waitForLockRelease(for: FouinePaths.databaseURL())
@@ -340,7 +340,7 @@ enum Uninstaller {
         case .ours(let link, _):
             do { try fileManager.removeItem(at: link) } catch {
                 outcome.failures.append(
-                    String(localized: "\(link.path) could not be removed: \((error as NSError).localizedDescription)"))
+                    String(localized: "\(link.path) could not be removed: \((error as NSError).localizedDescription) Remove it yourself."))
             }
         case .manual(_, let command):
             outcome.command = command
@@ -382,7 +382,7 @@ enum Uninstaller {
             _ = waiter.wait(timeout: .now() + 30)
             if let error = box.value {
                 outcome.failures.append(
-                    String(localized: "\(bundle.path) could not be moved to the Trash: \((error as NSError).localizedDescription)"))
+                    String(localized: "\(bundle.path) could not be moved to the Trash: \((error as NSError).localizedDescription) Move it to the Trash yourself in the Finder."))
             }
         }
         return outcome
@@ -403,7 +403,7 @@ enum Uninstaller {
         guard target.exists, target.removable else { return }
         do { try fileManager.removeItem(at: target.url) } catch {
             outcome.failures.append(
-                String(localized: "\(target.url.path) could not be deleted: \((error as NSError).localizedDescription)"))
+                String(localized: "\(target.url.path) could not be deleted: \((error as NSError).localizedDescription) Delete it yourself in the Finder."))
         }
     }
 
