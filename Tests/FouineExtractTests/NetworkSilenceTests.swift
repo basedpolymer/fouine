@@ -99,7 +99,11 @@ final class LoopbackListener: @unchecked Sendable {
             while true {
                 let client = Darwin.accept(fd, nil, nil)
                 if client < 0 { return }           // socket fermé : on sort
-                sink("TCP-ACCEPT \(Date())")
+                // Un horodatage NUMÉRIQUE : `\(Date())` passe par le formatage
+                // des dates, dont la première charge coûte ~50 ms sur un
+                // runner froid — compté dans la latence mesurée, il faisait
+                // échouer la contre-épreuve (CI du 06/12/2026, 50,1 et 50,8 ms).
+                sink("TCP-ACCEPT \(Date().timeIntervalSince1970)")
                 Darwin.close(client)
             }
         }
