@@ -25,10 +25,7 @@ enum AppPaths {
     /// du Finder). `nil` si la base n'existe pas encore ou si le volume ne
     /// répond pas — la carte « Index » se tait alors (`DiskSpaceNotice`).
     static func freeDiskBytes() -> Int? {
-        let values = try? databaseURL()
-            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        guard let free = values?.volumeAvailableCapacityForImportantUsage else { return nil }
-        return Int(clamping: free)
+        DiskSpace.freeBytes(at: databaseURL())
     }
 
     /// AUCUNE racine par défaut (audit produit du 01/09, D1). L'app enregistrait

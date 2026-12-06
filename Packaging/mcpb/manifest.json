@@ -62,7 +62,7 @@
     },
     {
       "name": "fouine_status",
-      "description": "State of the Fouine index: documents and pages, roots (and whether their disk is mounted), pages still waiting for OCR, disk budget, background agent. Call it when a search finds less than expected, before concluding that a folder has nothing on the subject."
+      "description": "State of the Fouine index: documents and pages, roots (and whether their disk is mounted), pages still waiting for OCR, free disk space when it runs low, background agent. Call it when a search finds less than expected, before concluding that a folder has nothing on the subject."
     }
   ],
   "compatibility": {

@@ -822,18 +822,9 @@ final class AppModel: ObservableObject {
     /// filet, pour le temps qu'il faut à la première lecture légère.
     var ocrQueueLength: Int { freshness?.scansWaiting ?? stats["ocr_queue_len"] ?? 0 }
 
-    /// Le poids de l'index et ce qu'il doit encore écrire (MO-03). L'app ne
-    /// compare plus ce poids à la taille prévue par la SPEC (décision du
-    /// 11/09/2026) : elle s'en sert pour savoir si la place restante suffit à
-    /// finir (`DiskSpaceNotice`).
-    ///
-    /// Calculé depuis `stats`, donc au rythme de `refreshStats` et SANS aucune
-    /// lecture nouvelle : les deux nombres nécessaires (taille, pages
-    /// indexées) sont déjà dans le lot que `stats()` rend.
-    var diskBudget: DiskForecast {
-        DiskForecast(bytes: stats["db_bytes"] ?? 0,
-                     pagesIndexed: stats["pages_indexed"] ?? 0)
-    }
+    /// Le poids de l'index sur le disque, que `DiskSpaceNotice` annonce à
+    /// côté de la place libre. Depuis `stats`, sans lecture nouvelle.
+    var indexBytes: Int { stats["db_bytes"] ?? 0 }
 
     /// Le repère de la visite précédente, ou `nil` s'il n'y en a jamais eu.
     /// `object(forKey:)` et non `integer(forKey:)` : ce dernier rend 0 pour une

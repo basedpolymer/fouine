@@ -15,6 +15,18 @@ The authoritative version number lives in the `VERSION` file and in
 `Sources/FouineCore/Version.swift`; the two must agree (`make check-version`).
 See `RELEASING.md`.
 
+## [1.2.2] — unreleased
+
+### Changed
+
+- **No more disk budget.** `fouine status`, `fouine doctor` and the assistants no longer compare the index to a planned size, which limited nothing and raised false alarms. Instead, they warn when the disk that holds the index has less than 5 GB free, and say what to do under 1 GB, like the app already did.
+- In JSON, `disk_budget` and `disk_budget_guidance` are replaced by `disk_space` (`free_bytes`, `level`: `ok`, `low` or `tight`) and `disk_space_guidance`; **scripts that read the old keys need to be modified**. `fouine_status` gives `database_bytes`, and `disk_space` only when room runs short. *(QF1)*
+
+### Fixed
+
+- **Searching for a word with a dot in it**, such as a file name (`batch_uree.py`) or a version number (`v1.2`), showed a database error instead of results. *(QF1)*
+- **Code files open coloured, under "Document"**. The colouring used to sit under "Text", while "Document" showed the same characters in black, without your search words. "Text" now shows the plain source. *(QF1)*
+
 ## [1.2.1] — 2026-12-05
 
 ### Changed

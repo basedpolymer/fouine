@@ -54,9 +54,8 @@ struct StatusCommand: ParsableCommand {
             let dbBytes = stats["db_bytes"] ?? 0
             let pagesIndexed = stats["pages_indexed"] ?? 0
             let bytesPerPage = pagesIndexed > 0 ? (dbBytes / pagesIndexed) : 0
-            // Le budget disque (MO-03) : à quel nombre de pages il serait
-            // franchi, au coût par page mesuré sur CETTE base.
-            let forecast = Self.diskForecast(stats: stats)
+            // La place libre sur le disque de l'index (lot QF1) : un `statfs`.
+            let freeBytes = Self.freeDiskBytes(of: store)
 
             if json {
                 var payload: [String: Any] = [:]
@@ -64,10 +63,10 @@ struct StatusCommand: ParsableCommand {
                 // `agent` s'ajoutent, ils ne remplacent rien.
                 for (k, v) in stats { payload[k] = v }
                 payload["bytes_per_page"] = bytesPerPage
-                // Clé ADDITIVE (MO-03) : ce que la base pèse et où le budget
-                // tombe. Rien ne s'arrête à 100 % — `level` est un
-                // avertissement, pas un état de panne.
-                payload["disk_budget"] = Self.diskBudgetJSON(forecast)
+                // La place libre (lot QF1), qui remplace `disk_budget`.
+                // Toujours présente, `null` quand le volume ne répond pas.
+                payload["disk_space"] = StatusJSON.diskSpaceJSON(freeBytes: freeBytes)
+                    ?? NSNull()
                 // `db_path` (audit A1m-14) : la sortie TEXTE affichait déjà le
                 // chemin, le JSON non — un script qui enchaîne `status` devait
                 // appeler `doctor` pour savoir sur quel index il travaille.
@@ -109,15 +108,17 @@ struct StatusCommand: ParsableCommand {
 
             var dbLine = "database    \(dbBytes) bytes"
             if bytesPerPage > 0 {
-                // La projection « 1 M / 4 M pages » (MO-03) était une règle
-                // de trois LINÉAIRE vers un nombre de pages que personne n'a.
-                // Ce qui se joue est l'échéance du budget de la SPEC sur le
-                // corpus RÉEL.
-                dbLine += " (" + Self.diskBudgetLine(forecast,
-                                                     bytesPerPage: bytesPerPage) + ")"
+                // Ce que la base pèse, et ce que coûte une page : un constat,
+                // sans budget ni projection (lot QF1).
+                dbLine += " (\(DiskSpace.human(dbBytes)) · "
+                    + String(format: "%.1f KiB/page", Double(bytesPerPage) / 1024.0) + ")"
             }
             dbLine += " — " + (store.databaseURL?.path ?? "?")
             print(dbLine)
+            // RIEN quand la place ne manque pas.
+            if let disk = DiskSpace.sentence(freeBytes: freeBytes, indexBytes: dbBytes) {
+                print("disk        \(disk)")
+            }
             print("agent       \(Self.agentLine(agent))")
             print("roots:")
             let pinned = settings.pinnedRoots
@@ -147,77 +148,12 @@ struct StatusCommand: ParsableCommand {
         }
     }
 
-    // MARK: - Budget disque (constat MO-03)
+    // MARK: - Place libre (lot QF1)
 
-    /// La projection du budget pour CETTE base. `status` et `doctor` la lisent
-    /// ici tous les deux : deux calculs du même chiffre finiraient par ne plus
-    /// dire la même chose.
-    ///
-    /// AUCUNE LECTURE NOUVELLE : les deux nombres viennent de `stats()`, que
-    /// les deux commandes appellent déjà.
-    static func diskForecast(stats: [String: Int]) -> DiskForecast {
-        StatusJSON.diskForecast(stats: stats)
-    }
-
-    /// Le contenu des parenthèses de la ligne `database`.
-    static func diskBudgetLine(_ f: DiskForecast, bytesPerPage: Int) -> String {
-        var parts = [humanBytes(f.bytes),
-                     String(format: "%.1f KiB/page", Double(bytesPerPage) / 1024.0)]
-        parts.append("\(percent(f.ratioOfBudgetNow)) of the "
-                     + "\(humanBytes(f.budgetBytes)) budget")
-        if let pages = f.pagesAtBudget {
-            // Arrondi au millier : « 450 823 pages » se lirait comme une
-            // échéance calculée au document près, ce qu'elle n'est pas.
-            parts.append("budget reached near \(thousands(pages)) pages")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    /// L'objet `disk_budget`, le MÊME dans `status --json`, `doctor --json` et
-    /// `fouine_status` (lot MC4).
-    static func diskBudgetJSON(_ f: DiskForecast) -> [String: Any] {
-        StatusJSON.diskBudgetJSON(f)
-    }
-
-    /// La ligne de `doctor`, ou `nil` quand il n'y a rien à dire. Le geste est
-    /// dedans : dire « 91 % » sans dire quoi faire ne renseigne personne, et
-    /// dire « ça va s'arrêter » serait faux — rien ne s'arrête (décision du
-    /// 09/09/2026, n° 3).
-    static func diskBudgetDoctorLine(_ f: DiskForecast) -> String? {
-        guard f.warns else { return nil }
-        return "\(percent(f.ratioOfBudgetNow)) of the "
-            + "\(humanBytes(f.budgetBytes)) budget — nothing stops at 100 %; "
-            + "free space with `fouine maintain --vacuum`, or remove folders "
-            + "you no longer need"
-    }
-
-    /// Des octets décimaux (10³), comme le budget de la SPEC et comme le
-    /// Finder. Le zéro final tombe : le budget s'écrit « 2.5 GB », pas
-    /// « 2.50 GB » — et une base de recette « 0.3 MB », pas « 0.0 GB ».
-    static func humanBytes(_ bytes: Int) -> String {
-        let value = Double(bytes)
-        if value < 1e6 { return String(format: "%.0f kB", value / 1e3) }
-        if value < 1e9 { return String(format: "%.1f MB", value / 1e6) }
-        var text = String(format: "%.2f", value / 1e9)
-        if text.hasSuffix("0") { text.removeLast() }
-        return text + " GB"
-    }
-
-    static func percent(_ ratio: Double) -> String {
-        String(format: "%.0f %%", ratio * 100.0)
-    }
-
-    /// Un compte arrondi au millier LE PLUS PROCHE, avec séparateurs :
-    /// « 451,000 ». Tronquer ferait dire « 450,000 » pour 450 823, ce qui est
-    /// une échéance plus proche que la réalité.
-    static func thousands(_ value: Int) -> String {
-        let rounded = Int((Double(value) / 1_000).rounded()) * 1_000
-        let fmt = NumberFormatter()
-        // `en_US`, pas `en_US_POSIX` : ce dernier ne groupe pas les milliers,
-        // et « 451000 » se relit deux fois.
-        fmt.locale = Locale(identifier: "en_US")
-        fmt.numberStyle = .decimal
-        return fmt.string(from: NSNumber(value: rounded)) ?? String(rounded)
+    /// La place libre sur le volume de l'index, ou `nil` (base en mémoire,
+    /// volume qui ne répond pas). `status` et `doctor` la lisent ici.
+    static func freeDiskBytes(of store: GRDBStore) -> Int? {
+        store.databaseURL.flatMap(DiskSpace.freeBytes(at:))
     }
 
     // MARK: - Documents non lus (constat C2-14)
@@ -443,9 +379,11 @@ struct DoctorCommand: ParsableCommand {
             // État du verrou d'écriture (audit H4).
             let lockStatus = WriteLock.inspect(path: StatusCommand.lockPath(of: store))
 
-            // Le budget disque (MO-03), pour la ligne d'avertissement et pour
-            // le JSON. Même calcul que `status`, même objet.
-            let forecast = StatusCommand.diskForecast(stats: stats)
+            // La place libre (lot QF1), pour la ligne d'avertissement et pour
+            // le JSON. Même lecture que `status`, même objet.
+            let freeBytes = StatusCommand.freeDiskBytes(of: store)
+            let diskSentence = DiskSpace.sentence(freeBytes: freeBytes,
+                                                  indexBytes: stats["db_bytes"] ?? 0)
 
             var deepReport: DeepCheckReport?
             if deep {
@@ -515,13 +453,12 @@ struct DoctorCommand: ParsableCommand {
                                 // panne — et `maintain --repair` le règle.
                                 )),
                 ]
-                // Le budget disque, sous la MÊME forme que `status --json`
-                // (MO-03). Toujours présent : un script de diagnostic n'a pas
-                // à deviner si la clé manque parce que tout va bien.
-                payload["disk_budget"] = StatusCommand.diskBudgetJSON(forecast)
-                if let guidance = StatusCommand.diskBudgetDoctorLine(forecast) {
-                    payload["disk_budget_guidance"] = guidance
-                }
+                // La place libre, sous la MÊME forme que `status --json`
+                // (lot QF1). Toujours présente : un script de diagnostic n'a
+                // pas à deviner si la clé manque parce que tout va bien.
+                payload["disk_space"] = StatusJSON.diskSpaceJSON(freeBytes: freeBytes)
+                    ?? NSNull()
+                if let diskSentence { payload["disk_space_guidance"] = diskSentence }
                 if let deepReport {
                     payload["database"] = deepReport.json
                 }
@@ -549,11 +486,9 @@ struct DoctorCommand: ParsableCommand {
                 print("context tested : \(context)")
                 print("database       : \(store.databaseURL?.path ?? "?") "
                       + "(\(stats["db_bytes"] ?? 0) bytes)")
-                // RIEN quand tout va bien (MO-03) : un diagnostic qui parle du
-                // budget à qui en est à 3 % n'apprend rien et inquiète.
-                if let budget = StatusCommand.diskBudgetDoctorLine(forecast) {
-                    print("disk budget    : \(budget)")
-                }
+                // RIEN quand la place ne manque pas : un diagnostic qui parle
+                // du disque à qui a 200 Go libres n'apprend rien et inquiète.
+                if let diskSentence { print("disk space     : \(diskSentence)") }
                 print("write lock     : \(lockText)")
                 print("OCR queue      : \(stats["ocr_queue_len"] ?? 0) page(s)")
                 print("text-layer probe : available")

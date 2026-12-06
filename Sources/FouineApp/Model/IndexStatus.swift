@@ -626,14 +626,15 @@ struct AutomaticUpdatesMessage: Equatable {
 /// Index montre les deux phrases ; la carte « Index », la seconde
 /// seulement, parce qu'elle seule attend un geste (IX2).
 ///
-/// POURQUOI PAS LE BUDGET. Le lot MB1 affichait « Votre index occupe 2,15 Go
+/// POURQUOI PAS DE BUDGET. Le lot MB1 affichait « Votre index occupe 2,15 Go
 /// sur les 2,5 Go prévus » dès 80 % du critère P5 de la SPEC. Le propriétaire
 /// lui-même l'a lu comme un maximum (« est-ce le plafond de ce que Fouine peut
 /// indexer ? », 11/09/2026) : pour le public visé, un chiffre « prévu » est une
-/// limite, quoi qu'on écrive à côté. Le critère P5 est une promesse de la SPEC
-/// pour le fonds de référence, il reste dans `fouine status` et `fouine doctor`
-/// (dépanneurs) ; l'application, elle, ne parle que de ce qui peut vraiment
-/// gêner l'utilisateur : la place qui reste sur SON disque.
+/// limite, quoi qu'on écrive à côté. Le budget a quitté l'application ce
+/// jour-là, puis tout Fouine le 06/12/2026 (lot QF1). On ne parle que de ce
+/// qui peut vraiment gêner l'utilisateur : la place qui reste sur SON disque —
+/// et la ligne de commande et le serveur MCP appliquent les mêmes seuils
+/// (`DiskSpace`).
 ///
 /// PUR et à part, comme `SinceLastVisit` : ce qui se décide ici est le SEUIL à
 /// partir duquel on parle, et une erreur de seuil ne se verrait qu'un jour de
@@ -654,25 +655,17 @@ enum DiskSpaceNotice: Equatable {
     /// La place ne suffit plus pour finir l'index, ou presque plus du tout.
     case tight(free: Int, index: Int)
 
-    /// Sous ce reste, on parle (5 × 10⁹ octets, comptés comme le Finder).
-    static let lowFreeBytes = 5_000_000_000
-    /// Sous ce reste, on parle fort : le système lui-même n'est plus loin de
-    /// refuser d'écrire.
-    static let tightFreeBytes = 1_000_000_000
-
     /// - Parameters:
     ///   - freeBytes: la place libre sur le volume de l'index, ou `nil` si
     ///     elle n'a pas pu être lue.
-    ///   - forecast: la base du jour.
-    static func decide(freeBytes: Int?, forecast: DiskForecast) -> DiskSpaceNotice {
+    ///   - indexBytes: le poids de la base du jour.
+    static func decide(freeBytes: Int?, indexBytes: Int) -> DiskSpaceNotice {
         guard let free = freeBytes else { return .silent }
-        if free < tightFreeBytes {
-            return .tight(free: free, index: forecast.bytes)
+        switch DiskSpace.level(freeBytes: free) {
+        case .tight: return .tight(free: free, index: indexBytes)
+        case .low:   return .low(free: free, index: indexBytes)
+        case .ok:    return .silent
         }
-        if free < lowFreeBytes {
-            return .low(free: free, index: forecast.bytes)
-        }
-        return .silent
     }
 
     /// La phrase, ou `nil` quand il n'y a rien à dire. Les tailles passent par

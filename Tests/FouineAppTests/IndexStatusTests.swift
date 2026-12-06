@@ -642,45 +642,44 @@ final class IndexStatusTests: XCTestCase {
     /// prévue » : le propriétaire l'avait lue comme un plafond. Les chiffres
     /// sont ceux de l'audit du 09/09/2026 et du corpus de recette C2.
     func testTheCardSpeaksOfTheDiskOnlyWhenRoomIsShort() {
-        let production = DiskForecast(bytes: 2_151_112_704, pagesIndexed: 408_951)
-        let household = DiskForecast(bytes: 23_785_472, pagesIndexed: 2_858)
+        let production = 2_151_112_704
+        let household = 23_785_472
 
-        // 29 Go libres : rien à dire, même à 86 % du critère P5 de la SPEC —
-        // ce critère ne regarde plus l'application.
+        // 29 Go libres : rien à dire.
         XCTAssertEqual(DiskSpaceNotice.decide(freeBytes: 29_000_000_000,
-                                              forecast: production), .silent)
+                                              indexBytes: production), .silent)
         XCTAssertNil(DiskSpaceNotice.decide(freeBytes: 29_000_000_000,
-                                            forecast: production).text)
+                                            indexBytes: production).text)
 
         // 3,2 Go libres : on dit le reste et ce que l'index occupe.
         XCTAssertEqual(DiskSpaceNotice.decide(freeBytes: 3_200_000_000,
-                                              forecast: production),
+                                              indexBytes: production),
                        .low(free: 3_200_000_000, index: 2_151_112_704))
 
         // 100 Mo libres : sous le plancher d'un gigaoctet, on parle fort.
         XCTAssertEqual(DiskSpaceNotice.decide(freeBytes: 100_000_000,
-                                              forecast: production),
+                                              indexBytes: production),
                        .tight(free: 100_000_000, index: 2_151_112_704))
 
         // Un petit fonds, mais 800 Mo libres : même règle.
         XCTAssertEqual(DiskSpaceNotice.decide(freeBytes: 800_000_000,
-                                              forecast: household),
+                                              indexBytes: household),
                        .tight(free: 800_000_000, index: 23_785_472))
 
         // Le volume n'a pas répondu : silence, pas une phrase fausse.
         XCTAssertEqual(DiskSpaceNotice.decide(freeBytes: nil,
-                                              forecast: production), .silent)
+                                              indexBytes: production), .silent)
     }
 
     /// Le plancher absolu d'un gigaoctet, et le seuil bavard de cinq : ce
     /// sont les deux seules bornes.
     func testTheTwoThresholdsAreTheFreeSpaceLeft() {
-        let done = DiskForecast(bytes: 2_270_000_000, pagesIndexed: 408_951)
+        let done = 2_270_000_000
         XCTAssertEqual(DiskSpaceNotice.decide(freeBytes: 1_500_000_000,
-                                              forecast: done),
+                                              indexBytes: done),
                        .low(free: 1_500_000_000, index: 2_270_000_000))
         XCTAssertEqual(DiskSpaceNotice.decide(freeBytes: 999_999_999,
-                                              forecast: done),
+                                              indexBytes: done),
                        .tight(free: 999_999_999, index: 2_270_000_000))
     }
 

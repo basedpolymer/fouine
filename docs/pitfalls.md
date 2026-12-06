@@ -10,8 +10,8 @@ authorisation](#macos-authorisation-is-pitfall-number-one) · [a wrong
 FOUINE_DB](#a-wrong-fouine_db-no-longer-builds-a-ghost-index) · [a copy that
 will not open](#a-copy-of-the-index-will-not-open-and-status-does-not-repair-it)
 · [a moved root](#a-moved-root-is-not-a-permissions-problem) · [OCR is
-long](#ocr-is-long) · [the index size is the tight
-budget](#the-index-size-is-the-tight-budget) · [Time
+long](#ocr-is-long) · [the index grows with
+OCR](#the-index-grows-with-ocr) · [Time
 Machine](#time-machine-backs-up-the-index-and-the-index-changes-constantly)
 
 **Search** — [fuzzy ignores short words](#fuzzy-ignores-short-words) · [one
@@ -167,23 +167,22 @@ no such guard and will drain it) and under `caffeinate -i` so the machine does
 not fall asleep halfway. `--budget-minutes` cuts the work into slices: exit 4
 signals a clean stop, the queue stays coherent and the resumption is exact.
 
-## The index size is the tight budget
+## The index grows with OCR
 
 On the reference corpus, the index weighs about 1,65 GB before OCR and reaches
-1,9 to 1,95 GB once the OCR queue is fully processed. It is the only criterion
-that **tightens** as OCR advances. The dominant cost is the text itself, by
+1,9 to 1,95 GB once the OCR queue is fully processed. The dominant cost is the text itself, by
 far: on a production index of 1 527 documents and 408 951 pages,
 `page_fts_content` is 65,5 % of the file, `page_fts_data` 21,6 %, the fuzzy
 machinery 6,6 %, `ocr_layout` 5,1 %. The fuzzy apparatus is not the problem;
 the text and its index are 87 % of the file.
 
-At about 4,5 KiB per page, the 2,5 GB budget is crossed around **540 000
-pages** (detail in [architecture](architecture.md#8-orders-of-magnitude)).
-`fouine status` (the `database` line), `fouine doctor` and the Index
-card all say so; **nothing stops** at 100 %, and the gesture is `fouine
-maintain --vacuum` or removing a folder. A collection of letters and invoices
-costs at most 8,3 KiB per page but only 3 pages per document, so it reaches the
-ceiling beyond 100 000 documents.
+A page costs about 4,5 KiB on a collection of books, and at most 8,3 KiB on a
+collection of letters and invoices (detail in
+[architecture](architecture.md#8-orders-of-magnitude)). There is no size limit;
+what can get in the way is the disk filling up. The Index card, `fouine
+status`, `fouine doctor` and `fouine_status` speak up when the index's disk has
+less than 5 GB free, and **nothing stops**: the gesture is `fouine maintain
+--vacuum`, freeing up space, or removing a folder.
 
 ## Time Machine backs up the index, and the index changes constantly
 

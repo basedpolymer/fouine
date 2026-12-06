@@ -27,9 +27,16 @@ final class PreviewRoutingTests: XCTestCase {
         }
         // Il n'en montrerait que l'icône, ou que les mêmes caractères : le
         // texte indexé d'abord.
-        for ext in ["epub", "djvu", "txt", "ipynb", "srt", "mbox", "tex", "swift"] {
+        for ext in ["epub", "djvu", "txt", "ipynb", "srt", "mbox"] {
             XCTAssertEqual(PreviewRouting.route(ext: ext), .text, ext)
         }
+        // Le code que Fouine sait colorer : coloré d'abord, sous « Document »
+        // (06/12/2026) — et non plus sous « Texte », derrière un Coup d'œil
+        // qui n'en montrait que les caractères.
+        for ext in ["py", "swift", "tex", "json", "sh", "PY"] {
+            XCTAssertEqual(PreviewRouting.route(ext: ext), .code, ext)
+        }
+        XCTAssertTrue(PreviewRoute.code.showsDocumentFirst)
         // Fouine met le Markdown en forme lui-même, document d'abord (PV2).
         for ext in ["md", "markdown", "MKD"] {
             XCTAssertEqual(PreviewRouting.route(ext: ext), .markdown, ext)

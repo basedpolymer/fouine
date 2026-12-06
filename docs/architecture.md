@@ -512,8 +512,7 @@ On `energie`, morphology accounts for 207 ms of the latency, diversity 47 ms,
 and the typed form 22 ms. A recent Apple Silicon machine is much faster on OCR;
 the size of the index depends only on the corpus.
 
-**What a page costs, by collection.** The budget in the specification is
-**2,5 GB** (criterion P5), and two profiles were measured:
+**What a page costs, by collection.** Two profiles were measured:
 
 | | **books** | **letters and invoices** |
 |---|---:|---:|
@@ -521,14 +520,12 @@ the size of the index depends only on the corpus.
 | index size | about 1,90 GB | under 22,7 MiB compacted |
 | per page | **about 4,5 KiB** | **under 8,3 KiB** |
 | pages per document | about 268 | about 3 |
-| budget reached around | about **540 000 pages** | over 300 000 pages |
 
 A page of a scanned book costs less than a page of correspondence (a page of a
 novel carries less text than a 4 000-character form), but a collection of books
 has a hundred times more pages per document. In practice, 10 000 three-page
-letters make at most about 240 MiB, and it would take over 100 000 such
-documents to approach the budget: the ceiling is a subject for a collection of books, not
-for the intended audience.
+letters make at most about 240 MiB: the size of the index is a subject for a
+collection of books, not for the intended audience.
 
 Breakdown on the same index (`SELECT name, sum(pgsize) FROM dbstat GROUP BY
 name`), 1 811 MiB in all: `page_fts_content` 1 186 MiB (65,5 %),

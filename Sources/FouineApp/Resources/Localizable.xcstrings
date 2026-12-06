@@ -17305,6 +17305,23 @@
           }
         }
       }
+    },
+    "“Document” shows the code in color, “Text” its plain source. Your search words are highlighted in both.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Document” shows the code in color, “Text” its plain source. Your search words are highlighted in both."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« Document » montre le code en couleur, « Texte » sa source nue. Les mots cherchés sont mis en évidence dans les deux."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -53,7 +53,7 @@ struct IndexStatusCard: View {
         let summary = IndexCardSummary(
             status: status,
             disk: DiskSpaceNotice.decide(freeBytes: app.diskFreeBytes,
-                                         forecast: app.diskBudget),
+                                         indexBytes: app.indexBytes),
             // L'arrêt demandé mais pas encore abouti (ST1) : `indexing` le sait
             // avant que la passe n'ait rendu la main.
             stopping: app.indexing.running && app.indexing.cancelled)

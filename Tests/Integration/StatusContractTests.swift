@@ -106,23 +106,14 @@ final class StatusContractTests: XCTestCase {
         XCTAssertEqual(agent["known"] as? Bool, false)
         XCTAssertEqual(agent["report_published"] as? Bool, false)
 
-        // MO-03 : `disk_budget` remplace la règle de trois « 1 M / 4 M ». Clé
-        // ADDITIVE et toujours présente ; un index de recette est très loin du
-        // budget, donc `level` vaut « ok » et rien n'avertit.
-        let budget = try XCTUnwrap(payload["disk_budget"] as? [String: Any])
-        for key in ["bytes", "budget_bytes"] {
-            XCTAssertNotNil(budget[key] as? Int, "disk_budget sans « \(key) »")
-        }
-        XCTAssertEqual(budget["budget_bytes"] as? Int, 2_500_000_000,
-                       "le budget est celui de la SPEC, 2,5 × 10⁹ octets")
-        XCTAssertEqual(budget["bytes"] as? Int, payload["db_bytes"] as? Int)
-        XCTAssertEqual(budget["level"] as? String, "ok")
-        let ratioNow = try XCTUnwrap((budget["ratio_now"] as? NSNumber)?.doubleValue)
-        XCTAssertLessThan(ratioNow, 0.01, "un index de recette pèse quelques Mo")
-        // `pages_at_budget` : un nombre dès qu'il y a des pages, `null` sur un
-        // index vide — jamais une clé absente.
-        XCTAssertNotNil(budget["pages_at_budget"])
-        XCTAssertGreaterThan(budget["pages_at_budget"] as? Int ?? 0, 0)
+        // QF1 : `disk_budget` est retiré, sans clé dépréciée ; `disk_space`
+        // (place libre sur le disque de l'index) est toujours présent.
+        XCTAssertNil(payload["disk_budget"], "le budget est retiré (QF1)")
+        let disk = try XCTUnwrap(payload["disk_space"] as? [String: Any],
+                                 "disk_space absent ou nul")
+        XCTAssertGreaterThan(disk["free_bytes"] as? Int ?? 0, 0)
+        XCTAssertTrue(["ok", "low", "tight"].contains(disk["level"] as? String ?? ""),
+                      "\(disk)")
     }
 
     func testDoctorSucceedsOnAHealthyIndex() throws {
@@ -158,25 +149,22 @@ final class StatusContractTests: XCTestCase {
                       "doctor doit inclure la ligne background agent")
     }
 
-    /// MO-03 : la ligne `database` annonce l'échéance du budget, et `doctor` ne
-    /// dit RIEN quand l'index en est loin — un diagnostic qui parle de plafond
-    /// à qui en est à 0,3 % n'apprend rien et inquiète.
-    func testTheDatabaseLineAnnouncesTheBudgetAndDoctorStaysQuietBelowIt() throws {
+    /// QF1 : la ligne `database` dit ce que la base pèse, sans budget ni
+    /// projection en pages.
+    func testTheDatabaseLineStatesTheSizeWithoutABudget() throws {
         let statusResult = try Recette.run(["status"], database: database)
         XCTAssertEqual(statusResult.status, 0, statusResult.describe)
         let line = try XCTUnwrap(
             statusResult.stdout.split(separator: "\n")
                 .first { $0.hasPrefix("database") }.map(String.init),
             "aucune ligne « database » dans status")
-        XCTAssertTrue(line.contains("of the 2.5 GB budget"), line)
-        XCTAssertTrue(line.contains("budget reached near"), line)
-        XCTAssertFalse(line.contains("at 1 M"),
-                       "la règle de trois linéaire est remplacée (MO-03) : \(line)")
+        XCTAssertTrue(line.contains("KiB/page"), line)
+        XCTAssertFalse(line.contains("budget"), line)
 
         let doctorResult = try Recette.run(["doctor"], database: database)
         XCTAssertEqual(doctorResult.status, 0, doctorResult.describe)
         XCTAssertFalse(doctorResult.stdout.contains("disk budget"),
-                       "doctor ne parle du budget qu'au-delà de 80 %")
+                       "le budget est retiré (QF1)")
     }
 
     /// CM-26 : `status --json` publie `write_lock`, EXACTEMENT sous la forme de

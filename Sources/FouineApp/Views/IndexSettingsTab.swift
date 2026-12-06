@@ -120,7 +120,7 @@ struct IndexSettingsTab: View {
         IndexDetailsActivity(
             status: status,
             disk: DiskSpaceNotice.decide(freeBytes: app.diskFreeBytes,
-                                         forecast: app.diskBudget),
+                                         indexBytes: app.indexBytes),
             indexing: app.indexing)
     }
 
@@ -260,7 +260,7 @@ struct IndexSettingsTab: View {
             // La place disque dès qu'elle se fait rare (MO-03) : ici les deux
             // seuils, la carte ne garde que le second.
             if let disk = DiskSpaceNotice.decide(freeBytes: app.diskFreeBytes,
-                                                 forecast: app.diskBudget).text {
+                                                 indexBytes: app.indexBytes).text {
                 sentence(Text(verbatim: disk))
                     .accessibilityIdentifier("indexDetails.diskSpace")
             }

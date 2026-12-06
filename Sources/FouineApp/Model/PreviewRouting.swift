@@ -33,13 +33,19 @@ enum PreviewRoute: Equatable {
     /// Le Markdown, mis en forme par Fouine depuis le texte indexé (lot PV2) :
     /// le Coup d'œil n'en montrerait que les caractères.
     case markdown
+    /// Le code source, coloré par Fouine depuis le texte indexé (06/12/2026).
+    /// « Document » en était le Coup d'œil — les mêmes caractères, sans
+    /// couleur ni mots surlignés — et la coloration se cachait sous
+    /// « Texte » : c'est l'inverse de ce qu'on attend, et du Markdown.
+    /// « Document » est maintenant le code coloré, « Texte » sa source nue.
+    case code
     /// Le texte indexé : le système ne dessine pas ce format, ou n'en montrerait
     /// que les mêmes caractères.
     case text
 
     /// Le mode proposé d'emblée. Le sélecteur « Document | Texte » de l'en-tête
     /// laisse passer de l'un à l'autre dans les deux cas.
-    var showsDocumentFirst: Bool { self == .quickLook || self == .markdown }
+    var showsDocumentFirst: Bool { self == .quickLook || self == .markdown || self == .code }
 }
 
 /// Ce que le Coup d'œil de macOS sait faire des formats que Fouine indexe.
@@ -118,6 +124,7 @@ enum PreviewRouting {
         if media.contains(ext) { return .media }
         if renderedAsImage.contains(ext) { return .image }
         if markdown.contains(ext) { return .markdown }
+        if CodeLanguage.forExtension(ext) != nil { return .code }
         return QuickLookPreview.rendersNatively.contains(ext) ? .quickLook : .text
     }
 }

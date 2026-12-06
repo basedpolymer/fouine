@@ -1026,7 +1026,7 @@ documents   total 1 · extracted 1 · failed 0 · skipped 0 · language unknown 
 pages       indexed 1 · native 1 · ocr_accurate 0
 OCR pages   doubtful 0 (0 < conf < 0.6) · no recognised line 0
 OCR queue   0 page(s)
-database    274992 bytes (275 kB · 5.0 KiB/page · 0 % of the 2.5 GB budget · budget reached near 9,048,000 pages) — /Users/…/fouine.db
+database    274992 bytes (275 kB · 5.0 KiB/page) — /Users/…/fouine.db
 agent       no report published yet — run `fouine doctor` to check background agent status
 roots:
   [1] Corpus  /Users/…/corpus
@@ -1059,32 +1059,33 @@ holder is known, `role`, `pid`, `since`. `status`, `doctor` and the assistant
 server's `fouine_status` describe the write lock the same way because they share
 one constructor. It is a probe: `status` never takes the lock.
 
-#### The `database` line: where the disk budget stands
+#### The `database` line, and the disk it lives on
 
-The SPEC allows 2.5 GB of index (criterion P5, decimal GB, as the Finder
-counts). The line gives the real projection rather than a linear extrapolation:
+The `database` line gives the size of the index, in bytes and in decimal units
+as the Finder counts them, and what one page costs on THIS index (about
+5 KiB on a collection of books, 8 KiB on a collection of letters). There is no
+size limit: an index grows with what you give it.
+
+What can get in the way is a disk filling up. When the disk that holds the
+index has less than 5 GB free, a `disk` line follows, with the same thresholds
+as the app:
 
 ```
-database    2151145472 bytes (2.15 GB · 5.1 KiB/page · 86 % of the 2.5 GB budget · budget reached near 475,000 pages) — /Users/…/fouine.db
+database    2833777480 bytes (2.83 GB · 5.8 KiB/page) — /Users/…/fouine.db
+disk        3.2 GB left on the index's disk; the index uses 2.83 GB
 ```
 
-- `budget reached near N pages` is the page count at which the budget would be
-  reached, at the cost per page measured on THIS index (5.1 KiB/page on the
-  reference corpus, 8.3 KiB/page on a corpus of letters).
-- The line needs no new read: both numbers are already computed.
+Under 1 GB, the sentence says what to do: free up some space, remove folders
+you no longer need, or run `fouine maintain --vacuum` to give back the space
+the index no longer uses. Nothing stops either way.
 
-In JSON, the additive object `disk_budget`:
+In JSON, the object `disk_space` is always present (`null` when the volume does
+not answer):
 
 | key | value |
 |---|---|
-| `bytes` | size of the database today (= `db_bytes`) |
-| `budget_bytes` | `2500000000` |
-| `ratio_now` | fraction of the budget, three decimals |
-| `pages_at_budget` | pages at which the budget would be reached; `null` on an empty index |
-| `level` | `ok` (< 80 %), `near` (80–100 %), `over` (≥ 100 %), read on `ratio_now` |
-
-**Nothing stops at 100 %**: `level` is a warning. `fouine doctor` gives the same
-information in one sentence, with what to do, and only when `level` is not `ok`.
+| `free_bytes` | free space on the index's disk, as the Finder counts it |
+| `level` | `ok` (5 GB or more), `low` (under 5 GB), `tight` (under 1 GB) |
 
 #### `--unreadable`: which documents were not read
 
@@ -1203,18 +1204,17 @@ root [1] Corpus
   effective read of a file: OK
 ```
 
-A `disk budget` line is added after `database` only when the index reaches 80 %
-of the expected size:
+A `disk space` line is added after `database` only when the disk that holds the
+index has less than 5 GB free:
 
 ```
-disk budget    : 86 % of the 2.5 GB budget — nothing stops at 100 %; free space with `fouine maintain --vacuum`, or remove folders you no longer need
+disk space     : only 800 MB left on the index's disk and the index uses 2.83 GB: Fouine may run out of room. Free up some space, or remove folders you no longer need (`fouine maintain --vacuum` gives back the space the index no longer uses)
 ```
 
-Under 80 %, `doctor` prints nothing about it, since mentioning a limit to someone
-at a tenth of it is useless. That line never sets `ok` to `false` and does not
-change the exit code. In JSON, `disk_budget` (the same object as `status
---json`) is always present, and `disk_budget_guidance` carries the sentence when
-there is one.
+With more room, `doctor` prints nothing about it. That line never sets `ok` to
+`false` and does not change the exit code. In JSON, `disk_space` (the same
+object as `status --json`) is always present, and `disk_space_guidance` carries
+the sentence when there is one.
 
 The command exits with code 5 if a folder is unreadable, naming it and giving
 what to do: "effective read of a file: FAILED — read denied (privacy settings or

@@ -81,7 +81,8 @@ final class ScopeTests: XCTestCase {
                                folders: folders),
                 version: "1.0.0-test",
                 makeStatusTool: { store in
-                    StatusTool(store: store, launchdProbe: { .notRegistered })
+                    StatusTool(store: store, launchdProbe: { .notRegistered },
+                               freeDiskBytes: { 200_000_000_000 })
                 })
         }
     }

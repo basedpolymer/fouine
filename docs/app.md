@@ -158,7 +158,7 @@ The right-hand pane shows the page found. Its header gives the document's name
 and, under it, the shortened path, as in the results list. The full path is in
 the tooltip and nowhere else.
 
-The preview takes one of five forms, depending on the document:
+The preview takes one of six forms, depending on the document:
 
 | What you see | For which documents |
 |---|---|
@@ -166,7 +166,8 @@ The preview takes one of five forms, depending on the document:
 | An image of the page, rendered from the file | comic archives, `.docx`, `.pptx`, `.xlsx`, images, Figma and InDesign files |
 | The document as macOS draws it | `.rtf`, `.doc`, `.odt`, Pages, Numbers, Keynote, web pages, `.csv`, `.tsv`, `.svg`, `.ai`, old `.xls` and `.ppt` |
 | The page formatted by Fouine, with your words picked out: headings, lists, tables, code, formulas | Markdown (`.md`) |
-| The text Fouine kept, with your words picked out | everything else: EPUB, DjVu, notebooks, subtitles, mailboxes, text and code files; code is coloured as in an editor |
+| The code coloured as in an editor, with your words picked out | source code, scripts and settings files (`.py`, `.swift`, `.js`, `.json`, `.tex`, `.sh`…) |
+| The text Fouine kept, with your words picked out | everything else: EPUB, DjVu, notebooks, subtitles, mailboxes, text files |
 
 When both exist, a **Document | Text** selector above the preview switches
 between them. "Document" is what the Finder's space bar shows: the layout, the
@@ -174,7 +175,8 @@ pictures, the colours. Your search words are not highlighted there, because
 macOS draws that page and Fouine cannot mark it; the selector's tooltip says so.
 A Markdown file is formatted by Fouine, from the text it kept: there,
 "Document" shows the page formatted, your words highlighted, and "Text" shows
-its source. Your choice applies to every document until you quit Fouine. It is
+its source. Code works the same way: "Document" shows it coloured, "Text"
+its plain source, with your words highlighted in both. Your choice applies to every document until you quit Fouine. It is
 not saved in the settings, so a choice made months ago cannot change what you
 see without you noticing.
 

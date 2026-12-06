@@ -12,16 +12,16 @@
 # 1. L'appel complet. `content` porte le TEXTE que lit le modèle (lot AG1),
 #    `structuredContent` le JSON court des programmes : même contenu.
 > {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fouine_status","arguments":{}}}
-< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"agent":{"healthy":true,"summary":"not registered"},"database":"<any>","disk_budget":{"budget_bytes":2500000000,"bytes":"<any>","level":"ok"},"documents":2,"ocr_queue":0,"pages_indexed":6,"roots":[]}}}
+< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"agent":{"healthy":true,"summary":"not registered"},"database":"<any>","database_bytes":"<any>","documents":2,"ocr_queue":0,"pages_indexed":6,"roots":[]}}}
 
 # 2. `include_roots: false` retire la clé `roots`, et rien d'autre.
 > {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fouine_status","arguments":{"include_roots":false}}}
-< {"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"agent":{"healthy":true,"summary":"not registered"},"database":"<any>","disk_budget":{"budget_bytes":2500000000,"bytes":"<any>","level":"ok"},"documents":2,"ocr_queue":0,"pages_indexed":6}}}
+< {"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"agent":{"healthy":true,"summary":"not registered"},"database":"<any>","database_bytes":"<any>","documents":2,"ocr_queue":0,"pages_indexed":6}}}
 
 # 3. `include_agent: false` évite les 5 s de `launchctl print` : la clé
 #    `agent` n'est pas rendue, puisqu'elle n'a pas été demandée.
 > {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fouine_status","arguments":{"include_roots":false,"include_agent":false}}}
-< {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"database":"<any>","disk_budget":{"budget_bytes":2500000000,"bytes":"<any>","level":"ok"},"documents":2,"ocr_queue":0,"pages_indexed":6}}}
+< {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"database":"<any>","database_bytes":"<any>","documents":2,"ocr_queue":0,"pages_indexed":6}}}
 
 # 4. Un argument du mauvais TYPE : -32602, avec le chemin exact du fautif.
 #    Erreur de REQUÊTE, donc erreur JSON-RPC — pas un isError.

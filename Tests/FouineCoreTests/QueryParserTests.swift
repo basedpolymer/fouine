@@ -2,6 +2,7 @@
 // Propriété : A-Core.
 
 import XCTest
+import GRDB
 @testable import FouineCore
 
 final class QueryParserTests: XCTestCase {
@@ -372,5 +373,38 @@ final class QueryParserTests: XCTestCase {
         XCTAssertEqual(try fts("15125"), "15125")
         // Deux nombres sans décimale restent deux termes, comme avant.
         XCTAssertEqual(try fts("1 512"), "1 AND 512")
+    }
+
+    /// UN POINT DANS UN MOT (06/12/2026) : `batch_uree.py` partait nu et FTS5
+    /// répondait « syntax error near "." ». Tout mot hors de la règle des mots
+    /// nus de FTS5 part entre guillemets, en recherche, en exclusion, en
+    /// préfixe et dans NEAR.
+    func testDottedWordsAreQuoted() throws {
+        XCTAssertEqual(try fts("batch_uree.py"), "\"batch_uree.py\"")
+        XCTAssertEqual(try fts("rapport v1.2"), "rapport AND \"v1.2\"")
+        XCTAssertEqual(try fts("uree.py*"), "\"uree.py\"*")
+        XCTAssertEqual(try QueryParser.parse("cuve -batch_uree.py").negativeFTS,
+                       "\"batch_uree.py\"")
+        // Ce que FTS5 accepte nu reste nu : `_`, chiffres, accents.
+        XCTAssertEqual(try fts("batch_uree"), "batch_uree")
+        XCTAssertEqual(try fts("réacteur"), "réacteur")
+    }
+
+    /// Les chaînes produites passent réellement dans FTS5, sans erreur.
+    func testDottedWordsAreValidFTS5() throws {
+        let db = try DatabaseQueue()
+        try db.write { db in
+            try db.execute(sql: "CREATE VIRTUAL TABLE t USING fts5(body)")
+            try db.execute(sql: "INSERT INTO t VALUES ('python3 batch_uree.py')")
+            for input in ["batch_uree.py", "uree.py", "a.b", "uree.py*", "v1.2.3"] {
+                let match = try fts(input)
+                XCTAssertNoThrow(try Int.fetchOne(
+                    db, sql: "SELECT count(*) FROM t WHERE t MATCH ?",
+                    arguments: [match]), input)
+            }
+            XCTAssertEqual(try Int.fetchOne(
+                db, sql: "SELECT count(*) FROM t WHERE t MATCH ?",
+                arguments: [try fts("batch_uree.py")]), 1)
+        }
     }
 }

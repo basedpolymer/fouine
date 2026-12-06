@@ -557,7 +557,7 @@ their volume is mounted. It has two optional parameters, `include_roots` and
 
 ```
 5851 documents · 476895 pages · 0 pages waiting for OCR
-index /Users/…/fouine.db: 2.83 GB, budget 2.50 GB (over)
+index /Users/…/fouine.db: 2.83 GB
 roots: Livres /Users/…/Livres · M2SU /Users/…/Documents/M2SU
 agent: registered, running (pid 812, last report 40 s ago) — idle: OCR queue empty
 ```
@@ -565,11 +565,11 @@ agent: registered, running (pid 812, last report 40 s ago) — idle: OCR queue e
 - `ocr_queue` is the number of scanned pages still waiting for text
   recognition. Their text is not searchable yet, so read it before concluding
   that a folder has nothing to say.
-- `disk_budget` gives the size of the index (`bytes`), the budget
-  (`budget_bytes`, 2.5 GB) and `level`: `ok`, `near` or `over`. Nothing stops at
-  100 %: `level` is a warning, not a failure. **Read it before advising to add
-  folders**: on a corpus already `over` budget, every new folder makes the index
-  larger still.
+- `database_bytes` is the size of the index. `disk_space` appears only when
+  the disk that holds it runs low: `free_bytes`, and `level` `low` (under 5 GB)
+  or `tight` (under 1 GB), with a sentence in the text. **Read it before
+  advising to add folders**: on a disk that is running out of room, every new
+  folder makes the index larger still.
 - `roots[]` gives each served root, its `label` and `path`, with `unmounted:
   true` when its volume is not mounted, which answers "why have my archives
   disappeared?".

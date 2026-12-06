@@ -62,6 +62,13 @@ struct PageTextContent: Equatable {
 }
 
 extension PageTextContent {
+    /// La même page, sans coloration : la source nue du mode « Texte ».
+    var withoutSyntax: PageTextContent {
+        var plain = self
+        plain.language = nil
+        return plain
+    }
+
     /// La clé qui relance le surlignage de l'aperçu Texte (lot MN2).
     ///
     /// Elle portait la LONGUEUR du texte et les termes : deux cartes Anki
@@ -663,11 +670,13 @@ final class PreviewModel: ObservableObject {
                         url: url, rootLabel: rootLabel,
                         fallback: String(localized: "unreadable file"), roots: roots)
 
-        case .markdown:
+        case .markdown, .code:
             let indexed = await loadPageText(docID: row.id, page: page, ext: ext)
             if Task.isCancelled { return }
             if let indexed {
-                content = .markdown(indexed)
+                // Le code reste un `.text` : c'est le panneau qui le colore ou
+                // non, selon « Document | Texte ».
+                content = route == .markdown ? .markdown(indexed) : .text(indexed)
             } else if FileManager.default.isReadableFile(atPath: url.path) {
                 content = .unsupported(ext)
             } else {

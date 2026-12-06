@@ -18,9 +18,11 @@ final class StatusHonestyTests: XCTestCase {
 
     private func statusTool(_ index: TempIndex,
                             probe: @escaping () -> LaunchdAgentResult
-                                = { .notRegistered }) -> StatusTool {
+                                = { .notRegistered },
+                            freeDiskBytes: Int? = 200_000_000_000) -> StatusTool {
         return StatusTool(store: ReadOnlyStore(path: index.databaseURL),
-                          launchdProbe: probe)
+                          launchdProbe: probe,
+                          freeDiskBytes: { freeDiskBytes })
     }
 
     // MARK: - L'agent (PM-17)
@@ -57,15 +59,38 @@ final class StatusHonestyTests: XCTestCase {
                        "aucun rapport : rien à citer")
     }
 
-    // MARK: - Le budget (PM-32)
+    // MARK: - La place libre (lot QF1, remplace le budget de PM-32)
 
-    func testTheDiskBudgetAnAssistantNeedsBeforeAdvisingMore() throws {
+    /// Rien à dire quand la place ne manque pas : ni clé, ni ligne.
+    func testPlentyOfRoomSaysNothing() throws {
         let index = try TempIndex()
-        let structured = try statusTool(index).call(arguments: [:]).structured
+        let result = try statusTool(index).call(arguments: [:])
+        XCTAssertNil(result.structured["disk_space"])
+        XCTAssertNil(result.structured["disk_budget"], "le budget est retiré")
+        XCTAssertNotNil(result.structured["database_bytes"] as? Int)
+        XCTAssertFalse((result.text ?? "").contains("left on the index's disk"), result.text ?? "")
+    }
 
-        let budget = try XCTUnwrap(structured["disk_budget"] as? [String: Any])
-        XCTAssertEqual(budget["budget_bytes"] as? Int, 2_500_000_000)
-        XCTAssertEqual(budget["level"] as? String, "ok")
+    /// Ce qu'un assistant doit savoir avant de conseiller d'indexer davantage.
+    func testARunningOutDiskIsReported() throws {
+        let index = try TempIndex()
+        let low = try statusTool(index, freeDiskBytes: 3_200_000_000).call(arguments: [:])
+        let disk = try XCTUnwrap(low.structured["disk_space"] as? [String: Any])
+        XCTAssertEqual(disk["level"] as? String, "low")
+        XCTAssertEqual(disk["free_bytes"] as? Int, 3_200_000_000)
+        XCTAssertTrue((low.text ?? "").contains("3.2 GB left on the index's disk"), low.text ?? "")
+
+        let tight = try statusTool(index, freeDiskBytes: 800_000_000).call(arguments: [:])
+        XCTAssertEqual((tight.structured["disk_space"] as? [String: Any])?["level"] as? String,
+                       "tight")
+        XCTAssertTrue((tight.text ?? "").contains("Free up some space"), tight.text ?? "")
+    }
+
+    /// Un volume qui ne répond pas : silence, pas une phrase fausse.
+    func testAnUnreadableVolumeSaysNothing() throws {
+        let index = try TempIndex()
+        let result = try statusTool(index, freeDiskBytes: nil).call(arguments: [:])
+        XCTAssertNil(result.structured["disk_space"])
     }
 
     // MARK: - Les racines servies

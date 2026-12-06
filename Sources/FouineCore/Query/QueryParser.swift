@@ -217,13 +217,9 @@ public struct ParsedQuery: Sendable, Equatable {
 
 public enum QueryParser {
 
-    /// Caractères spéciaux de la grammaire FTS5 : présents dans un mot nu,
-    /// ils imposent l'encadrement par des guillemets doubles (§5.5.1).
-    static let ftsSpecials = Set<Character>("\"*():^-{}[]/+,;!?&|=<>~@#$%'`\\")
-
     /// Les mots-clés de FTS5, et LA CASSE COMPTE (audit A1m-07).
     ///
-    /// `ftsSpecials` ne connaît que de la ponctuation : un mot nu tout en
+    /// `isBareword` ne regarde que les caractères : un mot nu tout en
     /// lettres n'était jamais mis entre guillemets, et `polymere OR catalyse`
     /// partait tel quel à FTS5, qui répondait « syntax error near "OR" ».
     /// L'utilisateur lisait alors un vidage de SQL en anglais et la commande
@@ -561,9 +557,22 @@ public enum QueryParser {
         "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
-    /// Un mot nu qui contient un caractère spécial FTS5 est encadré de guillemets.
+    /// Un mot que FTS5 ne lirait pas comme mot nu est encadré de guillemets.
     static func escapeBare(_ s: String) -> String {
-        s.contains(where: { ftsSpecials.contains($0) }) ? quote(s) : s
+        isBareword(s) ? s : quote(s)
+    }
+
+    /// La règle des mots nus de FTS5 (sqlite.org/fts5.html, § 3.1) : lettres et
+    /// chiffres ASCII, `_`, et tout caractère au-delà de 127. Une LISTE BLANCHE :
+    /// la liste noire d'avant (`ftsSpecials`) avait oublié le point depuis la
+    /// 1.0, et `batch_uree.py`, `v1.2` ou `rapport.pdf` partaient nus — FTS5
+    /// répondait « syntax error near "." », vidage de SQL compris.
+    static func isBareword(_ s: String) -> Bool {
+        !s.isEmpty && s.unicodeScalars.allSatisfy { u in
+            u.value > 127 || u == "_" || u == "\u{1A}"
+                || ("a"..."z").contains(u) || ("A"..."Z").contains(u)
+                || ("0"..."9").contains(u)
+        }
     }
 
     /// Refuse un mot-clé FTS5 tapé nu, exclusion comprise (`-OR` produirait la

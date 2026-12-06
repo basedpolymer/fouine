@@ -39,12 +39,13 @@ public final class StatusTool: MCPTool {
     // conclure « le corpus n'en parle pas » sur un disque débranché.
     public let description =
         "State of the Fouine index: documents and pages, roots (and whether their "
-        + "disk is mounted), pages still waiting for OCR, disk budget, background "
+        + "disk is mounted), pages still waiting for OCR, free disk space when it runs low, background "
         + "agent. Call it when a search finds less than expected, before "
         + "concluding that a folder has nothing on the subject."
 
     private let store: ReadOnlyStore
     private let launchdProbe: () -> LaunchdAgentResult
+    private let freeDiskBytes: () -> Int?
     private let cacheTTL: TimeInterval
     private let now: () -> Date
 
@@ -57,10 +58,15 @@ public final class StatusTool: MCPTool {
     ///     `launchctl` ni dépendre de l'agent installé sur la machine.
     public init(store: ReadOnlyStore,
                 launchdProbe: @escaping () -> LaunchdAgentResult = { LaunchdAgentProbe.run(timeout: 0.5) },
+                freeDiskBytes: (() -> Int?)? = nil,
                 cacheTTL: TimeInterval = 60,
                 now: @escaping () -> Date = Date.init) {
         self.store = store
         self.launchdProbe = launchdProbe
+        // Injectée pour les tests, qui ne doivent pas dépendre de la place
+        // libre de la machine qui les fait tourner.
+        self.freeDiskBytes = freeDiskBytes
+            ?? { [url = store.databaseURL] in DiskSpace.freeBytes(at: url) }
         self.cacheTTL = cacheTTL
         self.now = now
     }
@@ -116,13 +122,14 @@ public final class StatusTool: MCPTool {
                         ] as [String: Any],
                     ] as [String: Any],
                 ] as [String: Any],
-                "disk_budget": [
+                "database_bytes": ["type": "integer"],
+                "disk_space": [
                     "type": "object",
-                    "description": "level is a warning, not a fault: nothing stops at 100 %.",
+                    "description": "Present only when the index's disk has less than 5 GB free "
+                        + "(low) or less than 1 GB (tight).",
                     "properties": [
-                        "level": ["enum": ["ok", "near", "over"]],
-                        "bytes": ["type": "integer"],
-                        "budget_bytes": ["type": "integer"],
+                        "level": ["enum": ["low", "tight"]],
+                        "free_bytes": ["type": "integer"],
                     ] as [String: Any],
                 ] as [String: Any],
                 "write_lock": [
@@ -171,7 +178,7 @@ public final class StatusTool: MCPTool {
     /// La forme des modèles : cinq lignes au plus.
     ///
     ///     5849 documents · 476885 pages · 0 pages waiting for OCR
-    ///     index /Users/…/fouine.db: 2.83 GB, budget 2.5 GB (over)
+    ///     index /Users/…/fouine.db: 2.83 GB
     ///     roots: Livres /Users/mathis/Livres · Archives (volume not mounted)
     ///     agent: registered but silent (no report for 15 min) — …
     ///     being written by the agent (pid 706) since 2026-12-05T14:08:15Z
@@ -188,12 +195,17 @@ public final class StatusTool: MCPTool {
                          + " (documents counts them, pages the whole index)")
         }
         var index = "index " + (payload["database"] as? String ?? "?")
-        if let disk = payload["disk_budget"] as? [String: Any],
-           let bytes = disk["bytes"] as? Int, let budget = disk["budget_bytes"] as? Int {
-            index += ": \(gigabytes(bytes)), budget \(gigabytes(budget))"
-                + " (\(disk["level"] as? String ?? "?"))"
+        if let bytes = payload["database_bytes"] as? Int {
+            index += ": " + DiskSpace.human(bytes)
         }
         lines.append(index)
+        // Une ligne de plus SEULEMENT quand la place manque.
+        if let disk = payload["disk_space"] as? [String: Any],
+           let sentence = DiskSpace.sentence(
+               freeBytes: disk["free_bytes"] as? Int,
+               indexBytes: payload["database_bytes"] as? Int ?? 0) {
+            lines.append(sentence)
+        }
         if let roots = payload["roots"] as? [[String: Any]], !roots.isEmpty {
             lines.append("roots: " + roots.map { root in
                 var out = (root["label"] as? String ?? "?") + " "
@@ -216,13 +228,6 @@ public final class StatusTool: MCPTool {
         return lines.joined(separator: "\n")
     }
 
-    /// Octets décimaux, comme le budget de la SPEC et le Finder.
-    static func gigabytes(_ bytes: Int) -> String {
-        let value = Double(bytes)
-        if value < 1e9 { return String(format: "%.1f MB", value / 1e6) }
-        return String(format: "%.2f GB", value / 1e9)
-    }
-
     // MARK: - Instantané
 
     private func snapshot() throws -> [String: Any] {
@@ -242,9 +247,6 @@ public final class StatusTool: MCPTool {
         // conclure au modèle que sa recherche a manqué quelque chose.
         // `pages_indexed` reste celui de tout l'index, et `scope` le DIT.
         let served = try store.servedFolders()
-        // PM-32 : le budget disque, sans lecture de plus (`stats()` est lu).
-        // Trois clés sur cinq (lot AG1) : le niveau et les deux tailles.
-        let budget = StatusJSON.diskBudgetJSON(StatusJSON.diskForecast(stats: stats))
         var payload: [String: Any] = [
             "database": store.databaseURL.path,
             "documents": served == nil
@@ -253,12 +255,15 @@ public final class StatusTool: MCPTool {
             "pages_indexed": pages,
             "ocr_queue": try store.ocrQueueLength(),
             "roots": try rootsJSON(),
-            "disk_budget": [
-                "level": budget["level"] ?? "ok",
-                "bytes": budget["bytes"] ?? 0,
-                "budget_bytes": budget["budget_bytes"] ?? 0,
-            ] as [String: Any],
+            "database_bytes": stats["db_bytes"] ?? 0,
         ]
+        // La place libre (lot QF1, remplace `disk_budget`), PUBLIÉE SEULEMENT
+        // QUAND ELLE MANQUE : un champ absent vaut « rien à signaler », comme
+        // `write_lock` (lot AG1).
+        if let disk = StatusJSON.diskSpaceJSON(freeBytes: freeDiskBytes()),
+           disk["level"] as? String != DiskSpace.Level.ok.rawValue {
+            payload["disk_space"] = disk
+        }
         if let served { payload["scope"] = ["folders": served] }
 
         mutex.lock()

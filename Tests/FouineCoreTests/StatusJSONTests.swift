@@ -1,10 +1,9 @@
 // StatusJSONTests.swift — les objets d'état que trois surfaces publient.
-// Propriété : A-Core. Lot MC4 (constat PM-32).
+// Propriété : A-Core. Lot MC4 (constat PM-32), lot QF1.
 //
-// Cet objet était dans l'exécutable de la ligne de commande, donc sans test
-// unitaire possible : seule la recette d'intégration le voyait. Il est
-// maintenant dans le cœur, et c'est cela qu'on fige — le serveur MCP publie
-// le MÊME.
+// `disk_budget` a été retiré le 06/12/2026 (lot QF1) : ce que `status`,
+// `doctor` et le serveur MCP disent du disque est la PLACE LIBRE, avec les
+// seuils de l'application.
 
 import Foundation
 import XCTest
@@ -12,26 +11,40 @@ import XCTest
 
 final class StatusJSONTests: XCTestCase {
 
-    func testDiskBudgetIsTheSameObjectForEverySurface() {
-        let stats = ["db_bytes": 2_608_754_688, "pages_indexed": 434_372]
-        let json = StatusJSON.diskBudgetJSON(StatusJSON.diskForecast(stats: stats))
-        XCTAssertEqual(json["bytes"] as? Int, 2_608_754_688)
-        // Au-delà du budget : c'est l'état de la base du propriétaire le
-        // 13/09/2026, et c'est ce que le serveur MCP taisait.
-        XCTAssertEqual(json["level"] as? String, "over")
-        // Les ratios passent par `JSONNumber.rounded`, jamais par un Double
-        // arrondi à la main (artefacts `1.0435999999`).
-        let ratio = try? XCTUnwrap(json["ratio_now"] as? NSNumber)
-        XCTAssertEqual(ratio?.doubleValue ?? 0, 1.044, accuracy: 0.0005)
-        XCTAssertFalse(String(describing: json["ratio_now"] ?? "").contains("9999"))
+    func testTheDiskSpaceObjectCarriesTheFreeBytesAndTheLevel() {
+        let json = StatusJSON.diskSpaceJSON(freeBytes: 3_200_000_000)
+        XCTAssertEqual(json?["free_bytes"] as? Int, 3_200_000_000)
+        XCTAssertEqual(json?["level"] as? String, "low")
+        XCTAssertNil(StatusJSON.diskSpaceJSON(freeBytes: nil),
+                     "un volume qui ne répond pas n'a pas de niveau")
     }
 
-    /// Un index vide n'a pas de coût par page à extrapoler, et `0` se lirait
-    /// comme « budget déjà atteint ».
-    func testAnEmptyIndexHasNoPageCountToExtrapolate() {
-        let json = StatusJSON.diskBudgetJSON(
-            StatusJSON.diskForecast(stats: ["db_bytes": 0, "pages_indexed": 0]))
-        XCTAssertTrue(json["pages_at_budget"] is NSNull)
-        XCTAssertEqual(json["level"] as? String, "ok")
+    /// Les deux seuils de l'application (5 Go, 1 Go), et rien d'autre.
+    func testTheThresholdsAreTheAppOnes() {
+        XCTAssertEqual(DiskSpace.level(freeBytes: 200_000_000_000), .ok)
+        XCTAssertEqual(DiskSpace.level(freeBytes: 5_000_000_000), .ok)
+        XCTAssertEqual(DiskSpace.level(freeBytes: 4_999_999_999), .low)
+        XCTAssertEqual(DiskSpace.level(freeBytes: 1_000_000_000), .low)
+        XCTAssertEqual(DiskSpace.level(freeBytes: 999_999_999), .tight)
+    }
+
+    /// Silence quand la place ne manque pas ; le geste quand elle manque
+    /// vraiment.
+    func testTheSentenceSpeaksOnlyWhenRoomIsShort() {
+        XCTAssertNil(DiskSpace.sentence(freeBytes: 29_000_000_000, indexBytes: 2_830_000_000))
+        XCTAssertNil(DiskSpace.sentence(freeBytes: nil, indexBytes: 2_830_000_000))
+        XCTAssertEqual(DiskSpace.sentence(freeBytes: 3_200_000_000, indexBytes: 2_830_000_000),
+                       "3.2 GB left on the index's disk; the index uses 2.83 GB")
+        let tight = DiskSpace.sentence(freeBytes: 800_000_000, indexBytes: 2_830_000_000) ?? ""
+        XCTAssertTrue(tight.hasPrefix("only 800 MB left"), tight)
+        XCTAssertTrue(tight.contains("fouine maintain --vacuum"), tight)
+    }
+
+    func testSizesReadLikeTheFinder() {
+        XCTAssertEqual(DiskSpace.human(2_833_777_480), "2.83 GB")
+        XCTAssertEqual(DiskSpace.human(3_000_000_000), "3 GB")
+        XCTAssertEqual(DiskSpace.human(3_200_000_000), "3.2 GB")
+        XCTAssertEqual(DiskSpace.human(274_992), "275 kB")
+        XCTAssertEqual(DiskSpace.human(800_000_000), "800 MB")
     }
 }
