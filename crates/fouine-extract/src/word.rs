@@ -116,7 +116,9 @@ mod tests {
         body[10..12].copy_from_slice(&flags.to_le_bytes());
         let mut put = |at: usize, n: usize| body[at..at + 4].copy_from_slice(&(n as u32).to_le_bytes());
         let total = a.len() + b.len() / 2;
-        (put(0x4C, total - 5), put(0x50, 5), put(0x1A6, 5 + 12 + 16));
+        put(0x4C, total - 5);
+        put(0x50, 5);
+        put(0x1A6, 5 + 12 + 16);
         let (at_a, at_b) = (body.len(), body.len() + a.len());
         body.extend(a);
         body.extend(b);

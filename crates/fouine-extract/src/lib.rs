@@ -6,10 +6,17 @@ mod archive;
 mod cite;
 mod date;
 mod decode;
+mod design;
+mod djvu;
+mod epub;
 mod excel;
 mod guard;
 mod html;
+mod images;
 mod lang;
+mod mail;
+mod markup;
+mod media;
 mod ole;
 mod ooxml;
 mod paginate;
@@ -41,7 +48,7 @@ pub(crate) const MAX_PAGE: u32 = 99_999;
 type Read = fn(&Path, &str, &ExtractOptions) -> Result<Extraction>;
 
 #[derive(PartialEq)]
-enum When { Always }
+enum When { Always, Images, Media }
 
 struct Format {
     exts: &'static [&'static str],
@@ -68,12 +75,28 @@ const FORMATS: &[Format] = &[
     cited(format(&["doc", "rtf", "rtfd"], word::read, true)),
     format(&["xls"], excel::read, true),
     format(&["ppt"], powerpoint::read, true),
+    cited(format(&["epub"], epub::read, true)),
+    format(mail::MAILS, mail::read, true),
+    format(&["mbox"], mail::read_mbox, true),
+    format(&["msg"], mail::read_msg, true),
+    format(&["webarchive"], markup::read_webarchive, true),
+    format(&["xml", "xsd", "xsl", "xslt", "svg", "plist"], markup::read_xml, true),
+    format(&["ipynb"], markup::read_notebook, true),
+    format(&["srt", "vtt"], markup::read_subtitles, true),
+    cited(format(&["djvu", "djv"], djvu::read, false)),
+    format(&["cbz", "cbr", "cb7"], images::read_comic, false),
+    format(&["pages", "numbers", "key"], design::read_iwork, false),
+    format(&["ai"], design::read_illustrator, false),
+    format(&["sketch"], design::read_sketch, true),
+    format(&["fig", "indd"], design::read_preview, false),
+    Format { when: When::Images, ..format(images::EXTENSIONS, images::read, false) },
+    Format { when: When::Images, ..format(images::RAW, images::read, false) },
+    Format { when: When::Media, ..format(media::EXTENSIONS, media::read, true) },
 ];
 
 impl Format {
     fn enabled(&self, options: &ExtractOptions) -> bool {
-        let _ = options;
-        match self.when { When::Always => true }
+        match self.when { When::Always => true, When::Images => options.images, When::Media => options.media }
     }
 }
 
