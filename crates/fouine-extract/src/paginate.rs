@@ -1,5 +1,5 @@
 //! Du texte aux pages : découpe, budget, recollage des mots coupés, écritures repliées.
-use fouine_core::{DocMeta, ExtractLimits, Extraction, PageSource, PageText};
+use fouine_core::{Chapter, DocMeta, ExtractLimits, Extraction, PageSource, PageText};
 
 /// Découpe à `limit` caractères au plus, sur un paragraphe, sinon une ligne, sinon un mot.
 pub fn split(text: &str, limit: usize) -> Vec<String> {
@@ -48,20 +48,71 @@ pub fn add_note(meta: &mut DocMeta, note: &str) {
     }
 }
 
-/// Une case par page, vides comprises : elles comptent dans le total sans donner de texte.
-pub fn from_slots(slots: Vec<String>, meta: DocMeta, limits: &ExtractLimits) -> Extraction {
-    let mut budget = Budget::new(limits);
-    let mut out = Extraction { page_count: slots.len() as u32, meta, ..Default::default() };
-    for (i, slot) in slots.into_iter().enumerate() {
-        let text = budget.take(slot);
-        if !text.trim().is_empty() { out.pages.push(PageText { page: i as u32 + 1, text, source: PageSource::Native }); }
-    }
-    if budget.cut { add_note(&mut out.meta, &format!("text beyond {} bytes dropped", limits.max_text_bytes)); }
-    out
+/// Au-delà, une table des matières n'en est plus une.
+const MAX_CHAPTERS: usize = 5_000;
+const MAX_TITLE: usize = 300;
+
+/// Ajoute un chapitre au titre remis sur une ligne ; une entrée vide ou de trop est oubliée.
+pub fn add_chapter(meta: &mut DocMeta, page: u32, level: u8, title: &str) {
+    let title: String = title.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    if title.is_empty() || meta.chapters.len() >= MAX_CHAPTERS { return; }
+    let mut title: String = title.chars().take(MAX_TITLE).collect();
+    fold_typography(&mut title);
+    meta.chapters.push(Chapter { page: page.max(1), level: level.max(1), title });
 }
 
-pub fn from_text(text: String, meta: DocMeta, limits: &ExtractLimits) -> Extraction {
-    from_slots(split(&text, limits.page_split_chars), meta, limits)
+/// Assemble un document section par section (diapositive, feuille, chapitre, message) : chacune
+/// commence une page et se découpe si elle est longue.
+pub struct Pager<'a> { limits: &'a ExtractLimits, budget: Budget, pub out: Extraction }
+
+/// Où sont tombées les coupes d'une section.
+pub struct Placed { first: u32, cuts: Vec<usize> }
+impl Placed {
+    pub fn page(&self, offset: usize) -> u32 { self.first + self.cuts.partition_point(|c| *c <= offset) as u32 }
+}
+
+impl<'a> Pager<'a> {
+    pub fn new(limits: &'a ExtractLimits, meta: DocMeta) -> Self {
+        Self { limits, budget: Budget::new(limits), out: Extraction { meta, ..Default::default() } }
+    }
+    /// Plus rien n'entrera.
+    pub fn full(&self) -> bool { self.budget.cut }
+    pub fn left(&self) -> usize { self.budget.left }
+    /// `keep` : une section vide garde sa page (la numérotation en dépend).
+    pub fn section(&mut self, text: String, keep: bool) -> Placed {
+        let mut placed = Placed { first: self.out.page_count + 1, cuts: vec![] };
+        let pages = split(&self.budget.take(text), self.limits.page_split_chars);
+        let mut offset = 0;
+        for text in &pages {
+            offset += text.len();
+            placed.cuts.push(offset);
+        }
+        placed.cuts.pop(); // la dernière coupe est la fin du texte
+        if pages.is_empty() && keep { self.out.page_count += 1; }
+        for text in pages {
+            self.out.page_count += 1;
+            if !text.trim().is_empty() { self.out.pages.push(PageText { page: self.out.page_count, text, source: PageSource::Native }); }
+        }
+        placed
+    }
+    pub fn chapter(&mut self, page: u32, level: u8, title: &str) { add_chapter(&mut self.out.meta, page, level, title); }
+    pub fn finish(mut self) -> Extraction {
+        if self.budget.cut { add_note(&mut self.out.meta, &format!("text beyond {} bytes dropped", self.limits.max_text_bytes)); }
+        self.out
+    }
+}
+
+/// Un titre repéré dans un texte pas encore découpé.
+pub struct Heading { pub offset: usize, pub level: u8, pub title: String }
+
+pub fn from_text(text: String, headings: &[Heading], meta: DocMeta, limits: &ExtractLimits) -> Extraction {
+    let mut pager = Pager::new(limits, meta);
+    let placed = pager.section(text, false);
+    for h in headings {
+        let page = placed.page(h.offset);
+        if page <= pager.out.page_count { pager.chapter(page, h.level, &h.title); }
+    }
+    pager.finish()
 }
 
 pub fn cap_pages(out: &mut Extraction, max: usize) {
@@ -70,6 +121,7 @@ pub fn cap_pages(out: &mut Extraction, max: usize) {
     add_note(&mut out.meta, &format!("pages beyond {max} dropped ({} pages)", out.page_count));
     out.pages.retain(|p| p.page <= max);
     out.ocr_candidates.retain(|p| *p <= max);
+    out.meta.chapters.retain(|c| c.page <= max);
     out.page_count = max;
 }
 
@@ -141,11 +193,25 @@ mod tests {
     }
     #[test]
     fn le_budget_coupe_sur_un_caractere() {
-        let limits = ExtractLimits { max_text_bytes: 3, ..Default::default() };
-        let out = from_slots(vec!["aé".into(), "b".into()], DocMeta::default(), &limits);
-        assert_eq!(out.pages.len(), 1);
-        let out = from_slots(vec!["aaé".into(), "b".into()], DocMeta::default(), &limits);
+        let read = |max, parts: [&str; 2]| {
+            let limits = ExtractLimits { max_text_bytes: max, ..Default::default() };
+            let mut pager = Pager::new(&limits, DocMeta::default());
+            for p in parts { pager.section(p.into(), true); }
+            pager.finish()
+        };
+        let out = read(3, ["aaé", "b"]);
         assert_eq!((out.pages[0].text.as_str(), out.pages.len(), out.page_count), ("aa", 1, 2));
         assert!(out.meta.note.is_some());
+        assert!(read(4, ["aaé", ""]).meta.note.is_none());
+    }
+    #[test]
+    fn un_titre_tombe_sur_sa_page() {
+        let limits = ExtractLimits { page_split_chars: 10, ..Default::default() };
+        let text = "# Un\naaaa\n# Deux\nbb\n";
+        let marks = [Heading { offset: 0, level: 1, title: "Un".into() }, Heading { offset: text.find("# Deux").unwrap(), level: 1, title: " Deux\n".into() }];
+        let out = from_text(text.into(), &marks, DocMeta::default(), &limits);
+        let found: Vec<_> = out.meta.chapters.iter().map(|c| (c.page, c.title.as_str())).collect();
+        assert_eq!(found, [(1, "Un"), (2, "Deux")]);
+        assert!(out.pages[1].text.starts_with("# Deux"));
     }
 }
