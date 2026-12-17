@@ -252,6 +252,7 @@ dependencies = [
  "fouine-core",
  "fouine-crawl",
  "fouine-extract",
+ "rusqlite",
  "tempfile",
 ]
 

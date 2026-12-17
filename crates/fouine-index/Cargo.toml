@@ -16,3 +16,4 @@ fouine-extract.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+rusqlite.workspace = true

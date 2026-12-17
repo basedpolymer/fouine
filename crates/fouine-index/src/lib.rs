@@ -1,1 +1,282 @@
 //! Une passe : parcourir, lire, ranger, consolider.
+//!
+//! Plusieurs fils attendent les processus lecteurs ; un seul, celui de l'appelant, écrit et
+//! raconte. L'observateur n'a donc jamais à craindre deux appels à la fois.
+use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, FouineError, LockRole, Result, RootRecord, Store, relpath,
+    volumes};
+use fouine_crawl::{Crawler, exclusions, owner};
+use fouine_extract::WorkerPool;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::sync_channel;
+use std::time::Instant;
+
+/// Posé avant d'écrire des pages, levé après la consolidation : une passe interrompue laisse la
+/// suivante consolider à sa place, une passe sans travail n'attend rien.
+const PENDING: &str = "index.consolidation_pending";
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub crawl: bool,
+    pub extract: bool,
+    /// Ce seul document, même s'il avait échoué ou été sauté.
+    pub only: Option<i64>,
+    pub jobs: usize,
+    /// Ne concerne que la lecture : un parcours se compte en secondes.
+    pub deadline: Option<Instant>,
+    /// Fusion des segments et vocabulaire de la recherche tolérante.
+    pub consolidate: bool,
+    /// Racines dont les pages passent devant les autres à la reconnaissance.
+    pub pinned_roots: BTreeSet<i64>,
+    pub role: LockRole,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counters {
+    pub total: usize, pub done: usize, pub extracted: usize, pub failed: usize, pub skipped: usize,
+    pub pages: usize, /// Pages mises en file de reconnaissance.
+    pub queued: usize, /// Laissés en file par le budget.
+    pub left: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Summary {
+    pub counters: Counters,
+    pub crawl: CrawlSummary,
+    pub cancelled: bool,
+    /// Racines qu'on n'a pas pu parcourir ou lire. Leurs documents restent dans l'index.
+    pub root_failures: Vec<(String, FouineError)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome { Extracted { pages: usize, queued: usize }, Skipped(String), Failed(String) }
+
+#[derive(Debug)]
+pub enum Event<'a> {
+    Crawled { root: &'a RootRecord, summary: CrawlSummary },
+    RootFailed { root: &'a RootRecord, error: &'a FouineError },
+    Warning(&'a str),
+    ExtractionStarts { total: usize },
+    Reading { rel_path: &'a str },
+    Document { id: i64, rel_path: &'a str, outcome: &'a Outcome, counters: &'a Counters },
+    Consolidating,
+}
+
+pub struct Pass<'a> {
+    pub store: &'a Store,
+    pub extensions: &'a BTreeSet<&'static str>,
+    pub readers: &'a WorkerPool,
+    pub stop: &'a (dyn Fn() -> bool + Sync),
+}
+
+/// Les plus gros passent en dernier, les archives d'images après tout le reste.
+pub fn ocr_priority(ext: &str, pages: u32, pinned: bool) -> i64 {
+    if pinned { 0 } else if matches!(ext, "cbz" | "cbr" | "cb7") { 3 } else if pages < 100 { 1 } else { 2 }
+}
+
+struct Target { id: i64, record: DocRecord, mount: PathBuf, pinned: bool }
+
+enum Message { Reading(usize), Read(usize, Result<Extraction>) }
+
+impl Pass<'_> {
+    /// `Err` : la base, le verrou, ou un volume débranché en cours de lecture. Ce qui ne concerne
+    /// qu'un document est dans `docs.err`, ce qui ne concerne qu'une racine dans le bilan.
+    pub fn run(&self, roots: &[RootRecord], options: &Options, observe: &mut dyn FnMut(Event)) -> Result<Summary> {
+        let _guard = self.store.write_lock(options.role)?;
+        let mut sum = Summary::default();
+        let mut failed_roots = HashSet::new();
+        if options.crawl {
+            let crawled = match Crawler::new(self.store, self.extensions).crawl(roots, self.stop) {
+                Err(FouineError::Cancelled) => { sum.cancelled = true; return Ok(sum) }
+                other => other?,
+            };
+            for c in crawled {
+                for w in &c.warnings { observe(Event::Warning(w)); }
+                match c.result {
+                    Ok(s) => { sum.crawl += s; observe(Event::Crawled { root: &c.root, summary: s }); }
+                    Err(e) => {
+                        observe(Event::RootFailed { root: &c.root, error: &e });
+                        failed_roots.insert(c.root.id);
+                        sum.root_failures.push((c.root.label, e));
+                    }
+                }
+            }
+        }
+        if options.extract {
+            let roots: Vec<_> = roots.iter().filter(|r| !failed_roots.contains(&r.id)).collect();
+            let targets = self.targets(&roots, options, &mut sum, observe)?;
+            sum.counters.total = targets.len();
+            observe(Event::ExtractionStarts { total: targets.len() });
+            if !targets.is_empty() { self.read_all(&targets, options, &mut sum, observe)?; }
+        }
+        if options.consolidate && !sum.cancelled && self.store.settings_rows()?.contains_key(PENDING) {
+            observe(Event::Consolidating);
+            self.store.optimize()?;
+            self.store.warm_vocabulary()?;
+            self.store.remove_setting(PENDING)?;
+        }
+        Ok(sum)
+    }
+
+    fn targets(&self, roots: &[&RootRecord], options: &Options, sum: &mut Summary, observe: &mut dyn FnMut(Event))
+        -> Result<Vec<Target>> {
+        let all = self.store.roots()?;
+        let mut mounts: HashMap<String, Option<PathBuf>> = HashMap::new();
+        let (mut seen, mut out) = (HashSet::new(), vec![]);
+        for root in roots {
+            let mount = mounts.entry(root.vol_uuid.clone()).or_insert_with(|| volumes::mount_point(&root.vol_uuid));
+            let Some(mount) = mount else {
+                let error = FouineError::VolumeNotMounted { uuid: root.vol_uuid.clone() };
+                observe(Event::RootFailed { root, error: &error });
+                sum.root_failures.push((root.label.clone(), error));
+                continue;
+            };
+            for d in self.store.docs_under_root(root.id)? {
+                let wanted = match options.only {
+                    Some(id) => d.id == id && d.record.state != DocState::Extracted,
+                    None => d.record.state == DocState::Discovered,
+                };
+                // Deux racines emboîtées montrent le même document.
+                if !wanted || !seen.insert(d.id) { continue }
+                let pinned = owner(&all, &d.record.vol_uuid, &d.record.rel_path)
+                    .is_some_and(|r| options.pinned_roots.contains(&r.id));
+                out.push(Target { id: d.id, record: d.record, mount: mount.clone(), pinned });
+            }
+        }
+        // Les plus petits d'abord : les résultats arrivent tôt.
+        out.sort_by_key(|t| (t.record.size, t.id));
+        Ok(out)
+    }
+
+    fn read_all(&self, targets: &[Target], options: &Options, sum: &mut Summary, observe: &mut dyn FnMut(Event)) -> Result<()> {
+        self.store.write_setting(PENDING, "1")?;
+        let (next, left, cancelled, abort) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicBool::new(false));
+        let stop = || abort.load(Ordering::Relaxed) || (self.stop)();
+        let jobs = options.jobs.clamp(1, targets.len());
+        // Borné : un écrivain lent retient les lecteurs au lieu d'empiler des livres en mémoire.
+        let (send, receive) = sync_channel(jobs);
+        let mut fatal = None;
+        std::thread::scope(|s| {
+            for _ in 0..jobs {
+                let (send, stop, next, left, cancelled) = (send.clone(), &stop, &next, &left, &cancelled);
+                s.spawn(move || while let Some(t) = { let n = next.fetch_add(1, Ordering::Relaxed); targets.get(n).map(|t| (n, t)) } {
+                    let (n, t) = t;
+                    if stop() { cancelled.store(true, Ordering::Relaxed); return }
+                    if options.deadline.is_some_and(|d| Instant::now() >= d) { left.fetch_add(1, Ordering::Relaxed); continue }
+                    if send.send(Message::Reading(n)).is_err() { return }
+                    let read = self.read(t, stop);
+                    if send.send(Message::Read(n, read)).is_err() { return }
+                });
+            }
+            drop(send);
+            for message in receive {
+                // La passe est perdue : vider la file pour que les lecteurs s'arrêtent.
+                if fatal.is_some() { continue }
+                let (n, read) = match message {
+                    Message::Reading(n) => { observe(Event::Reading { rel_path: &targets[n].record.rel_path }); continue }
+                    Message::Read(n, read) => (n, read),
+                };
+                let t = &targets[n];
+                match self.file(t, read) {
+                    Ok(None) => cancelled.store(true, Ordering::Relaxed),
+                    Ok(Some(outcome)) => {
+                        let c = &mut sum.counters;
+                        c.done += 1;
+                        match &outcome {
+                            Outcome::Extracted { pages, queued } => { c.extracted += 1; c.pages += pages; c.queued += queued; }
+                            Outcome::Skipped(_) => c.skipped += 1,
+                            Outcome::Failed(_) => c.failed += 1,
+                        }
+                        observe(Event::Document { id: t.id, rel_path: &t.record.rel_path, outcome: &outcome, counters: c });
+                    }
+                    Err(e) => { abort.store(true, Ordering::Relaxed); fatal = Some(e); }
+                }
+            }
+        });
+        if let Some(e) = fatal { return Err(e) }
+        sum.counters.left = left.into_inner();
+        sum.cancelled = cancelled.into_inner();
+        Ok(())
+    }
+
+    fn read(&self, t: &Target, stop: &(dyn Fn() -> bool + Sync)) -> Result<Extraction> {
+        let ext = t.record.ext.as_str();
+        if !self.extensions.contains(ext) { return Err(FouineError::Unsupported { ext: ext.into() }) }
+        // Le parcours les a déjà écartés ; ceci vaut pour un index écrit par une autre version.
+        let path = relpath::resolve(&t.mount, &t.record.rel_path);
+        if exclusions::is_secret_path(&path, false) { return Err(FouineError::Skipped(SECRET.into())) }
+        let read = match head(&path) {
+            Ok(h) if exclusions::starts_like_private_key(&h) => return Err(FouineError::Skipped(SECRET.into())),
+            Ok(_) => self.readers.extract(&path, ext, stop),
+            Err(e) => Err(FouineError::Extraction(format!("cannot read the file: {e}"))),
+        };
+        // Un câble débranché ferait échouer chaque document du volume, un par un.
+        if matches!(read, Err(FouineError::Extraction(_))) && volumes::mount_point(&t.record.vol_uuid).is_none() {
+            return Err(FouineError::VolumeNotMounted { uuid: t.record.vol_uuid.clone() });
+        }
+        read
+    }
+
+    /// Range une lecture. `None` : arrêtée en route, le document reste à faire.
+    fn file(&self, t: &Target, read: Result<Extraction>) -> Result<Option<Outcome>> {
+        let refused = match read {
+            Ok(e) => match self.store.store_extraction(t.id, &e, ocr_priority(&t.record.ext, e.page_count, t.pinned)) {
+                Ok(()) => return Ok(Some(Outcome::Extracted { pages: e.pages.len(), queued: e.ocr_candidates.len() })),
+                Err(e) => e,
+            },
+            Err(e) => e,
+        };
+        if refused == FouineError::Cancelled { return Ok(None) }
+        if refused.is_fatal() { return Err(refused) }
+        let why = refused.to_string();
+        let skipped = matches!(refused, FouineError::Skipped(_) | FouineError::Unsupported { .. } | FouineError::FileTooLarge { .. });
+        self.store.set_doc_state(t.id, if skipped { DocState::Skipped } else { DocState::Failed }, Some(&why))?;
+        Ok(Some(if skipped { Outcome::Skipped(why) } else { Outcome::Failed(why) }))
+    }
+}
+
+const SECRET: &str = "private key or password file: never read";
+
+/// Le début d'un fichier ordinaire. Un lien posé là depuis le parcours ne se suit pas, un tube
+/// nommé bloquerait.
+fn head(path: &Path) -> std::io::Result<Vec<u8>> {
+    let kind = path.symlink_metadata()?.file_type();
+    if kind.is_dir() { return Ok(vec![]) }
+    if !kind.is_file() { return Err(std::io::Error::other("not a regular file")) }
+    let mut out = vec![];
+    std::fs::File::open(path)?.take(256).read_to_end(&mut out)?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_volume_debranche_arrete_le_lot_sans_rien_marquer() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(&d.path().join("base.db")).unwrap();
+        let targets: Vec<_> = (0..20).map(|n| {
+            let record = DocRecord { vol_uuid: "PARTI".into(), rel_path: format!("a{n}.txt"), ext: "txt".into(), top_folder: "L".into(),
+                size: n, mtime: 1.0, n_pages: 0, state: DocState::Discovered, ocr_state: fouine_core::OcrState::NotNeeded, lang: None,
+                err: None, inode: 0, doc_date: None };
+            Target { id: store.upsert_doc(&record).unwrap(), record, mount: d.path().join("parti"), pinned: false }
+        }).collect();
+        let readers = WorkerPool::new(&std::env::current_exe().unwrap(), 1, Default::default()).unwrap();
+        let pass = Pass { store: &store, extensions: &BTreeSet::from(["txt"]), readers: &readers, stop: &|| false };
+        let options = Options { crawl: false, extract: true, only: None, jobs: 4, deadline: None, consolidate: true,
+                                pinned_roots: BTreeSet::new(), role: LockRole::Cli };
+        let mut told = 0;
+        let end = pass.read_all(&targets, &options, &mut Summary::default(), &mut |e| told += matches!(e, Event::Document { .. }) as usize);
+        assert_eq!((end, told), (Err(FouineError::VolumeNotMounted { uuid: "PARTI".into() }), 0));
+        assert!(targets.iter().all(|t| store.doc_row(t.id).unwrap().unwrap().record.state == DocState::Discovered));
+    }
+
+    #[test]
+    fn priorites_de_reconnaissance() {
+        assert_eq!([ocr_priority("pdf", 20, false), ocr_priority("pdf", 100, false), ocr_priority("cbz", 5, false),
+                    ocr_priority("cbz", 5, true)], [1, 2, 3, 0]);
+    }
+}
