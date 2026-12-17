@@ -95,24 +95,26 @@ fn words(input: &str) -> String {
         let bytes = match kind { "B" | "b" => base64(body.as_bytes()), "Q" | "q" => quoted_printable(body.replace('_', " ").as_bytes()), _ => return None };
         Some((charset.split('*').next().unwrap_or("").to_lowercase(), bytes, s.len() - tail.len() + end + 2))
     };
+    let mut flush = |pending: &mut (String, Vec<u8>), then: &str| {
+        out.push_str(&text_of(&std::mem::take(&mut pending.1), Some(&pending.0)));
+        out.push_str(then);
+    };
+    let mut after_word = false;
     while let Some(at) = rest.find("=?") {
         let Some((charset, bytes, len)) = word(&rest[at..]) else {
-            out.push_str(&text_of(&std::mem::take(&mut pending.1), Some(&pending.0)));
-            out.push_str(&rest[..at + 2]);
-            rest = &rest[at + 2..];
+            flush(&mut pending, &rest[..at + 2]);
+            (rest, after_word) = (&rest[at + 2..], false);
             continue;
         };
-        let between = &rest[..at];
-        if pending.1.is_empty() || !between.trim().is_empty() || pending.0 != charset {
-            out.push_str(&text_of(&std::mem::take(&mut pending.1), Some(&pending.0)));
-            if out.is_empty() || !between.trim().is_empty() || !input.starts_with("=?") && out.len() == between.len() { out.push_str(between); }
-        }
+        // Les blancs entre deux mots encodés ne comptent pas.
+        let neighbours = after_word && rest[..at].trim().is_empty();
+        if !neighbours { flush(&mut pending, &rest[..at]); } else if pending.0 != charset { flush(&mut pending, ""); }
         pending.0 = charset;
         pending.1.extend(bytes);
-        rest = &rest[at + len..];
+        (rest, after_word) = (&rest[at + len..], true);
     }
-    out.push_str(&text_of(&pending.1, Some(&pending.0)));
-    out + rest
+    flush(&mut pending, rest);
+    out
 }
 
 // ── Codages ──────────────────────────────────────────────────────────────────
