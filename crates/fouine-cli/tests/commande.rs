@@ -61,10 +61,12 @@ fn le_corpus_de_bout_en_bout() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Tests/Fixtures/corpus").canonicalize().unwrap();
     let manifest: Value = serde_json::from_slice(&fs::read(corpus.join("manifest.json")).unwrap()).unwrap();
     let b = Bench::new();
+    // Le manifeste décrit une lecture sans les images seules.
+    b.ok(&["config", "set", "extract.images", "false"]);
     b.ok(&["root", "add", corpus.to_str().unwrap(), "--label", "Corpus"]);
     b.ok(&["index"]);
     assert!(b.ok(&["index"]).contains("no document to extract"));
-    let known = fouine_extract::supported_extensions(&fouine_extract::ExtractOptions { images: true, media: true, ..Default::default() });
+    let known = fouine_extract::supported_extensions(&fouine_extract::ExtractOptions { images: false, media: true, ..Default::default() });
     let pdf = fouine_extract::check_pdfium().is_ok();
     let docs = b.json(&["list", "--limit", "500", "--json"]);
     let (mut wrong, mut checked) = (vec![], 0);

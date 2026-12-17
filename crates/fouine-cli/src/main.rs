@@ -100,7 +100,7 @@ fn open_writer() -> Result<Store> {
     store.on_lock_wait(|holder, timeout| {
         out::warn(&format!("{} — waiting up to {} s…", holder.phrase(), timeout.as_secs()));
     });
-    store.on_lock_log(|m| out::warn(m));
+    store.on_lock_log(out::warn);
     Ok(store)
 }
 
