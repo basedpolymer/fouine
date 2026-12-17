@@ -24,7 +24,10 @@ impl LanguageReport {
     }
 }
 
-const WITHOUT: &str = "(lang IS NULL OR lang = '') AND state = 1 AND n_pages > 0";
+/// Sans texte (un scan avant l'OCR), il n'y a rien à détecter : le document reste à faire, il
+/// n'est ni marqué « und » ni relu en boucle.
+const WITHOUT: &str = "(lang IS NULL OR lang = '') AND state = 1 AND n_pages > 0
+    AND EXISTS (SELECT 1 FROM page_fts_docsize p WHERE p.id BETWEEN docs.id * 100000 AND docs.id * 100000 + 99999)";
 
 impl Store {
     pub fn documents_without_language(&self) -> Result<i64> {
@@ -116,6 +119,14 @@ mod tests {
         let r = db.backfill_languages(usize::MAX, 600, |p| p[0].text.contains("le").then(|| " FR ".into())).unwrap();
         assert_eq!((r.scanned, r.determined, r.remaining, r.distribution().as_str()), (3, 2, 0, "fr 2 · und 1"));
         assert_eq!(db.reset_all_languages().unwrap(), 3);
-        assert_eq!(db.backfill_languages(2, 600, |_| None).unwrap().remaining, 1);
+        db.backfill_languages(usize::MAX, 600, |_| Some("fr".into())).unwrap();
+        let scan = db.upsert_doc(&record("scan.pdf")).unwrap();
+        db.store_extraction(scan, &crate::Extraction { page_count: 1, ocr_candidates: vec![1], ..Default::default() }, 1).unwrap();
+        assert_eq!(db.backfill_languages(usize::MAX, 600, |_| None).unwrap().scanned, 0);
+        assert_eq!(db.doc_row(scan).unwrap().unwrap().record.lang, None, "sans texte : à faire, pas « und »");
+        db.complete_ocr(scan, 1, &ocr_page("une page bien reconnue ici", 0.9)).unwrap();
+        assert_eq!(db.backfill_languages(usize::MAX, 600, |_| Some("fr".into())).unwrap().scanned, 1);
+        db.reset_all_languages().unwrap();
+        assert_eq!(db.backfill_languages(2, 600, |_| None).unwrap().remaining, 2);
     }
 }

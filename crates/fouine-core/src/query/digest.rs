@@ -105,7 +105,7 @@ impl Store {
 
     /// Deux copies du même livre montrent les mêmes pages : on garde celles de la première.
     /// Rend, par document gardé, les copies tues.
-    fn fold_copies(&self, hits: &mut Vec<Hit>) -> Result<HashMap<i64, Vec<i64>>> {
+    pub fn fold_copies(&self, hits: &mut Vec<Hit>) -> Result<HashMap<i64, Vec<i64>>> {
         let ids: HashSet<i64> = hits.iter().map(|h| h.doc_id).collect();
         let prints = self.fingerprints(&ids.into_iter().collect::<Vec<_>>())?;
         let (mut keeper, mut copies): (HashMap<&String, i64>, HashMap<i64, Vec<i64>>) = Default::default();

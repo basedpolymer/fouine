@@ -271,10 +271,13 @@ fn count(c: &Connection, fts: &str, f: &Filter, at: i64) -> Result<Totals> {
     Ok(Totals::capped(p, d, at))
 }
 
+/// Par rowid, FTS5 rejoue l'expression pour chaque page : ruineux pour un préfixe (800 ms
+/// contre 30). `+rowid` la joue une seule fois et garde les bonnes pages.
 fn snippets(c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str) -> Result<HashMap<i64, String>> {
     if rows.is_empty() { return Ok(HashMap::new()) }
+    let once = if fts.contains('*') { "+" } else { "" };
     let mut st = c.prepare(&format!("SELECT rowid, snippet(page_fts, 0, ?, ?, '…', {}) FROM page_fts
-        WHERE page_fts MATCH ? AND rowid IN ({})", q.snippet_words.clamp(1, 64), list(rows.iter().map(Row::rowid))))?;
+        WHERE page_fts MATCH ? AND {once}rowid IN ({})", q.snippet_words.clamp(1, 64), list(rows.iter().map(Row::rowid))))?;
     Ok(st.query_map((&q.snippet_markers.0, &q.snippet_markers.1, fts), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
