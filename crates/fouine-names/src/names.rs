@@ -1,9 +1,10 @@
 //! Les noms, tels que le reste de Fouine les demande.
 use crate::index::Index;
-use crate::search::Query;
+use crate::search::{Found, Query};
 use crate::walk::{Plan, Report};
 use fouine_core::{FouineError, Result, Store, parse};
 use fouine_crawl::exclusions;
+use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,18 +26,23 @@ pub fn path_for(database: &Path) -> PathBuf { database.with_extension("names") }
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 
-pub struct Names { index: Index, recent: Option<Index>, fresh: Vec<PathBuf>, plan: Plan }
+/// Au-delà, autant reparcourir : le petit index se refait en entier à chaque ajout.
+const MAX_RECENT: usize = 20_000;
+/// Candidats regardés au plus, quand beaucoup ont disparu du disque.
+const MAX_CANDIDATES: usize = 5_000;
+
+pub struct Names { index: Index, recent: Option<Index>, fresh: BTreeSet<PathBuf>, plan: Plan }
 
 impl Names {
     /// Ce qui a été enregistré. `None` : il faut parcourir.
-    pub fn open(path: &Path) -> Option<Self> { Some(Self { index: Index::open(path)?, recent: None, fresh: vec![], plan: Plan::now() }) }
+    pub fn open(path: &Path) -> Option<Self> { Some(Self { index: Index::open(path)?, recent: None, fresh: BTreeSet::new(), plan: Plan::now() }) }
 
     /// Parcourt la machine. `threads` : 1 en tâche de fond.
     pub fn walk(threads: usize, stop: &(dyn Fn() -> bool + Sync)) -> Result<(Self, Report)> { Self::walk_plan(Plan::now(), threads, stop) }
 
     pub fn walk_plan(plan: Plan, threads: usize, stop: &(dyn Fn() -> bool + Sync)) -> Result<(Self, Report)> {
         let (index, report) = plan.walk(threads, stop).ok_or(FouineError::Cancelled)?;
-        Ok((Self { index, recent: None, fresh: vec![], plan }, report))
+        Ok((Self { index, recent: None, fresh: BTreeSet::new(), plan }, report))
     }
 
     pub fn save(&self, path: &Path) -> Result<()> { self.index.save(path) }
@@ -45,15 +51,25 @@ impl Names {
     pub fn bytes(&self) -> usize { self.index.bytes() }
     /// Secondes depuis le parcours.
     pub fn age(&self) -> u64 { now().saturating_sub(self.index.built_at) }
-    /// Chemins apparus depuis, déjà cherchés.
-    pub fn fresh(&self) -> &[PathBuf] { &self.fresh }
+    /// Quand le parcours a commencé, secondes epoch.
+    pub fn built_at(&self) -> u64 { self.index.built_at }
+    /// Entrées apparues depuis le parcours.
+    pub fn recent(&self) -> usize { self.recent.as_ref().map_or(0, Index::len) }
+    /// Les disques ne sont plus ceux du parcours.
+    pub fn is_outdated(&self) -> bool { self.plan != Plan::now() }
 
-    /// Des chemins apparus ou renommés depuis le parcours. Ce qui a disparu n'a pas à être dit : une
-    /// réponse est vérifiée sur le disque avant d'être rendue.
-    pub fn note(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+    /// Des chemins apparus ou renommés depuis le parcours ; un dossier vaut pour tout ce qu'il contient.
+    /// Ce qui a disparu n'a pas à être dit : une réponse est vérifiée sur le disque avant d'être
+    /// rendue. Rend vrai quand il vaut mieux reparcourir.
+    pub fn note(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> bool {
         let before = self.fresh.len();
-        for p in paths { if !self.fresh.contains(&p) { self.fresh.push(p); } }
-        if self.fresh.len() > before { self.recent = Some(self.plan.patch(&self.fresh)); }
+        self.fresh.extend(paths);
+        if self.fresh.len() > before {
+            // Les fichiers de passage (téléchargements, sauvegardes d'éditeur) ne s'accumulent pas.
+            self.fresh.retain(|p| p.symlink_metadata().is_ok());
+            self.recent = Some(self.plan.patch(&self.fresh));
+        }
+        self.recent() > MAX_RECENT
     }
 
     /// Les noms qui répondent, le meilleur d'abord. Chacun existe au moment de la réponse.
@@ -61,18 +77,28 @@ impl Names {
 
     fn search_where(&self, text: &str, limit: usize, keep: impl Fn(&Path) -> bool) -> Vec<NameHit> {
         let Some(q) = Query::new(text, now()) else { return vec![] };
-        let wide = limit * 3 + 20;
-        let mut found: Vec<_> = q.run(&self.index, wide).into_iter().map(|f| (&self.index, f)).collect();
-        if let Some(r) = &self.recent { found.extend(q.run(r, wide).into_iter().map(|f| (r, f))); }
-        found.sort_by(|a, b| a.1.approximate.cmp(&b.1.approximate).then(b.1.score.total_cmp(&a.1.score)));
+        let mut wide = limit * 3 + 20;
+        loop {
+            let mut found: Vec<_> = q.run(&self.index, wide).into_iter().map(|f| (&self.index, f)).collect();
+            let full = found.len() == wide;
+            if let Some(r) = &self.recent { found.extend(q.run(r, wide).into_iter().map(|f| (r, f))); }
+            found.sort_by(|a, b| a.1.approximate.cmp(&b.1.approximate).then(b.1.score.total_cmp(&a.1.score)));
+            let out = self.existing(found, limit, &keep);
+            // Un dossier effacé a pu occuper toutes les premières places.
+            if out.len() == limit || !full || wide >= MAX_CANDIDATES { return out }
+            wide = (wide * 8).min(MAX_CANDIDATES);
+        }
+    }
+
+    fn existing(&self, found: Vec<(&Index, Found)>, limit: usize, keep: &impl Fn(&Path) -> bool) -> Vec<NameHit> {
         let mut out: Vec<NameHit> = vec![];
         for (index, f) in found {
             if out.len() == limit { break }
             let path = index.view().path(f.entry as usize);
-            if path.to_str().is_none() || out.iter().any(|h| h.path == path) || !keep(&path) { continue }
+            if path.to_str().is_none() || out.iter().any(|h| h.path == path) { continue }
             let Ok(m) = path.symlink_metadata() else { continue };
             // Un fichier renommé en secret depuis le parcours, ou un index d'avant une règle.
-            if exclusions::is_secret_path(&path, m.is_dir()) { continue }
+            if exclusions::is_secret_path(&path, m.is_dir()) || !keep(&path) { continue }
             out.push(NameHit { is_dir: m.is_dir(), size: m.len(), modified: m.mtime(), approximate: f.approximate, path });
         }
         out
@@ -101,7 +127,7 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, "x").unwrap();
         }
-        let plan = Plan { starts: vec![root.clone()], closed: [root.join("ferme")].into(), home: root };
+        let plan = Plan { starts: vec![root.clone()], closed: [root.join("ferme")].into(), home: root, ..Default::default() };
         let names = Names::walk_plan(plan, 4, &|| false).unwrap().0;
         (d, names)
     }
@@ -144,6 +170,38 @@ mod tests {
         assert_eq!(found(&n, "zeta").len(), 2);
         fs::remove_file(root.join("zone/zeta.txt")).unwrap();
         assert_eq!(found(&n, "zeta"), ["zeta neuf.txt"]);
+        // Un profil neuf, que seul son contenu trahit.
+        for f in ["autre/key4.db", "autre/logins.json", "autre/zeta profil.js"] {
+            fs::create_dir_all(root.join("autre")).unwrap();
+            fs::write(root.join(f), "x").unwrap();
+        }
+        n.note([root.join("autre/zeta profil.js")]);
+        assert_eq!(found(&n, "zeta"), ["zeta neuf.txt"]);
+        n.note([root.join("autre")]);
+        assert_eq!(found(&n, "zeta"), ["zeta neuf.txt"]);
+    }
+
+    #[test]
+    fn un_dossier_neuf_vient_avec_son_contenu() {
+        let (d, mut n) = machine(&["a/un.txt"]);
+        let root = d.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("neuf/foo/bar")).unwrap();
+        fs::write(root.join("neuf/foo/bar/foo_bar_gamma.txt"), "x").unwrap();
+        assert!(!n.note([root.join("neuf/foo"), root.join("neuf"), root.join("parti.txt")]));
+        assert_eq!(found(&n, "foo bar gamma"), ["foo_bar_gamma.txt"]);
+        assert_eq!(n.recent(), root.components().count() + 4);
+        fs::rename(root.join("a"), root.join("b")).unwrap();
+        n.note([root.join("b")]);
+        assert_eq!(n.search("un txt", 5).iter().map(|h| h.path.clone()).collect::<Vec<_>>(), [root.join("b/un.txt")]);
+    }
+
+    #[test]
+    fn des_suppressions_en_masse_ne_cachent_pas_le_reste() {
+        let mut files: Vec<String> = (0..300).map(|i| format!("rapport/rapport{i}.txt")).collect();
+        files.push("z/vieux-dossier/sous-dossier/annexe du rapport.txt".into());
+        let (d, n) = machine(&files.iter().map(String::as_str).collect::<Vec<_>>());
+        fs::remove_dir_all(d.path().join("rapport")).unwrap();
+        assert_eq!(found(&n, "rapport"), ["annexe du rapport.txt"]);
     }
 
     #[test]

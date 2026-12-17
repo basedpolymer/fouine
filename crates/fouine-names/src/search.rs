@@ -3,6 +3,7 @@ use crate::Class;
 use crate::index::{Index, NO_PARENT, View, is_letter};
 use crate::key;
 use fouine_core::text;
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use memchr::memmem;
 
 /// Les mots au-delà n'apportent plus rien.
@@ -10,7 +11,7 @@ const MAX_WORDS: usize = 8;
 /// En dessous de ce nombre de réponses, on tolère les fautes.
 const FEW: usize = 3;
 /// Mots voisins essayés à la place d'un mot mal tapé.
-const MAX_FORMS: usize = 40;
+const MAX_FORMS: usize = 16;
 const DAY: f32 = 86_400.0;
 
 pub(crate) struct Query { words: Vec<String>, /// Les mots, séparés par une espace.
@@ -40,8 +41,9 @@ impl Query {
         let mut doubt = u8::MAX & !seen;
         if total == 0 && (0..self.words.len()).all(|w| seen >> w & 1 != 0 || tolerance(&self.words[w]) == 0) { doubt = u8::MAX; }
         let mut close = exact.clone();
+        let parts = pieces(v.vocab, if v.vocab.len() < 200_000 { 1 } else { threads() });
         for (w, word) in self.words.iter().enumerate() {
-            if doubt >> w & 1 != 0 { close[w].extend(neighbours(v.vocab, word)); }
+            if doubt >> w & 1 != 0 { close[w].extend(neighbours(&parts, word)); }
         }
         if close != exact {
             let (near, ..) = self.rank(v, limit, &close, true);
@@ -56,7 +58,7 @@ impl Query {
     fn rank(&self, v: View, limit: usize, forms: &[Vec<&[u8]>], approximate: bool) -> (Vec<Found>, usize, u8) {
         let (n, names) = (v.parent.len(), v.fold_at.len() - 1);
         let all = ((1u16 << self.words.len()) - 1) as u8;
-        let threads = if n < 20_000 { 1 } else { std::thread::available_parallelism().map_or(2, |n| n.get()).min(6) };
+        let threads = if n < 20_000 { 1 } else { threads() };
         // D'abord les noms différents : quels mots chacun porte, et ce qu'il vaut.
         let mut own = vec![(0u8, 0f32); names];
         let step = names.div_ceil(threads);
@@ -122,7 +124,7 @@ impl Query {
                 for p in memmem::find_iter(name, f) {
                     let starts = p == 0 || !is_letter(name[p - 1]);
                     let ends = name.get(p + f.len()).is_none_or(|c| !is_letter(*c));
-                    let value = match (starts, ends) { (true, true) => 3.0, (true, false) => 2.0, _ => 0.6 } - rank.min(20) as f32 * 0.02;
+                    let value = match (starts, ends) { (true, true) => 3.0, (true, false) => 2.0, _ => 0.6 } - rank as f32 * 0.02;
                     if value > best { (best, len) = (value, f.len()); }
                     if best >= 2.5 { break }
                 }
@@ -165,18 +167,44 @@ fn mark(v: View, first: usize, out: &mut [(u8, f32)], bit: u8, forms: &[&[u8]]) 
         // Une lettre seule ne vaut qu'en tête de mot.
         [[c]] => for p in memchr::memchr_iter(*c, blob) { if p == 0 || !is_letter(blob[p - 1]) { see(p) } },
         [word] => for p in memmem::find_iter(blob, word) { see(p) },
-        many => if let Ok(all) = aho_corasick::AhoCorasick::new(many) { for m in all.find_iter(blob) { see(m.start()) } },
+        many => if let Ok(all) = AhoCorasick::builder().kind(Some(AhoCorasickKind::DFA)).build(many) { for m in all.find_iter(blob) { see(m.start()) } },
     }
 }
 
+fn threads() -> usize { std::thread::available_parallelism().map_or(2, |n| n.get()).min(6) }
+
+/// Coupe le vocabulaire entre deux mots.
+fn pieces(vocab: &[u8], count: usize) -> Vec<&[u8]> {
+    let (mut out, mut rest) = (vec![], vocab);
+    for left in (1..=count).rev() {
+        let cut = if left == 1 { rest.len() } else {
+            let near = rest.len() / left;
+            memchr::memchr(0, &rest[near..]).map_or(rest.len(), |z| near + z + 1)
+        };
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    out
+}
+
 /// Les mots qui existent à une faute près de celui-ci, puis à deux ; le plus proche d'abord.
-fn neighbours<'a>(vocab: &'a [u8], word: &str) -> Vec<&'a [u8]> {
+fn neighbours<'a>(vocab: &[&'a [u8]], word: &str) -> Vec<&'a [u8]> {
+    let look = |part: &'a [u8], errors| {
+        let mut out: Vec<&'a [u8]> = vec![];
+        near(part, word.as_bytes(), errors, |p| {
+            let from = memchr::memrchr(0, &part[..p]).map_or(0, |z| z + 1);
+            let to = p + memchr::memchr(0, &part[p..]).unwrap_or(part.len() - p);
+            out.push(&part[from..to]);
+        });
+        out
+    };
     let mut out: Vec<&[u8]> = vec![];
     for errors in 1..=tolerance(word) {
-        near(vocab, word.as_bytes(), errors, |p| {
-            let from = memchr::memrchr(0, &vocab[..p]).map_or(0, |z| z + 1);
-            let to = p + memchr::memchr(0, &vocab[p..]).unwrap_or(vocab.len() - p);
-            out.push(&vocab[from..to]);
+        out = std::thread::scope(|s| {
+            let others: Vec<_> = vocab[1..].iter().map(|p| s.spawn(move || look(p, errors))).collect();
+            let mut out = look(vocab[0], errors);
+            for h in others { out.extend(h.join().expect("vocabulaire")); }
+            out
         });
         if !out.is_empty() { break }
     }
@@ -234,6 +262,17 @@ fn near(blob: &[u8], word: &[u8], errors: usize, mut see: impl FnMut(usize)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_vocabulaire_se_coupe_entre_deux_mots() {
+        let vocab = b"\0facture\0lecture\0fracture\0manufacture\0";
+        for n in 1..9 {
+            let parts = pieces(vocab, n);
+            assert_eq!(parts.concat(), vocab);
+            assert!(parts.iter().all(|p| p.is_empty() || p.ends_with(b"\0")), "{n}");
+            assert_eq!(neighbours(&parts, "factrue"), [b"facture"], "{n}");
+        }
+    }
 
     #[test]
     fn fautes_admises() {
