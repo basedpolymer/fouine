@@ -7,7 +7,7 @@ fn mots(s: &str) -> Vec<(Range<usize>, String)> {
     for (i, c) in s.char_indices().chain([(s.len(), ' ')]) {
         match (c.is_alphanumeric() || ('₀'..='₉').contains(&c), debut) {
             (true, None) => debut = Some(i),
-            (false, Some(d)) => { out.push((d..i, text::fold(&s[d..i]))); debut = None; }
+            (false, Some(d)) => { out.push((d..i, text::fold(&text::plain_letters(&s[d..i])))); debut = None; }
             _ => {}
         }
     }
