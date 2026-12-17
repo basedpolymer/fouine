@@ -26,10 +26,13 @@ impl Store {
 
     pub fn relocate_docs(&self, moves: &[DocRelocation]) -> Result<()> {
         if moves.is_empty() { return Ok(()) }
-        self.write(|c| {
+        let passages = self.write(|c| {
+            let mut passages = vec![];
             // Deux fichiers échangés se heurteraient à l'unicité du chemin : tous passent
             // d'abord par un nom qu'aucun chemin ne peut porter.
             for m in moves {
+                if let Some((vol, old)) = c.prepare_cached("SELECT vol_uuid, rel_path FROM docs WHERE id = ?")?
+                    .query_row([m.id], |r| Ok((r.get(0)?, r.get(1)?))).optional()? { passages.push((vol, old, m.rel_path.clone())); }
                 c.prepare_cached("UPDATE docs SET rel_path = ? WHERE id = ?")?
                     .execute((format!("//fouine-relocating/{}", m.id), m.id))?;
             }
@@ -38,8 +41,9 @@ impl Store {
                     .execute((&m.rel_path, &m.top_folder, &m.ext, m.inode, m.id))?;
                 index_name(c, m.id, &m.rel_path)?;
             }
-            Ok(())
-        })
+            Ok(passages)
+        })?;
+        self.move_passages(&passages)
     }
 
     pub fn remove_docs(&self, ids: &[i64]) -> Result<()> {
@@ -109,9 +113,7 @@ fn upsert(c: &Connection, d: &DocRecord) -> Result<i64> {
                               ocr_state, lang, err, indexed_at, inode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")?
                 .execute(params![d.vol_uuid, d.rel_path, d.ext, d.top_folder, d.size, d.mtime, d.n_pages,
                                  d.state.code(), d.ocr_state.code(), d.lang, d.err, now(), d.inode])?;
-            let id = c.last_insert_rowid();
-            super::passages::attach(c, id, &d.vol_uuid, &d.rel_path)?;
-            id
+            c.last_insert_rowid()
         }
     };
     index_name(c, id, &d.rel_path)?;
@@ -133,7 +135,6 @@ pub(super) fn index_name(c: &Connection, id: i64, rel_path: &str) -> Result<()> 
 
 /// Les pages partent par plage de rowid : `WHERE doc_id = ?` balaierait tout l'index.
 pub(super) fn purge(c: &Connection, id: i64) -> Result<()> {
-    super::passages::detach(c, id)?;
     super::extras::forget(c, id)?;
     let range = schema::rowid_range(id);
     for sql in ["DELETE FROM page_fts WHERE rowid BETWEEN ? AND ?", "DELETE FROM ocr_layout WHERE rowid BETWEEN ? AND ?"] {

@@ -19,16 +19,11 @@ CREATE TABLE IF NOT EXISTS chapters(
 CREATE TABLE IF NOT EXISTS page_labels(
   doc_id INTEGER NOT NULL, page INTEGER NOT NULL, label TEXT NOT NULL,
   PRIMARY KEY(doc_id, page)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS passages(
-  id INTEGER PRIMARY KEY, doc_id INTEGER, vol_uuid TEXT NOT NULL, rel_path TEXT NOT NULL,
-  page INTEGER NOT NULL, page_label TEXT, chapter TEXT, text TEXT NOT NULL, note TEXT,
-  title TEXT, author TEXT, doi TEXT, isbn TEXT, doc_date REAL, created_at REAL NOT NULL
-);";
+) WITHOUT ROWID;";
 
 /// Créées ensemble, la dernière suffit à savoir.
 pub(super) fn present(c: &Connection) -> Result<bool> {
-    Ok(c.query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'passages'", [], |r| r.get(0))?)
+    Ok(c.query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'page_labels'", [], |r| r.get(0))?)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -57,7 +52,6 @@ pub(super) fn replace(c: &Connection, id: i64, m: &DocMeta) -> Result<()> {
     Ok(())
 }
 
-/// Les passages gardés, eux, restent : ils sont à l'utilisateur.
 pub(super) fn forget(c: &Connection, id: i64) -> Result<()> {
     for sql in ["DELETE FROM doc_info WHERE doc_id = ?", "DELETE FROM chapters WHERE doc_id = ?", "DELETE FROM page_labels WHERE doc_id = ?"] {
         c.prepare_cached(sql)?.execute([id])?;

@@ -20,7 +20,7 @@ fn library() -> std::result::Result<Pdfium, String> {
 }
 
 /// Lève si la bibliothèque manque : c'est l'installation qui est en cause, pas le document.
-fn pdfium() -> Result<&'static Pdfium> {
+pub fn pdfium() -> Result<&'static Pdfium> {
     static LIBRARY: OnceLock<std::result::Result<Pdfium, String>> = OnceLock::new();
     LIBRARY.get_or_init(library).as_ref().map_err(|e| FouineError::Extraction(e.clone()))
 }

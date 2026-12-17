@@ -33,7 +33,7 @@ mod worker;
 mod xml;
 
 pub use date::parse as parse_date;
-pub use pdf::check_pdfium;
+pub use pdf::{check_pdfium, pdfium};
 pub use lang::detect_language;
 pub use media::{EXTENSIONS as MEDIA_EXTENSIONS, Media, timestamp};
 pub use paginate::{fold_typography, rejoin};
