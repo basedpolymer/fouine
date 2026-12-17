@@ -2,31 +2,75 @@
 //!
 //! Chaque lecture tourne dans un processus à part ([`WorkerPool`]) : PDFium n'est pas
 //! réentrant, et un fichier piégé ne doit emporter ni bloquer la passe.
-#![allow(unused_variables)]
-use fouine_core::{ExtractLimits, Extraction, Result};
-use std::path::Path;
+mod date;
+mod decode;
+mod guard;
+mod html;
+mod lang;
+mod paginate;
+mod pdf;
+mod plain;
+mod worker;
+
+pub use date::parse as parse_date;
+pub use pdf::check_pdfium;
+pub use lang::detect_language;
+pub use worker::{WORKER_ARG, WorkerPool, worker_main};
+
+use fouine_core::{ExtractLimits, Extraction, FouineError, Result};
+use std::{collections::BTreeSet, path::Path};
 
 /// Ce que les réglages allument.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ExtractOptions { pub images: bool, pub media: bool, pub limits: ExtractLimits }
 
+/// Au-delà, le schéma ne sait plus numéroter (`doc * 100 000 + page`).
+pub(crate) const MAX_PAGE: u32 = 99_999;
+
+type Read = fn(&Path, &str, &ExtractOptions) -> Result<Extraction>;
+
+#[derive(PartialEq)]
+enum When { Always }
+
+struct Format {
+    exts: &'static [&'static str],
+    read: Read,
+    /// Pages fabriquées par Fouine : soumises à `max_split_pages`.
+    split: bool,
+    when: When,
+}
+
+const fn format(exts: &'static [&'static str], read: Read, split: bool) -> Format {
+    Format { exts, read, split, when: When::Always }
+}
+
+const FORMATS: &[Format] = &[
+    format(plain::DOCUMENTS, plain::read_document, true),
+    format(plain::SOURCES, plain::read_source, true),
+    format(&["html", "htm"], html::read, true),
+    format(&["pdf"], pdf::read, false),
+];
+
+impl Format {
+    fn enabled(&self, options: &ExtractOptions) -> bool {
+        let _ = options;
+        match self.when { When::Always => true }
+    }
+}
+
 /// Extensions prises en charge avec ces options (minuscules, sans point).
-pub fn supported_extensions(options: &ExtractOptions) -> std::collections::BTreeSet<&'static str> { todo!() }
+pub fn supported_extensions(options: &ExtractOptions) -> BTreeSet<&'static str> {
+    FORMATS.iter().filter(|f| f.enabled(options)).flat_map(|f| f.exts.iter().copied()).collect()
+}
 
 /// Lit `path` dans CE processus. `ext` vient de la base, pas du nom : minuscule, sans point.
-pub fn extract(path: &Path, ext: &str, options: &ExtractOptions) -> Result<Extraction> { todo!() }
-
-/// Argument caché qui fait de l'exécutable un lecteur : `fouine __read`.
-pub const WORKER_ARG: &str = "__read";
-/// Boucle du lecteur : demandes sur l'entrée standard, réponses sur la sortie standard.
-pub fn worker_main() -> ! { todo!() }
-
-/// Des lecteurs réutilisés, relancés s'ils tombent, tués à l'échéance.
-pub struct WorkerPool { _private: () }
-impl WorkerPool {
-    /// `program` : l'exécutable qui comprend [`WORKER_ARG`] ; d'ordinaire `std::env::current_exe()`.
-    pub fn new(program: &Path, workers: usize, options: ExtractOptions) -> Result<Self> { todo!() }
-    /// Bloquant, appelable de plusieurs fils à la fois. `stop` est sondé pendant l'attente ;
-    /// vrai rend `Cancelled`.
-    pub fn extract(&self, path: &Path, ext: &str, stop: &(dyn Fn() -> bool + Sync)) -> Result<Extraction> { todo!() }
+pub fn extract(path: &Path, ext: &str, options: &ExtractOptions) -> Result<Extraction> {
+    let format = FORMATS.iter().find(|f| f.enabled(options) && f.exts.contains(&ext))
+        .ok_or_else(|| FouineError::Unsupported { ext: ext.into() })?;
+    guard::check(path, options.limits.max_file_bytes)?;
+    let mut out = (format.read)(path, ext, options)?;
+    if format.split { paginate::cap_pages(&mut out, options.limits.max_split_pages); }
+    for page in &mut out.pages { paginate::fold_typography(&mut page.text); }
+    if !out.pages.is_empty() { out.meta.lang = Some(detect_language(&out.pages)); }
+    Ok(out)
 }

@@ -13,6 +13,14 @@ workspace = true
 fouine-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+rustix = { workspace = true, features = ["event", "stdio"] }
+pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+encoding_rs = "0.8"
+chardetng = "1"
+whatlang = "0.18"
+quick-xml = "0.42"
+html-escape = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true
+unicode-normalization.workspace = true

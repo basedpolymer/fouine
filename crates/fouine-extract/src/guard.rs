@@ -1,0 +1,36 @@
+//! Ce qu'on vérifie d'un fichier avant de l'ouvrir.
+use fouine_core::{FouineError, Result};
+use std::{fs, io::Read, path::Path};
+
+pub fn io_error(e: std::io::Error) -> FouineError { FouineError::Extraction(format!("cannot read the file: {e}")) }
+
+/// Taille sous le plafond, et fichier ordinaire : ouvrir un tube nommé bloquerait pour toujours.
+pub fn check(path: &Path, max: u64) -> Result<u64> {
+    let meta = fs::metadata(path).map_err(io_error)?;
+    let bytes = if meta.is_dir() { package_size(path, max) } else if meta.is_file() { meta.len() } else {
+        return Err(FouineError::Extraction("not a regular file".into()));
+    };
+    if bytes > max { Err(FouineError::FileTooLarge { bytes }) } else { Ok(bytes) }
+}
+
+/// Un document peut être un dossier (`.pages`, `.rtfd`, `.mbox`). Les liens ne sont pas suivis.
+fn package_size(root: &Path, stop_above: u64) -> u64 {
+    let (mut total, mut todo) = (0u64, vec![root.to_path_buf()]);
+    while let Some(dir) = todo.pop() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() { todo.push(entry.path()); } else if meta.is_file() { total = total.saturating_add(meta.len()); }
+            if total > stop_above { return total; }
+        }
+    }
+    total
+}
+
+/// Les `max` premiers octets ; le booléen dit si le fichier en avait davantage.
+pub fn read_up_to(path: &Path, max: usize) -> Result<(Vec<u8>, bool)> {
+    let mut data = Vec::new();
+    fs::File::open(path).and_then(|f| f.take(max as u64 + 1).read_to_end(&mut data)).map_err(io_error)?;
+    let more = data.len() > max;
+    data.truncate(max);
+    Ok((data, more))
+}
