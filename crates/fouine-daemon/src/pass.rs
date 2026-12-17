@@ -1,0 +1,256 @@
+//! Le fil qui indexe : poser la surveillance, puis parcourir, puis lire.
+use crate::protocol::{Failure, Phase, Report, RootReport, Watch};
+use crate::state::{Daemon, Job};
+use crate::{give_memory_back, idle, log, lower_priority};
+use fouine_core::settings::{self, Settings};
+use fouine_core::{AgentPhase, AgentStatus, FouineError, LockRole, Result, RootRecord, is_busy, volumes};
+use fouine_crawl::Watcher;
+use fouine_extract::WorkerPool;
+use fouine_index::{Event, Options, Pass, Reading};
+use fouine_names::Names;
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Calme attendu avant de croire qu'une rafale de changements est finie.
+const LATENCY: Duration = Duration::from_secs(3);
+/// Une longue passe rend la main à ce rythme : un fichier enregistré n'attend pas la fin d'un
+/// premier index qui dure des heures.
+const SLICE: Duration = Duration::from_secs(600);
+/// Tout revoir de temps en temps : un événement a pu se perdre.
+const REVIEW: Duration = Duration::from_secs(6 * 3600);
+/// Plus souvent quand le noyau refuse de tout surveiller.
+const BLIND_REVIEW: Duration = Duration::from_secs(1800);
+/// Fusionner l'index relit toute la base : pas après chaque fichier enregistré.
+const OPTIMIZE_EVERY: Duration = Duration::from_secs(24 * 3600);
+const OPTIMIZE_AFTER: usize = 500;
+/// Les passes automatiques ne prennent pas plus d'un dixième du temps.
+const REST: u32 = 10;
+const LONGEST_REST: Duration = Duration::from_secs(300);
+
+/// Une racine telle qu'on la surveille : où elle est montée, et ses exclusions gardées.
+#[derive(Debug, Clone, PartialEq)]
+struct Place { root: RootRecord, path: Option<PathBuf>, rules: Option<String> }
+
+#[derive(Default)]
+struct Memory {
+    places: Vec<Place>,
+    extensions: BTreeSet<&'static str>,
+    elsewhere: Vec<PathBuf>,
+    watcher: Option<Watcher>,
+    reviewed: Option<Instant>,
+    /// Pas de passe automatique avant.
+    rest_until: Option<Instant>,
+    optimized: Option<Instant>,
+    /// Documents lus depuis la dernière fusion.
+    read: usize,
+}
+
+pub(crate) fn run(d: &Arc<Daemon>) {
+    lower_priority();
+    let mut m = Memory::default();
+    while !d.is_quitting() {
+        d.wake(|t| t.reload = false);
+        let settings = Settings::load(Some(&d.store));
+        let poll = Duration::from_secs(settings.int(&settings::AGENT_POLL_SECONDS) as u64);
+        if let Err(e) = m.look(d) {
+            log(&format!("cannot prepare the watch: {e}"));
+            d.sleep(poll, |t| t.reload);
+            continue;
+        }
+        let Some(job) = m.next(d) else {
+            if m.optimize_is_due() && m.optimize(d) { continue }
+            if idle::work(d, &|| d.has_work()) { continue }
+            m.rest(d);
+            // Un repos fini n'abrège plus rien : il ferait tourner ce fil sans fin.
+            let left = m.rest_until.map(|t| t.saturating_duration_since(Instant::now())).filter(|l| !l.is_zero());
+            let resting = left.is_some();
+            d.sleep(left.unwrap_or(poll).min(poll), |t| t.reload || !t.jobs.is_empty() || !resting && !t.moved.is_empty());
+            continue;
+        };
+        let number = job.number;
+        match m.pass(d, job) {
+            Ok(()) => {}
+            Err((job, e)) if is_busy(&e) => {
+                // La commande ou l'application écrit : attendre son tour.
+                d.update(|s| { (s.phase, s.pass) = (Phase::Waiting, None); s.detail = e.to_string(); });
+                d.wake(|t| t.jobs.push_front(*job));
+                d.sleep(Duration::from_secs(5), |_| false);
+            }
+            Err((job, e)) => {
+                log(&format!("pass {number} failed: {}", Failure::from(e.clone()).code));
+                d.report(Report { pass: job.number, roots: job.crawled, documents: job.documents, error: Some(e.into()), ..Default::default() });
+            }
+        }
+        d.publish_queue();
+    }
+}
+
+impl Memory {
+    /// Racines, montages, exclusions, formats : si quelque chose a changé, la surveillance se repose
+    /// AVANT que ce qui a changé soit reparcouru.
+    fn look(&mut self, d: &Arc<Daemon>) -> Result<()> {
+        let rules = d.store.ignore_rules_by_root()?;
+        let places: Vec<Place> = d.store.roots()?.into_iter().filter(|r| r.enabled).map(|root| Place {
+            path: volumes::absolute(&root.vol_uuid, &root.rel_path).ok().filter(|p| p.is_dir()), rules: rules.get(&root.id).cloned(), root,
+        }).collect();
+        let extensions = Reading::load(&d.store, &settings::AGENT_EXTRACT_JOBS).extensions;
+        let elsewhere = Names::places_to_watch();
+        if self.watcher.is_some() && (&self.places, &self.extensions, &self.elsewhere) == (&places, &extensions, &elsewhere) { return Ok(()) }
+
+        // L'ancienne s'en va d'abord : les deux compteraient ensemble dans la limite du noyau.
+        self.watcher = None;
+        let here: Vec<RootRecord> = places.iter().filter(|p| p.path.is_some()).map(|p| p.root.clone()).collect();
+        let hear = d.clone();
+        let watcher = Watcher::start(d.store.clone(), extensions.clone(), &here, &elsewhere, LATENCY, move |b| {
+            hear.wake(|t| { t.moved.extend(b.roots); t.paths.extend(b.paths); t.walk |= b.overflow; });
+        })?;
+        // Tout ce qui a pu bouger pendant que personne n'écoutait.
+        let moved: Vec<i64> = here.iter().map(|r| r.id).collect();
+        let watch = Watch { folders: watcher.dirs(), complete: watcher.is_complete() };
+        if !watch.complete { log("the system refuses to watch more folders (fs.inotify.max_user_watches): regular passes make up for it"); }
+        d.update(|s| s.watch = watch);
+        d.wake(|t| { t.moved.extend(moved); t.watching = true; });
+        self.watcher = Some(watcher);
+        (self.places, self.extensions, self.elsewhere) = (places, extensions, elsewhere);
+        self.rest_until = None;
+        Ok(())
+    }
+
+    fn is_resting(&self) -> bool { self.rest_until.is_some_and(|t| Instant::now() < t) }
+
+    /// Une demande d'abord, puis ce qui a bougé, puis la revue régulière.
+    fn next(&mut self, d: &Daemon) -> Option<Job> {
+        let complete = self.watcher.as_ref().is_some_and(Watcher::is_complete);
+        d.update(|s| s.watch.complete = complete);
+        let late = self.reviewed.is_some_and(|t| t.elapsed() > if complete { REVIEW } else { BLIND_REVIEW });
+        let resting = self.is_resting();
+        let mut moved = {
+            let mut t = d.todo();
+            if late { t.moved.extend(self.places.iter().filter(|p| p.path.is_some()).map(|p| p.root.id)); }
+            // Une suite de longue passe laisse passer ce qui vient de bouger.
+            let fresh = t.jobs.front().is_none_or(|j| j.documents.total > 0);
+            if !fresh || resting || t.moved.is_empty() {
+                let job = t.jobs.pop_front()?;
+                if job.roots.is_empty() && job.crawl { t.moved.clear(); } else if job.crawl { for id in &job.roots { t.moved.remove(id); } }
+                drop(t);
+                return Some(job);
+            }
+            std::mem::take(&mut t.moved)
+        };
+        if late { self.reviewed = None; }
+        moved.retain(|id| self.places.iter().any(|p| p.root.id == *id));
+        if moved.is_empty() { return None }
+        Some(Job { roots: moved.into_iter().collect(), crawl: true, extract: true, ..Default::default() })
+    }
+
+    /// Une tranche de passe. `Err` rend la demande : elle est à refaire, ou à déclarer perdue.
+    fn pass(&mut self, d: &Daemon, mut job: Job) -> Result<(), (Box<Job>, FouineError)> {
+        let start = Instant::now();
+        // Une passe qui s'écarte pour une autre écriture la laisse passer.
+        while d.must_stop() && !d.is_quitting() && !d.is_cancelled() { std::thread::sleep(Duration::from_millis(5)); }
+        let busy = d.begin();
+        let requested = job.number != 0;
+        d.update(|s| { (s.phase, s.pass) = (Phase::Crawl, requested.then_some(job.number)); (s.done, s.total) = (0, 0); s.detail.clear(); });
+        let done = self.slice(d, &mut job);
+        drop(busy);
+        let sum = match done { Ok(s) => s, Err(e) => return Err((Box::new(job), e)) };
+
+        self.read += sum.counters.extracted;
+        job.documents = job.documents.plus(&sum.counters);
+        self.reviewed.get_or_insert_with(Instant::now);
+        let stepped_aside = sum.cancelled && !d.is_cancelled() && !d.is_quitting();
+        if stepped_aside || sum.counters.left > 0 {
+            job.crawl &= stepped_aside;
+            d.wake(|t| if stepped_aside { t.jobs.push_front(job) } else { t.jobs.push_back(job) });
+            return Ok(());
+        }
+        if !requested {
+            let rest = (start.elapsed() * REST).min(LONGEST_REST);
+            self.rest_until = Some(Instant::now() + rest);
+        }
+        d.update(|s| s.pass = None);
+        // Une passe automatique qui n'a rien trouvé ne pousse pas dehors un bilan attendu.
+        let c = job.documents;
+        if requested || c.total > 0 {
+            d.report(Report { pass: job.number, roots: job.crawled, documents: c, stopped: sum.cancelled, ..Default::default() });
+        }
+        if c.total > 0 { log(&format!("{} document(s) read, {} failed, {} skipped, {} page(s)", c.extracted, c.failed, c.skipped, c.pages)); }
+        if !self.optimize_is_due() { give_memory_back(); }
+        Ok(())
+    }
+
+    fn slice(&self, d: &Daemon, job: &mut Job) -> Result<fouine_index::Summary> {
+        let reading = Reading::load(&d.store, &settings::AGENT_EXTRACT_JOBS);
+        for w in &reading.warnings { log(w); }
+        let roots: Vec<RootRecord> = d.store.roots()?.into_iter().filter(|r| r.enabled && (job.roots.is_empty() || job.roots.contains(&r.id))).collect();
+        let readers = WorkerPool::new(&d.program, reading.jobs, reading.options)?;
+        let options = Options { crawl: job.crawl, extract: job.extract, only: job.only, jobs: reading.jobs, deadline: Some(Instant::now() + SLICE),
+                                consolidate: false, pinned_roots: reading.pinned, role: LockRole::Daemon };
+        let before = job.documents;
+        let mut told = Told::default();
+        let mut crawled: HashMap<String, RootReport> = HashMap::new();
+        let sum = Pass { store: &d.store, extensions: &reading.extensions, readers: &readers, stop: &|| d.must_stop() }.run(&roots, &options, &mut |e| match e {
+            Event::Crawled { root, summary } => { crawled.insert(root.label.clone(), RootReport::new(&root.label, summary)); }
+            Event::RootFailed { root, error } => {
+                crawled.entry(root.label.clone()).or_insert_with(|| RootReport { label: root.label.clone(), ..Default::default() }).error = Some(error.clone().into());
+            }
+            Event::Warning(_) => log("a root has an unreadable exclusion rule: see `fouine root ignore list`"),
+            Event::ExtractionStarts { total } => {
+                d.update(|s| { s.phase = Phase::Extract; (s.done, s.total) = (before.done, before.done + total); });
+                told.write(d, true);
+            }
+            Event::Reading { rel_path } => d.update(|s| s.detail = rel_path.rsplit('/').next().unwrap_or_default().into()),
+            Event::Document { counters, .. } => {
+                d.update(|s| s.done = before.done + counters.done);
+                told.write(d, false);
+            }
+            Event::Consolidating => {}
+        })?;
+        for r in &roots {
+            let Some(new) = crawled.remove(&r.label) else { continue };
+            match job.crawled.iter_mut().find(|o| o.label == new.label) { Some(old) if old.error.is_none() && new.seen == 0 => old.error = new.error, Some(old) => *old = new, None => job.crawled.push(new) }
+        }
+        Ok(sum)
+    }
+
+    fn optimize_is_due(&self) -> bool {
+        self.read >= OPTIMIZE_AFTER || self.read > 0 && self.optimized.is_none_or(|t| t.elapsed() > OPTIMIZE_EVERY)
+    }
+
+    /// Rend faux si elle n'a pas pu se faire ; elle reste due.
+    fn optimize(&mut self, d: &Daemon) -> bool {
+        let busy = d.begin();
+        d.update(|s| { s.phase = Phase::Optimize; s.detail.clear(); });
+        let options = Options { crawl: false, extract: false, only: None, jobs: 1, deadline: None, consolidate: true, pinned_roots: BTreeSet::new(),
+                                role: LockRole::Daemon };
+        let nothing = BTreeSet::new();
+        let done = WorkerPool::new(&d.program, 1, Default::default())
+            .and_then(|readers| Pass { store: &d.store, extensions: &nothing, readers: &readers, stop: &|| d.must_stop() }.run(&[], &options, &mut |_| {}));
+        drop(busy);
+        if done.is_ok() { (self.read, self.optimized) = (0, Some(Instant::now())); }
+        give_memory_back();
+        done.is_ok()
+    }
+
+    /// Plus rien à faire.
+    fn rest(&self, d: &Daemon) {
+        if d.status().phase == Phase::Idle { return }
+        let queue = d.store.ocr_queue_length().unwrap_or(0);
+        d.update(|s| { (s.phase, s.pass, s.done, s.total, s.ocr_queue) = (Phase::Idle, None, 0, 0, queue); s.detail.clear(); });
+        let _ = d.store.write_agent_status(&AgentStatus::new(AgentPhase::Idle, ""));
+    }
+}
+
+/// L'état recopié en base, pour qui la lit sans passer par la prise.
+#[derive(Default)]
+struct Told(Option<Instant>);
+impl Told {
+    fn write(&mut self, d: &Daemon, now: bool) {
+        if !now && self.0.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) { return }
+        self.0 = Some(Instant::now());
+        let s = d.status();
+        let _ = d.store.write_agent_status(&AgentStatus { done: s.done as i64, total: s.total as i64, ..AgentStatus::new(AgentPhase::Extract, "") });
+    }
+}

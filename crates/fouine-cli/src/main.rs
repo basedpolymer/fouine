@@ -1,8 +1,11 @@
 //! La commande `fouine`. Sortie en anglais, contrat dans docs/cli.md.
 mod config;
+mod daemon;
 mod index;
 mod licenses;
 mod maintain;
+mod names;
+mod open;
 mod out;
 mod roots;
 mod search;
@@ -33,6 +36,10 @@ enum Command {
     Index(index::IndexArgs),
     /// Search the index
     Search(Box<search::SearchArgs>),
+    /// Find any file of this computer by its name
+    Names(names::NamesArgs),
+    /// Open a document at the right page
+    Open(open::OpenArgs),
     /// Browse the indexed documents, without searching
     List(search::ListArgs),
     /// Read the indexed text of one page
@@ -45,6 +52,8 @@ enum Command {
     Status(status::StatusArgs),
     /// Diagnosis: volumes, effective read of the folders, recognition queue
     Doctor(status::DoctorArgs),
+    /// The background service that keeps the index up to date
+    Daemon(daemon::DaemonArgs),
     /// Copy the index to a file, even while it is being written
     Backup(maintain::BackupArgs),
     /// Optimize, repair or compact the index
@@ -72,6 +81,9 @@ fn main() {
         Command::Extract(a) => index::extract(a),
         Command::Index(a) => index::index(a),
         Command::Search(a) => search::search(*a),
+        Command::Names(a) => names::names(a),
+        Command::Open(a) => open::open(a),
+        Command::Daemon(a) => daemon::daemon(a),
         Command::List(a) => search::list(a),
         Command::Read(a) => search::read(a),
         Command::Why(a) => why::why(a),

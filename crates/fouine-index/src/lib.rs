@@ -2,10 +2,11 @@
 //!
 //! Plusieurs fils attendent les processus lecteurs ; un seul, celui de l'appelant, écrit et
 //! raconte. L'observateur n'a donc jamais à craindre deux appels à la fois.
-use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, FouineError, LockRole, Result, RootRecord, Store, relpath,
+use fouine_core::settings::{self, Spec};
+use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, FouineError, LockRole, Result, RootRecord, Settings, Store, relpath,
     volumes};
 use fouine_crawl::{Crawler, exclusions, owner};
-use fouine_extract::WorkerPool;
+use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -74,6 +75,21 @@ pub struct Pass<'a> {
 /// Les plus gros passent en dernier, les archives d'images après tout le reste.
 pub fn ocr_priority(ext: &str, pages: u32, pinned: bool) -> i64 {
     if pinned { 0 } else if matches!(ext, "cbz" | "cbr" | "cb7") { 3 } else if pages < 100 { 1 } else { 2 }
+}
+
+/// Ce que les réglages disent de la lecture.
+pub struct Reading { pub options: ExtractOptions, pub extensions: BTreeSet<&'static str>, pub jobs: usize, pub pinned: BTreeSet<i64>,
+                     /// Réglages illisibles, en anglais.
+                     pub warnings: Vec<String> }
+
+impl Reading {
+    /// `jobs` : le réglage qui donne le nombre de lecteurs, celui de la commande ou celui du démon.
+    pub fn load(store: &Store, jobs: &Spec) -> Self {
+        let s = Settings::load(Some(store));
+        let options = ExtractOptions { images: s.bool(&settings::EXTRACT_IMAGES), media: s.bool(&settings::EXTRACT_MEDIA), ..Default::default() };
+        Self { extensions: supported_extensions(&options), options, jobs: s.int(jobs) as usize, pinned: s.ids(&settings::PINNED_ROOTS),
+               warnings: s.warnings }
+    }
 }
 
 struct Target { id: i64, record: DocRecord, mount: PathBuf, pinned: bool }

@@ -1,5 +1,5 @@
 //! `fouine search`, `fouine list`, `fouine read`. Lecture seule : jamais d'index créé, jamais de verrou.
-use crate::{open_reader, out, say, usage};
+use crate::{names, open_reader, out, say, usage};
 use clap::{Args, ValueEnum};
 use fouine_core::query::{AGENT_SNIPPET_WORDS, UNDETERMINED_LANGUAGE, dates, digest::DigestOptions, explain, folders};
 use fouine_core::{DocState, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FuzzyMode, FuzzyScope, PageSource, Result,
@@ -47,6 +47,8 @@ pub struct SearchArgs {
     #[arg(long, value_name = "YYYY-MM-DD", value_parser = since)] since: Option<f64>,
     /// Restrict to pages whose text has this origin
     #[arg(long)] source: Option<Origin>,
+    /// Also return up to N files found by their name, that Fouine does not read (`files` in the JSON)
+    #[arg(long, value_name = "N", default_value_t = 0)] names: usize,
     /// JSON output, for programs
     #[arg(long)] json: bool,
     /// Words in each snippet, 8 to 64
@@ -102,7 +104,13 @@ pub fn search(a: SearchArgs) -> Result<()> {
     let facet = a.facet.map(|f| match f { Facet::DocYear => FacetKey::DocYear, Facet::ModifiedYear => FacetKey::ModifiedYear,
         Facet::Folder => FacetKey::Folder, Facet::Ext => FacetKey::Ext, Facet::Source => FacetKey::Source, Facet::Lang => FacetKey::Lang });
     let found = store.digest(&q, &words, DigestOptions { facet, links: false })?;
-    if a.json { out::json(&found.json()); return Ok(()) }
+    let files = (a.names > 0 && !a.raw_fts).then(|| names::elsewhere(&store, &a.query, a.names.min(1_000)));
+    if a.json {
+        let mut v = found.json();
+        if let Some(f) = files { v["files"] = f; }
+        out::json(&v);
+        return Ok(());
+    }
     let mut text = out::plain(&found.text());
     if live {
         for d in found.documents.iter().filter(|d| d.mounted) {
@@ -112,6 +120,10 @@ pub fn search(a: SearchArgs) -> Result<()> {
         text = text.replace(LIVE.0, &format!("\x1b[1;33m{}", marks.0)).replace(LIVE.1, &format!("{}\x1b[0m", marks.1));
     }
     say!("{text}");
+    if let Some(files) = files.as_ref().and_then(Value::as_array).filter(|f| !f.is_empty()) {
+        say!("files found by their name, elsewhere on this computer:");
+        for f in files { say!("{}", names::line(f)); }
+    }
     Ok(())
 }
 

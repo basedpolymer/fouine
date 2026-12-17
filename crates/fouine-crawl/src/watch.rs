@@ -2,11 +2,12 @@
 //!
 //! Elle se pose AVANT le premier parcours, sinon ce qui change entre les deux est perdu. Sous Linux,
 //! inotify veut une surveillance par dossier : seuls les dossiers retenus par le parcours en ont une,
-//! les caches et les dépendances n'en coûtent pas.
+//! les caches et les dépendances n'en coûtent pas. Des dossiers hors de toute racine peuvent s'y
+//! ajouter, pour les noms seulement.
 use crate::crawl::{Crawler, Place};
-use crate::{exclusions, ignore};
+use crate::{IgnoreRules, exclusions, ignore};
 use fouine_core::{FouineError, Result, RootRecord, Store};
-use notify::event::{CreateKind, EventKind, EventKindMask, RemoveKind};
+use notify::event::{EventKind, EventKindMask, ModifyKind, RemoveKind};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher as _};
 use std::collections::BTreeSet;
 use std::ops::Bound;
@@ -21,6 +22,8 @@ use std::time::{Duration, Instant};
 pub struct Batch {
     /// Racines à reparcourir.
     pub roots: BTreeSet<i64>,
+    /// Entrées apparues ou renommées, de tout format : pour l'index des noms.
+    pub paths: BTreeSet<PathBuf>,
     /// Le noyau a perdu des événements : tout est à revoir.
     pub overflow: bool,
 }
@@ -32,7 +35,8 @@ pub struct Watcher { send: Sender<Message>, thread: Option<std::thread::JoinHand
 impl Watcher {
     /// Revient quand chaque dossier est surveillé : le parcours peut commencer. Les événements
     /// arrivent après `latency` de calme, au plus tard dix fois cette durée.
-    pub fn start(store: Arc<Store>, extensions: BTreeSet<&'static str>, roots: &[RootRecord], latency: Duration,
+    /// `names` : les dossiers hors racine, dont seuls les noms comptent.
+    pub fn start(store: Arc<Store>, extensions: BTreeSet<&'static str>, roots: &[RootRecord], names: &[PathBuf], latency: Duration,
                  on_batch: impl Fn(Batch) + Send + 'static) -> Result<Self> {
         let (send, receive) = channel();
         let forward = send.clone();
@@ -43,7 +47,7 @@ impl Watcher {
         let inner = RecommendedWatcher::new(move |e| { let _ = forward.send(Message::Event(e)); }, config)
             .map_err(|e| FouineError::RootUnreadable { path: String::new(), reason: format!("cannot watch folders: {e}") })?;
         let partial = Arc::new(AtomicBool::new(false));
-        let mut state = State { store, extensions, inner: Mutex::new(inner), watched: Mutex::default(), places: vec![],
+        let mut state = State { store, extensions, inner: Mutex::new(inner), watched: Mutex::default(), places: vec![], names: names.to_vec(),
                                 partial: partial.clone() };
         state.cover_roots(roots)?;
         let dirs = state.watched().len();
@@ -67,12 +71,16 @@ impl Drop for Watcher {
     }
 }
 
+/// Aucune racine en base ne porte ce numéro.
+const NAMES_ONLY: i64 = 0;
+
 struct State {
     store: Arc<Store>,
     extensions: BTreeSet<&'static str>,
     inner: Mutex<RecommendedWatcher>,
     watched: Mutex<BTreeSet<PathBuf>>,
     places: Vec<Place>,
+    names: Vec<PathBuf>,
     partial: Arc<AtomicBool>,
 }
 
@@ -84,6 +92,12 @@ impl State {
         let crawler = Crawler::new(&self.store, &self.extensions);
         // Une racine absente n'empêche pas de surveiller les autres.
         self.places = roots.iter().filter_map(|r| crawler.place(r, &all).ok().map(|(p, _)| p)).collect();
+        let known: Vec<PathBuf> = self.places.iter().map(|p| p.path.clone()).collect();
+        for path in self.names.iter().filter(|n| !known.iter().any(|k| n.starts_with(k))) {
+            self.places.push(Place { root: RootRecord { id: NAMES_ONLY, vol_uuid: String::new(), rel_path: String::new(),
+                label: String::new(), enabled: true }, path: path.clone(), stable_inodes: false, ignore: IgnoreRules::default(),
+                others: known.iter().filter(|k| k.starts_with(path)).cloned().collect() });
+        }
         for p in &self.places { self.cover(p, &p.path); }
         Ok(())
     }
@@ -134,7 +148,7 @@ impl State {
                 Err(RecvTimeoutError::Timeout) => {
                     if batch.overflow || std::mem::take(&mut rules_changed) {
                         // Des dossiers ont pu apparaître sans qu'on le sache, ou cesser d'être exclus.
-                        let roots: Vec<_> = self.places.iter().map(|p| p.root.clone()).collect();
+                        let roots: Vec<_> = self.places.iter().filter(|p| p.root.id != NAMES_ONLY).map(|p| p.root.clone()).collect();
                         self.watched().clear();
                         let _ = self.cover_roots(&roots);
                         if batch.overflow { batch.roots = roots.iter().map(|r| r.id).collect(); }
@@ -164,9 +178,12 @@ impl State {
                     known || matches!(e.kind, EventKind::Remove(RemoveKind::Folder))
                 }
             };
-            if self.concerns(place, path, is_dir) { batch.roots.insert(place.root.id); } else { continue }
-            let appeared = matches!(e.kind, EventKind::Create(CreateKind::Folder | CreateKind::Any) | EventKind::Modify(_));
-            if is_dir && appeared && path.exists() { self.cover(place, path); }
+            let exists = path.symlink_metadata().is_ok();
+            let appeared = exists && matches!(e.kind, EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)));
+            if appeared && named(path, is_dir) { batch.paths.insert(path.clone()); }
+            if !self.concerns(place, path, is_dir) { continue }
+            if place.root.id != NAMES_ONLY { batch.roots.insert(place.root.id); }
+            if is_dir && appeared { self.cover(place, path); }
         }
     }
 
@@ -174,12 +191,17 @@ impl State {
         if path == place.path { return true }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
         if name == ignore::FILE_NAME { return true }
+        if !named(path, is_dir) { return false }
         let lower = name.to_lowercase();
-        let parent = path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if exclusions::by_name(&lower, is_dir, &parent).is_some() { return false }
         let sub = path.strip_prefix(&place.path).ok().and_then(Path::to_str).unwrap_or_default();
         place.ignore.matches(sub, is_dir).is_none() && (is_dir || self.extensions.contains(exclusions::ext(&lower)))
     }
+}
+
+/// Ni secret, ni caché, ni cache, à en croire son nom.
+fn named(path: &Path, is_dir: bool) -> bool {
+    let lower = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    exclusions::by_name(&lower(Some(path)), is_dir, &lower(path.parent())).is_none()
 }
 
 #[cfg(test)]
