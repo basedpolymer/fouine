@@ -340,3 +340,18 @@ fn la_sonde_n_ouvre_aucun_fichier() {
     std::fs::set_permissions(dir.path(), Permissions::from_mode(0o700)).unwrap();
     assert!(probe_root(&dir.path().join("absent")).unwrap_err().to_string().contains("not found"));
 }
+
+#[test]
+fn vocabulaire_au_fil_des_passes() {
+    let db = db();
+    let pass = |name: &str, text: &str| {
+        let id = db.upsert_doc(&record(name)).unwrap();
+        db.store_extraction(id, &Extraction { pages: vec![page(1, text)], page_count: 1, ..Default::default() }, 1).unwrap();
+        db.warm_vocabulary().unwrap();
+        db.ints("SELECT count(*) FROM vocab_seen UNION ALL SELECT count(*) FROM vocab_tri")
+    };
+    assert_eq!(pass("a.pdf", "azote carbone"), [2, 2]);
+    assert_eq!(pass("b.pdf", "azote oxygene"), [3, 3]);
+    db.warm_vocabulary().unwrap();
+    assert_eq!(db.ints("SELECT count(*) FROM vocab_tri"), [3]);
+}

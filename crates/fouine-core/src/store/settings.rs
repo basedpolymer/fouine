@@ -2,7 +2,7 @@
 //! longue passe ne doit pas attendre sa fin.
 use super::Store;
 use super::lock::iso;
-use crate::{Result, schema};
+use crate::Result;
 use std::collections::HashMap;
 
 impl Store {
@@ -25,10 +25,5 @@ impl Store {
 
     pub fn remove_setting(&self, key: &str) -> Result<()> {
         self.write_unnamed(|c| { c.execute("DELETE FROM settings WHERE key = ?", [key])?; Ok(()) })
-    }
-
-    /// Fin de passe : alimente le vocabulaire de la recherche tolérante.
-    pub fn warm_vocabulary(&self) -> Result<()> {
-        self.write(|c| Ok(c.execute_batch(schema::VOCAB_REFILL)?))
     }
 }

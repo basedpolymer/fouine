@@ -1,7 +1,7 @@
 //! Entretien, contrôle et sauvegarde de l'index.
-use super::{LockRole, Store, restrict, with_suffix};
+use super::{LockRole, Store, now, restrict, with_suffix};
 use crate::{FouineError, OcrState, PageSource, Result, disk, schema};
-use rusqlite::{Connection, backup::Backup};
+use rusqlite::{Connection, OptionalExtension, backup::Backup};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -218,16 +218,44 @@ impl Store {
                             vacuum_executed, ocr_failures_cleared, elapsed_ms: ms(start), steps })
     }
 
-    /// Vocabulaire des textes qu'on vient de reconnaître, sans relire tout l'index.
-    pub fn warm_vocabulary_with(&self, texts: &[String]) -> Result<usize> {
-        if texts.iter().all(String::is_empty) { return Ok(0) }
+    /// Fin de passe : alimente le vocabulaire de la recherche tolérante. Tout relire prend une
+    /// douzaine de secondes sur un gros index : après une petite passe, seules les pages des
+    /// documents touchés depuis la dernière fois sont relues.
+    pub fn warm_vocabulary(&self) -> Result<()> {
         self.write(|c| {
-            c.execute_batch(schema::HARVEST_DDL)?;
-            for t in texts { c.prepare_cached("INSERT INTO temp.ocr_harvest(body) VALUES (?)")?.execute([t])?; }
-            let n = c.execute(schema::HARVEST_TRI, [])?;
-            c.execute_batch(schema::HARVEST_SEEN)?;
-            c.execute_batch("DELETE FROM temp.ocr_harvest")?;
-            Ok(n)
+            let started = now();
+            let since: Option<f64> = c.query_row("SELECT CAST(v AS REAL) FROM meta WHERE k = 'vocab_warmed_at'", [], |r| r.get(0)).optional()?;
+            let rowids: Option<Vec<i64>> = since.map(|t| Ok::<_, FouineError>(c.prepare(&format!(
+                "SELECT p.id FROM docs d JOIN page_fts_docsize p ON p.id BETWEEN d.id * 100000 AND d.id * 100000 + 99999
+                 WHERE d.indexed_at >= ? LIMIT {}", FULL_REFILL_FROM))?
+                .query_map([t], |r| r.get(0))?.collect::<Result<_, _>>()?)).transpose()?;
+            match rowids.filter(|r| r.len() < FULL_REFILL_FROM) {
+                None => c.execute_batch(schema::VOCAB_REFILL)?,
+                Some(r) => {
+                    let mut page = c.prepare("SELECT body FROM page_fts WHERE rowid = ?")?;
+                    harvest(c, r.iter().map(|id| Ok(page.query_row([id], |r| r.get(0))?)))?;
+                }
+            }
+            c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('vocab_warmed_at', ?)", [started.to_string()])?;
+            Ok(())
         })
     }
+
+    /// Le même, pour des textes qu'on a sous la main. Rend le nombre de mots nouveaux.
+    pub fn warm_vocabulary_with(&self, texts: &[String]) -> Result<usize> {
+        self.write(|c| harvest(c, texts.iter().map(|t| Ok(t.clone()))))
+    }
+}
+
+/// Autour de ce nombre de pages, relire tout le vocabulaire revient moins cher.
+const FULL_REFILL_FROM: usize = 5_000;
+
+fn harvest(c: &Connection, texts: impl Iterator<Item = Result<String>>) -> Result<usize> {
+    c.execute_batch(schema::HARVEST_DDL)?;
+    let mut st = c.prepare("INSERT INTO temp.ocr_harvest(body) VALUES (?)")?;
+    for t in texts { st.execute([t?])?; }
+    let n = c.execute(schema::HARVEST_TRI, [])?;
+    c.execute_batch(schema::HARVEST_SEEN)?;
+    c.execute_batch("DELETE FROM temp.ocr_harvest")?;
+    Ok(n)
 }
