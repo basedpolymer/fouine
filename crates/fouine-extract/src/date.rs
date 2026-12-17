@@ -3,16 +3,23 @@
 /// Secondes epoch du jour civil à midi UTC : l'heure et le fuseau ne disent rien d'utile, et
 /// midi garde le même jour partout. Avant 1900 ou dans le futur, c'est une horloge fausse.
 pub fn parse(raw: &str) -> Option<f64> {
-    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64 / 86_400;
-    parse_at(raw, today)
+    parse_at(raw, today())
 }
+
+/// La même, depuis un instant.
+pub fn from_epoch(seconds: i64) -> Option<f64> { noon(seconds.div_euclid(86_400), today()) }
+
+fn today() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64 / 86_400) }
 
 fn parse_at(raw: &str, today: i64) -> Option<f64> {
     let text = raw.trim();
     let (y, m, d) = rfc5322(text).or_else(|| compact(text)).or_else(|| separated(text))?;
     let last = match m { 2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29, 2 => 28, 4 | 6 | 9 | 11 => 30, 1..=12 => 31, _ => return None };
     if !(1..=last).contains(&d) { return None; }
-    let day = days_from_civil(y, m, d);
+    noon(days_from_civil(y, m, d), today)
+}
+
+fn noon(day: i64, today: i64) -> Option<f64> {
     (day > days_from_civil(1900, 1, 1) && day <= today + 1).then(|| (day * 86_400 + 43_200) as f64)
 }
 
@@ -53,6 +60,18 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
+/// L'inverse : (année, mois, jour).
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, doy - (153 * mp + 2) / 5 + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,6 +82,10 @@ mod tests {
             assert_eq!(parse_at(s, 20_000), noon, "{s}");
         }
         assert_eq!(parse_at("2024", 20_000), parse_at("2024-01-01", 20_000));
+    }
+    #[test]
+    fn aller_et_retour() {
+        for day in (-800_000..800_000).step_by(37) { let (y, m, d) = civil_from_days(day); assert_eq!(days_from_civil(y, m, d), day); }
     }
     #[test]
     fn refuse_les_dates_impossibles() {
