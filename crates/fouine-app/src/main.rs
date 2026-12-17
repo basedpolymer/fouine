@@ -1,0 +1,34 @@
+//! Fouine, l'application. `fouine-app [requête]`.
+mod etat;
+mod moteur;
+mod pdf;
+mod surligne;
+mod theme;
+mod vue;
+
+use etat::Etat;
+use rune::{App, AppHandle, AppSpec};
+use std::cell::RefCell;
+
+thread_local! { static POIGNEE: RefCell<Option<AppHandle<Etat>>> = const { RefCell::new(None) }; }
+/// De quoi changer l'état depuis un rappel qui n'y a pas accès (le défilement).
+pub(crate) fn poignee() -> Option<AppHandle<Etat>> { POIGNEE.with(|p| p.borrow().clone()) }
+
+fn main() {
+    let spec = AppSpec {
+        fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),
+        poll: Some(|s: &mut Etat, t, _| s.horloge(t)),
+        ..AppSpec::new("Fouine", (1400., 900.), || unreachable!("App::init donne l'état"), vue::vue)
+    };
+    let app = App::new(spec);
+    let h = app.handle();
+    POIGNEE.with(|p| *p.borrow_mut() = Some(h.clone()));
+    let depart = rune::extra_args().iter().map(|a| a.as_str()).filter(|a| !a.starts_with('-')).collect::<Vec<_>>().join(" ");
+    app.init(move || {
+        let (a, b) = (h.clone(), h.clone());
+        let file = pdf::File::default();
+        file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
+        let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
+        Etat::new(moteur, file, &depart)
+    }).app_id("fouine").on_key_capture(Etat::touche).run();
+}
