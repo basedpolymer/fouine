@@ -65,6 +65,7 @@ pub fn config(a: ConfigArgs) -> Result<()> {
             let store = open_writer()?;
             if spec.kind == Kind::Ids { refuse_unknown_roots(&store, &normal)?; }
             let written = store.set_setting(&key, &value)?;
+            crate::daemon::reload();
             let clamped = match spec.kind {
                 Kind::Int { min, max } if value.trim().parse::<i64>().is_ok_and(|v| v.to_string() != written) =>
                     format!(" ({} is outside {min}–{max})", value.trim()),
@@ -80,6 +81,7 @@ pub fn config(a: ConfigArgs) -> Result<()> {
             let spec = settings::spec(&key)?;
             let store = open_writer()?;
             store.reset_setting(&key)?;
+            crate::daemon::reload();
             let (value, origin) = Settings::load(Some(&store)).get(spec);
             say!("{key} erased — effective value: {} [{}]", shown(&value), origin.english());
             if spec == &settings::PINNED_ROOTS { reprioritize(&store)?; }

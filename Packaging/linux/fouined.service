@@ -1,0 +1,16 @@
+[Unit]
+Description=Fouine: keeps the index of your documents up to date
+Documentation=https://github.com/basedpolymer/fouine
+
+[Service]
+Type=exec
+ExecStart=@FOUINED@
+Restart=on-failure
+RestartSec=30
+# The indexing threads already run at the lowest priority; answers to searches do not.
+Slice=background.slice
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

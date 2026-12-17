@@ -1,8 +1,9 @@
 //! `fouine root`, `fouine volume`.
-use crate::{expand, open_reader, open_writer, out, say, usage};
+use crate::{daemon, expand, open_reader, open_writer, out, say, usage};
 use clap::{Args, Subcommand};
 use fouine_core::{FouineError, Result, RootRecord, Store, volumes};
 use fouine_crawl::{Crawler, IgnoreRules, RuleSource, StoredRules, ignore::FILE_NAME, policy};
+use fouine_daemon::protocol::{Added, Request};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -61,8 +62,15 @@ pub fn root(a: RootArgs) -> Result<()> {
 fn add(path: &Path, label: Option<&str>) -> Result<()> {
     // Avant d'ouvrir : un dossier refusé ne crée pas d'index.
     let real = policy::check(path).map_err(FouineError::Usage)?;
-    let store = open_writer()?;
-    let id = store.add_root(&real, label)?;
+    let daemon = daemon::client();
+    let store = if daemon.is_some() { open_reader()? } else { open_writer()? };
+    let id = match daemon {
+        Some(mut c) => {
+            let request = Request::AddRoot { path: real.clone(), label: label.map(str::to_owned) };
+            c.ask::<Added>(&request).unwrap_or_else(|f| daemon::refused(f)).id
+        }
+        None => store.add_root(&real, label)?,
+    };
     let Some(r) = store.roots()?.into_iter().find(|r| r.id == id) else { return Ok(()) };
     say!("root {id} “{}” added", r.label);
     say!("  volume   {}", r.vol_uuid);
@@ -71,20 +79,30 @@ fn add(path: &Path, label: Option<&str>) -> Result<()> {
         let n = rules.entries.len();
         say!("  {FILE_NAME} found: {n} rule{} — matching files stay out of the index", plural(n));
     }
+    if store.is_read_only() { say!("  fouined is indexing it (`fouine daemon status`)"); }
     Ok(())
 }
 
 fn remove(selector: &str, purge: bool) -> Result<()> {
+    if let Some(mut c) = daemon::client() {
+        let r = find(&open_reader()?, selector)?;
+        c.ask::<Value>(&Request::RemoveRoot { id: r.id, purge }).unwrap_or_else(|f| daemon::refused(f));
+        removed(&r, purge);
+        return Ok(());
+    }
     let store = open_writer()?;
     let r = find(&store, selector)?;
+    if purge { store.remove_root(r.id)?; } else { store.set_root_enabled(r.id, false)?; }
+    removed(&r, purge);
+    Ok(())
+}
+
+fn removed(r: &RootRecord, purge: bool) {
     if purge {
-        store.remove_root(r.id)?;
         say!("root {} “{}” deleted (documents purged)", r.id, r.label);
     } else {
-        store.set_root_enabled(r.id, false)?;
         say!("root {} “{}” disabled (index kept; --purge erases everything)", r.id, r.label);
     }
-    Ok(())
 }
 
 pub fn find(store: &Store, selector: &str) -> Result<RootRecord> {
@@ -184,7 +202,11 @@ impl Rules {
         Ok(())
     }
     fn save(&mut self, store: &Store) -> Result<()> {
-        store.set_ignore_rules_json(self.root.id, self.stored.json().as_deref())?;
+        let rules = self.stored.json();
+        match daemon::client() {
+            Some(mut c) => { c.ask::<Value>(&Request::SetRules { id: self.root.id, rules }).unwrap_or_else(|f| daemon::refused(f)); }
+            None => store.set_ignore_rules_json(self.root.id, rules.as_deref())?,
+        }
         *self = Self { matching: 0, ..Self::of(store, &self.root)? };
         self.count(store)
     }

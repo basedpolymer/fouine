@@ -23,7 +23,8 @@ impl Bench {
     }
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_fouine"));
-        c.args(args).env("FOUINE_DB", self.db()).env("HOME", self.home()).current_dir(self.dir.path());
+        c.args(args).env("FOUINE_DB", self.db()).env("HOME", self.home()).current_dir(self.dir.path())
+            .env("XDG_RUNTIME_DIR", self.dir.path()).env("XDG_CONFIG_HOME", self.dir.path().join("config"));
         c
     }
     fn run(&self, args: &[&str]) -> Output { self.command(args).output().unwrap() }
@@ -229,4 +230,95 @@ fn ctrl_c_laisse_une_file_coherente() {
     assert!(o.status.code() == Some(130) && o.status.signal().is_none(), "{o:?}");
     assert!(s.docs_failed + s.docs_skipped == 0 && s.docs_extracted < 4_000 && s.docs_extracted + s.docs_discovered == 4_000, "{s:?}");
     assert!(b.ok(&["index"]).contains(&format!("extracted {}", s.docs_discovered)));
+}
+
+/// `fouined`, construit à côté de `fouine` : Cargo ne bâtit pas le programme d'une autre caisse.
+fn fouined() -> PathBuf {
+    let built = Command::new(env!("CARGO")).args(["build", "-q", "-p", "fouine-daemon"]).current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
+    assert!(built.success());
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/fouined");
+    assert!(p.is_file(), "{p:?}");
+    p.canonicalize().unwrap()
+}
+
+struct Running(std::process::Child);
+impl Drop for Running { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+
+#[test]
+fn le_demon_fait_le_travail_des_commandes() {
+    let b = Bench::new();
+    b.put("Cours/gaz.txt", TEXT);
+    b.put("Cours/notes.log", TEXT);
+    let c = b.command(&[]);
+    let daemon = Command::new(fouined()).envs(c.get_envs().filter_map(|(k, v)| Some((k, v?)))).stderr(Stdio::null()).spawn().unwrap();
+    let _daemon = Running(daemon);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while b.json(&["daemon", "status", "--json"])["running"] != true {
+        assert!(std::time::Instant::now() < end);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(b.ok(&["root", "add", b.home().join("Cours").to_str().unwrap()]).contains("fouined is indexing it"));
+    assert!(b.ok(&["index"]).contains("[Cours] seen 2"));
+    assert_eq!(b.json(&["search", "azote", "--json"])["total_docs"], 2);
+    b.ok(&["root", "ignore", "add", "Cours", "*.log"]);
+    b.ok(&["index"]);
+    assert_eq!(b.json(&["search", "azote", "--json"])["total_docs"], 1);
+    assert_eq!(b.json(&["status", "--json"])["agent"]["stale"], false);
+    assert_eq!(b.refused(&["names", "--update"]).0, 64);
+    b.ok(&["root", "remove", "Cours", "--purge"]);
+    assert_eq!(b.json(&["list", "--json"])["total"], 0);
+}
+
+#[test]
+fn l_unite_s_installe_et_s_enleve() {
+    let b = Bench::new();
+    let bin = b.dir.path().join("outils");
+    fs::create_dir(&bin).unwrap();
+    // `fouine` cherche `fouined` à côté de lui : une copie des deux, et un faux systemctl qui note.
+    fs::copy(env!("CARGO_BIN_EXE_fouine"), bin.join("fouine")).unwrap();
+    fs::copy(fouined(), bin.join("fouined")).unwrap();
+    fs::write(bin.join("systemctl"), "#!/bin/sh\necho \"$@\" >> \"$0.log\"\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(bin.join("systemctl"), fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        let like = b.command(args);
+        let o = Command::new(bin.join("fouine")).args(args).envs(like.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display())).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let unit = b.dir.path().join("config/systemd/user/fouined.service");
+    assert!(run(&["daemon", "install", "--print"]).contains("ExecStart=\"") && !unit.exists() && !bin.join("systemctl.log").exists());
+    run(&["daemon", "install"]);
+    let text = fs::read_to_string(&unit).unwrap();
+    assert!(text.contains("/outils/fouined\"\n") && text.contains("Environment=\"FOUINE_DB=/"), "{text}");
+    run(&["daemon", "uninstall"]);
+    assert!(!unit.exists());
+    let asked = fs::read_to_string(bin.join("systemctl.log")).unwrap();
+    assert!(asked.lines().all(|l| l.starts_with("--user ")) && asked.contains("enable fouined.service") && asked.contains("disable --now"), "{asked}");
+}
+
+#[test]
+fn ouvrir_a_la_bonne_page() {
+    let b = Bench::new();
+    b.put("Cours/a b.pdf", "x");
+    let bin = b.dir.path().join("outils");
+    fs::create_dir(&bin).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let open = |desktop: &str, args: &[&str]| {
+        fs::write(bin.join("xdg-mime"), format!("#!/bin/sh\n[ $2 = filetype ] && echo application/pdf || echo {desktop}\n")).unwrap();
+        fs::set_permissions(bin.join("xdg-mime"), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = b.home().join("Cours/a b.pdf");
+        let o = b.command(&["open", path.to_str().unwrap(), "--print"]).args(args).env("PATH", format!("{}:/usr/bin:/bin", bin.display())).output().unwrap();
+        String::from_utf8(o.stdout).unwrap().lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let path = b.home().join("Cours/a b.pdf").to_str().unwrap().to_owned();
+    assert_eq!(open("org.kde.okular.desktop", &["--page", "12"]), ["okular", "--page", "12", &path]);
+    let chrome = open("com.google.Chrome.desktop", &["--page", "12"]);
+    assert!(chrome[0] == "google-chrome-stable" && chrome[1].starts_with("file:///") && chrome[1].ends_with("/a%20b.pdf#page=12"), "{chrome:?}");
+    assert_eq!(open("inconnu.desktop", &["--page", "12"]), ["xdg-open", &path]);
+    assert_eq!(open("org.kde.okular.desktop", &[]), ["xdg-open", &path]);
+    assert_eq!(open("x", &["--folder"])[1], b.home().join("Cours").to_str().unwrap());
+    assert_eq!(b.refused(&["open", "/nulle/part"]).0, 64);
 }

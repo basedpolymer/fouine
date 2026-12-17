@@ -31,12 +31,14 @@ pub fn fancy() -> bool {
 /// `text` cliquable (OSC 8), ou tel quel.
 pub fn link(path: &Path, text: &str) -> String { if fancy() { hyperlink(path, text) } else { text.to_owned() } }
 
-fn hyperlink(path: &Path, text: &str) -> String {
+fn hyperlink(path: &Path, text: &str) -> String { format!("\x1b]8;;{}\x1b\\{text}\x1b]8;;\x1b\\", file_url(path)) }
+
+pub fn file_url(path: &Path) -> String {
     let mut url = String::from("file://");
     for b in path.as_os_str().as_encoded_bytes() {
         if b.is_ascii_alphanumeric() || b"/-_.~".contains(b) { url.push(*b as char) } else { url += &format!("%{b:02X}") }
     }
-    format!("\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\")
+    url
 }
 
 /// Un nom de fichier peut porter des séquences de contrôle : elles piloteraient le terminal.
