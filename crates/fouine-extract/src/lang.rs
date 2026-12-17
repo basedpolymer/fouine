@@ -1,9 +1,11 @@
 //! La langue dominante d'un document.
 use fouine_core::PageText;
+use whatlang::Lang;
 
 const SAMPLE: usize = 4_000;
 const MIN_CHARS: usize = 40;
 const MIN_CONFIDENCE: f64 = 0.5;
+const COMMON: [Lang; 7] = [Lang::Fra, Lang::Eng, Lang::Deu, Lang::Spa, Lang::Ita, Lang::Por, Lang::Nld];
 /// Lignes de tête où l'on cherche des en-têtes de courriel.
 const HEADER_LINES: usize = 40;
 
@@ -52,7 +54,11 @@ fn window(texts: &[&str], lengths: &[usize], start: usize, want: usize, total: u
 fn hypothesis(sample: &str) -> Option<&'static str> {
     if sample.chars().filter(|c| c.is_alphabetic()).count() < MIN_CHARS { return None; }
     let info = whatlang::detect(sample)?;
-    if info.confidence() < MIN_CONFIDENCE { return None; }
+    // Un texte court hésite entre des langues voisines ; il suffit souvent d'écarter les plus rares.
+    if info.confidence() < MIN_CONFIDENCE {
+        let again = whatlang::Detector::with_allowlist(COMMON.to_vec()).detect(sample)?;
+        if again.lang() != info.lang() || again.confidence() < MIN_CONFIDENCE { return None; }
+    }
     iso639_1(info.lang())
 }
 
