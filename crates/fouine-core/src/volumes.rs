@@ -51,24 +51,38 @@ fn unescape(s: &str, mark: &str, radix: u32) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Un montage tel que le noyau le donne. `root` : le dossier du système de fichiers monté là
+/// (`/@home` pour un sous-volume btrfs, `/` d'ordinaire).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mount { pub source: String, pub root: String, pub mount: PathBuf, pub fstype: String }
+
+/// Tous les montages, pseudo-systèmes compris, dans l'ordre du noyau.
+pub fn mounts() -> Vec<Mount> { parse_mounts(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()) }
+
+pub fn parse_mounts(text: &str) -> Vec<Mount> {
+    text.lines().filter_map(|line| {
+        let (left, right) = line.split_once(" - ")?;
+        let (l, r): (Vec<_>, Vec<_>) = (left.split(' ').collect(), right.split(' ').collect());
+        if l.len() < 5 || r.len() < 2 { return None }
+        let field = |s| unescape(s, "\\", 8);
+        Some(Mount { source: field(r[1]), root: field(l[3]), mount: field(l[4]).into(), fstype: r[0].into() })
+    }).collect()
+}
+
 fn parse(text: &str, uuids: &HashMap<PathBuf, String>, labels: &HashMap<PathBuf, String>) -> Vec<Volume> {
     let mut out: Vec<Volume> = Vec::new();
-    for line in text.lines() {
-        let Some((left, right)) = line.split_once(" - ") else { continue };
-        let (l, r): (Vec<_>, Vec<_>) = (left.split(' ').collect(), right.split(' ').collect());
-        if l.len() < 5 || r.len() < 2 || PSEUDO.contains(&r[0]) { continue }
-        let (root, mount) = (unescape(l[3], "\\", 8), PathBuf::from(unescape(l[4], "\\", 8)));
-        let source = unescape(r[1], "\\", 8);
+    for Mount { source, root, mount, fstype } in parse_mounts(text) {
+        if PSEUDO.contains(&fstype.as_str()) { continue }
         let dev = Path::new(&source).canonicalize().unwrap_or_else(|_| PathBuf::from(&source));
         // Sans UUID (réseau, tmpfs) : la source, et le montage pour départager deux tmpfs.
         let mut uuid = uuids.get(&dev).cloned().unwrap_or_else(|| {
-            if source.contains('/') { format!("{}:{source}", r[0]) } else { format!("{}:{}", r[0], mount.display()) }
+            if source.contains('/') { format!("{fstype}:{source}") } else { format!("{fstype}:{}", mount.display()) }
         });
         if root != "/" { uuid = format!("{uuid}:{root}"); }
         let label = labels.get(&dev).cloned().unwrap_or_else(|| {
             mount.file_name().map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned())
         });
-        let v = Volume { uuid, label, mount, fstype: r[0].into() };
+        let v = Volume { uuid, label, mount, fstype };
         // Un montage en recouvre un autre au même endroit : le dernier gagne.
         out.retain(|o| o.mount != v.mount);
         out.push(v);
