@@ -1,8 +1,11 @@
 //! L'index SQLite : une connexion d'écriture sous verrou, des connexions de lecture réutilisées.
+mod agent;
 mod docs;
 mod extras;
+mod language;
 mod listing;
 mod lock;
+mod maintenance;
 mod ocr;
 mod passages;
 mod roots;
@@ -10,17 +13,21 @@ mod settings;
 #[cfg(test)]
 pub(crate) mod testing;
 
+pub use agent::{AgentPhase, AgentStatus};
 pub use extras::{DocInfo, chapter_path};
+pub use language::LanguageReport;
 pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder, Stats};
 pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
 pub(crate) use ocr::page_meta;
 pub use passages::Passage;
-pub use ocr::{OcrPopulation, PageMeta, PendingOcr, decode_layout, encode_layout};
+pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step};
+pub use ocr::{OcrPopulation, OcrRequeue, PageMeta, PendingOcr, decode_layout, encode_layout};
 
 use crate::{FouineError, Result, paths, schema, text};
 use lock::ExclusiveLock;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use std::os::unix::ffi::OsStrExt;
 use std::fs::{DirBuilder, OpenOptions, Permissions};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -38,6 +45,7 @@ const IDLE_READERS: usize = 4;
 /// Partageable entre fils (`Arc<Store>`).
 pub struct Store {
     path: PathBuf,
+    immutable: bool,
     writer: Option<Mutex<Connection>>,
     readers: Mutex<Vec<Connection>>,
     lock: Arc<ExclusiveLock>,
@@ -60,7 +68,7 @@ impl Store {
         // Créé fermé : SQLite donne à -wal et -shm les droits de la base.
         OpenOptions::new().create(true).append(true).mode(0o600).open(path)
             .map_err(|e| FouineError::Database(format!("opening {}: {e}", path.display())))?;
-        let c = connect(path, true)?;
+        let c = connect(path, Access::Write)?;
         let lock = ExclusiveLock::new(paths::lock(path), lock_timeout);
         if check_version(&c)?.is_none() {
             let _guard = lock.acquire(None, None)?;
@@ -73,18 +81,23 @@ impl Store {
             tx.commit()?;
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
-        Ok(Self { path: path.into(), writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
+        Ok(Self { path: path.into(), immutable: false, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
     }
 
     /// Ne crée JAMAIS rien : erreur si l'index n'existe pas.
-    pub fn open_read_only(path: &Path) -> Result<Self> {
+    pub fn open_read_only(path: &Path) -> Result<Self> { Self::open_reader(path, false) }
+
+    /// Pour une copie à laquelle personne n'écrit : ni `-wal` ni `-shm` ne sont lus ou créés.
+    pub fn open_immutable(path: &Path) -> Result<Self> { Self::open_reader(path, true) }
+
+    fn open_reader(path: &Path, immutable: bool) -> Result<Self> {
         if !path.exists() {
             return Err(FouineError::Database(format!(
                 "no Fouine index at {} — index some folders first (`fouine root add <folder>` then `fouine index`)",
                 path.display())));
         }
         if path.is_dir() { return Err(not_an_index(path)) }
-        let c = connect(path, false)?;
+        let c = connect(path, if immutable { Access::Immutable } else { Access::Read })?;
         let version = check_version(&c).map_err(|e| {
             if !matches!(&e, FouineError::Database(m) if m.contains("unable to open")) { return e }
             let why = if with_suffix(path, "-wal").exists() {
@@ -101,7 +114,7 @@ impl Store {
                 "{} is not a Fouine index (no schema_version in meta)", path.display())));
         }
         let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
-        Ok(Self { path: path.into(), writer: None, readers: Mutex::new(vec![c]), lock })
+        Ok(Self { path: path.into(), immutable, writer: None, readers: Mutex::new(vec![c]), lock })
     }
 
     pub fn path(&self) -> &Path { &self.path }
@@ -133,7 +146,7 @@ impl Store {
     /// Une lecture, sur un instantané cohérent.
     pub(crate) fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let pooled = self.readers.lock().unwrap_or_else(PoisonError::into_inner).pop();
-        let mut c = match pooled { Some(c) => c, None => connect(&self.path, false)? };
+        let mut c = match pooled { Some(c) => c, None => connect(&self.path, if self.immutable { Access::Immutable } else { Access::Read })? };
         let out = { let tx = c.transaction()?; f(&tx) };
         let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
         if idle.len() < IDLE_READERS { idle.push(c); }
@@ -185,11 +198,21 @@ fn not_an_index(path: &Path) -> FouineError {
         "{} is a folder, not a Fouine index — FOUINE_DB must point at the .db file", path.display()))
 }
 
-fn connect(path: &Path, write: bool) -> Result<Connection> {
-    let access = if write { OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE }
-                 else { OpenFlags::SQLITE_OPEN_READ_ONLY };
-    let c = Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-        .map_err(|e| FouineError::Database(format!("opening {}: {e}", path.display())))?;
+#[derive(Clone, Copy, PartialEq)]
+enum Access { Write, Read, Immutable }
+
+fn connect(path: &Path, access: Access) -> Result<Connection> {
+    let write = access == Access::Write;
+    let mut flags = OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    flags |= if write { OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE } else { OpenFlags::SQLITE_OPEN_READ_ONLY };
+    let opened = if access == Access::Immutable {
+        let mut uri = String::from("file:");
+        for b in path.as_os_str().as_bytes() {
+            if b.is_ascii_alphanumeric() || b"/._-".contains(b) { uri.push(*b as char); } else { uri += &format!("%{b:02X}"); }
+        }
+        Connection::open_with_flags(uri + "?mode=ro&immutable=1", flags | OpenFlags::SQLITE_OPEN_URI)
+    } else { Connection::open_with_flags(path, flags) };
+    let c = opened.map_err(|e| FouineError::Database(format!("opening {}: {e}", path.display())))?;
     c.busy_timeout(Duration::from_secs(5))?;
     c.set_prepared_statement_cache_capacity(64);
     c.pragma_update(None, "foreign_keys", true)?;
