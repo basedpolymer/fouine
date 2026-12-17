@@ -4,6 +4,7 @@ pub mod contracts;
 pub mod deeplink;
 pub mod disk;
 pub mod error;
+pub mod open;
 pub mod paths;
 pub mod query;
 pub mod reading;

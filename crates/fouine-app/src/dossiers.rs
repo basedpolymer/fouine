@@ -1,14 +1,18 @@
 //! Les dossiers lus, leurs exclusions, et la passe. Un seul fil de l'application écrit dans
 //! l'index : un ordre reçu pendant une passe l'arrête proprement, s'exécute, puis elle reprend.
+//!
+//! Quand `fouined` sert cet index, lui seul y écrit : les ordres lui sont confiés, et un second fil
+//! ([`suit`]) traduit ce qu'il publie. Le démon peut arriver ou partir à tout moment.
 use crate::moteur::Nouvelle;
-use fouine_core::settings::{self, Settings};
+use fouine_core::settings;
+use fouine_daemon::protocol::{Added, Client, Failure, Phase, Request, Status};
 use fouine_core::{DocState, DocumentFilter, FouineError, LockRole, Result, RootRecord, Store, volumes};
 use fouine_crawl::{Crawler, IgnoreRules, RuleSource, StoredRules, exclusions, policy};
 use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
-use fouine_index::{Event, Options, Pass};
+use fouine_index::{Event, Options, Pass, Reading};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -21,22 +25,28 @@ pub struct Dossier {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Etape { Parcours, Lecture, Rangement }
+pub enum Etape { Parcours, Lecture, Rangement, /// Un autre programme écrit dans l'index.
+    Attente }
 #[derive(Clone, Copy, PartialEq)]
 pub struct Avancement { pub etape: Etape, pub fait: usize, pub total: usize }
 
-pub enum Ordre { Passe, Arret, Ajoute(Vec<PathBuf>), Retire(i64), Exclus(i64, String), Inclus(i64, String) }
+pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le tenir à jour.
+    Veille, Passe, Arret, Ajoute(Vec<PathBuf>), Retire(i64), Exclus(i64, String), Inclus(i64, String) }
 
 #[derive(Clone)]
 pub struct Dossiers { ordres: Sender<Ordre>, attente: Arc<AtomicUsize> }
 
 impl Dossiers {
-    pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + 'static) -> Self {
+    pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
         let (ordres, recus) = channel();
         let attente = Arc::new(AtomicUsize::new(0));
-        let fil = Fil { base, envoie: Box::new(envoie), attente: attente.clone() };
+        let demon = Arc::new(AtomicBool::new(false));
+        let d = Self { ordres, attente: attente.clone() };
+        let (a, b, c, e) = (base.clone(), d.clone(), demon.clone(), envoie.clone());
+        std::thread::Builder::new().name("demon".into()).spawn(move || suit(&a, &b, &c, &e)).expect("fil");
+        let fil = Fil { base, envoie: Box::new(envoie), attente, demon };
         std::thread::Builder::new().name("dossiers".into()).spawn(move || fil.tourne(recus)).expect("fil");
-        Self { ordres, attente }
+        d
     }
     pub fn ordonne(&self, o: Ordre) {
         self.attente.fetch_add(1, Ordering::Relaxed);
@@ -44,7 +54,7 @@ impl Dossiers {
     }
 }
 
-struct Fil { base: PathBuf, envoie: Box<dyn Fn(Nouvelle) + Send>, attente: Arc<AtomicUsize> }
+struct Fil { base: PathBuf, envoie: Box<dyn Fn(Nouvelle) + Send>, attente: Arc<AtomicUsize>, demon: Arc<AtomicBool> }
 
 impl Fil {
     fn tourne(&self, recus: Receiver<Ordre>) {
@@ -58,14 +68,20 @@ impl Fil {
         for ordre in recus {
             self.attente.fetch_sub(1, Ordering::Relaxed);
             if store.is_none() {
-                if !matches!(ordre, Ordre::Ajoute(_)) { continue }
+                if !matches!(ordre, Ordre::Ajoute(_)) && !self.base.exists() { continue }
                 match Store::open(&self.base) { Ok(s) => store = Some(s), Err(e) => { self.dit(&e); continue } }
             }
             let s = store.as_ref().expect("ouvert");
-            let encore = !matches!(ordre, Ordre::Arret);
-            if let Err(e) = execute(s, ordre) { self.dit(&e); }
+            let (encore, discret) = (!matches!(ordre, Ordre::Arret), matches!(ordre, Ordre::Veille));
+            let confie = Client::connect(&self.base).map(|mut c| confie(&mut c, s, &ordre));
+            match confie {
+                Some(Ok(())) => {}
+                // Mort en route ? Chaque ordre peut se refaire sans dommage : l'application s'en charge.
+                Some(Err(f)) if fouine_daemon::is_running(&self.base) => (self.envoie)(Nouvelle::Erreur(f.message)),
+                _ => if let Err(e) = execute(s, ordre) { self.dit(&e); },
+            }
             self.montre(store.as_ref());
-            if encore { self.passe(s, false); }
+            if encore { self.passe(s, discret); }
         }
     }
     fn dit(&self, e: &FouineError) { (self.envoie)(Nouvelle::Erreur(e.to_string())); }
@@ -75,14 +91,17 @@ impl Fil {
 
     /// `discret` : la passe du lancement ne se montre que si elle trouve quelque chose à lire.
     fn passe(&self, store: &Store, discret: bool) {
+        if fouine_daemon::is_running(&self.base) { return }
         let montre = |a| (self.envoie)(Nouvelle::Avancement(a));
         if !discret { montre(Some(Avancement { etape: Etape::Parcours, fait: 0, total: 0 })); }
-        let attente = &self.attente;
-        let fin = met_a_jour(store, &|| attente.load(Ordering::Relaxed) > 0, &mut |a| montre(Some(a)));
-        montre(None);
+        let (attente, demon) = (&self.attente, &self.demon);
+        // Un démon qui arrive prend la suite : on ne lit jamais à deux.
+        let fin = met_a_jour(store, &|| attente.load(Ordering::Relaxed) > 0 || demon.load(Ordering::Relaxed), &mut |a| montre(Some(a)));
+        // C'est alors lui qui raconte.
+        if !demon.load(Ordering::Relaxed) { montre(None); }
         match fin {
             // Un autre programme tient déjà l'index à jour : ce n'est pas une panne.
-            Err(e) if discret && fouine_core::store::is_busy(&e) => {}
+            Err(e) if (discret || demon.load(Ordering::Relaxed)) && fouine_core::is_busy(&e) => {}
             Err(e) => self.dit(&e),
             Ok(()) => {}
         }
@@ -90,16 +109,12 @@ impl Fil {
     }
 }
 
-/// LE point par où l'application met l'index à jour. Pour confier ce travail au démon, il suffit
-/// de remplacer ce corps : lui demander une passe, et traduire ce qu'il publie en `Avancement`.
+/// LE point par où l'application met elle-même l'index à jour, quand aucun démon ne le fait.
 fn met_a_jour(store: &Store, stop: &(dyn Fn() -> bool + Sync), raconte: &mut dyn FnMut(Avancement)) -> Result<()> {
     let roots: Vec<RootRecord> = store.roots()?.into_iter().filter(|r| r.enabled).collect();
     if roots.is_empty() { return Ok(()) }
-    let s = Settings::load(Some(store));
-    let lecture = ExtractOptions { images: s.bool(&settings::EXTRACT_IMAGES), media: s.bool(&settings::EXTRACT_MEDIA), ..Default::default() };
-    let extensions = supported_extensions(&lecture);
-    let jobs = s.int(&settings::EXTRACT_JOBS) as usize;
-    let options = Options { crawl: true, extract: true, only: None, jobs, deadline: None, consolidate: true, pinned_roots: s.ids(&settings::PINNED_ROOTS), role: LockRole::App };
+    let Reading { options: lecture, extensions, jobs, pinned, .. } = Reading::load(store, &settings::EXTRACT_JOBS);
+    let options = Options { crawl: true, extract: true, only: None, jobs, deadline: None, consolidate: true, pinned_roots: pinned, role: LockRole::App };
     let readers = WorkerPool::new(Path::new("/proc/self/exe"), jobs, lecture)?;
     let (mut total, mut dernier) = (0, Instant::now());
     Pass { store, extensions: &extensions, readers: &readers, stop }.run(&roots, &options, &mut |e| match e {
@@ -114,9 +129,75 @@ fn met_a_jour(store: &Store, stop: &(dyn Fn() -> bool + Sync), raconte: &mut dyn
     Ok(())
 }
 
+/// Attente avant de remplacer un démon disparu : le service se relance de lui-même.
+const RELANCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 10 } else { 40 });
+
+/// Le fil qui écoute le démon, et guette son retour quand il n'est pas là.
+fn suit(base: &Path, dossiers: &Dossiers, demon: &AtomicBool, envoie: &impl Fn(Nouvelle)) {
+    let mut parti: Option<Instant> = None;
+    loop {
+        if let Some(mut c) = Client::connect(base) {
+            demon.store(true, Ordering::Relaxed);
+            envoie(Nouvelle::Demon(true));
+            let (mut dernier, mut bilan) = (None, None);
+            let _ = c.follow::<()>(|s| {
+                let a = avancement(&s);
+                if dernier != Some(a) { dernier = Some(a); envoie(Nouvelle::Avancement(a)); }
+                let b = s.reports.last().map(|r| (r.pass, r.finished_at));
+                if bilan != Some(b) {
+                    // Une passe finie, ou un démon qu'on découvre : l'index et les dossiers ont pu changer.
+                    bilan = Some(b);
+                    envoie(Nouvelle::Grandi);
+                    dossiers.ordonne(Ordre::Veille);
+                    if let Some(e) = s.reports.last().filter(|r| r.pass > 0).and_then(|r| r.error.as_ref()) { envoie(Nouvelle::Erreur(e.message.clone())); }
+                }
+                None
+            });
+            demon.store(false, Ordering::Relaxed);
+            envoie(Nouvelle::Demon(false));
+            envoie(Nouvelle::Avancement(None));
+            parti = Some(Instant::now());
+        } else if parti.is_some_and(|t| t.elapsed() > RELANCE) {
+            parti = None;
+            dossiers.ordonne(Ordre::Veille);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Ce que le démon publie, dans les mots de la fenêtre. Ses passes automatiques ne se montrent que
+/// lorsqu'elles ont quelque chose à lire.
+fn avancement(s: &Status) -> Option<Avancement> {
+    let a = |etape| Some(Avancement { etape, fait: s.done, total: s.total });
+    match s.phase {
+        Phase::Crawl if s.pass.is_some() => a(Etape::Parcours),
+        Phase::Extract if s.total > 0 => a(Etape::Lecture),
+        Phase::Optimize => a(Etape::Rangement),
+        Phase::Waiting => a(Etape::Attente),
+        _ => None,
+    }
+}
+
+fn confie(c: &mut Client, s: &Store, o: &Ordre) -> std::result::Result<(), Failure> {
+    let regle = |c: &mut Client, id: i64, f: &dyn Fn(&mut StoredRules) -> Result<bool>| {
+        let (mut g, _) = StoredRules::decode(s.ignore_rules_json(id)?.as_deref());
+        if f(&mut g)? { c.ask::<serde_json::Value>(&Request::SetRules { id, rules: g.json() })?; }
+        Ok(())
+    };
+    match o {
+        Ordre::Veille => Ok(()),
+        Ordre::Passe => c.ask::<serde_json::Value>(&Request::Index { roots: vec![], crawl: true, extract: true, only: None }).map(drop),
+        Ordre::Arret => c.ask::<serde_json::Value>(&Request::Stop).map(drop),
+        Ordre::Ajoute(v) => v.iter().try_for_each(|p| c.ask::<Added>(&Request::AddRoot { path: p.clone(), label: None }).map(drop)),
+        Ordre::Retire(id) => c.ask::<serde_json::Value>(&Request::RemoveRoot { id: *id, purge: true }).map(drop),
+        Ordre::Exclus(id, r) => regle(c, *id, &|g| g.add(r).map_err(FouineError::Usage)),
+        Ordre::Inclus(id, r) => regle(c, *id, &|g| Ok(g.remove(r))),
+    }
+}
+
 fn execute(s: &Store, o: Ordre) -> Result<()> {
     match o {
-        Ordre::Passe | Ordre::Arret => Ok(()),
+        Ordre::Veille | Ordre::Passe | Ordre::Arret => Ok(()),
         Ordre::Ajoute(v) => v.iter().try_for_each(|p| s.add_root(p, None).map(|_| ())),
         Ordre::Retire(id) => s.remove_root(id),
         Ordre::Exclus(id, r) => regles(s, id, |g| g.add(&r).map_err(FouineError::Usage)),
@@ -191,6 +272,14 @@ mod tests {
         assert_eq!(dossier_xdg(noms, "DESKTOP", h), Some("/home/a/Bureau".into()));
         assert_eq!(dossier_xdg(noms, "DOCUMENTS", h), Some("/data/docs".into()));
         assert_eq!(dossier_xdg(noms, "DOWNLOAD", h), None);
+    }
+    #[test]
+    fn ce_que_dit_le_demon() {
+        let s = |phase, total, pass| avancement(&Status { phase, total, pass, ..Default::default() }).map(|a| a.etape as u8);
+        assert_eq!(s(Phase::Crawl, 0, None), None);
+        assert_eq!(s(Phase::Crawl, 0, Some(1)), Some(Etape::Parcours as u8));
+        assert_eq!((s(Phase::Extract, 3, None), s(Phase::Extract, 0, None)), (Some(Etape::Lecture as u8), None));
+        assert_eq!((s(Phase::Idle, 0, None), s(Phase::Starting, 0, None)), (None, None));
     }
     #[test]
     fn ajouter_exclure_retirer() {
