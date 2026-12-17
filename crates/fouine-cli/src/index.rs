@@ -1,0 +1,188 @@
+//! `fouine crawl`, `fouine extract`, `fouine index` : la passe, racontée ligne à ligne.
+use crate::{expand, open_writer, out, roots, say, usage};
+use clap::Args;
+use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Store, paths};
+use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
+use fouine_index::{Counters, Event, Options, Pass};
+use std::collections::BTreeSet;
+use std::io::{IsTerminal, Write};
+use std::path::Path;
+use std::process::exit;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Args)]
+pub struct CrawlArgs {
+    /// One folder, by identifier or label (default: all of them)
+    #[arg(long)] root: Option<String>,
+    /// Same walk as --delta: deletions are always detected
+    #[arg(long, conflicts_with = "delta")] full: bool,
+    /// Only write what changed (default)
+    #[arg(long)] delta: bool,
+}
+
+#[derive(Args)]
+pub struct Limits {
+    /// Documents read at the same time, 1 to 4 (default: the `extract.jobs` setting)
+    #[arg(long)] jobs: Option<usize>,
+    /// Stop cleanly after M minutes (exit 4; run again to resume)
+    #[arg(long)] budget_minutes: Option<u64>,
+}
+
+#[derive(Args)]
+pub struct ExtractArgs {
+    #[command(flatten)] limits: Limits,
+    /// A single document, by absolute path or by path relative to its volume; also retries a failed one
+    #[arg(long)] only: Option<String>,
+}
+
+#[derive(Args)]
+pub struct IndexArgs { #[command(flatten)] limits: Limits }
+
+/// Au-delà, la mémoire des lecteurs compte plus que les cœurs.
+const MAX_JOBS: usize = 4;
+
+pub fn crawl(a: CrawlArgs) -> Result<()> {
+    let _ = (a.full, a.delta);
+    let store = open_writer()?;
+    let roots = match &a.root { Some(s) => vec![roots::find(&store, s)?], None => enabled(&store)? };
+    pass(&store, &roots, &Limits { jobs: None, budget_minutes: None }, |o| o.extract = false)
+}
+
+pub fn index(a: IndexArgs) -> Result<()> {
+    let store = open_writer()?;
+    let roots = enabled(&store)?;
+    pass(&store, &roots, &a.limits, |_| {})
+}
+
+pub fn extract(a: ExtractArgs) -> Result<()> {
+    let store = open_writer()?;
+    let only = a.only.as_deref().map(|p| document(&store, p)).transpose()?;
+    let roots: Vec<_> = store.roots()?.into_iter().filter(|r| r.enabled).collect();
+    pass(&store, &roots, &a.limits, |o| { o.crawl = false; o.only = only; })
+}
+
+/// Sans aucune racine, « rien à extraire » se lirait comme un corpus vide.
+fn enabled(store: &Store) -> Result<Vec<RootRecord>> {
+    let all = store.roots()?;
+    if all.is_empty() {
+        eprintln!("fouine: no root registered — add a folder to index with `fouine root add <folder>`");
+        eprintln!("       database: {}", paths::database().display());
+        exit(5);
+    }
+    Ok(all.into_iter().filter(|r| r.enabled).collect())
+}
+
+/// Une faute de frappe répondrait « rien à extraire », comme un corpus à jour.
+fn document(store: &Store, asked: &str) -> Result<i64> {
+    let path = expand(asked);
+    if let Some(id) = store.doc_id_for_path(&path)? { return Ok(id) }
+    let relative = path.to_string_lossy();
+    for v in store.volumes()? {
+        if let Some(id) = store.doc_id(&v.uuid, relative.trim_start_matches('/'))? { return Ok(id) }
+    }
+    usage(format!("no indexed document matches {asked} — `fouine crawl` discovers new files, `fouine why <path>` says why one is left out"))
+}
+
+/// Ce que les réglages disent de la lecture.
+pub struct Reading { pub options: ExtractOptions, pub extensions: BTreeSet<&'static str>, pub jobs: usize, pub pinned: BTreeSet<i64> }
+
+impl Reading {
+    pub fn load(store: &Store) -> Result<Self> {
+        let rows = store.settings_rows()?;
+        let value = |key: &str, env: &str| std::env::var(env).ok().filter(|v| !v.is_empty()).or_else(|| rows.get(key).cloned());
+        let on = |key, env| value(key, env).is_none_or(|v| !matches!(v.to_lowercase().as_str(), "0" | "false" | "no" | "off" | "non" | "faux"));
+        let options = ExtractOptions { images: on("extract.images", "FOUINE_EXTRACT_IMAGES"), media: on("extract.media", "FOUINE_EXTRACT_MEDIA"),
+                                       ..Default::default() };
+        Ok(Self {
+            extensions: supported_extensions(&options), options,
+            jobs: value("extract.jobs", "FOUINE_EXTRACT_JOBS").and_then(|v| v.trim().parse().ok()).unwrap_or(MAX_JOBS).clamp(1, MAX_JOBS),
+            pinned: value("roots.pinned", "FOUINE_PINNED_ROOTS").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect(),
+        })
+    }
+}
+
+fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnce(&mut Options)) -> Result<()> {
+    let deadline = limits.budget_minutes.map(|m| Instant::now() + Duration::from_secs(m.saturating_mul(60).min(1 << 32)));
+    if roots.is_empty() { say!("no active root"); return Ok(()) }
+    let reading = Reading::load(store)?;
+    let jobs = limits.jobs.unwrap_or(reading.jobs);
+    if jobs > MAX_JOBS { say!("--jobs {jobs} capped to {MAX_JOBS}: each reader may need hundreds of megabytes"); }
+    if jobs < 1 { say!("--jobs 0 raised to 1"); }
+    let mut options = Options { crawl: true, extract: true, only: None, jobs: jobs.clamp(1, MAX_JOBS), deadline, consolidate: true,
+                                pinned_roots: reading.pinned, role: LockRole::Cli };
+    adjust(&mut options);
+
+    let readers = WorkerPool::new(&this_program()?, options.jobs, reading.options)?;
+    let stopped = stop_on_signal();
+    let stop = || stopped.load(Ordering::Relaxed);
+    let mut progress = Progress::new();
+    let end = Pass { store, extensions: &reading.extensions, readers: &readers, stop: &stop }.run(roots, &options, &mut |e| {
+        progress.clear();
+        match e {
+            Event::Crawled { root, summary: s } => say!("{}", crawled(&root.label, &s)),
+            Event::RootFailed { root, error } => eprintln!("fouine: [{}] left as it was: {error}", root.label),
+            Event::Warning(w) => out::warn(w),
+            Event::ExtractionStarts { total: 0 } => say!("no document to extract"),
+            Event::Document { counters, .. } => progress.show(counters),
+            Event::Consolidating => progress.note("optimizing the index…"),
+            _ => {}
+        }
+    });
+    progress.clear();
+    let sum = end?;
+    let c = sum.counters;
+    if c.total > 0 {
+        say!("extracted {} · pages {} · queued for OCR {} · skipped {} · failed {}", c.extracted, c.pages, c.queued, c.skipped, c.failed);
+    }
+    if sum.cancelled {
+        eprintln!("fouine: stopped — {} document(s) left, run again to resume", c.total - c.done);
+        exit(130);
+    }
+    // Les autres racines sont à jour ; le code dit que celle-ci ne l'est pas.
+    if let Some((_, e)) = sum.root_failures.first() { exit(e.exit_code()) }
+    if c.left > 0 { return Err(FouineError::BudgetExhausted { remaining: c.left }) }
+    Ok(())
+}
+
+fn crawled(label: &str, s: &CrawlSummary) -> String {
+    let moved = if s.moved > 0 { format!(" · moved {}", s.moved) } else { String::new() };
+    format!("[{label}] seen {} · added {} · updated {} · removed {} · skipped {}{moved}", s.seen, s.added, s.updated, s.removed, s.skipped)
+}
+
+/// L'exécutable, même remplacé par une mise à jour pendant la passe.
+fn this_program() -> Result<std::path::PathBuf> {
+    let same = Path::new("/proc/self/exe");
+    if same.is_file() { return Ok(same.into()) }
+    std::env::current_exe().map_err(|e| FouineError::Extraction(format!("cannot find the fouine program: {e}")))
+}
+
+/// Le premier Ctrl-C arrête proprement, le second tue.
+fn stop_on_signal() -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    for s in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
+        let _ = signal_hook::flag::register_conditional_shutdown(s, 130, flag.clone());
+        let _ = signal_hook::flag::register(s, flag.clone());
+    }
+    flag
+}
+
+/// Une ligne qui se réécrit, sur la sortie d'erreur d'un terminal seulement.
+struct Progress { live: bool, shown: bool, last: Instant }
+
+impl Progress {
+    fn new() -> Self { Self { live: std::io::stderr().is_terminal(), shown: false, last: Instant::now() } }
+    fn note(&mut self, text: &str) {
+        if !self.live { return }
+        eprint!("\r{text}\x1b[K");
+        let _ = std::io::stderr().flush();
+        self.shown = true;
+    }
+    fn show(&mut self, c: &Counters) {
+        if self.last.elapsed() < Duration::from_millis(100) && self.shown { return }
+        self.last = Instant::now();
+        self.note(&format!("{}/{} documents · {} pages", c.done, c.total, c.pages));
+    }
+    fn clear(&mut self) { if std::mem::take(&mut self.shown) { eprint!("\r\x1b[K"); } }
+}
