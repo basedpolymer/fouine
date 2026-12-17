@@ -118,7 +118,7 @@ impl Daemon {
         number
     }
     pub fn publish_queue(&self) {
-        let queued: Vec<u64> = self.todo().jobs.iter().map(|j| j.number).collect();
+        let queued: Vec<u64> = self.todo().jobs.iter().map(|j| j.number).filter(|n| *n > 0).collect();
         self.update(|s| s.queued = queued);
     }
 

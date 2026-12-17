@@ -47,6 +47,14 @@ impl Bench {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+    /// Centièmes de seconde de processeur pris par un fil.
+    fn ticks(&self, thread: &str) -> u64 {
+        fs::read_dir(format!("/proc/{}/task", self.child.id())).unwrap().flatten().filter_map(|t| {
+            let stat = fs::read_to_string(t.path().join("stat")).ok()?;
+            let f: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+            stat.contains(&format!("({thread})")).then(|| f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap())
+        }).sum()
+    }
     fn pages(&self, word: &str) -> i64 {
         self.ask(Request::Search { query: word.into(), limit: 5, offset: 0, names: 0 })["total_pages"].as_i64().unwrap()
     }
@@ -91,6 +99,13 @@ fn de_la_racine_ajoutee_a_l_arret() {
     b.eventually("une règle posée", || b.pages("cathode") == 0);
     b.ask(Request::SetRules { id, rules: None });
     b.eventually("une règle levée", || b.pages("cathode") == 1);
+
+    // Au repos, le fil des passes dort.
+    b.client().follow(|s| (s.phase == Phase::Idle).then_some(())).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let before = b.ticks("passe");
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(b.ticks("passe") - before <= 1);
 
     // Deux demandes pareilles n'en font qu'une ; l'arrêt leur donne un bilan.
     let Queued { pass } = b.client().ask(&Request::Index { roots: vec![id], crawl: true, extract: true, only: None }).unwrap();
