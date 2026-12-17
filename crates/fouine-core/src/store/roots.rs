@@ -3,8 +3,7 @@ use super::docs::{DOC_COLUMNS, doc_row, purge};
 use super::{Store, now};
 use crate::{DocRow, FouineError, Result, RootRecord, VolumeRecord, relpath, volumes};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::Read;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 impl Store {
@@ -27,13 +26,7 @@ impl Store {
     }
 
     pub fn roots(&self) -> Result<Vec<RootRecord>> {
-        self.read(|c| {
-            let mut st = c.prepare_cached("SELECT id, vol_uuid, rel_path, label, enabled FROM roots ORDER BY id")?;
-            let rows = st.query_map([], |r| Ok(RootRecord {
-                id: r.get(0)?, vol_uuid: r.get(1)?, rel_path: r.get(2)?, label: r.get(3)?, enabled: r.get(4)?,
-            }))?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })
+        self.read(places)
     }
 
     /// L'étiquette est aussi celle des documents (`top_folder`). Rend celle qui a été retenue.
@@ -44,8 +37,12 @@ impl Store {
             let (vol, rel) = root_place(c, id)?.ok_or_else(|| unknown_root(id))?;
             let label = unique_label(c, wanted, &vol, &rel)?;
             c.execute("UPDATE roots SET label = ? WHERE id = ?", (&label, id))?;
-            let (n, prefix) = prefix(&rel);
-            c.execute(&format!("UPDATE docs SET top_folder = ?4 WHERE {UNDER}"), (vol, n, prefix, &label))?;
+            let all = places(c)?;
+            for (d, path) in under(c, &vol, &rel)? {
+                // Une racine plus profonde garde son étiquette sur ses documents.
+                if owner(&all, &vol, &path).is_some_and(|o| o.id != id) { continue }
+                c.prepare_cached("UPDATE docs SET top_folder = ? WHERE id = ?")?.execute((&label, d))?;
+            }
             Ok(label)
         })
     }
@@ -54,14 +51,20 @@ impl Store {
         self.write(|c| { c.execute("UPDATE roots SET enabled = ? WHERE id = ?", (enabled, id))?; Ok(()) })
     }
 
-    /// Retire la racine, ses documents et leurs pages.
+    /// Retire la racine, ses documents et leurs pages — sauf ceux d'une autre racine : plus
+    /// profonde, ils sont à elle ; englobante et active, elle les reprend sous son étiquette.
     pub fn remove_root(&self, id: i64) -> Result<()> {
         self.write(|c| {
             let Some((vol, rel)) = root_place(c, id)? else { return Ok(()) };
-            let (n, prefix) = prefix(&rel);
-            let ids: Vec<i64> = c.prepare(&format!("SELECT id FROM docs WHERE {UNDER}"))?
-                .query_map((vol, n, prefix), |r| r.get(0))?.collect::<Result<_, _>>()?;
-            for d in ids { purge(c, d)?; }
+            let all = places(c)?;
+            let heirs: Vec<RootRecord> = all.iter().filter(|r| r.enabled && r.id != id).cloned().collect();
+            for (d, path) in under(c, &vol, &rel)? {
+                if owner(&all, &vol, &path).is_some_and(|o| o.id != id) { continue }
+                match owner(&heirs, &vol, &path) {
+                    Some(h) => { c.prepare_cached("UPDATE docs SET top_folder = ? WHERE id = ?")?.execute((&h.label, d))?; }
+                    None => purge(c, d)?,
+                }
+            }
             c.execute("DELETE FROM roots WHERE id = ?", [id])?;
             Ok(())
         })
@@ -125,6 +128,25 @@ pub(super) fn prefix(rel: &str) -> (i64, String) {
     (p.chars().count() as i64, p)
 }
 
+fn places(c: &Connection) -> Result<Vec<RootRecord>> {
+    let mut st = c.prepare_cached("SELECT id, vol_uuid, rel_path, label, enabled FROM roots ORDER BY id")?;
+    let rows = st.query_map([], |r| Ok(RootRecord {
+        id: r.get(0)?, vol_uuid: r.get(1)?, rel_path: r.get(2)?, label: r.get(3)?, enabled: r.get(4)?,
+    }))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// La racine la plus profonde qui contient ce chemin.
+fn owner<'a>(roots: &'a [RootRecord], vol: &str, path: &str) -> Option<&'a RootRecord> {
+    roots.iter().filter(|r| r.vol_uuid == vol && path.starts_with(&prefix(&r.rel_path).1)).max_by_key(|r| r.rel_path.len())
+}
+
+fn under(c: &Connection, vol: &str, rel: &str) -> Result<Vec<(i64, String)>> {
+    let (n, prefix) = prefix(rel);
+    Ok(c.prepare(&format!("SELECT id, rel_path FROM docs WHERE {UNDER}"))?
+        .query_map((vol, n, prefix), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+}
+
 pub(super) fn root_place(c: &Connection, id: i64) -> Result<Option<(String, String)>> {
     Ok(c.query_row("SELECT vol_uuid, rel_path FROM roots WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?)
@@ -151,32 +173,15 @@ fn unique_label(c: &Connection, wanted: &str, vol: &str, rel: &str) -> Result<St
     Ok((2..).map(|n| format!("{wanted} {n}")).find(|l| !taken.contains(l)).unwrap())
 }
 
-/// Lit vraiment un octet sous cette racine : un dossier peut se lister et refuser ses fichiers.
-pub fn probe_root(path: &Path) -> Result<()> {
-    let refuse = |reason: String| Err(FouineError::RootUnreadable { path: path.display().to_string(), reason });
-    let why = |e: std::io::Error| match e.kind() {
-        std::io::ErrorKind::PermissionDenied => "read denied (file permissions)".to_owned(),
-        std::io::ErrorKind::NotFound => "folder not found (moved, renamed or deleted)".to_owned(),
+/// Ce dossier se laisse-t-il lister ? AUCUN fichier n'est ouvert : le premier venu peut être un secret.
+pub(super) fn probe_root(path: &Path) -> Result<()> {
+    let tried = std::fs::metadata(path).and_then(|m| {
+        if m.is_dir() { std::fs::read_dir(path)?.next().transpose().map(drop) }
+        else { Ok(rustix::fs::access(path, rustix::fs::Access::READ_OK)?) }
+    });
+    tried.map_err(|e| FouineError::RootUnreadable { path: path.display().to_string(), reason: match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "read denied (file permissions)".into(),
+        std::io::ErrorKind::NotFound => "folder not found (moved, renamed or deleted)".into(),
         _ => e.to_string(),
-    };
-    let one_byte = |p: &Path| std::fs::File::open(p).and_then(|mut f| f.read(&mut [0]));
-    let meta = match std::fs::metadata(path) { Ok(m) => m, Err(e) => return refuse(why(e)) };
-    if !meta.is_dir() { return one_byte(path).map(|_| ()).or_else(|e| refuse(why(e))) }
-    let (mut queue, mut visited, mut last) = (VecDeque::from([path.to_path_buf()]), 0, None);
-    while let Some(dir) = queue.pop_front().filter(|_| visited < 64) {
-        visited += 1;
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) if dir == path => return refuse(why(e)),
-            Err(_) => continue,
-        };
-        for e in entries.flatten().filter(|e| !e.file_name().as_encoded_bytes().starts_with(b".")) {
-            match e.file_type() {
-                Ok(t) if t.is_file() => match one_byte(&e.path()) { Ok(_) => return Ok(()), Err(e) => last = Some(why(e)) },
-                Ok(t) if t.is_dir() => queue.push_back(e.path()),
-                _ => {}
-            }
-        }
-    }
-    last.map_or(Ok(()), refuse)
+    } })
 }

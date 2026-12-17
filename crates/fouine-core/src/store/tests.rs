@@ -1,4 +1,5 @@
 use super::testing::*;
+use super::roots::probe_root;
 use super::*;
 use crate::*;
 
@@ -300,4 +301,42 @@ fn listes() {
     assert_eq!(db.documents_changed(0.0, 9).unwrap().len(), 2);
     assert_eq!(db.warm_vocabulary_with(&["mot neuf".into()]).unwrap(), 2);
     assert_eq!(db.warm_vocabulary_with(&["mot neuf".into()]).unwrap(), 0);
+}
+
+#[test]
+fn racines_emboitees() {
+    let db = db();
+    let home = db.dir.path().join("maison");
+    std::fs::create_dir_all(home.join("Cours/TD")).unwrap();
+    let add = |p: &str| db.add_root(&home.join(p), None).unwrap();
+    let (all, cours, td) = (add(""), add("Cours"), add("Cours/TD"));
+    let roots = db.roots().unwrap();
+    let doc = |rel: &str, label: &str| db.upsert_doc(&DocRecord { vol_uuid: roots[0].vol_uuid.clone(), top_folder: label.into(),
+        ..record(&format!("{}/{rel}", roots[0].rel_path)) }).unwrap();
+    let (a, b, c) = (doc("a.pdf", "maison"), doc("Cours/b.pdf", "Cours"), doc("Cours/TD/c.pdf", "TD"));
+    db.complete_ocr(b, 1, &ocr_page("une page bien reconnue ici", 0.9)).unwrap();
+    let label = |id| db.doc_row(id).unwrap().map(|d| d.record.top_folder);
+    db.set_root_label(all, "Tout").unwrap();
+    assert_eq!([a, b, c].map(label), [Some("Tout".into()), Some("Cours".into()), Some("TD".into())]);
+    db.remove_root(cours).unwrap();
+    assert_eq!([a, b, c].map(label), [Some("Tout".into()), Some("Tout".into()), Some("TD".into())]);
+    assert!(db.page_text(b, 1).unwrap().is_some(), "l'OCR reste");
+    db.remove_root(all).unwrap();
+    assert_eq!([a, b, c].map(label), [None, None, Some("TD".into())]);
+    db.remove_root(td).unwrap();
+    assert_eq!(db.docs_count(), 0);
+}
+
+#[test]
+fn la_sonde_n_ouvre_aucun_fichier() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("cle.txt");
+    std::fs::write(&secret, "x").unwrap();
+    // Illisible : l'ouvrir échouerait, et la racine serait refusée.
+    std::fs::set_permissions(&secret, Permissions::from_mode(0o000)).unwrap();
+    probe_root(dir.path()).unwrap();
+    std::fs::set_permissions(dir.path(), Permissions::from_mode(0o000)).unwrap();
+    assert!(probe_root(dir.path()).unwrap_err().to_string().contains("read denied"));
+    std::fs::set_permissions(dir.path(), Permissions::from_mode(0o700)).unwrap();
+    assert!(probe_root(&dir.path().join("absent")).unwrap_err().to_string().contains("not found"));
 }

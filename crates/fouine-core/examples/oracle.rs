@@ -100,7 +100,7 @@ fn bench(store: &Store, file: &str) {
     let mut times = Vec::new();
     for q in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let mut best = f64::INFINITY;
-        for _ in 0..3 {
+        for _ in 0..8 {
             let t = Instant::now();
             run(store, q, &["--limit", "50"]).unwrap();
             best = best.min(t.elapsed().as_secs_f64() * 1000.0);
