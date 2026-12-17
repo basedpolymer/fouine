@@ -168,8 +168,8 @@ impl File {
     }
 }
 
-/// Le texte reconnu d'un scan, posé sur son image : le moteur ne donne que la boîte des lignes, la
-/// place de chaque lettre se déduit de sa largeur habituelle.
+/// Le texte reconnu d'un scan, posé sur son image : chaque mot dans sa boîte, ou toute la ligne dans la
+/// sienne si l'index ne connaît pas les mots. Les lettres s'y partagent la place selon leur largeur habituelle.
 pub fn calque(lignes: &[fouine_core::OcrLine], taille: (f32, f32)) -> Texte {
     let large = |c: char| match c {
         'i' | 'l' | 'j' | 'I' | '.' | ',' | ';' | ':' | '\'' | '’' | '!' | '|' => 0.5,
@@ -177,17 +177,25 @@ pub fn calque(lignes: &[fouine_core::OcrLine], taille: (f32, f32)) -> Texte {
         'm' | 'w' | 'M' | 'W' => 1.6, c if c.is_uppercase() => 1.3, _ => 1.,
     };
     let (mut s, mut boites) = (String::new(), vec![]);
-    for l in lignes.iter().filter(|l| !l.text.trim().is_empty() && [l.x, l.y, l.w, l.h].iter().all(|v| v.is_finite())) {
-        let total: f32 = l.text.chars().map(large).sum();
-        let (mut x, y, w, h) = (l.x as f32 * taille.0, (1. - l.y - l.h) as f32 * taille.1, l.w as f32 * taille.0, l.h as f32 * taille.1);
-        for c in l.text.chars() {
+    let mut pose = |texte: &str, [x, y, w, h]: [f64; 4]| {
+        let total: f32 = texte.chars().map(large).sum();
+        let (mut x, y, w, h) = (x as f32 * taille.0, (1. - y - h) as f32 * taille.1, w as f32 * taille.0, h as f32 * taille.1);
+        for c in texte.chars() {
             let pas = w * large(c) / total;
             s.push(c);
             boites.push(if c.is_whitespace() { [0.; 4] } else { [x, y, pas, h] });
             x += pas;
         }
-        s.push('\n');
-        boites.push([0.; 4]);
+    };
+    for l in lignes.iter().filter(|l| !l.text.trim().is_empty() && [l.x, l.y, l.w, l.h].iter().all(|v| v.is_finite())) {
+        let mots: Vec<&str> = l.text.split_whitespace().collect();
+        if mots.len() == l.words.len() && l.words.iter().all(|m| [m.x, m.y, m.w, m.h].iter().all(|v| v.is_finite())) {
+            for (i, (mot, m)) in mots.iter().zip(&l.words).enumerate() {
+                if i > 0 { pose(" ", [0.; 4]); }
+                pose(mot, [m.x, m.y, m.w, m.h]);
+            }
+        } else { pose(&l.text, [l.x, l.y, l.w, l.h]); }
+        pose("\n", [0.; 4]);
     }
     (s, boites)
 }
@@ -197,11 +205,20 @@ mod tests {
     use super::*;
     #[test]
     fn le_calque_couvre_la_ligne() {
-        let l = fouine_core::OcrLine { text: "le mot".into(), x: 0.1, y: 0.8, w: 0.5, h: 0.05, confidence: 1. };
+        let l = fouine_core::OcrLine { text: "le mot".into(), x: 0.1, y: 0.8, w: 0.5, h: 0.05, confidence: 1., words: vec![] };
         let (s, b) = calque(&[l], (600., 800.));
         assert_eq!((s.as_str(), b.len()), ("le mot\n", 7));
         // L'origine de la base est en bas, celle de l'écran en haut.
         assert!((b[0][0] - 60.).abs() < 0.1 && (b[0][1] - 120.).abs() < 0.1);
         assert!((b[5][0] + b[5][2] - 360.).abs() < 0.1 && b[3][0] > b[1][0] + b[1][2]);
+    }
+    #[test]
+    fn le_calque_suit_les_mots() {
+        use fouine_core::WordBox;
+        let words = vec![WordBox { x: 0.1, y: 0.8, w: 0.1, h: 0.05 }, WordBox { x: 0.5, y: 0.8, w: 0.1, h: 0.05 }];
+        let l = fouine_core::OcrLine { text: "le mot".into(), x: 0.1, y: 0.8, w: 0.5, h: 0.05, confidence: 1., words };
+        let (s, b) = calque(&[l], (600., 800.));
+        assert_eq!((s.as_str(), b.len()), ("le mot\n", 7));
+        assert!((b[1][0] + b[1][2] - 120.).abs() < 0.1 && (b[3][0] - 300.).abs() < 0.1 && (b[5][0] + b[5][2] - 360.).abs() < 0.1);
     }
 }
