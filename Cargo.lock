@@ -231,12 +231,14 @@ dependencies = [
  "chardetng",
  "encoding_rs",
  "fouine-core",
+ "html-escape",
  "pdfium-render",
  "quick-xml",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-normalization",
  "whatlang",
 ]
 
@@ -313,6 +315,12 @@ checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
 dependencies = [
  "hashbrown 0.17.2",
 ]
+
+[[package]]
+name = "html-escape"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9356095b4b41197bba32173600e1582792cda618f65d12f68e2e77d273413c5"
 
 [[package]]
 name = "indexmap"

@@ -25,6 +25,9 @@ fn pdfium() -> Result<&'static Pdfium> {
     LIBRARY.get_or_init(library).as_ref().map_err(|e| FouineError::Extraction(e.clone()))
 }
 
+/// À vérifier une fois avant une passe : sans PDFium, chaque PDF échouerait un par un.
+pub fn check_pdfium() -> Result<()> { pdfium().map(|_| ()) }
+
 pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let document = pdfium()?.load_pdf_from_file(path, None).map_err(|e| match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => FouineError::Skipped("password-protected PDF".into()),

@@ -155,7 +155,10 @@ fn entity(name: &str) -> Option<String> {
     let Some(number) = name.strip_prefix('#') else {
         // Un trait d'union conditionnel couperait le mot dans l'index.
         if name == "shy" { return Some(String::new()); }
-        return quick_xml::escape::resolve_html5_entity(name).map(Into::into);
+        // (La table de quick-xml tronque les lettres grecques.)
+        let whole = format!("&{name};");
+        let text = html_escape::decode_html_entities(&whole);
+        return (text != whole).then(|| text.into_owned());
     };
     let code = match number.strip_prefix(['x', 'X']) { Some(hex) => u32::from_str_radix(hex, 16), None => number.parse() }.ok()?;
     let c = char::from_u32(code)?;

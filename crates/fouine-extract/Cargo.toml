@@ -18,7 +18,9 @@ pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfi
 encoding_rs = "0.8"
 chardetng = "1"
 whatlang = "0.18"
-quick-xml = { version = "0.42", features = ["escape-html"] }
+quick-xml = "0.42"
+html-escape = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true
+unicode-normalization.workspace = true

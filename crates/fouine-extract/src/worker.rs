@@ -143,20 +143,23 @@ impl Drop for Reader {
 struct Pool { idle: Vec<Reader>, busy: usize }
 
 /// Des lecteurs réutilisés, relancés s'ils tombent, tués à l'échéance.
-pub struct WorkerPool { program: PathBuf, workers: usize, options: ExtractOptions, pool: Mutex<Pool>, freed: Condvar }
+pub struct WorkerPool { program: PathBuf, workers: usize, options: ExtractOptions, timeout: Option<Duration>, pool: Mutex<Pool>, freed: Condvar }
 
 impl WorkerPool {
     /// `program` : l'exécutable qui comprend [`WORKER_ARG`] ; d'ordinaire `std::env::current_exe()`.
     pub fn new(program: &Path, workers: usize, options: ExtractOptions) -> Result<Self> {
         if !program.is_file() { return Err(FouineError::Usage(format!("reader program not found: {}", program.display()))); }
-        Ok(Self { program: program.into(), workers: workers.max(1), options, pool: Mutex::default(), freed: Condvar::new() })
+        Ok(Self { program: program.into(), workers: workers.max(1), options, timeout: None, pool: Mutex::default(), freed: Condvar::new() })
     }
+
+    /// La même échéance pour tous les documents, au lieu de celle que donne la taille.
+    pub fn with_timeout(mut self, limit: Duration) -> Self { self.timeout = Some(limit); self }
 
     /// Bloquant, appelable de plusieurs fils à la fois. `stop` est sondé pendant l'attente ;
     /// vrai rend `Cancelled`.
     pub fn extract(&self, path: &Path, ext: &str, stop: &(dyn Fn() -> bool + Sync)) -> Result<Extraction> {
         let request = Request { path: path.into(), ext: ext.into(), options: self.options.clone() };
-        let limit = deadline(path);
+        let limit = self.timeout.unwrap_or_else(|| deadline(path));
         let (slot, mut reader) = Slot::take(self, stop)?;
         for attempt in 0.. {
             let mut current = match reader.take() {

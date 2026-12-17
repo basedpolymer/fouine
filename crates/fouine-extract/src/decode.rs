@@ -66,12 +66,26 @@ fn legacy(data: &[u8], declared: Option<&str>) -> Option<String> {
     let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
     detector.feed(&data[..data.len().min(1 << 20)], true);
     // L'indice « fr » départage les encodages d'Europe sur un texte court.
-    let guess = detector.guess(Some(b"fr"), chardetng::Utf8Detection::Deny);
+    let mut guess = detector.guess(Some(b"fr"), chardetng::Utf8Detection::Deny);
+    // Quelques octets hauts parmi des lettres ASCII : du texte latin, quoi qu'en dise le détecteur.
+    if !latin(guess) && ascii_dominates(data) { guess = WINDOWS_1252; }
+    // Pas une espace en quatre cents octets d'un alphabet : des données, pas des mots.
+    if guess.is_single_byte() && data.len() > 400 && !data.iter().any(u8::is_ascii_whitespace) { return None; }
     strict(guess).or_else(|| strict(WINDOWS_1252)).or_else(|| {
         // Quelques octets hors table, ou un UTF-8 abîmé : le texte vaut mieux qu'un refus.
         let text = if mostly_utf8(data) { String::from_utf8_lossy(data) } else { guess.decode(data).0 };
         plausible(&text).then(|| text.into_owned())
     })
+}
+
+fn latin(e: &'static Encoding) -> bool {
+    matches!(e.name(), "windows-1250" | "windows-1252" | "windows-1254" | "windows-1257" | "windows-1258"
+        | "ISO-8859-2" | "ISO-8859-4" | "ISO-8859-13" | "ISO-8859-15" | "ISO-8859-16")
+}
+
+fn ascii_dominates(data: &[u8]) -> bool {
+    let high = data.iter().filter(|b| **b >= 0x80).count();
+    data.iter().filter(|b| b.is_ascii_alphabetic()).count() > high
 }
 
 fn mostly_utf8(data: &[u8]) -> bool {
