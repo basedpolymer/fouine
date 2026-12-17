@@ -2,7 +2,7 @@
 use crate::{ExtractOptions, MAX_PAGE, date, paginate};
 use fouine_core::{DocMeta, Extraction, FouineError, PageSource, PageText, Result};
 use pdfium_render::prelude::*;
-use std::{path::{Path, PathBuf}, sync::OnceLock};
+use std::{collections::HashSet, path::{Path, PathBuf}, sync::OnceLock};
 
 /// `FOUINE_PDFIUM`, à côté de l'exécutable, puis le système.
 fn library() -> std::result::Result<Pdfium, String> {
@@ -41,6 +41,7 @@ fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractO
     let document = document.map_err(|e| match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => FouineError::Skipped("password-protected PDF".into()),
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::SecurityError) => FouineError::Skipped("PDF with an unsupported protection".into()),
+        PdfiumError::PdfiumLibraryInternalError(e) => FouineError::Extraction(format!("unreadable PDF: {e:?}")),
         e => FouineError::Extraction(format!("unreadable PDF: {e}")),
     })?;
     let count = document.pages().len() as u32;
@@ -70,10 +71,11 @@ const MAX_BOOKMARKS: usize = 5_000;
 /// Les signets, dans l'ordre où le lecteur les verrait.
 fn chapters(document: &PdfDocument, meta: &mut DocMeta) {
     let mut todo: Vec<(PdfBookmark, u8)> = document.bookmarks().root().map(|b| (b, 1)).into_iter().collect();
+    let mut seen = HashSet::new();
     for _ in 0..MAX_BOOKMARKS {
         let Some((mark, level)) = todo.pop() else { return };
         // (PDFium suit aussi l'action du signet quand il n'a pas de destination.)
-        if let (Some(title), Some(page)) = (mark.title(), mark.destination().and_then(|d| d.page_index().ok())) {
+        if let (Some(title), Some(page)) = (mark.title(), mark.destination().and_then(|d| d.page_index().ok())) && seen.insert((level, page, title.clone())) {
             paginate::add_chapter(meta, page as u32 + 1, level, &title);
         }
         todo.extend(mark.next_sibling().map(|b| (b, level)));
@@ -98,12 +100,26 @@ fn page_text(text: &PdfPageText) -> String {
     out
 }
 
+/// Des outils écrivent de l'UTF-8 là où le format attend un octet par lettre : « FrÃ©dÃ©ric ».
+fn mended(value: &str) -> String {
+    let bytes: Option<Vec<u8>> = value.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect();
+    bytes.filter(|b| !b.is_ascii()).and_then(|b| String::from_utf8(b).ok()).unwrap_or_else(|| value.into())
+}
+
 fn metadata(document: &PdfDocument) -> DocMeta {
-    let get = |tag| document.metadata().get(tag).map(|t| t.value().trim().to_string()).filter(|v| !v.is_empty());
+    let get = |tag| document.metadata().get(tag).map(|t| mended(t.value().trim())).filter(|v| !v.is_empty());
     DocMeta {
         title: get(PdfDocumentMetadataTagType::Title),
         author: get(PdfDocumentMetadataTagType::Author),
         doc_date: get(PdfDocumentMetadataTagType::CreationDate).and_then(|d| date::parse(&d)),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn titres_mal_encodes() {
+        for (raw, want) in [("FrÃ©dÃ©ric", "Frédéric"), ("Frédéric", "Frédéric"), ("œuvre Ã©", "œuvre Ã©"), ("plain", "plain")] { assert_eq!(super::mended(raw), want); }
     }
 }

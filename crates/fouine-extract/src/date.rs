@@ -37,7 +37,7 @@ fn separated(text: &str) -> Option<(i64, i64, i64)> {
 /// PDF : `D:20240305…`.
 fn compact(text: &str) -> Option<(i64, i64, i64)> {
     let body = text.strip_prefix("D:").or_else(|| text.strip_prefix("d:")).unwrap_or(text);
-    let head = body.get(..8)?;
+    let head = body.get(..8).filter(|h| h.is_ascii())?;
     Some((number(&head[..4])?, number(&head[4..6])?, number(&head[6..])?))
 }
 
@@ -89,7 +89,7 @@ mod tests {
     }
     #[test]
     fn refuse_les_dates_impossibles() {
-        for s in ["", "1900-01-01", "0001-01-01", "2024-02-30", "2023-02-29", "2099-01-01", "hier", "2024-3-5", "é2024030"] {
+        for s in ["", "1900-01-01", "0001-01-01", "2024-02-30", "2023-02-29", "2099-01-01", "hier", "2024-3-5", "é2024030", "202é0305"] {
             assert_eq!(parse_at(s, 20_000), None, "{s}");
         }
     }
