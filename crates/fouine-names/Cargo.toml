@@ -13,6 +13,7 @@ workspace = true
 fouine-core.workspace = true
 fouine-crawl.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 memmap2 = "0.9"
 memchr = "2"

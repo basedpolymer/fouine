@@ -67,6 +67,13 @@ impl Plan {
         else { Class::System }
     }
 
+    pub fn user_places(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self.mounts.iter().filter(|m| self.class(m) == Class::User).cloned().collect();
+        if !out.iter().any(|m| self.home.starts_with(m)) { out.push(self.home.clone()); }
+        out.sort();
+        out
+    }
+
     /// `threads` : 1 pour un travail de fond. `None` si `stop` l'a interrompu.
     pub fn walk(&self, threads: usize, stop: &(dyn Fn() -> bool + Sync)) -> Option<(Index, Report)> {
         let built_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());

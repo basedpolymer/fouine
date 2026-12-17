@@ -38,7 +38,7 @@ impl Query {
         let (mut best, total, seen) = self.rank(v, limit, &exact, false);
         if total >= FEW { return best }
         // Un mot qui existe est cru tel quel ; si tous existent sans jamais se croiser, on doute de tous.
-        let mut doubt = u8::MAX & !seen;
+        let mut doubt = !seen;
         if total == 0 && (0..self.words.len()).all(|w| seen >> w & 1 != 0 || tolerance(&self.words[w]) == 0) { doubt = u8::MAX; }
         let mut close = exact.clone();
         let parts = pieces(v.vocab, if v.vocab.len() < 200_000 { 1 } else { threads() });

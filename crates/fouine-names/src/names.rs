@@ -2,12 +2,13 @@
 use crate::index::Index;
 use crate::search::{Found, Query};
 use crate::walk::{Plan, Report};
-use fouine_core::{FouineError, Result, Store, parse};
+use fouine_core::{FouineError, Result, Store, parse, query::dates};
 use fouine_crawl::exclusions;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NameHit {
@@ -55,6 +56,8 @@ impl Names {
     pub fn built_at(&self) -> u64 { self.index.built_at }
     /// Entrées apparues depuis le parcours.
     pub fn recent(&self) -> usize { self.recent.as_ref().map_or(0, Index::len) }
+    /// Là où vivent les fichiers de l'utilisateur : son dossier, et les disques branchés.
+    pub fn places_to_watch() -> Vec<PathBuf> { Plan::now().user_places() }
     /// Les disques ne sont plus ceux du parcours.
     pub fn is_outdated(&self) -> bool { self.plan != Plan::now() }
 
@@ -112,6 +115,18 @@ impl Names {
         if q.terms.is_empty() || q.filters_documents() { return vec![] }
         self.search_where(&q.terms.join(" "), limit, |p| !matches!(store.doc_id_for_path(p), Ok(Some(_))))
     }
+}
+
+/// La réponse JSON, la même dans la commande et dans le démon.
+pub fn answer(names: &Names, found: &[NameHit], took: Duration) -> Value {
+    let files: Vec<_> = found.iter().map(|h| {
+        let text = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+        let mut out = json!({"path": h.path.to_string_lossy(), "name": text(h.path.file_name()), "folder": text(h.path.parent().map(Path::as_os_str)),
+                             "is_dir": h.is_dir, "size": h.size, "modified": dates::day(h.modified as f64)});
+        if h.approximate { out["approximate"] = true.into(); }
+        out
+    }).collect();
+    json!({"files": files, "entries": names.len(), "age_seconds": names.age(), "elapsed_ms": (took.as_secs_f64() * 100_000.0).round() / 100.0})
 }
 
 #[cfg(test)]

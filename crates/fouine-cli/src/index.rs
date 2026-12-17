@@ -2,10 +2,9 @@
 use crate::{expand, open_writer, out, roots, say, usage};
 use clap::Args;
 use fouine_core::settings::{self, Kind};
-use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Settings, Store, paths};
-use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
-use fouine_index::{Counters, Event, Options, Pass};
-use std::collections::BTreeSet;
+use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Store, paths};
+use fouine_extract::WorkerPool;
+use fouine_index::{Counters, Event, Options, Pass, Reading};
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::process::exit;
@@ -83,17 +82,10 @@ fn document(store: &Store, asked: &str) -> Result<i64> {
     usage(format!("no indexed document matches {asked} — `fouine crawl` discovers new files, `fouine why <path>` says why one is left out"))
 }
 
-/// Ce que les réglages disent de la lecture.
-pub struct Reading { pub options: ExtractOptions, pub extensions: BTreeSet<&'static str>, pub jobs: usize, pub pinned: BTreeSet<i64> }
-
-impl Reading {
-    pub fn load(store: &Store) -> Self {
-        let s = Settings::load(Some(store));
-        for w in &s.warnings { out::warn(w); }
-        let options = ExtractOptions { images: s.bool(&settings::EXTRACT_IMAGES), media: s.bool(&settings::EXTRACT_MEDIA), ..Default::default() };
-        Self { extensions: supported_extensions(&options), options, jobs: s.int(&settings::EXTRACT_JOBS) as usize,
-               pinned: s.ids(&settings::PINNED_ROOTS) }
-    }
+pub fn reading(store: &Store) -> Reading {
+    let r = Reading::load(store, &settings::EXTRACT_JOBS);
+    for w in &r.warnings { out::warn(w); }
+    r
 }
 
 /// `--jobs` ramené aux bornes du réglage, et dit.
@@ -107,7 +99,7 @@ fn jobs(asked: usize) -> usize {
 fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnce(&mut Options)) -> Result<()> {
     let deadline = limits.budget_minutes.map(|m| Instant::now() + Duration::from_secs(m.saturating_mul(60).min(1 << 32)));
     if roots.is_empty() { say!("no active root"); return Ok(()) }
-    let reading = Reading::load(store);
+    let reading = reading(store);
     let mut options = Options { crawl: true, extract: true, only: None, jobs: limits.jobs.map_or(reading.jobs, jobs), deadline, consolidate: true,
                                 pinned_roots: reading.pinned, role: LockRole::Cli };
     adjust(&mut options);

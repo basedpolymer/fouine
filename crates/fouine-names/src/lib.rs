@@ -10,7 +10,7 @@ mod search;
 mod walk;
 
 pub use index::Index;
-pub use names::{NameHit, Names, path_for};
+pub use names::{NameHit, Names, answer, path_for};
 pub use walk::{Plan, Report};
 
 use fouine_core::text;
