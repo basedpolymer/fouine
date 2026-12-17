@@ -14,10 +14,17 @@ pub struct Theme {
     pub choix: Color, pub surligneur: Color, pub sur: Color, pub sombre: bool,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Choix { #[default] Systeme, Clair, Sombre, Noctalia }
 impl Choix {
-    pub const TOUS: [(Self, &'static str); 4] = [(Self::Systeme, "Comme le système"), (Self::Clair, "Clair"), (Self::Sombre, "Sombre"), (Self::Noctalia, "Noctalia")];
+    pub const TOUS: [(Self, &'static str); 4] = [(Self::Systeme, "Système"), (Self::Clair, "Clair"), (Self::Sombre, "Sombre"), (Self::Noctalia, "Noctalia")];
+    /// À côté de l'index : les essais, qui ont le leur, ne touchent pas au choix de Mathis.
+    fn fichier() -> std::path::PathBuf { fouine_core::paths::database().with_extension("app.json") }
+    pub fn lu() -> Self {
+        let v: Option<Value> = std::fs::read(Self::fichier()).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        v.and_then(|v| Self::TOUS.into_iter().find(|c| v["apparence"] == format!("{:?}", c.0)).map(|c| c.0)).unwrap_or_default()
+    }
+    pub fn garde(self) -> std::io::Result<()> { std::fs::write(Self::fichier(), serde_json::json!({ "apparence": format!("{self:?}") }).to_string()) }
 }
 
 fn hex(c: u32) -> Color { Color::srgb(c) }
@@ -81,6 +88,7 @@ fn communautaire() -> Option<[Theme; 2]> {
 }
 
 const fn ui(size: f32, weight: f32, line_height: f32) -> TextStyle { TextStyle { line_height, ..TextStyle::new(size, weight) } }
+pub const TITRE: TextStyle = ui(24., 650., 31.);
 pub const SAISIE: TextStyle = ui(18., 500., 26.);
 pub const CORPS: TextStyle = ui(15., 400., 21.);
 pub const FORT: TextStyle = ui(15., 650., 21.);

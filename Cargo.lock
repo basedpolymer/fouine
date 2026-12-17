@@ -346,11 +346,14 @@ name = "fouine-app"
 version = "2.0.0-dev"
 dependencies = [
  "fouine-core",
+ "fouine-crawl",
  "fouine-extract",
+ "fouine-index",
  "pdfium-render",
  "rune",
  "rune-kit-core",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

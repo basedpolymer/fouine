@@ -1,0 +1,105 @@
+//! Le premier lancement et les réglages : les dossiers, ce qu'on y laisse de côté, l'apparence.
+use crate::dossiers::{Dossier, Ordre};
+use crate::etat::Etat;
+use crate::theme::{self, Choix, Theme};
+use crate::vue::{avancement, barre, bouton, lien, mot, pluriel};
+use fouine_crawl::policy;
+use rune::{Cursor, El, ScrollSpec, Tx, col, el, row, text_input};
+
+const JAMAIS: &str = "Jamais lus, même dans un dossier choisi : ce qui est caché, les caches, les dépendances de projets, les clés et les mots de passe.";
+
+/// Le geste principal d'un écran : plein, à l'encre.
+fn plein(cle: &str, nom: &str, t: &Theme) -> El {
+    row().key(cle).role("button").label(nom).focusable(true).h(36.).px(15.).center().radius(6.).fill(t.encre).cursor(Cursor::Pointer).child(mot(nom, theme::FORT, t.papier))
+}
+
+pub fn accueil(s: &Etat, t: &Theme, l: f32) -> El {
+    let home = fouine_core::paths::home();
+    let choix = s.proposes.iter().enumerate().map(|(i, (p, oui))| {
+        let nom = if *p == home { "Tout le dossier personnel".into() } else { p.file_name().map_or_else(|| policy::display(p), |n| n.to_string_lossy().into_owned()) };
+        row().key(format!("propose-{i}")).role("checkbox").label(nom.clone()).focusable(true).w_full().px(12.).py(9.).gap(12.).items_center().radius(7.).cursor(Cursor::Pointer)
+            .hover(t.encre.alpha(0.05))
+            .child(row().size(18., 18.).center().radius(4.).border(1.5, if *oui { t.encre } else { t.doux }).fill(if *oui { t.encre } else { t.papier })
+                .children(oui.then(|| mot("✓", theme::PETIT_FORT, t.papier))))
+            .child(col().grow(1.).min_w(0.).child(mot(nom, theme::FORT, t.encre).truncate()).child(mot(policy::display(p), theme::PETIT, t.doux).truncate_middle()))
+            .on_press(move |s: &mut Etat| s.proposes[i].1 ^= true)
+    });
+    let page = col().w((l - 48.).min(620.)).fill(t.papier).radius(3.).shadow(1., 3., rune::Color::BLACK.alpha(0.16)).px(44.).py(38.).gap(18.)
+        .child(mot("Quels dossiers lire ?", theme::TITRE, t.encre))
+        .child(mot("Fouine lit tes documents une fois, puis y retrouve n’importe quel mot, à la page. Tout reste sur cette machine, et aucun de tes fichiers n’est modifié.", theme::CORPS, t.encre).wrap().w_full())
+        .child(col().w_full().gap(2.).children(choix))
+        .child(row().w_full().gap(10.).items_center().flex_wrap()
+            .child(plein("commencer", "Lire ces dossiers", t).on_press(|s: &mut Etat, tx: &mut Tx| s.commence(tx)))
+            .child(bouton("autre", "Choisir un autre dossier…", t).h(36.).on_press(|s: &mut Etat, tx: &mut Tx| s.choisit_dossier(tx))))
+        .child(mot(JAMAIS, theme::PETIT, t.doux).wrap().w_full());
+    barre(col().key("accueil").scroll(ScrollSpec { stick_bottom: false }).w_full().grow(1.).min_h(0.).items_center().py(56.).child(page), t).w_full().grow(1.).min_h(0.)
+}
+
+pub fn panneau(s: &Etat, t: &Theme, boite: El, (l, h): (f32, f32)) -> El {
+    let large = (l - 40.).min(680.);
+    let haut = (h - 60.).min(760.);
+    let titre = |nom: &str| mot(nom, theme::FORT, t.encre);
+    let mut dossiers = col().w_full().gap(10.);
+    for d in s.dossiers.iter().flatten() { dossiers = dossiers.child(dossier(s, d, t)); }
+    let mut gestes = row().w_full().gap(10.).items_center().flex_wrap().child(bouton("ajouter", "Ajouter un dossier…", t).on_press(|s: &mut Etat, tx: &mut Tx| s.choisit_dossier(tx)));
+    gestes = match avancement(s, t) {
+        Some(a) => gestes.child(a),
+        None => gestes.child(bouton("relire", "Relire maintenant", t).on_press(|s: &mut Etat| s.ordonne(Ordre::Passe))),
+    };
+    let habits = Choix::TOUS.into_iter().filter(|c| c.0 != Choix::Noctalia || s.noctalia.is_some()).map(|(c, nom)| {
+        let ici = s.apparence == c;
+        row().key(format!("app-{nom}")).role("radio").label(nom).focusable(true).h(32.).px(13.).center().radius(6.).cursor(Cursor::Pointer)
+            .fill(if ici { t.encre } else { t.papier }).border(1., if ici { t.encre } else { t.trait_ })
+            .child(mot(nom, theme::CORPS, if ici { t.papier } else { t.encre })).on_press(move |s: &mut Etat, tx: &mut Tx| s.habille(c, tx))
+    });
+    let corps = col().w_full().px(26.).pb(26.).gap(14.)
+        .child(titre("Dossiers lus")).child(dossiers).child(gestes)
+        .child(mot(JAMAIS, theme::PETIT, t.doux).wrap().w_full())
+        .child(el().w_full().h(1.).fill(t.trait_))
+        .child(titre("Apparence")).child(row().role("radiogroup").gap(8.).flex_wrap().children(habits));
+    boite.absolute((l - large) / 2., ((h - haut) / 2.).max(20.)).w(large).max_h(haut)
+        .child(row().w_full().px(26.).pt(20.).pb(14.).justify_between().items_center().child(mot("Réglages", theme::TITRE, t.encre))
+            .child(bouton("fermer", "Fermer", t).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx))))
+        .child(barre(col().key("defile-reglages").scroll(ScrollSpec { stick_bottom: false }).w_full().max_h(haut - 70.).child(corps), t).w_full())
+}
+
+fn dossier(s: &Etat, d: &Dossier, t: &Theme) -> El {
+    let id = d.id;
+    let mut etat = vec![pluriel(d.docs, "document")];
+    // Pendant une passe, c'est elle qui donne le compte exact.
+    if d.attente > 0 && s.avancement.is_none() { etat.push(format!("{} à lire", pluriel(d.attente, "").trim_end_matches(['s', ' ']))); }
+    if d.refuses > 0 { etat.push(format!("{} sans texte lisible", pluriel(d.refuses, "").trim_end_matches(['s', ' ']))); }
+    let nb = d.regles.len() as i64;
+    let exclusions = if nb == 0 { "Exclusions".into() } else { pluriel(nb, "exclusion") };
+    let mut e = col().key(format!("dossier{id}")).w_full().px(14.).py(12.).gap(6.).radius(7.).border(1., t.trait_)
+        .child(row().w_full().gap(14.).items_center()
+            .child(col().grow(1.).min_w(0.).child(mot(d.nom.clone(), theme::FORT, t.encre).truncate()).child(mot(d.chemin.clone(), theme::PETIT, t.doux).truncate_middle()))
+            .child(lien(format!("excl{id}"), exclusions, t).on_press(move |s: &mut Etat| { s.deplie = if s.deplie == Some(id) { None } else { Some(id) }; s.regle.clear(); }))
+            .child(lien(format!("retire{id}"), "Retirer", t).on_press(move |s: &mut Etat| s.a_retirer = Some(id))))
+        .child(mot(etat.join(", "), theme::PETIT, t.doux));
+    if let Some(x) = d.souci { e = e.child(mot(x, theme::PETIT_FORT, t.encre).wrap().w_full()); }
+    if s.a_retirer == Some(id) {
+        e = e.child(row().key("confirme").w_full().pt(6.).gap(10.).items_center().flex_wrap()
+            .child(mot("Fouine oublie ce dossier ; tes fichiers restent en place.", theme::CORPS, t.encre).wrap())
+            .child(plein("oui-retirer", "Retirer", t).h(32.).on_press(move |s: &mut Etat| { s.a_retirer = None; s.ordonne(Ordre::Retire(id)); }))
+            .child(bouton("non-retirer", "Garder", t).on_press(|s: &mut Etat| s.a_retirer = None)));
+    }
+    if s.deplie == Some(id) {
+        let regles = d.regles.iter().enumerate().map(|(i, (r, a_nous))| {
+            let nom = r.clone();
+            let p = row().key(format!("regle-{i}")).h(28.).px(9.).gap(7.).center().radius(5.).fill(t.bureau).child(mot(nom.clone(), theme::PETIT_CODE, t.encre));
+            if !*a_nous { return p.child(mot(".fouineignore", theme::PETIT, t.doux)) }
+            p.child(mot("×", theme::PETIT, t.doux)).role("button").label(format!("Ne plus exclure {nom}")).focusable(true).cursor(Cursor::Pointer)
+                .on_press(move |s: &mut Etat| s.ordonne(Ordre::Inclus(id, nom.clone())))
+        });
+        e = e.child(col().key("exclusions").w_full().pt(6.).gap(8.)
+            .children((nb > 0).then(|| row().key("regles").w_full().gap(6.).flex_wrap().children(regles)))
+            .child(row().key("nouvelle").w_full().gap(8.)
+                .child(row().grow(1.).min_w(0.).h(32.).px(10.).items_center().radius(6.).fill(t.papier).border(1., t.trait_)
+                    .child(text_input(&s.regle, theme::CORPS).key("regle").label("Nouvelle exclusion").grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+                        .placeholder("Archives/   *.log   brouillon.txt", t.doux).on_edit(|s: &mut Etat| &mut s.regle).on_submit(|s: &mut Etat, tx| s.exclut(tx))))
+                .child(bouton("exclure", "Exclure", t).on_press(|s: &mut Etat, tx: &mut Tx| s.exclut(tx))))
+            .child(mot("Un dossier finit par « / », « * » remplace n’importe quoi. Ce qui est exclu quitte l’index, pas ton disque.", theme::PETIT, t.doux).wrap().w_full().key("aide-regle")));
+    }
+    e
+}

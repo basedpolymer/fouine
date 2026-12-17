@@ -1,4 +1,5 @@
 //! Les fils qui parlent à l'index. La vue poste une demande ; seule la dernière compte.
+use crate::dossiers::{Avancement, Dossier};
 use crate::surligne::{Formes, extrait};
 use fouine_core::cite::{self, Reference};
 use fouine_core::query::{explain, grouping, place::Place};
@@ -26,6 +27,8 @@ pub struct Reponse {
     pub groupes: Vec<Groupe>, pub noms: Vec<DocumentListing>, pub docs: i64, pub pages: i64, pub environ: bool,
     pub elargie: Option<&'static str>, pub erreur: Option<String>, pub requete: Option<Arc<SearchQuery>>,
     pub facettes: Vec<(Genre, Vec<(String, i64)>)>, pub ms: f64, pub vide: bool,
+    /// Les mêmes mots cherchés à nouveau parce que l'index a grandi : rien ne doit bouger sous les yeux.
+    pub suite: bool,
 }
 pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec<(u32, Arc<str>)>, mise: Mise } }
 /// Comment les lignes du texte extrait se remettent en page.
@@ -68,10 +71,10 @@ impl<T> Boite<T> {
 
 pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<SearchQuery>>, pub mots: Vec<String> }
 pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64) }
-pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String) }
+pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String), Dossiers(Vec<Dossier>), Avancement(Option<Avancement>) }
 
 #[derive(Clone)]
-pub struct Moteur { recherche: Boite<(String, Vec<Filtre>)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet> }
+pub struct Moteur { recherche: Boite<(String, Vec<Filtre>, bool)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet> }
 
 impl Moteur {
     pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
@@ -81,9 +84,9 @@ impl Moteur {
         fil("recherche", move || {
             let mut store = None;
             loop {
-                let (texte, filtres) = b.attend();
+                let (texte, filtres, suite) = b.attend();
                 let r = lecteur(&mut store, &d).and_then(|s| cherche(s, &texte, &filtres, &|| b.perimee()));
-                match r { Ok(Some(r)) => e(Nouvelle::Reponse(r)), Ok(None) => {}, Err(x) => e(Nouvelle::Reponse(Reponse { erreur: Some(dit(&x)), ..Default::default() })) }
+                match r { Ok(Some(r)) => e(Nouvelle::Reponse(Reponse { suite, ..r })), Ok(None) => {}, Err(x) => e(Nouvelle::Reponse(Reponse { erreur: Some(dit(&x)), suite, ..Default::default() })) }
             }
         });
         let (b, e, d) = (m.ouvre.clone(), envoie.clone(), base.clone());
@@ -95,6 +98,8 @@ impl Moteur {
             }
         });
         fil("carnet", move || for c in rx {
+            // Avant le premier dossier choisi, il n'y a rien à lire ni à créer.
+            if !base.exists() { continue }
             let r = (|| {
                 let s = match c {
                     Carnet::Relis => Store::open_read_only(&base)?,
@@ -107,7 +112,7 @@ impl Moteur {
         });
         m
     }
-    pub fn cherche(&self, texte: &str, filtres: &[Filtre]) { self.recherche.pose((texte.into(), filtres.to_vec())); }
+    pub fn cherche(&self, texte: &str, filtres: &[Filtre], suite: bool) { self.recherche.pose((texte.into(), filtres.to_vec(), suite)); }
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
     pub fn carnet(&self, c: Carnet) { let _ = self.carnet.send(c); }
 }

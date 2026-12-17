@@ -1,12 +1,14 @@
 //! Ce que l'application sait, et ce que font les gestes.
+use crate::dossiers::{self, Avancement, Dossier, Dossiers, Ordre};
 use crate::moteur::{Mise, Carnet, Contenu, Doc, Filtre, Genre, Moteur, Nouvelle, Ouvre, Reponse, mots_tapes};
 use crate::pdf::{File, Rendu};
 use crate::theme::{Choix, Theme};
 use fouine_core::{Passage, cite};
-use rune::{Key, KeyEvent, Pixels, PositionedText, TextEdit, Tx};
+use rune::{FileDialogOptions, Key, KeyEvent, Pixels, PositionedText, TextEdit, Tx};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::PathBuf;
 
 pub const ECART: f32 = 18.;
 const LARGEUR: f32 = 860.;
@@ -14,7 +16,7 @@ const LARGEUR: f32 = 860.;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Colonne { Resultats, Carnet }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panneau { Filtres, Citer, Apparence }
+pub enum Panneau { Filtres, Citer, Reglages }
 
 pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub marques: Vec<Range<usize>>,
     /// Haut de chaque octet du texte, en points depuis le haut de la page.
@@ -30,18 +32,24 @@ pub struct Etat {
     attendu: Option<u32>,
     pub passages: Vec<Passage>, pub choisi: String, pub dit: Option<(String, f64)>,
     pub apparence: Choix, pub noctalia: Option<[Theme; 2]>,
+    /// `None` tant que l'index n'a pas répondu ; vide : premier lancement.
+    pub dossiers: Option<Vec<Dossier>>, pub avancement: Option<Avancement>, ecrit: Dossiers, rafraichi: f64,
+    pub proposes: Vec<(PathBuf, bool)>,
+    /// Le dossier dont on montre les exclusions, celui qu'on s'apprête à retirer.
+    pub deplie: Option<i64>, pub a_retirer: Option<i64>, pub regle: TextEdit,
 }
 
 impl Etat {
-    pub fn new(moteur: Moteur, pdf: File, depart: &str) -> Self {
-        moteur.cherche(depart, &[]);
+    pub fn new(moteur: Moteur, pdf: File, ecrit: Dossiers, depart: &str) -> Self {
+        moteur.cherche(depart, &[], false);
         moteur.carnet(Carnet::Relis);
         let mut saisie = TextEdit::new(depart);
         saisie.focused = true;
         Self {
             moteur, pdf, saisie, tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats, panneau: None,
             copies: HashSet::new(), doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], page: 1, zoom: 1., haut: 0., zone: [800., 700.],
-            echelle: Cell::new(1.), vise: None, attendu: None, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::default(), noctalia: crate::theme::noctalia(),
+            echelle: Cell::new(1.), vise: None, attendu: None, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::lu(), noctalia: crate::theme::noctalia(),
+            dossiers: None, avancement: None, ecrit, rafraichi: 0., proposes: dossiers::proposes(), deplie: None, a_retirer: None, regle: TextEdit::new(""),
         }
     }
 
@@ -50,7 +58,7 @@ impl Etat {
     pub fn relance(&mut self) {
         self.tape = self.saisie.text.to_string();
         self.colonne = Colonne::Resultats;
-        self.moteur.cherche(&self.tape, &self.filtres);
+        self.moteur.cherche(&self.tape, &self.filtres, false);
     }
     pub fn saisie_changee(&mut self) { if *self.saisie.text != *self.tape { self.relance(); } }
     pub fn remplace(&mut self, texte: &str) { self.saisie = TextEdit::new(texte); self.saisie.focused = true; self.relance(); }
@@ -74,6 +82,11 @@ impl Etat {
     pub fn recoit(&mut self, n: Nouvelle, tx: &mut Tx) {
         tx.instant();
         match n {
+            Nouvelle::Reponse(r) if r.suite => {
+                // Une erreur passagère ne remplace pas une liste qu'on lit.
+                if r.erreur.is_none() { self.reponse = r; }
+                if self.doc.is_none() && let Some(g) = self.reponse.groupes.first() { let id = g.doc; self.montre(id); }
+            }
             Nouvelle::Reponse(r) => {
                 self.reponse = r;
                 tx.scroll_to_instant("liste", 0., 0.);
@@ -83,6 +96,21 @@ impl Etat {
             Nouvelle::Doc(d, page) => self.pose_doc(*d, page, tx),
             Nouvelle::Carnet(p) => self.passages = p,
             Nouvelle::Erreur(e) => self.dire(e, tx),
+            Nouvelle::Dossiers(d) => {
+                let premiers = self.accueil() && !d.is_empty();
+                self.dossiers = Some(d);
+                if premiers { self.saisie.focused = true; tx.focus("q", false); self.relance(); }
+            }
+            Nouvelle::Avancement(a) => {
+                let fini = a.is_none() && self.avancement.is_some();
+                self.avancement = a;
+                // Ce qui vient d'être lu se cherche tout de suite, sans relancer à chaque document.
+                let delai = if self.reponse.groupes.is_empty() { 0.4 } else { 2. };
+                if fini || tx.clock() - self.rafraichi > delai {
+                    self.rafraichi = tx.clock();
+                    self.moteur.cherche(&self.tape, &self.filtres, true);
+                }
+            }
         }
     }
 
@@ -99,6 +127,48 @@ impl Etat {
         let ici = self.doc.as_ref().and_then(|d| g.iter().position(|x| x.doc == d.id));
         let n = ici.map_or(0, |i| i.saturating_add_signed(pas).min(g.len().saturating_sub(1)));
         if let Some(x) = g.get(n) { let id = x.doc; tx.scroll_into_view(format!("g{id}")); self.montre(id); }
+    }
+
+    // Les dossiers
+
+    pub fn accueil(&self) -> bool { self.dossiers.as_ref().is_some_and(Vec::is_empty) }
+    pub fn ordonne(&mut self, o: Ordre) { self.ecrit.ordonne(o); }
+    pub fn commence(&mut self, tx: &mut Tx) {
+        let v: Vec<PathBuf> = self.proposes.iter().filter(|p| p.1).map(|p| p.0.clone()).collect();
+        if v.is_empty() { return self.dire("Coche au moins un dossier.".into(), tx) }
+        self.ordonne(Ordre::Ajoute(v));
+    }
+    /// Le sélecteur du bureau. Au premier lancement il coche, ensuite il ajoute.
+    pub fn choisit_dossier(&mut self, tx: &mut Tx) {
+        let o = FileDialogOptions { title: "Dossiers à lire".into(), confirm_label: Some("Choisir".into()), ..Default::default() };
+        tx.open_folders(o, |s: &mut Self, r, tx| match r {
+            Ok(Some(v)) => {
+                let mut bons = vec![];
+                for p in v { match dossiers::permis(&p) { Ok(p) => bons.push(p), Err(e) => s.dire(e, tx) } }
+                if bons.is_empty() { return }
+                if !s.accueil() { return s.ordonne(Ordre::Ajoute(bons)) }
+                for p in bons {
+                    match s.proposes.iter_mut().find(|x| x.0 == p) { Some(x) => x.1 = true, None => s.proposes.insert(0, (p, true)) }
+                }
+            }
+            Ok(None) => {}
+            Err(e) => s.dire(format!("Le sélecteur de dossiers ne s’ouvre pas : {e}"), tx),
+        });
+    }
+    pub fn exclut(&mut self, tx: &mut Tx) {
+        let (Some(id), r) = (self.deplie, self.regle.text.trim().to_owned()) else { return };
+        if r.is_empty() { return }
+        if let Err(e) = fouine_crawl::StoredRules::canonical(&r) {
+            let _ = e;
+            return self.dire(format!("« {r} » ne désigne ni un dossier, ni un fichier, ni une terminaison."), tx)
+        }
+        self.ordonne(Ordre::Exclus(id, r));
+        self.regle = TextEdit::new("");
+        self.regle.focused = true;
+    }
+    pub fn habille(&mut self, c: Choix, tx: &mut Tx) {
+        self.apparence = c;
+        if let Err(e) = c.garde() { self.dire(format!("Choix non enregistré : {e}"), tx); }
     }
 
     // Le document
@@ -304,11 +374,23 @@ impl Etat {
     // Le clavier
 
     pub fn touche(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        // Accueil et réglages : seules leurs propres touches comptent.
+        if self.accueil() || self.panneau == Some(Panneau::Reglages) {
+            match (&e.key, e.mods.cmd) {
+                (Key::Command('q' | 'w'), _) => tx.quit(),
+                (Key::Command(','), _) | (Key::Escape, _) if !self.accueil() => {
+                    if self.a_retirer.take().is_none() { self.ferme_reglages(tx); }
+                }
+                _ => return false,
+            }
+            return true;
+        }
         match (&e.key, e.mods.cmd, e.mods.shift) {
             (Key::Command('d'), ..) => self.garde(tx),
             (Key::Command('b'), ..) => self.colonne = if self.colonne == Colonne::Carnet { Colonne::Resultats } else { Colonne::Carnet },
             (Key::Command('f' | 'l' | 'k'), ..) => { self.saisie.anchor = 0; self.saisie.focused = true; tx.focus("q", false); }
             (Key::Command('i'), ..) => self.bascule(Panneau::Citer),
+            (Key::Command(','), ..) => self.bascule(Panneau::Reglages),
             (Key::Command('o'), ..) => self.ouvre_dehors(tx),
             (Key::Command('=' | '+'), ..) => self.agrandit(Some(1.15), tx),
             (Key::Command('-'), ..) => self.agrandit(Some(1. / 1.15), tx),
@@ -325,7 +407,16 @@ impl Etat {
         }
         true
     }
-    pub fn bascule(&mut self, p: Panneau) { self.panneau = if self.panneau == Some(p) { None } else { Some(p) }; }
+    pub fn ferme_reglages(&mut self, tx: &mut Tx) {
+        (self.panneau, self.deplie, self.a_retirer) = (None, None, None);
+        self.saisie.focused = true;
+        tx.focus("q", false);
+    }
+    pub fn bascule(&mut self, p: Panneau) {
+        // La palette a pu changer depuis le lancement.
+        if p == Panneau::Reglages { self.noctalia = crate::theme::noctalia(); self.saisie.focused = false; }
+        self.panneau = if self.panneau == Some(p) { None } else { Some(p) };
+    }
 }
 
 /// Où finit l'en-tête courant d'une page imprimée (« 58 CHAPTER 2 »), 0 s'il n'y en a pas.

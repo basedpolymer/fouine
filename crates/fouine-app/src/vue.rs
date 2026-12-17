@@ -1,7 +1,9 @@
 //! La page d'abord : une liste étroite, une grande page, le plan du livre.
+use crate::reglages;
 use crate::etat::{Colonne, ECART, Etat, Panneau};
+use crate::dossiers::{Etape, Ordre};
 use crate::moteur::{Mise, Carnet, Contenu, DEPUIS, Doc, Genre, Groupe};
-use crate::theme::{self, Choix, Theme};
+use crate::theme::{self, Theme};
 use fouine_core::cite;
 use rune::tok::TextStyle;
 use rune::{Align, BlendMode, Color, Cursor, Cx, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, TextHighlight, Transition, Tx, col, el, positioned_text, row, text, text_input};
@@ -13,16 +15,16 @@ const NOMS: f32 = 168.;
 fn marques(r: &[Range<usize>], c: Color, sur: Option<Color>) -> Vec<TextHighlight> {
     r.iter().map(|r| { let mut h = TextHighlight::new(r.clone(), c).radius(3.); h.fg = sur; h }).collect()
 }
-fn mot(s: impl Into<String>, f: TextStyle, c: Color) -> El { text(s.into()).font(f).color(c) }
-fn bouton(cle: &str, nom: &str, t: &Theme) -> El {
+pub fn mot(s: impl Into<String>, f: TextStyle, c: Color) -> El { text(s.into()).font(f).color(c) }
+pub fn bouton(cle: &str, nom: &str, t: &Theme) -> El {
     row().key(cle).role("button").label(nom).focusable(true).h(32.).px(11.).center().radius(6.).fill(t.papier).border(1., t.trait_).hover(t.encre.alpha(0.06))
         .cursor(Cursor::Pointer).child(mot(nom, theme::CORPS, t.encre))
 }
-fn lien(cle: String, nom: impl Into<String>, t: &Theme) -> El {
+pub fn lien(cle: String, nom: impl Into<String>, t: &Theme) -> El {
     let nom = nom.into();
     row().key(cle).role("button").focusable(true).radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.doux))
 }
-fn barre(e: El, t: &Theme) -> El {
+pub fn barre(e: El, t: &Theme) -> El {
     let k = rune_kit_core::Kit::neutral(t.sombre);
     e.scroll_bar_styled(ScrollBarStyle::from_kit(&k))
 }
@@ -32,13 +34,22 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
     s.echelle.set(cx.env().scale);
     let (l, _) = cx.window_size();
     let liste = (l * 0.23).clamp(250., 400.);
-    let mut racine = col().w_full().h_full().fill(t.bureau).transition(Transition::none())
+    let fond = || col().w_full().h_full().fill(t.bureau).transition(Transition::none());
+    if s.accueil() { return dit(s, &t, fond().child(reglages::accueil(s, &t, l))) }
+    let mut racine = fond()
         .child(haut(s, &t))
         .child(row().key("corps").w_full().grow(1.).min_h(0.).child(gauche(s, &t, liste)).child(droite(s, &t, l)))
         .child(bas(s, &t, l));
     if let Some(p) = s.panneau {
-        racine = racine.child(el().key("dehors").absolute(0., 0.).w_full().h_full().on_press(|s: &mut Etat| s.panneau = None)).child(panneau(s, p, &t));
+        let voile = if p == Panneau::Reglages { Color::BLACK.alpha(0.35) } else { Color::BLACK.alpha(0.) };
+        racine = racine.child(el().key("dehors").absolute(0., 0.).w_full().h_full().fill(voile).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx)))
+            .child(panneau(s, p, &t, cx.window_size()));
     }
+    dit(s, &t, racine)
+}
+
+/// Ce que Fouine répond à un geste, en bas, quelques secondes.
+fn dit(s: &Etat, t: &Theme, mut racine: El) -> El {
     if let Some((dit, _)) = &s.dit {
         racine = racine.child(row().absolute(0., 0.).w_full().h_full().inert().justify_center().child(
             row().key("dit").role("status").self_end().px(14.).py(8.).max_w_frac(0.8).radius(7.).fill(t.encre).child(mot(dit.clone(), theme::CORPS, t.papier).wrap()).max_h(120.))
@@ -86,7 +97,7 @@ fn milliers(n: i64) -> String {
     s.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join("\u{202f}")
 }
 
-fn pluriel(n: i64, nom: &str) -> String { format!("{} {nom}{}", milliers(n), if n > 1 { "s" } else { "" }) }
+pub fn pluriel(n: i64, nom: &str) -> String { format!("{} {nom}{}", milliers(n), if n > 1 { "s" } else { "" }) }
 
 fn defilant(cle: &str, t: &Theme, contenu: El) -> El {
     barre(col().key(cle).scroll(ScrollSpec { stick_bottom: false }).grow(1.).min_h(0.).w_full().p8().child(contenu), t).grow(1.).min_h(0.).w_full()
@@ -97,6 +108,12 @@ impl Huit for El { fn p8(self) -> Self { self.px(8.).py(8.) } }
 fn resultats(s: &Etat, t: &Theme) -> El {
     let r = &s.reponse;
     if let Some(e) = &r.erreur { return message(t, "La recherche n’a pas abouti.", e, None) }
+    if r.groupes.is_empty() && r.noms.is_empty() && s.avancement.is_some() {
+        return message(t, "Rien encore.", "Fouine lit tes documents, les plus petits d’abord. La liste se remplit au fur et à mesure.", None)
+    }
+    if r.groupes.is_empty() && r.noms.is_empty() && r.vide {
+        return message(t, "Aucun document.", "Les dossiers choisis n’en contiennent pas que Fouine sache lire.", None)
+    }
     if r.groupes.is_empty() && r.noms.is_empty() && r.requete.is_some() {
         let action = (!s.filtres.is_empty()).then(|| lien("sans".into(), "Chercher sans filtre", t).on_press(|s: &mut Etat| { s.filtres.clear(); s.relance(); }));
         return message(t, "Aucun document ne correspond.", if s.filtres.is_empty() { "Vérifie l’orthographe, ou enlève un mot." } else { "Un filtre est posé." }, action)
@@ -322,15 +339,29 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
 fn bas(s: &Etat, t: &Theme, l: f32) -> El {
     let touche = |k: &str, dit: &str| row().gap(6.).items_center().child(row().px(5.).radius(4.).border(1., t.trait_).child(mot(k, theme::PETIT, t.doux))).child(mot(dit, theme::PETIT, t.doux));
     let mut r = row().key("bas").w_full().px(16.).py(5.).gap(16.).items_center().fill(t.panneau).border_sides([1., 0., 0., 0.], t.trait_);
-    if l >= 820. { r = r.child(touche("↑ ↓", "document")).child(touche("Entrée", "passage suivant")).child(touche("Ctrl D", "garder")).child(touche("Ctrl B", "carnet")).child(touche("Échap", "effacer")); }
+    if l >= if s.avancement.is_some() { 1250. } else { 820. } { r = r.child(touche("↑ ↓", "document")).child(touche("Entrée", "passage suivant")).child(touche("Ctrl D", "garder")).child(touche("Ctrl B", "carnet")).child(touche("Échap", "effacer")); }
     let compte = if s.reponse.requete.is_some() { format!("{}{}, {:.0} ms", if s.reponse.environ { "≈ " } else { "" }, pluriel(s.reponse.pages, "page"), s.reponse.ms) }
-                 else if s.reponse.vide { pluriel(s.reponse.docs, "document") } else { String::new() };
-    r.child(el().grow(1.)).child(mot(compte, theme::PETIT, t.doux)).child(lien("apparence".into(), "Apparence", t).on_press(|s: &mut Etat| s.bascule(Panneau::Apparence)))
+                 else if s.reponse.vide && s.reponse.docs > 0 { pluriel(s.reponse.docs, "document") } else { String::new() };
+    r.child(el().key("ressort").grow(1.)).children(avancement(s, t).map(|a| a.child(lien("arret".into(), "Arrêter", t).on_press(|s: &mut Etat| s.ordonne(Ordre::Arret)))))
+        .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), "Réglages", t).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
+}
+
+/// Où en est la passe, en toutes lettres et d'un trait.
+pub fn avancement(s: &Etat, t: &Theme) -> Option<El> {
+    let a = s.avancement?;
+    let dit = match a.etape {
+        Etape::Parcours => "Parcours des dossiers…".into(),
+        Etape::Lecture => format!("{} / {} lus", milliers(a.fait as i64), milliers(a.total as i64)),
+        Etape::Rangement => "Rangement de l’index…".into(),
+    };
+    let part = if a.total == 0 { 0. } else { a.fait as f32 / a.total as f32 };
+    Some(row().key("avancement").role("status").gap(10.).items_center().child(mot(dit, theme::PETIT, t.encre))
+        .children((a.etape == Etape::Lecture).then(|| el().w(96.).h(4.).radius(2.).fill(t.trait_).child(el().absolute(0., 0.).w(96. * part).h(4.).radius(2.).fill(t.encre)))))
 }
 
 // Ce qui s'ouvre par-dessus
 
-fn panneau(s: &Etat, p: Panneau, t: &Theme) -> El {
+fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
     let boite = |e: El| e.key("panneau").radius(9.).padding(14.).fill(t.papier).border(1., t.trait_).shadow(8., 28., Color::BLACK.alpha(if t.sombre { 0.5 } else { 0.18 }));
     let ligne = |cle: String, nom: &str, n: Option<i64>, ici: bool| row().key(cle).role("button").focusable(true).w_full().min_w(120.).px(8.).py(4.).gap(22.).justify_between().radius(5.)
         .fill(if ici { t.bureau } else { t.bureau.alpha(0.) }).hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer)
@@ -357,9 +388,7 @@ fn panneau(s: &Etat, p: Panneau, t: &Theme) -> El {
                     .child(bouton("cop-ref", "Copier la référence", t).on_press(|s: &mut Etat, tx: &mut Tx| { let c = s.citation().unwrap_or_default(); s.panneau = None; s.copie(c, "Référence copiée.", tx); }))
                     .child(bouton("cop-bib", "Copier le BibTeX", t).on_press(|s: &mut Etat, tx: &mut Tx| { let b = s.bibtex(); s.panneau = None; s.copie(b, "BibTeX copié.", tx); })))
         }
-        Panneau::Apparence => boite(col()).anchored_fit("apparence", Side::Top, Align::End, 10.)
-            .children(Choix::TOUS.into_iter().filter(|c| c.0 != Choix::Noctalia || s.noctalia.is_some())
-                .map(|(c, nom)| ligne(format!("app-{nom}"), nom, None, s.apparence == c).on_press(move |s: &mut Etat| { s.apparence = c; s.panneau = None; }))),
+        Panneau::Reglages => reglages::panneau(s, t, boite(col()).padding(0.), fenetre),
     }
 }
 
