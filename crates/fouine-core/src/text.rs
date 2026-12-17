@@ -3,15 +3,48 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Longueur perçue : « é » compte pour un, quelle que soit son écriture.
-pub fn char_count(s: &str) -> usize {
-    if s.is_ascii() && !s.contains('\r') { return s.len(); }
-    s.graphemes(true).count()
+/// Découpe en graphèmes, sans payer l'analyse Unicode là où deux voisins sont sous U+0300 :
+/// rien ne s'y combine, sauf `\r\n`.
+pub fn clusters(s: &str) -> impl Iterator<Item = &str> {
+    let mut rest = s;
+    std::iter::from_fn(move || {
+        let mut it = rest.chars();
+        let c = it.next()?;
+        let simple = it.next().is_none_or(|d| (c as u32) < 0x300 && (d as u32) < 0x300 && !(c == '\r' && d == '\n'));
+        let n = if simple { c.len_utf8() } else { rest.graphemes(true).next().map_or(c.len_utf8(), str::len) };
+        let (head, tail) = rest.split_at(n);
+        rest = tail;
+        Some(head)
+    })
 }
 
+/// Longueur perçue : « é » compte pour un, quelle que soit son écriture.
+pub fn char_count(s: &str) -> usize { clusters(s).count() }
+
 /// Les `n` premiers graphèmes.
-pub fn prefix(s: &str, n: usize) -> &str {
-    s.grapheme_indices(true).nth(n).map_or(s, |(i, _)| &s[..i])
+pub fn prefix(s: &str, n: usize) -> &str { &s[..clusters(s).take(n).map(str::len).sum()] }
+
+/// Suites de lettres et de chiffres. Un signe combinant reste avec sa lettre.
+pub fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !c.is_alphanumeric() && !is_combining_mark(c))
+        .map(|w| w.trim_start_matches(is_combining_mark)).filter(|w| !w.is_empty())
+}
+
+/// Les mêmes lettres simples que celles écrites dans l'index : ligatures ouvertes (ﬁ → fi) et
+/// chiffres en indice redressés quand ils suivent une lettre ou une parenthèse (H₂SO₄ → H2SO4).
+pub fn plain_letters(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut attached = false;
+    for c in s.chars() {
+        match c {
+            'ﬀ' => out.push_str("ff"), 'ﬁ' => out.push_str("fi"), 'ﬂ' => out.push_str("fl"),
+            'ﬃ' => out.push_str("ffi"), 'ﬄ' => out.push_str("ffl"), 'ﬅ' | 'ﬆ' => out.push_str("st"),
+            '₀'..='₉' if attached => { out.push((b'0' + (c as u32 - '₀' as u32) as u8) as char); continue }
+            c => out.push(c),
+        }
+        attached = c.is_alphabetic() || matches!(c, '(' | ')' | '[' | ']') || (attached && is_combining_mark(c));
+    }
+    out
 }
 
 /// Repli de casse et d'accents, identique à `folding(.caseInsensitive, .diacriticInsensitive)`.
@@ -53,5 +86,14 @@ mod tests {
         assert_eq!(char_count("e\u{301}te\u{301}"), 3);
         assert_eq!(char_count("a\r\nb"), 3);
         assert_eq!(prefix("e\u{301}te\u{301}", 2), "e\u{301}t");
+        for s in ["", "a", "naïve e\u{301}\r\n🇫🇷👩\u{200d}🔬x", "\r\r\n\n"] {
+            assert!(clusters(s).eq(s.graphemes(true)), "{s:?}");
+        }
+    }
+    #[test]
+    fn lettres_simples() {
+        assert_eq!(plain_letters("ﬁltration ﬂux oﬃce eﬄuent eﬀet ﬆ"), "filtration flux office effluent effet st");
+        assert_eq!(plain_letters("H₂SO₄ Fe₂(SO₄)₃ C₁₂H₂₂"), "H2SO4 Fe2(SO4)3 C12H22");
+        assert_eq!(plain_letters("₂ 5₂"), "₂ 5₂", "un indice isolé reste tel quel");
     }
 }

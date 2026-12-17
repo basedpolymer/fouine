@@ -1,13 +1,20 @@
 //! L'index SQLite : une connexion d'écriture sous verrou, des connexions de lecture réutilisées.
 mod docs;
+mod extras;
+mod listing;
 mod lock;
 mod ocr;
+mod passages;
 mod roots;
 mod settings;
 #[cfg(test)]
 pub(crate) mod testing;
 
+pub use extras::{DocInfo, chapter_path};
+pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder, Stats};
 pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
+pub(crate) use ocr::page_meta;
+pub use passages::Passage;
 pub use ocr::{OcrPopulation, PageMeta, PendingOcr, decode_layout, encode_layout};
 
 use crate::{FouineError, Result, paths, schema, text};
@@ -59,6 +66,11 @@ impl Store {
             let _guard = lock.acquire(None, None)?;
             // Un autre programme a pu créer l'index pendant l'attente.
             if check_version(&c)?.is_none() { create_schema(&c)?; }
+        } else if !extras::present(&c)? {
+            // Un index venu du Mac : ses tables à lui ne bougent pas.
+            let tx = c.unchecked_transaction()?;
+            tx.execute_batch(extras::DDL)?;
+            tx.commit()?;
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
         Ok(Self { path: path.into(), writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
@@ -210,6 +222,7 @@ fn check_version(c: &Connection) -> Result<Option<i64>> {
 fn create_schema(c: &Connection) -> Result<()> {
     let tx = c.unchecked_transaction()?;
     tx.execute_batch(schema::DDL)?;
+    tx.execute_batch(extras::DDL)?;
     tx.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?), ('fouine_version', ?), ('created_at', ?)",
         (schema::VERSION.to_string(), env!("CARGO_PKG_VERSION"), now().to_string()))?;
     Ok(tx.commit()?)
