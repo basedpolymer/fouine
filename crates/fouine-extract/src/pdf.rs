@@ -1,5 +1,5 @@
 //! PDF, par PDFium.
-use crate::{ExtractOptions, MAX_PAGE, date, paginate};
+use crate::{ExtractOptions, MAX_PAGE, Raster, date, paginate};
 use fouine_core::{DocMeta, Extraction, FouineError, PageSource, PageText, Result};
 use pdfium_render::prelude::*;
 use std::{collections::HashSet, path::{Path, PathBuf}, sync::OnceLock};
@@ -37,13 +37,43 @@ pub fn read_bytes(data: Vec<u8>, o: &ExtractOptions) -> Result<Extraction> {
     extract(pdfium()?.load_pdf_from_byte_vec(data, None), o)
 }
 
-fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractOptions) -> Result<Extraction> {
-    let document = document.map_err(|e| match e {
+fn opened(document: std::result::Result<PdfDocument, PdfiumError>) -> Result<PdfDocument> {
+    document.map_err(|e| match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => FouineError::Skipped("password-protected PDF".into()),
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::SecurityError) => FouineError::Skipped("PDF with an unsupported protection".into()),
         PdfiumError::PdfiumLibraryInternalError(e) => FouineError::Extraction(format!("unreadable PDF: {e:?}")),
         e => FouineError::Extraction(format!("unreadable PDF: {e}")),
-    })?;
+    })
+}
+
+/// L'image d'une page telle qu'un lecteur la montre, rotation comprise.
+pub fn render(path: &Path, page: u32) -> Result<Raster> { draw(opened(pdfium()?.load_pdf_from_file(path, None))?, page) }
+pub fn render_bytes(data: Vec<u8>, page: u32) -> Result<Raster> { draw(opened(pdfium()?.load_pdf_from_byte_vec(data, None))?, page) }
+
+fn draw(document: PdfDocument, number: u32) -> Result<Raster> {
+    let fail = |e: PdfiumError| FouineError::Ocr(format!("cannot draw page {number}: {e}"));
+    let page = document.pages().get(number as i32 - 1).map_err(fail)?;
+    let (width, height) = page_pixels(page.width().value, page.height().value)
+        .ok_or_else(|| FouineError::Ocr(format!("page {number} has no surface")))?;
+    let config = PdfRenderConfig::new().set_fixed_size(width as i32, height as i32).set_clear_color(PdfColor::WHITE);
+    let bitmap = page.render_with_config(&config).map_err(fail)?;
+    let rgba = bitmap.as_rgba_bytes();
+    let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
+    Ok(Raster { width, height, pixels: rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect() })
+}
+
+/// La définition d'une page dont on connaît la taille en points.
+fn page_pixels(width: f32, height: f32) -> Option<(u32, u32)> {
+    let (w, h) = (f64::from(width), f64::from(height));
+    if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) { return None }
+    let scale = (DPI / 72.0).min((MAX_PIXELS / (w * h)).sqrt());
+    Some((((w * scale).round() as u32).max(1), ((h * scale).round() as u32).max(1)))
+}
+const DPI: f64 = 150.0;
+const MAX_PIXELS: f64 = 4e6;
+
+fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractOptions) -> Result<Extraction> {
+    let document = opened(document)?;
     let count = document.pages().len() as u32;
     if count > MAX_PAGE { return Err(FouineError::Extraction(format!("document too long: {count} pages, limit {MAX_PAGE}"))); }
     let mut out = Extraction { page_count: count, meta: metadata(&document), ..Default::default() };

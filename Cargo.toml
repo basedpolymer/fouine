@@ -16,6 +16,7 @@ fouine-core = { path = "crates/fouine-core" }
 fouine-extract = { path = "crates/fouine-extract" }
 fouine-crawl = { path = "crates/fouine-crawl" }
 fouine-index = { path = "crates/fouine-index" }
+fouine-engine = { path = "crates/fouine-engine" }
 fouine-names = { path = "crates/fouine-names" }
 fouine-daemon = { path = "crates/fouine-daemon" }
 serde = { version = "1", features = ["derive"] }

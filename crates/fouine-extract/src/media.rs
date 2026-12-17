@@ -1,6 +1,8 @@
-//! Sons et vidéos : ce qu'ils disent d'eux-mêmes, lu par `ffprobe`. La parole est l'affaire d'un autre étage.
+//! Sons et vidéos : ce qu'ils disent d'eux-mêmes, lu par `ffprobe`. La parole est l'affaire d'un
+//! autre étage, à qui l'on ne donne que des échantillons.
 use crate::{ExtractOptions, date, paginate, tool};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{ffi::OsStr, path::Path};
 
@@ -13,16 +15,73 @@ const LABELS: &[(&str, &[&str])] = &[
     ("Lyrics", &["lyrics", "unsyncedlyrics"]),
 ];
 
-pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
+/// Ce qu'il faut savoir avant d'écouter.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Media { /// Durée en secondes, 0 si le fichier ne la dit pas.
+    pub seconds: f64, pub audio: bool }
+
+/// Un morceau d'enregistrement, en secondes : une « page » de l'index.
+pub const WINDOW: u32 = 600;
+/// Un reste plus court rejoint le morceau précédent.
+const CRUMB: f64 = 30.0;
+
+/// En combien de morceaux s'écoute un enregistrement.
+pub fn windows(seconds: f64) -> u32 { ((seconds - CRUMB) / f64::from(WINDOW)).ceil().max(1.0) as u32 }
+
+pub fn probe(path: &Path) -> Result<Media> { ffprobe(path).map(|root| media(&root)) }
+
+fn media(root: &Value) -> Media {
+    // La pochette d'un album est une piste vidéo : seul le son compte.
+    let audio = root["streams"].as_array().into_iter().flatten().any(|s| s["codec_type"] == "audio");
+    Media { seconds: seconds(&root["format"]["duration"]).filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0), audio }
+}
+
+/// Mono, 16 kHz, f32 petit-boutistes : ce qu'attend la reconnaissance de la parole.
+pub fn sound(path: &Path, start: u32, seconds: u32) -> Result<Vec<u8>> {
+    let (start, length) = (start.to_string(), seconds.to_string());
+    let before = ["-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-ss", &start, "-t", &length, "-i"];
+    let after = ["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"];
+    let args = before.iter().map(OsStr::new).chain([path.as_os_str()]).chain(after.iter().map(OsStr::new));
+    let mut pcm = tool::run("ffmpeg", args, (seconds as usize + 1) * 64_000)?;
+    pcm.truncate(pcm.len() / 4 * 4);
+    Ok(pcm)
+}
+
+fn seconds(v: &Value) -> Option<f64> { v.as_str().and_then(|s| s.parse().ok()) }
+
+fn ffprobe(path: &Path) -> Result<Value> {
     // Une liste de lecture déguisée ne doit rien aller chercher ailleurs que sur le disque.
     let args = ["-v", "error", "-protocol_whitelist", "file", "-show_format", "-show_streams", "-show_chapters", "-print_format", "json", "-i"];
     let json = tool::run("ffprobe", args.iter().map(OsStr::new).chain([path.as_os_str()]), 8 << 20)?;
     let root: Value = serde_json::from_slice(&json).map_err(|_| FouineError::Extraction("unreadable media".into()))?;
     if root["format"].is_null() { return Err(FouineError::Extraction("unreadable media".into())); }
-    let (text, meta) = describe(&root);
+    Ok(root)
+}
+
+pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
+    let root = ffprobe(path)?;
+    let (text, mut meta) = describe(&root);
+    let to_hear = if o.transcribe_minutes > 0 { to_hear(media(&root), o.transcribe_minutes) } else { Err(String::new()) };
     // Une durée ou l'heure d'une caméra, seules, ne se cherchent pas.
-    if text.is_empty() { return Err(FouineError::Skipped("no metadata".into())); }
-    Ok(paginate::from_text(text, &[], meta, &o.limits))
+    if let (true, Err(why)) = (text.is_empty(), &to_hear) {
+        return Err(FouineError::Skipped(if why.is_empty() { "no metadata".into() } else { format!("no metadata ({why})") }));
+    }
+    if let Err(why) = &to_hear && !why.is_empty() { paginate::add_note(&mut meta, &format!("not transcribed: {why}")); }
+    let mut out = if text.is_empty() { Extraction { meta, ..Default::default() } } else { paginate::from_text(text, &[], meta, &o.limits) };
+    // La parole vient APRÈS les balises : des pages à écouter, comme d'autres sont à reconnaître.
+    let first = out.page_count + 1;
+    out.page_count += to_hear.unwrap_or(0);
+    out.ocr_candidates = (first..=out.page_count).collect();
+    Ok(out)
+}
+
+/// Le nombre de morceaux à écouter, ou pourquoi aucun.
+fn to_hear(m: Media, max_minutes: u32) -> std::result::Result<u32, String> {
+    if !m.audio { return Err("no audio track".into()) }
+    if m.seconds <= 0.0 { return Err("unknown duration".into()) }
+    if m.seconds > f64::from(max_minutes) * 60.0 { return Err(format!("longer than {max_minutes} min")) }
+    if m.seconds < 1.0 { return Err("no speech".into()) }
+    Ok(windows(m.seconds))
 }
 
 fn describe(root: &Value) -> (String, DocMeta) {
@@ -32,7 +91,6 @@ fn describe(root: &Value) -> (String, DocMeta) {
         .find(|(k, _)| k.eq_ignore_ascii_case(name) || *name == "lyrics" && k.to_lowercase().starts_with("lyrics-"))
         .and_then(|(_, v)| v.as_str()).map(str::trim).filter(|v| !v.is_empty())));
     let mut lines: Vec<String> = LABELS.iter().filter_map(|(label, names)| Some(format!("{label}: {}", tag(names)?))).collect();
-    let seconds = |v: &Value| v.as_str().and_then(|s| s.parse::<f64>().ok());
     let chapters: Vec<String> = root["chapters"].as_array().into_iter().flatten()
         .filter_map(|c| Some(format!("[{}] {}", timestamp(seconds(&c["start_time"])?), c["tags"]["title"].as_str().map(str::trim).filter(|t| !t.is_empty())?))).collect();
     let meta = DocMeta { title: tag(&["title"]).map(Into::into), author: tag(&["artist", "author", "album_artist"]).map(Into::into), doc_date: ["creation_time", "date"].iter().find_map(|t| date::parse(tag(&[t])?)), ..Default::default() };
@@ -42,7 +100,8 @@ fn describe(root: &Value) -> (String, DocMeta) {
     (lines.join("\n"), meta)
 }
 
-fn timestamp(seconds: f64) -> String {
+/// `12:40`, ou `1:02:05`.
+pub fn timestamp(seconds: f64) -> String {
     let t = seconds.max(0.0) as u64;
     if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{:02}:{:02}", t / 60, t % 60) }
 }
@@ -50,6 +109,14 @@ fn timestamp(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ce_qui_s_ecoute() {
+        let m = |seconds, audio| to_hear(Media { seconds, audio }, 60);
+        assert_eq!([5.0, 600.0, 629.0, 640.0, 1230.0, 3600.0].map(|s| m(s, true).unwrap()), [1, 1, 1, 2, 2, 6]);
+        for (s, audio, why) in [(60.0, false, "no audio"), (0.0, true, "unknown"), (3601.0, true, "longer than 60 min"), (0.4, true, "no speech")] {
+            assert!(m(s, audio).unwrap_err().starts_with(why));
+        }
+    }
     #[test]
     fn balises_et_chapitres() {
         let root = serde_json::json!({ "format": { "duration": "3725.9", "tags": { "creation_time": "2024-03-05T10:00:00Z", "date": "2024" } },

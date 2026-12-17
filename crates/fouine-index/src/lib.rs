@@ -2,6 +2,9 @@
 //!
 //! Plusieurs fils attendent les processus lecteurs ; un seul, celui de l'appelant, écrit et
 //! raconte. L'observateur n'a donc jamais à craindre deux appels à la fois.
+mod recognize;
+pub use recognize::{Recognition, RecognitionCounters, RecognitionEvent, RecognitionOptions, RecognitionSummary};
+
 use fouine_core::settings::{self, Spec};
 use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, FouineError, LockRole, Result, RootRecord, Settings, Store, relpath,
     volumes};
@@ -72,9 +75,10 @@ pub struct Pass<'a> {
     pub stop: &'a (dyn Fn() -> bool + Sync),
 }
 
-/// Les plus gros passent en dernier, les archives d'images après tout le reste.
+/// Les plus gros passent en dernier, puis les archives d'images, puis les enregistrements : chacun de
+/// leurs morceaux coûte trente pages.
 pub fn ocr_priority(ext: &str, pages: u32, pinned: bool) -> i64 {
-    if pinned { 0 } else if matches!(ext, "cbz" | "cbr" | "cb7") { 3 } else if pages < 100 { 1 } else { 2 }
+    if pinned { 0 } else if fouine_extract::MEDIA_EXTENSIONS.contains(&ext) { 4 } else if matches!(ext, "cbz" | "cbr" | "cb7") { 3 } else if pages < 100 { 1 } else { 2 }
 }
 
 /// Ce que les réglages disent de la lecture.
@@ -86,7 +90,8 @@ impl Reading {
     /// `jobs` : le réglage qui donne le nombre de lecteurs, celui de la commande ou celui du démon.
     pub fn load(store: &Store, jobs: &Spec) -> Self {
         let s = Settings::load(Some(store));
-        let options = ExtractOptions { images: s.bool(&settings::EXTRACT_IMAGES), media: s.bool(&settings::EXTRACT_MEDIA), ..Default::default() };
+        let options = ExtractOptions { images: s.bool(&settings::EXTRACT_IMAGES), media: s.bool(&settings::EXTRACT_MEDIA),
+            transcribe_minutes: if s.transcribes() { s.int(&settings::TRANSCRIBE_MAX_MINUTES) as u32 } else { 0 }, ..Default::default() };
         Self { extensions: supported_extensions(&options), options, jobs: s.int(jobs) as usize, pinned: s.ids(&settings::PINNED_ROOTS),
                warnings: s.warnings }
     }
@@ -119,6 +124,9 @@ impl Pass<'_> {
                     }
                 }
             }
+        }
+        if options.extract && options.only.is_none() {
+            self.store.refresh_transcription(fouine_extract::MEDIA_EXTENSIONS, self.readers.options().transcribe_minutes)?;
         }
         if options.extract {
             let roots: Vec<_> = roots.iter().filter(|r| !failed_roots.contains(&r.id)).collect();
@@ -222,12 +230,7 @@ impl Pass<'_> {
         if !self.extensions.contains(ext) { return Err(FouineError::Unsupported { ext: ext.into() }) }
         // Le parcours les a déjà écartés ; ceci vaut pour un index écrit par une autre version.
         let path = relpath::resolve(&t.mount, &t.record.rel_path);
-        if exclusions::is_secret_path(&path, false) { return Err(FouineError::Skipped(SECRET.into())) }
-        let read = match head(&path) {
-            Ok(h) if exclusions::starts_like_private_key(&h) => return Err(FouineError::Skipped(SECRET.into())),
-            Ok(_) => self.readers.extract(&path, ext, stop),
-            Err(e) => Err(FouineError::Extraction(format!("cannot read the file: {e}"))),
-        };
+        let read = allowed(&path).and_then(|()| self.readers.extract(&path, ext, stop));
         // Un câble débranché ferait échouer chaque document du volume, un par un.
         if matches!(read, Err(FouineError::Extraction(_))) && volumes::mount_point(&t.record.vol_uuid).is_none() {
             return Err(FouineError::VolumeNotMounted { uuid: t.record.vol_uuid.clone() });
@@ -254,6 +257,16 @@ impl Pass<'_> {
 }
 
 const SECRET: &str = "private key or password file: never read";
+
+/// Le dernier contrôle avant d'ouvrir un fichier.
+fn allowed(path: &Path) -> Result<()> {
+    if exclusions::is_secret_path(path, false) { return Err(FouineError::Skipped(SECRET.into())) }
+    match head(path) {
+        Ok(h) if exclusions::starts_like_private_key(&h) => Err(FouineError::Skipped(SECRET.into())),
+        Ok(_) => Ok(()),
+        Err(e) => Err(FouineError::Extraction(format!("cannot read the file: {e}"))),
+    }
+}
 
 /// Le début d'un fichier ordinaire. Un lien posé là depuis le parcours ne se suit pas, un tube
 /// nommé bloquerait.
@@ -293,6 +306,6 @@ mod tests {
     #[test]
     fn priorites_de_reconnaissance() {
         assert_eq!([ocr_priority("pdf", 20, false), ocr_priority("pdf", 100, false), ocr_priority("cbz", 5, false),
-                    ocr_priority("cbz", 5, true)], [1, 2, 3, 0]);
+                    ocr_priority("mp3", 2, false), ocr_priority("cbz", 5, true)], [1, 2, 3, 4, 0]);
     }
 }

@@ -21,7 +21,7 @@ pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_
 pub(crate) use ocr::page_meta;
 pub use passages::Passage;
 pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step};
-pub use ocr::{OcrPopulation, OcrRequeue, PageMeta, PendingOcr, decode_layout, encode_layout};
+pub use ocr::{OcrFilter, OcrPopulation, OcrRequeue, PageMeta, PendingOcr, decode_layout, encode_layout};
 
 use crate::{FouineError, Result, paths, schema, text};
 use lock::ExclusiveLock;

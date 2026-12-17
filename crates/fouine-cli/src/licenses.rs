@@ -11,6 +11,11 @@ pub struct LicensesArgs { /// Print the full texts
 const COMPONENTS: &[(&str, &str, &str)] = &[
     ("SQLite", "public domain", "https://sqlite.org"),
     ("PDFium (loaded at run time)", "BSD-3-Clause / Apache-2.0", "https://pdfium.googlesource.com/pdfium"),
+    ("ONNX Runtime and Dawn (in fouine-ocr)", "MIT / BSD-3-Clause", "https://onnxruntime.ai"),
+    ("oar-ocr (in fouine-ocr)", "Apache-2.0", "https://github.com/GreatV/oar-ocr"),
+    ("transcribe.cpp and ggml (in fouine-speech)", "MIT", "https://github.com/handy-computer/transcribe.cpp"),
+    ("PP-OCRv6 models (downloaded on request)", "Apache-2.0", "https://github.com/PaddlePaddle/PaddleOCR"),
+    ("Cohere Transcribe 2 models (downloaded on request)", "Apache-2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0"),
     ("Rust standard library and crates", "MIT, Apache-2.0, BSD, Zlib or Unicode-3.0 — see Cargo.lock", "https://crates.io"),
 ];
 

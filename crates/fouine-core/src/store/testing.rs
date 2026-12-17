@@ -23,7 +23,7 @@ pub fn record(rel_path: &str) -> DocRecord {
 pub fn page(page: u32, text: &str) -> PageText { PageText { page, text: text.into(), source: PageSource::Native } }
 
 pub fn ocr_page(text: &str, conf: f64) -> OcrPage {
-    let line = OcrLine { text: text.into(), x: 0.1, y: 0.8, w: 0.6, h: 0.02, confidence: conf };
+    let line = OcrLine { text: text.into(), x: 0.1, y: 0.8, w: 0.6, h: 0.02, confidence: conf, words: vec![] };
     OcrPage { text: text.into(), lines: vec![line], engine: OcrEngineId::Vision, engine_rev: "vision-rev3".into(),
               mean_confidence: conf }
 }

@@ -24,6 +24,7 @@ mod pdf;
 mod plain;
 mod powerpoint;
 pub mod process;
+mod render;
 mod rtf;
 mod sheet;
 mod tool;
@@ -34,6 +35,9 @@ mod xml;
 pub use date::parse as parse_date;
 pub use pdf::{check_pdfium, pdfium};
 pub use lang::detect_language;
+pub use media::{EXTENSIONS as MEDIA_EXTENSIONS, Media, WINDOW, timestamp, windows};
+pub use paginate::{fold_typography, rejoin};
+pub use render::{Raster, render};
 pub use worker::{WORKER_ARG, WorkerPool, worker_main};
 
 use fouine_core::{ExtractLimits, Extraction, FouineError, Result};
@@ -41,7 +45,11 @@ use std::{collections::BTreeSet, path::Path};
 
 /// Ce que les réglages allument.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct ExtractOptions { pub images: bool, pub media: bool, pub limits: ExtractLimits }
+pub struct ExtractOptions { pub images: bool, pub media: bool,
+    /// Plus longue durée à transcrire, en minutes ; 0 : seulement les balises.
+    #[serde(default)]
+    pub transcribe_minutes: u32,
+    pub limits: ExtractLimits }
 
 /// Au-delà, le schéma ne sait plus numéroter (`doc * 100 000 + page`).
 pub(crate) const MAX_PAGE: u32 = 99_999;

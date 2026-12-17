@@ -5,7 +5,7 @@ use fouine_core::settings::{self, Kind};
 use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Store, paths};
 use fouine_daemon::Request;
 use fouine_extract::WorkerPool;
-use fouine_index::{Counters, Event, Options, Pass, Reading};
+use fouine_index::{Event, Options, Pass, Reading};
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::process::exit;
@@ -39,7 +39,11 @@ pub struct ExtractArgs {
 }
 
 #[derive(Args)]
-pub struct IndexArgs { #[command(flatten)] limits: Limits }
+pub struct IndexArgs {
+    #[command(flatten)] limits: Limits,
+    /// Then read the scans and listen to the recordings, like `fouine ocr`
+    #[arg(long)] with_ocr: bool,
+}
 
 pub fn crawl(a: CrawlArgs) -> Result<()> {
     let _ = (a.full, a.delta);
@@ -51,7 +55,9 @@ pub fn crawl(a: CrawlArgs) -> Result<()> {
 pub fn index(a: IndexArgs) -> Result<()> {
     let store = open_writer()?;
     let roots = enabled(&store)?;
-    pass(&store, &roots, &a.limits, |_| {})
+    pass(&store, &roots, &a.limits, |_| {})?;
+    if a.with_ocr { crate::ocr::run(&store, None, a.limits.budget_minutes, None, None)?; }
+    Ok(())
 }
 
 pub fn extract(a: ExtractArgs) -> Result<()> {
@@ -73,7 +79,7 @@ fn enabled(store: &Store) -> Result<Vec<RootRecord>> {
 }
 
 /// Une faute de frappe répondrait « rien à extraire », comme un corpus à jour.
-fn document(store: &Store, asked: &str) -> Result<i64> {
+pub fn document(store: &Store, asked: &str) -> Result<i64> {
     let path = expand(asked);
     if let Some(id) = store.doc_id_for_path(&path)? { return Ok(id) }
     let relative = path.to_string_lossy();
@@ -90,8 +96,8 @@ pub fn reading(store: &Store) -> Reading {
 }
 
 /// `--jobs` ramené aux bornes du réglage, et dit.
-fn jobs(asked: usize) -> usize {
-    let Kind::Int { min, max } = settings::EXTRACT_JOBS.kind else { unreachable!() };
+pub fn jobs(asked: usize, setting: &settings::Spec) -> usize {
+    let Kind::Int { min, max } = setting.kind else { unreachable!() };
     let kept = asked.clamp(min as usize, max as usize);
     if kept != asked { say!("--jobs {asked} is outside {min}–{max}: {kept} used"); }
     kept
@@ -101,7 +107,7 @@ fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnc
     let deadline = limits.budget_minutes.map(|m| Instant::now() + Duration::from_secs(m.saturating_mul(60).min(1 << 32)));
     if roots.is_empty() { say!("no active root"); return Ok(()) }
     let reading = reading(store);
-    let mut options = Options { crawl: true, extract: true, only: None, jobs: limits.jobs.map_or(reading.jobs, jobs), deadline, consolidate: true,
+    let mut options = Options { crawl: true, extract: true, only: None, jobs: limits.jobs.map_or(reading.jobs, |n| jobs(n, &settings::EXTRACT_JOBS)), deadline, consolidate: true,
                                 pinned_roots: reading.pinned, role: LockRole::Cli };
     adjust(&mut options);
     if let Some(end) = delegate(store, roots, limits, &options) { return end }
@@ -117,7 +123,7 @@ fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnc
             Event::RootFailed { root, error } => eprintln!("fouine: [{}] left as it was: {error}", root.label),
             Event::Warning(w) => out::warn(w),
             Event::ExtractionStarts { total: 0 } => say!("no document to extract"),
-            Event::Document { counters, .. } => progress.show(counters),
+            Event::Document { counters, .. } => progress.show(|| format!("{}/{} documents · {} pages", counters.done, counters.total, counters.pages)),
             Event::Consolidating => progress.note("optimizing the index…"),
             _ => {}
         }
@@ -150,7 +156,7 @@ fn delegate(store: &Store, roots: &[RootRecord], limits: &Limits, o: &Options) -
         if !std::mem::replace(&mut told, true) && (limits.jobs.is_some() || limits.budget_minutes.is_some()) {
             out::warn("fouined does this pass, with its own settings: --jobs and --budget-minutes are ignored");
         }
-        progress.show(&Counters { done: s.done, total: s.total, ..Default::default() });
+        progress.show(|| format!("{}/{} documents", s.done, s.total));
     })?;
     progress.clear();
     for root in &r.roots {
@@ -177,14 +183,14 @@ fn crawled(label: &str, s: &CrawlSummary) -> String {
 }
 
 /// L'exécutable, même remplacé par une mise à jour pendant la passe.
-fn this_program() -> Result<std::path::PathBuf> {
+pub fn this_program() -> Result<std::path::PathBuf> {
     let same = Path::new("/proc/self/exe");
     if same.is_file() { return Ok(same.into()) }
     std::env::current_exe().map_err(|e| FouineError::Extraction(format!("cannot find the fouine program: {e}")))
 }
 
 /// Le premier Ctrl-C arrête proprement, le second tue.
-fn stop_on_signal() -> Arc<AtomicBool> {
+pub fn stop_on_signal() -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
     for s in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
         let _ = signal_hook::flag::register_conditional_shutdown(s, 130, flag.clone());
@@ -194,20 +200,21 @@ fn stop_on_signal() -> Arc<AtomicBool> {
 }
 
 /// Une ligne qui se réécrit, sur la sortie d'erreur d'un terminal seulement.
-struct Progress { live: bool, shown: bool, last: Instant }
+pub struct Progress { live: bool, shown: bool, last: Instant }
 
 impl Progress {
-    fn new() -> Self { Self { live: std::io::stderr().is_terminal(), shown: false, last: Instant::now() } }
-    fn note(&mut self, text: &str) {
+    pub fn new() -> Self { Self { live: std::io::stderr().is_terminal(), shown: false, last: Instant::now() } }
+    pub fn note(&mut self, text: &str) {
         if !self.live { return }
         eprint!("\r{text}\x1b[K");
         let _ = std::io::stderr().flush();
         self.shown = true;
     }
-    fn show(&mut self, c: &Counters) {
+    /// Dix fois par seconde au plus.
+    pub fn show(&mut self, text: impl FnOnce() -> String) {
         if self.last.elapsed() < Duration::from_millis(100) && self.shown { return }
         self.last = Instant::now();
-        self.note(&format!("{}/{} documents · {} pages", c.done, c.total, c.pages));
+        self.note(&text());
     }
-    fn clear(&mut self) { if std::mem::take(&mut self.shown) { eprint!("\r\x1b[K"); } }
+    pub fn clear(&mut self) { if std::mem::take(&mut self.shown) { eprint!("\r\x1b[K"); } }
 }

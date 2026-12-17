@@ -1,0 +1,18 @@
+[package]
+name = "fouine-ocr"
+description = "Le processus de reconnaissance des scans (PP-OCRv6, WebGPU ou processeur)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fouine-core.workspace = true
+fouine-engine.workspace = true
+fouine-extract.workspace = true
+oar-ocr = { version = "0.11.2", features = ["webgpu"] }
+image = { version = "0.25.10", default-features = false }
+serde.workspace = true

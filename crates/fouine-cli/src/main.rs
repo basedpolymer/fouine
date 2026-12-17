@@ -4,6 +4,8 @@ mod daemon;
 mod index;
 mod licenses;
 mod maintain;
+mod models;
+mod ocr;
 mod names;
 mod open;
 mod out;
@@ -34,6 +36,10 @@ enum Command {
     Extract(index::ExtractArgs),
     /// Walk the folders, then extract what is new
     Index(index::IndexArgs),
+    /// Read the scans and listen to the recordings that are waiting
+    Ocr(ocr::OcrArgs),
+    /// The recognition models: list, install, remove
+    Models(models::ModelsArgs),
     /// Search the index
     Search(Box<search::SearchArgs>),
     /// Find any file of this computer by its name
@@ -80,6 +86,8 @@ fn main() {
         Command::Crawl(a) => index::crawl(a),
         Command::Extract(a) => index::extract(a),
         Command::Index(a) => index::index(a),
+        Command::Ocr(a) => ocr::ocr(a),
+        Command::Models(a) => models::models(a),
         Command::Search(a) => search::search(*a),
         Command::Names(a) => names::names(a),
         Command::Open(a) => open::open(a),

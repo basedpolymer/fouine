@@ -10,6 +10,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 | `fouine-extract` | documents → pages de texte, dans des processus lecteurs |
 | `fouine-crawl` | parcours, exclusions, secrets, déplacements, surveillance |
 | `fouine-index` | la passe |
+| `fouine-engine` | modèles installés, dialogue avec les deux moteurs, texte et instants |
+| `fouine-ocr`, `fouine-speech` | deux programmes à part : lire une image, écouter du son |
 | `fouine-names` | les noms de tous les fichiers de la machine |
 | `fouine-daemon` | le démon `fouined` et sa prise (`docs/demon.md`) |
 | `fouine-cli` | la commande `fouine` (`docs/cli.md` fait foi) |
@@ -34,6 +36,38 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   venu du Mac ne les a pas : il se lit quand même.
 - Ligatures (ﬁ) et chiffres en indice (H₂SO₄) s'écrivent en caractères simples, dans l'index comme
   dans la requête.
+
+## Scans et enregistrements
+
+- La file est `ocr_queue`. Une « page » d'enregistrement est un morceau de dix minutes, coupé dans un
+  silence ; elle suit les pages de balises. La passe est dans `fouine-index` (`Recognition`).
+- `fouine-ocr` et `fouine-speech` tiennent seuls les bibliothèques de la carte graphique et ne reçoivent
+  que des pixels ou des échantillons. Un seul tourne à la fois ; le quitter rend la mémoire de la carte.
+  Carte absente, pleine ou en panne : le processeur prend le relais, et c'est dit.
+- Les deux programmes, et `libwebgpu_dawn.so`, se rangent à côté de `fouine` ou dans `../lib/fouine`.
+- `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié.
+- Modèles : `fouine models install <ocr|speech|speech-small>`, seule commande qui va sur le réseau (par
+  `curl`). L'empreinte est vérifiée à l'arrivée, puis avant chaque chargement.
+- Langues : le lecteur de scans les connaît toutes à la fois ; `ocr.languages` ne sert qu'à la parole.
+
+`ocr_layout.blob` est du JSON en DEFLATE brut. Pour un scan, une liste de lignes `{t, x, y, w, h, c, m}` :
+repère 0..1 depuis le BAS à gauche, `c` la confiance. `m`, la place des mots, est absent des index venus du
+Mac ; en dix-millièmes, deux nombres par mot (abscisse, largeur) quand ils ont la hauteur de leur ligne,
+quatre sinon (x, y, largeur, hauteur). Les mots sont ceux de `t`, séparés par des blancs.
+`Store::ocr_layout` les rend dans `OcrLine::words`, vide si la place n'est pas connue. Pour un
+enregistrement, une liste d'entiers : l'instant de chaque mot en centièmes de seconde, compté depuis le mot
+précédent (`Store::word_times` rend des secondes).
+
+| Variable | Effet |
+|---|---|
+| `FOUINE_MODELS` | dossier des modèles (sinon `models` à côté de l'index) |
+| `FOUINE_ENGINES` | dossier de `fouine-ocr` et `fouine-speech` |
+| `FOUINE_GPU=0` | ne pas se servir de la carte graphique |
+| `FOUINE_OCR_TIMEOUT`, `FOUINE_SPEECH_TIMEOUT` | secondes accordées à une page, à un morceau |
+| `FOUINE_ENGINE_LOG` | laisse passer ce que les moteurs écrivent |
+
+Mesurer : `cargo build --release -p fouine-ocr -p fouine-speech`, puis l'exemple `banc` de `fouine-engine`.
+L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignored`.
 
 ## Style
 

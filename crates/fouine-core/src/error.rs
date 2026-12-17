@@ -46,10 +46,9 @@ impl fmt::Display for FouineError {
             Self::RootUnreadable { path, reason } => write!(f, "cannot read {path}: {reason}"),
             Self::Database(m) => write!(f, "database: {m}"),
             Self::BudgetExhausted { remaining } => write!(f, "budget exhausted, {remaining} left; run again to resume"),
-            Self::Usage(m) | Self::Skipped(m) | Self::Extraction(m) => f.write_str(m),
+            Self::Usage(m) | Self::Skipped(m) | Self::Extraction(m) | Self::Ocr(m) => f.write_str(m),
             Self::Unsupported { ext } => write!(f, "unsupported format: {ext}"),
             Self::FileTooLarge { bytes } => write!(f, "file too large: {bytes} bytes"),
-            Self::Ocr(m) => write!(f, "ocr: {m}"),
             Self::Cancelled => f.write_str("cancelled"),
         }
     }

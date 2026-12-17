@@ -3,6 +3,7 @@ use crate::roots::{Report, yes};
 use crate::search::state_word;
 use crate::{config, daemon, names, open_reader, open_writer, out, say};
 use clap::Args;
+use fouine_engine::models;
 use fouine_core::{AgentPhase, AgentStatus, DOUBTFUL_CONFIDENCE, DocState, DocumentListing, FouineError, LockStatus, Result, Settings, Store, disk, settings,
     volumes::Mounts};
 use fouine_daemon::protocol::Phase;
@@ -132,6 +133,15 @@ pub struct DoctorArgs { /// JSON output
     #[arg(long)] json: bool, /// Read the whole index again and check it (minutes on a large one)
     #[arg(long)] deep: bool }
 
+/// Rien de tout cela n'empêche de chercher : dit, sans faire échouer le diagnostic.
+fn recognizer(name: &str, model: bool) -> &'static str {
+    match (fouine_engine::program(name).is_ok(), model) {
+        (true, true) => "available",
+        (true, false) => "no model installed (see `fouine models`)",
+        (false, _) => "missing from this installation",
+    }
+}
+
 pub fn doctor(a: DoctorArgs) -> Result<()> {
     // Contrôler la recherche plein texte écrit ; mais un diagnostic ne crée pas ce qu'il diagnostique.
     let mut store = open_reader()?;
@@ -153,6 +163,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
         let mut out = json!({"ok": failing.is_none() && pdfium.is_ok() && sound, "background_agent": agent_json(agent.as_ref()), "db_path": store.path().to_string_lossy(), "db_bytes": s.db_bytes,
             "ocr_queue_len": s.ocr_queue_len, "write_lock": lock_json(&lock), "disk_space": disk_json(free),
             "pdfium": pdfium.as_ref().map_or_else(|e| e.to_string(), |_| "available".into()),
+            "recognition": {"ocr": recognizer("fouine-ocr", models::OCR.installed(&models::dir())), "speech": recognizer("fouine-speech", models::speech(&models::dir(), true).is_some())},
             "roots": reports.iter().map(Report::json).collect::<Vec<_>>()});
         if let Some(d) = disk { out["disk_space_guidance"] = d.into(); }
         if let Some(d) = &deep { out["database"] = serde_json::to_value(d).expect("un rapport"); }
@@ -167,6 +178,8 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
         });
         say!("OCR queue      : {} page(s)", s.ocr_queue_len);
         say!("PDF reader     : {}", pdfium.as_ref().map_or_else(|e| format!("MISSING — {e}"), |_| "available".into()));
+        say!("scans          : {}", recognizer("fouine-ocr", models::OCR.installed(&models::dir())));
+        say!("speech         : {}", recognizer("fouine-speech", models::speech(&models::dir(), true).is_some()));
         say!("background agent : {}", agent_line(agent.as_ref()));
         if reports.is_empty() { say!("no root registered"); }
         for r in &reports {

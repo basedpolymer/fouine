@@ -309,13 +309,21 @@ caffeinate -i fouine index --with-ocr
 
 ### `fouine ocr [--jobs N] [--budget-minutes M] [--prio-folder <folder>] [--only <doc>]`
 
-Runs Apple Vision text recognition in `.accurate` mode. Without `--jobs`, the
-value comes from `ocr.jobs` (4 by default, capped at 4); the languages come
-from `ocr.languages`. `--prio-folder` handles one folder first.
+Reads the pages that have no text (scans, pictures) and writes down the speech
+of recordings, from the queue that `extract` filled. Each ten minutes of a
+recording count as one page. The work runs on the graphics card, or on the
+processor when there is none or it fails; it needs the models of `fouine models`.
+Without `--jobs`, the number of pages prepared at the same time comes from
+`ocr.jobs` (4 by default, capped at 4). `--prio-folder` handles one folder
+first. Ctrl-C stops at once and loses only the page being read.
 
-> Unlike the background agent, the CLI has **no energy guard**: it runs
-> recognition on battery and will drain it. Work on mains power, and under
-> `caffeinate -i` so the machine does not go to sleep halfway.
+A page that fails is tried three times, then leaves the queue and its document
+says why (`fouine why <path>`). Without its model, a page stays in the
+queue and nothing counts as a failure: exit 1 if nothing could be done, a
+warning if the rest of the queue was.
+
+> The macOS version runs Apple Vision instead. Unlike the background agent, the
+> command has **no energy guard**: it runs on battery and will drain it.
 
 When the lock is held by another program (the agent, the app, another command)
 and the queue is not empty, the pass refuses at once: one line on stderr, exit
@@ -361,6 +369,25 @@ such as a language added.
 
 ```sh
 fouine ocr requeue --no-lines --limit 500 --json
+```
+
+### `fouine models [list [--verify]] [--json]`
+
+The recognition models: `ocr` (32 MB), `speech` (1.4 GB) and `speech-small`
+(0.5 GB, for computers without a graphics card). `--verify` reads the files
+again and compares their fingerprints. They live in `models`, next to the index,
+or in `FOUINE_MODELS`.
+
+### `fouine models install <name> [--from <folder>]`
+
+Downloads a model. It is the only command that uses the network, and nothing
+else ever downloads one. Each file is checked against its SHA-256 before it
+takes its place; an interrupted download resumes. `--from` copies the files from
+a folder instead, under the same check. `fouine models remove <name>` deletes
+them.
+
+```sh
+fouine models install ocr
 ```
 
 ---
