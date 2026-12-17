@@ -1,0 +1,219 @@
+//! L'index SQLite : une connexion d'écriture sous verrou, des connexions de lecture réutilisées.
+mod docs;
+mod lock;
+mod ocr;
+mod roots;
+mod settings;
+#[cfg(test)]
+pub(crate) mod testing;
+
+pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
+pub use ocr::{OcrPopulation, PageMeta, PendingOcr, decode_layout, encode_layout};
+
+use crate::{FouineError, Result, paths, schema, text};
+use lock::ExclusiveLock;
+use rusqlite::functions::FunctionFlags;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use std::fs::{DirBuilder, OpenOptions, Permissions};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+/// Seuil « page douteuse » : sous 0,30 aucune ligne n'entre dans l'index, les pages
+/// réellement douteuses vivent entre 0,30 et 0,60.
+pub const DOUBTFUL_CONFIDENCE: f64 = 0.60;
+/// Sous cette longueur, une page reconnue n'entre pas dans l'index.
+pub const MIN_INDEXED_CHARS: usize = 20;
+/// Lecteurs gardés ouverts ; au-delà, une connexion est ouverte puis refermée.
+const IDLE_READERS: usize = 4;
+
+/// Partageable entre fils (`Arc<Store>`).
+pub struct Store {
+    path: PathBuf,
+    writer: Option<Mutex<Connection>>,
+    readers: Mutex<Vec<Connection>>,
+    lock: Arc<ExclusiveLock>,
+}
+
+impl Store {
+    /// Ouvre en écriture, crée l'index s'il n'existe pas.
+    pub fn open(path: &Path) -> Result<Self> { Self::open_with_timeout(path, Duration::from_secs(5)) }
+
+    /// `lock_timeout` : combien de temps attendre le verrou d'écriture avant de renoncer.
+    pub fn open_with_timeout(path: &Path, lock_timeout: Duration) -> Result<Self> {
+        if path.is_dir() { return Err(not_an_index(path)) }
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let ours = dir == paths::data_dir();
+        let mut mk = DirBuilder::new();
+        mk.recursive(true);
+        if ours { mk.mode(0o700); }
+        mk.create(dir).map_err(|e| FouineError::Database(format!("cannot create {}: {e}", dir.display())))?;
+        if ours { restrict(dir, 0o700); }
+        // Créé fermé : SQLite donne à -wal et -shm les droits de la base.
+        OpenOptions::new().create(true).append(true).mode(0o600).open(path)
+            .map_err(|e| FouineError::Database(format!("opening {}: {e}", path.display())))?;
+        let c = connect(path, true)?;
+        let lock = ExclusiveLock::new(paths::lock(path), lock_timeout);
+        if check_version(&c)?.is_none() {
+            let _guard = lock.acquire(None, None)?;
+            // Un autre programme a pu créer l'index pendant l'attente.
+            if check_version(&c)?.is_none() { create_schema(&c)?; }
+        }
+        for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
+        Ok(Self { path: path.into(), writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
+    }
+
+    /// Ne crée JAMAIS rien : erreur si l'index n'existe pas.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Err(FouineError::Database(format!(
+                "no Fouine index at {} — index some folders first (`fouine root add <folder>` then `fouine index`)",
+                path.display())));
+        }
+        if path.is_dir() { return Err(not_an_index(path)) }
+        let c = connect(path, false)?;
+        let version = check_version(&c).map_err(|e| {
+            if !matches!(&e, FouineError::Database(m) if m.contains("unable to open")) { return e }
+            let why = if with_suffix(path, "-wal").exists() {
+                "the index has a write-ahead log that only a writer can recover (this happens after a crash, or \
+                 when the .db was copied without its -wal). Run `fouine maintain` once, then try again.".to_owned()
+            } else {
+                format!("this copy of the index was made without its -wal and -shm companions — run `fouine maintain` \
+                         once on it (FOUINE_DB={} fouine maintain), or make copies with `fouine backup`", path.display())
+            };
+            FouineError::Database(format!("cannot open {} read-only: {why}", path.display()))
+        })?;
+        if version.is_none() {
+            return Err(FouineError::Database(format!(
+                "{} is not a Fouine index (no schema_version in meta)", path.display())));
+        }
+        let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
+        Ok(Self { path: path.into(), writer: None, readers: Mutex::new(vec![c]), lock })
+    }
+
+    pub fn path(&self) -> &Path { &self.path }
+    pub fn is_read_only(&self) -> bool { self.writer.is_none() }
+
+    /// Prend le verrou d'écriture ; il est rendu quand la garde est lâchée.
+    pub fn write_lock(&self, role: LockRole) -> Result<WriteGuard> { self.lock.acquire(Some(role), None) }
+    pub fn write_lock_timeout(&self, role: LockRole, timeout: Duration) -> Result<WriteGuard> {
+        self.lock.acquire(Some(role), Some(timeout))
+    }
+    /// Appelé une fois quand il faut attendre un autre détenteur.
+    pub fn on_lock_wait(&self, f: impl Fn(&LockHolder, Duration) + Send + 'static) {
+        self.lock.set_wait_handler(Box::new(f));
+    }
+    pub fn on_lock_log(&self, f: impl Fn(&str) + Send + 'static) { self.lock.set_log(Box::new(f)); }
+    pub fn lock_status(&self) -> LockStatus { lock::inspect(self.lock.path()) }
+
+    /// Base, journal et mémoire partagée.
+    pub fn database_bytes(&self) -> u64 {
+        ["", "-wal", "-shm"].iter()
+            .filter_map(|s| std::fs::metadata(with_suffix(&self.path, s)).ok()).map(|m| m.len()).sum()
+    }
+
+    /// Fin de passe : fusionne les segments FTS.
+    pub fn optimize(&self) -> Result<()> {
+        self.write(|c| Ok(c.execute_batch("INSERT INTO page_fts(page_fts) VALUES('optimize')")?))
+    }
+
+    /// Une lecture, sur un instantané cohérent.
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let pooled = self.readers.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        let mut c = match pooled { Some(c) => c, None => connect(&self.path, false)? };
+        let out = { let tx = c.transaction()?; f(&tx) };
+        let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
+        if idle.len() < IDLE_READERS { idle.push(c); }
+        out
+    }
+
+    /// Une écriture d'indexation : verrou nommé, puis transaction.
+    pub(crate) fn write<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        if self.writer.is_none() { return Err(read_only()) }
+        let _guard = self.lock.acquire(None, None)?;
+        self.write_unnamed(f)
+    }
+
+    /// Réglages et état : une ligne, sans attendre la fin d'une passe qui tient le verrou.
+    pub(crate) fn write_unnamed<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.with_writer(|c| {
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let out = f(&tx)?;
+            tx.commit()?;
+            Ok(out)
+        })
+    }
+
+    pub(crate) fn with_writer<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+        let w = self.writer.as_ref().ok_or_else(read_only)?;
+        f(&mut w.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+pub(crate) fn now() -> f64 { jiff::Timestamp::now().as_millisecond() as f64 / 1000.0 }
+
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(suffix);
+    p.into()
+}
+
+/// Sans effet sur un système de fichiers sans droits POSIX.
+pub(crate) fn restrict(path: &Path, mode: u32) {
+    if let Ok(m) = std::fs::metadata(path) && m.permissions().mode() & 0o7777 != mode {
+        let _ = std::fs::set_permissions(path, Permissions::from_mode(mode));
+    }
+}
+
+fn read_only() -> FouineError { FouineError::Database("the index is open read-only".into()) }
+
+fn not_an_index(path: &Path) -> FouineError {
+    FouineError::Database(format!(
+        "{} is a folder, not a Fouine index — FOUINE_DB must point at the .db file", path.display()))
+}
+
+fn connect(path: &Path, write: bool) -> Result<Connection> {
+    let access = if write { OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE }
+                 else { OpenFlags::SQLITE_OPEN_READ_ONLY };
+    let c = Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| FouineError::Database(format!("opening {}: {e}", path.display())))?;
+    c.busy_timeout(Duration::from_secs(5))?;
+    c.set_prepared_statement_cache_capacity(64);
+    c.pragma_update(None, "foreign_keys", true)?;
+    if write {
+        c.pragma_update(None, "journal_mode", "WAL")?;
+        c.pragma_update(None, "synchronous", "NORMAL")?;
+    }
+    c.create_scalar_function("fold", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(ctx.get_raw(0).as_str_or_null()?.map(text::fold)))?;
+    Ok(c)
+}
+
+/// `None` : pas encore d'index dans ce fichier. Une autre version est refusée.
+fn check_version(c: &Connection) -> Result<Option<i64>> {
+    let has_meta: bool = c.query_row(
+        "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'", [], |r| r.get(0))?;
+    if !has_meta { return Ok(None) }
+    let v: Option<i64> = c.query_row(
+        "SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'schema_version'", [], |r| r.get(0)).optional()?;
+    match v {
+        Some(v) if v > schema::VERSION => Err(FouineError::Database(
+            "this Fouine index was written by a newer version — update the fouine binary".into())),
+        Some(v) if v < schema::VERSION => Err(FouineError::Database(format!(
+            "this Fouine index is too old (schema v{v}, this binary expects v{}) — delete it and index again",
+            schema::VERSION))),
+        v => Ok(v),
+    }
+}
+
+fn create_schema(c: &Connection) -> Result<()> {
+    let tx = c.unchecked_transaction()?;
+    tx.execute_batch(schema::DDL)?;
+    tx.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?), ('fouine_version', ?), ('created_at', ?)",
+        (schema::VERSION.to_string(), env!("CARGO_PKG_VERSION"), now().to_string()))?;
+    Ok(tx.commit()?)
+}
+
+#[cfg(test)]
+mod tests;

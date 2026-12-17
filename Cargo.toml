@@ -20,6 +20,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 rusqlite = { version = "0.44", features = ["bundled", "functions", "backup", "blob"] }
 unicode-normalization = "0.1"
+unicode-segmentation = "1"
 rustix = { version = "1", features = ["fs", "process"] }
 jiff = "0.2"
 flate2 = "1"

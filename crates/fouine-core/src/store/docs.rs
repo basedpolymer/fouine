@@ -1,0 +1,170 @@
+//! Documents et pages natives.
+use super::{Store, now};
+use crate::{DocRecord, DocRelocation, DocRow, DocState, Extraction, FouineError, OcrState, PageText, Result};
+use crate::{relpath, schema, text};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+impl Store {
+    pub fn doc_row(&self, id: i64) -> Result<Option<DocRow>> {
+        self.read(|c| Ok(c.prepare_cached(&format!("SELECT {DOC_COLUMNS} FROM docs WHERE id = ?"))?
+            .query_row([id], doc_row).optional()?))
+    }
+
+    pub fn doc_id(&self, vol_uuid: &str, rel_path: &str) -> Result<Option<i64>> {
+        self.read(|c| Ok(c.prepare_cached("SELECT id FROM docs WHERE vol_uuid = ? AND rel_path = ?")?
+            .query_row((vol_uuid, relpath::normalized(rel_path)), |r| r.get(0)).optional()?))
+    }
+
+    /// Sans effet si (size, mtime) n'ont pas bougé.
+    pub fn upsert_doc(&self, d: &DocRecord) -> Result<i64> { self.write(|c| upsert(c, d)) }
+
+    /// Le même, pour un lot, en une transaction.
+    pub fn upsert_docs(&self, d: &[DocRecord]) -> Result<Vec<i64>> {
+        if d.is_empty() { return Ok(vec![]) }
+        self.write(|c| d.iter().map(|d| upsert(c, d)).collect())
+    }
+
+    pub fn relocate_docs(&self, moves: &[DocRelocation]) -> Result<()> {
+        if moves.is_empty() { return Ok(()) }
+        self.write(|c| {
+            // Deux fichiers échangés se heurteraient à l'unicité du chemin : tous passent
+            // d'abord par un nom qu'aucun chemin ne peut porter.
+            for m in moves {
+                c.prepare_cached("UPDATE docs SET rel_path = ? WHERE id = ?")?
+                    .execute((format!("//fouine-relocating/{}", m.id), m.id))?;
+            }
+            for m in moves {
+                c.prepare_cached("UPDATE docs SET rel_path = ?, top_folder = ?, ext = ?, inode = ? WHERE id = ?")?
+                    .execute((&m.rel_path, &m.top_folder, &m.ext, m.inode, m.id))?;
+                index_name(c, m.id, &m.rel_path)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn remove_docs(&self, ids: &[i64]) -> Result<()> {
+        if ids.is_empty() { return Ok(()) }
+        self.write(|c| ids.iter().try_for_each(|id| purge(c, *id)))
+    }
+
+    pub fn set_doc_state(&self, id: i64, state: DocState, err: Option<&str>) -> Result<()> {
+        self.write(|c| set_state(c, id, state, err))
+    }
+
+    pub fn set_doc_language(&self, id: i64, lang: Option<&str>) -> Result<()> {
+        self.write(|c| { c.execute("UPDATE docs SET lang = ? WHERE id = ?", (lang, id))?; Ok(()) })
+    }
+
+    /// Remplace tout le texte d'un document.
+    pub fn replace_pages(&self, id: i64, pages: &[PageText]) -> Result<()> {
+        check_pages(id, pages)?;
+        self.write(|c| replace_pages(c, id, pages))
+    }
+
+    /// Range une lecture réussie EN UNE TRANSACTION : pages, nombre de pages, langue, date,
+    /// file d'OCR, état `Extracted`. La remarque éventuelle va dans `docs.err`.
+    pub fn store_extraction(&self, id: i64, e: &Extraction, ocr_priority: i64) -> Result<()> {
+        check_pages(id, &e.pages)?;
+        for p in &e.ocr_candidates { check_page(id, *p)?; }
+        self.write(|c| {
+            replace_pages(c, id, &e.pages)?;
+            c.prepare_cached("UPDATE docs SET n_pages = ?, lang = ?, doc_date = ? WHERE id = ?")?
+                .execute((e.page_count, &e.meta.lang, e.meta.doc_date, id))?;
+            set_state(c, id, DocState::Extracted, e.meta.note.as_deref())?;
+            super::ocr::enqueue(c, id, &e.ocr_candidates, ocr_priority)
+        })
+    }
+}
+
+pub(super) const DOC_COLUMNS: &str = "id, vol_uuid, rel_path, ext, top_folder, size, mtime, n_pages, state, \
+                                      ocr_state, lang, err, inode, doc_date";
+
+pub(super) fn doc_row(r: &Row) -> rusqlite::Result<DocRow> {
+    Ok(DocRow { id: r.get(0)?, record: DocRecord {
+        vol_uuid: r.get(1)?, rel_path: r.get(2)?, ext: r.get(3)?, top_folder: r.get(4)?,
+        size: r.get(5)?, mtime: r.get(6)?, n_pages: r.get(7)?,
+        state: DocState::from_code(r.get(8)?).unwrap_or(DocState::Discovered),
+        ocr_state: OcrState::from_code(r.get(9)?).unwrap_or(OcrState::NotNeeded),
+        lang: r.get(10)?, err: r.get(11)?, inode: r.get(12)?, doc_date: r.get(13)?,
+    } })
+}
+
+fn upsert(c: &Connection, d: &DocRecord) -> Result<i64> {
+    let known: Option<(i64, i64, f64)> = c
+        .prepare_cached("SELECT id, size, mtime FROM docs WHERE vol_uuid = ? AND rel_path = ?")?
+        .query_row((&d.vol_uuid, &d.rel_path), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+    let id = match known {
+        Some((id, size, mtime)) if size == d.size && mtime == d.mtime => return Ok(id),
+        Some((id, ..)) => {
+            c.prepare_cached("UPDATE docs SET ext = ?, top_folder = ?, size = ?, mtime = ?, n_pages = ?, state = ?,
+                              ocr_state = 0, lang = ?, err = ?, indexed_at = ?, inode = ?, doc_date = NULL WHERE id = ?")?
+                .execute(params![d.ext, d.top_folder, d.size, d.mtime, d.n_pages, d.state.code(), d.lang, d.err,
+                                 now(), d.inode, id])?;
+            c.prepare_cached("DELETE FROM ocr_queue WHERE doc_id = ?")?.execute([id])?;
+            id
+        }
+        None => {
+            c.prepare_cached("INSERT INTO docs(vol_uuid, rel_path, ext, top_folder, size, mtime, n_pages, state,
+                              ocr_state, lang, err, indexed_at, inode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")?
+                .execute(params![d.vol_uuid, d.rel_path, d.ext, d.top_folder, d.size, d.mtime, d.n_pages,
+                                 d.state.code(), d.ocr_state.code(), d.lang, d.err, now(), d.inode])?;
+            c.last_insert_rowid()
+        }
+    };
+    index_name(c, id, &d.rel_path)?;
+    Ok(id)
+}
+
+fn set_state(c: &Connection, id: i64, state: DocState, err: Option<&str>) -> Result<()> {
+    c.prepare_cached("UPDATE docs SET state = ?, err = ?, indexed_at = ? WHERE id = ?")?
+        .execute((state.code(), err, now(), id))?;
+    Ok(())
+}
+
+pub(super) fn index_name(c: &Connection, id: i64, rel_path: &str) -> Result<()> {
+    c.prepare_cached("DELETE FROM docs_fts WHERE rowid = ?")?.execute([id])?;
+    c.prepare_cached("INSERT INTO docs_fts(rowid, name) VALUES (?, ?)")?
+        .execute((id, schema::document_index_name(rel_path)))?;
+    Ok(())
+}
+
+/// Les pages partent par plage de rowid : `WHERE doc_id = ?` balaierait tout l'index.
+pub(super) fn purge(c: &Connection, id: i64) -> Result<()> {
+    let range = schema::rowid_range(id);
+    for sql in ["DELETE FROM page_fts WHERE rowid BETWEEN ? AND ?", "DELETE FROM ocr_layout WHERE rowid BETWEEN ? AND ?"] {
+        c.prepare_cached(sql)?.execute(range)?;
+    }
+    for sql in ["DELETE FROM page_src WHERE doc_id = ?", "DELETE FROM ocr_queue WHERE doc_id = ?",
+                "DELETE FROM docs_fts WHERE rowid = ?", "DELETE FROM docs WHERE id = ?"] {
+        c.prepare_cached(sql)?.execute([id])?;
+    }
+    Ok(())
+}
+
+pub(super) fn check_page(id: i64, page: u32) -> Result<()> {
+    if page <= schema::MAX_PAGE { return Ok(()) }
+    Err(FouineError::Extraction(format!(
+        "document too long: page {page} is past the limit of {} pages per document (doc {id})", schema::MAX_PAGE)))
+}
+
+fn check_pages(id: i64, pages: &[PageText]) -> Result<()> { pages.iter().try_for_each(|p| check_page(id, p.page)) }
+
+fn replace_pages(c: &Connection, id: i64, pages: &[PageText]) -> Result<()> {
+    let (lo, hi) = schema::rowid_range(id);
+    c.prepare_cached("DELETE FROM page_fts WHERE rowid BETWEEN ? AND ?")?.execute((lo, hi))?;
+    for p in pages {
+        c.prepare_cached("INSERT INTO page_fts(rowid, body, doc_id, page) VALUES (?,?,?,?)")?
+            .execute((schema::rowid(id, p.page), &p.text, id, p.page))?;
+        c.prepare_cached("INSERT INTO page_src(doc_id, page, src, nchars, engine, engine_rev, conf)
+                          VALUES (?,?,?,?,0,NULL,NULL) ON CONFLICT(doc_id, page) DO UPDATE
+                          SET src = excluded.src, nchars = excluded.nchars, engine = 0, engine_rev = NULL, conf = NULL")?
+            .execute((id, p.page, p.source.code(), text::char_count(&p.text) as i64))?;
+    }
+    // Les pages disparues emportent leur provenance, leur attente d'OCR et leurs boîtes.
+    let kept = pages.iter().map(|p| p.page.to_string()).collect::<Vec<_>>().join(",");
+    c.execute(&format!("DELETE FROM page_src WHERE doc_id = ? AND page NOT IN ({kept})"), [id])?;
+    c.execute(&format!("DELETE FROM ocr_queue WHERE doc_id = ? AND page NOT IN ({kept})"), [id])?;
+    c.execute(&format!("DELETE FROM ocr_layout WHERE rowid BETWEEN ? AND ? AND rowid % {} NOT IN ({kept})",
+                       schema::PAGES_PER_DOC), (lo, hi))?;
+    Ok(())
+}
