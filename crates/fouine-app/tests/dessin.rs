@@ -30,7 +30,7 @@ fn dessine_puis_refuse_puis_dessine_encore() {
 #[test]
 fn une_chute_se_voit() {
     let mut p = lance();
-    std::process::Command::new("kill").args(["-SEGV", &p.id().to_string()]).status().unwrap();
+    std::process::Command::new("kill").args(["-KILL", &p.id().to_string()]).status().unwrap();
     assert!(matches!(demande(&mut p, json!({ "Ouvre": { "Unix": [97] } })), Err(Failure::Died(_))));
     assert!(ouvre(&mut lance(), Path::new("/rien.pdf"))["Echec"].is_string());
 }

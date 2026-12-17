@@ -44,6 +44,8 @@ pub struct Etat {
     attendu: Option<u32>,
     /// On n'a pas défilé depuis le dernier saut.
     immobile: bool,
+    /// Ce saut visait un passage, pas le haut de la page.
+    passage: bool,
     pub passages: Vec<Passage>, pub choisi: String, pub dit: Option<(String, f64)>,
     pub apparence: Choix, pub noctalia: Option<[Theme; 2]>,
     /// PDF qui ne se dessinent pas : leur texte les remplace.
@@ -64,7 +66,7 @@ impl Etat {
         Self {
             moteur, pdf, saisie, tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats, panneau: None,
             copies: HashSet::new(), doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], page: 1, zoom: 1., haut: 0., zone: [800., 700.],
-            echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::lu(), noctalia: crate::theme::noctalia(),
+            echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::lu(), noctalia: crate::theme::noctalia(),
             sans_image: HashSet::new(), dossiers: None, avancement: None, ecrit, rafraichi: 0., proposes: dossiers::proposes(), deplie: None, a_retirer: None, regle: TextEdit::new(""),
         }
     }
@@ -117,7 +119,7 @@ impl Etat {
                 let (Some(f), Some(t)) = (self.feuilles.get_mut(&page).filter(|_| *id == doc), tailles.get(page as usize - 1)) else { return };
                 f.pose(calque(&lignes, *t), *t, formes);
                 // Le saut attendait ce texte, celui du PDF étant vide.
-                if self.page == page && self.vise.is_some_and(|v| v.0 == page && tx.clock() - v.1 < 3.) && self.immobile { self.montre_passage(page, tx); }
+                if self.page == page && self.vise.is_some_and(|v| v.0 == page && tx.clock() - v.1 < 3.) && self.immobile && self.passage { self.montre_passage(page, tx); }
             }
             Nouvelle::Dossiers(d) => {
                 let premiers = self.accueil() && !d.is_empty();
@@ -241,7 +243,7 @@ impl Etat {
                 let Some(id) = self.doc.as_ref().map(|d| d.id) else { return };
                 self.sans_image.insert(id);
                 self.ouvre(id, Some(self.page));
-                self.dire(format!("Ce PDF ne se dessine pas ({motif}) : voici son texte."), tx);
+                self.dire(if motif.contains("PDFium is missing") { "La bibliothèque PDFium manque : les PDF s’affichent en texte seul." } else { "Ce PDF ne se dessine pas : voici son texte." }.into(), tx);
             }
             _ => {}
         }
@@ -277,10 +279,12 @@ impl Etat {
 
     pub fn defile(&mut self, haut: f32, tx: &mut Tx) -> bool {
         // Une liste de pages qui vient d'apparaître s'annonce en haut, parfois après le saut demandé.
-        if haut == 0. && self.haut > 0. && self.vise.is_some_and(|v| tx.clock() - v.1 < 0.4) { tx.scroll_to_instant("defile", 0., self.haut); return false }
+        let saut = self.vise.is_some_and(|v| tx.clock() - v.1 < 0.4);
+        if haut == 0. && self.haut > 0. && saut && matches!(self.doc.as_ref().map(|d| &d.contenu), Some(Contenu::Pdf { .. })) { tx.scroll_to_instant("defile", 0., self.haut); return false }
         if haut == self.haut { return false }
         self.haut = haut;
-        (self.attendu, self.immobile) = (None, false);
+        // Le défilement qu'un saut provoque n'est pas un geste.
+        if !saut { (self.attendu, self.immobile) = (None, false); }
         self.demande()
     }
 
@@ -288,15 +292,19 @@ impl Etat {
         if zone == self.zone { return }
         let avant = self.largeur();
         self.zone = zone;
-        if avant == self.largeur() { self.demande(); } else { self.va(self.page, tx); }
+        if avant == self.largeur() { self.demande(); } else { self.saut(self.page, self.passage && self.immobile, tx); }
     }
     pub fn agrandit(&mut self, f: Option<f32>, tx: &mut Tx) {
         self.zoom = f.map_or(1., |f| (self.zoom * f).clamp(0.5, 4.));
-        self.va(self.page, tx);
+        self.saut(self.page, self.passage && self.immobile, tx);
     }
 
     /// Amène une page en haut, ou son premier passage surligné s'il est plus bas que l'écran.
-    pub fn va(&mut self, page: u32, tx: &mut Tx) {
+    pub fn va(&mut self, page: u32, tx: &mut Tx) { self.saut(page, true, tx) }
+    /// Le haut de la page, quoi qu'elle contienne : un chapitre, la page suivante.
+    pub fn va_en_haut(&mut self, page: u32, tx: &mut Tx) { self.saut(page, false, tx) }
+    fn saut(&mut self, page: u32, passage: bool, tx: &mut Tx) {
+        self.passage = passage;
         let Some(d) = &self.doc else { return };
         self.page = page.clamp(1, d.n.max(1));
         self.vise = Some((self.page, tx.clock()));
@@ -308,12 +316,12 @@ impl Etat {
                 self.haut = (0..i).map(|i| self.taille(i)[1] + ECART).sum();
                 tx.scroll_to_instant("defile", 0., self.haut);
                 self.demande();
-                self.attendu = Some(self.page);
-                self.montre_passage(self.page, tx);
+                self.attendu = passage.then_some(self.page);
+                if passage { self.montre_passage(self.page, tx); }
             }
             Contenu::Texte { pages, mise } => {
                 let i = self.rang(self.page);
-                let loin = pages.get(i).is_some_and(|(_, t)| self.hauteur_avant(t, *mise, &d.formes) > self.zone[1] * 0.75);
+                let loin = passage && pages.get(i).is_some_and(|(_, t)| self.hauteur_avant(t, *mise, &d.formes) > self.zone[1] * 0.75);
                 if loin { tx.scroll_key_to(format!("p{i}/m{i}"), (self.zone[1] * 0.3).round()) } else { tx.scroll_key_to(format!("p{i}"), 0.) }
             }
         }
@@ -426,8 +434,8 @@ impl Etat {
             (Key::Up, false, false) if self.colonne == Colonne::Resultats => self.voisin(-1, tx),
             (Key::Down, false, false) if self.colonne == Colonne::Resultats => self.voisin(1, tx),
             (Key::Enter, false, s) if tx.focused() == Some("q") => self.saute(if s { -1 } else { 1 }, tx),
-            (Key::PageDown, false, _) => self.va(self.page + 1, tx),
-            (Key::PageUp, false, _) => self.va(self.page.saturating_sub(1), tx),
+            (Key::PageDown, false, _) => self.va_en_haut(self.page + 1, tx),
+            (Key::PageUp, false, _) => self.va_en_haut(self.page.saturating_sub(1), tx),
             (Key::Backspace, false, _) if self.saisie.text.is_empty() && !self.filtres.is_empty() => { self.filtres.pop(); self.relance(); }
             (Key::Escape, ..) => if self.panneau.take().is_none() { self.remplace(""); tx.focus("q", false); },
             _ => return false,

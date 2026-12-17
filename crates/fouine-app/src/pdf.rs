@@ -14,8 +14,8 @@ use std::time::Duration;
 pub const DESSIN: &str = "__dessin";
 const MEMOIRE: u64 = 3 << 30;
 const PATIENCE: Duration = Duration::from_secs(20);
-/// Pages fatales tolérées dans un document avant de renoncer à ses images.
-const CHUTES: usize = 5;
+/// Chutes tolérées dans un document avant de renoncer à ses images.
+const CHUTES: usize = 8;
 
 #[derive(Serialize, Deserialize)]
 enum Demande { Ouvre(OsString), Page { page: u32, largeur: u32, texte: bool } }
@@ -134,7 +134,7 @@ impl File {
         }
         let (mut faites, mut lues): (HashMap<u32, u32>, HashSet<u32>) = Default::default();
         // Les pages qui ont fait tomber l'enfant : elles restent blanches, les autres se lisent.
-        let mut fatales = HashSet::new();
+        let (mut fatales, mut chutes) = (HashSet::new(), Vec::new());
         loop {
             let (page, largeur) = {
                 let mut v = self.verrou();
@@ -157,8 +157,10 @@ impl File {
                 // Une page abîmée, l'enfant tient toujours.
                 Ok(Some(_)) => { fatales.insert(page); }
                 Err(m) => {
-                    fatales.insert(page);
-                    if fatales.len() >= CHUTES { return Err(m) }
+                    // Une seconde chance : la première chute venait peut-être d'ailleurs.
+                    if chutes.contains(&page) { fatales.insert(page); } else { faites.remove(&page); }
+                    chutes.push(page);
+                    if chutes.len() >= CHUTES { return Err(m) }
                     if !matches!(self.demande(enfant, &ouvre, tour)?, Some((Reponse::Ouvert(_), _))) { return Err(m) }
                 }
             }

@@ -316,7 +316,8 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
             // Près d'un trait, on va au trait.
             let pas = (d.n as f32 / g.h * 5.).ceil() as u32;
             let p = d.touches.iter().copied().filter(|x| x.abs_diff(p) <= pas).min_by_key(|x| x.abs_diff(p)).unwrap_or(p);
-            if p != s.page { tx.instant(); s.va(p, tx); }
+            let touchee = d.touches.contains(&p);
+            if p != s.page { tx.instant(); if touchee { s.va(p, tx) } else { s.va_en_haut(p, tx) } }
         });
     let mut r = row().key("plan").h_full().pt(4.).pr(18.).gap(12.);
     if large && parties.len() > 1 {
@@ -330,7 +331,7 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
             let (p, fort) = (c.page, ici == Some(c.page));
             Some(row().key(format!("ch{p}")).role("button").focusable(true).absolute(0., v - 2.).w(NOMS).justify_end().cursor(Cursor::Pointer).fill(t.bureau)
                 .child(mot(c.title.clone(), if fort { theme::PETIT_FORT } else { theme::PETIT }, if fort { t.encre } else { t.doux }).truncate().help_when_truncated(c.title.clone()))
-                .on_press(move |s: &mut Etat, tx: &mut Tx| s.va(p, tx)))
+                .on_press(move |s: &mut Etat, tx: &mut Tx| s.va_en_haut(p, tx)))
         }).collect();
         r = r.child(el().w(NOMS).h(h).children(noms));
     }
