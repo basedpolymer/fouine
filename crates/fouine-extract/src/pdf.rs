@@ -75,8 +75,8 @@ fn chapters(document: &PdfDocument, meta: &mut DocMeta) {
     for _ in 0..MAX_BOOKMARKS {
         let Some((mark, level)) = todo.pop() else { return };
         // (PDFium suit aussi l'action du signet quand il n'a pas de destination.)
-        if let (Some(title), Some(page)) = (mark.title(), mark.destination().and_then(|d| d.page_index().ok())) {
-            if seen.insert((level, page, title.clone())) { paginate::add_chapter(meta, page as u32 + 1, level, &title); }
+        if let (Some(title), Some(page)) = (mark.title(), mark.destination().and_then(|d| d.page_index().ok())) && seen.insert((level, page, title.clone())) {
+            paginate::add_chapter(meta, page as u32 + 1, level, &title);
         }
         todo.extend(mark.next_sibling().map(|b| (b, level)));
         if level < 16 { todo.extend(mark.first_child().map(|b| (b, level + 1))); }
