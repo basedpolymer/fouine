@@ -1,7 +1,10 @@
 //! Les fils qui parlent à l'index. La vue poste une demande ; seule la dernière compte.
 use crate::dossiers::{Avancement, Dossier};
 use crate::surligne::{Formes, extrait};
-use fouine_core::cite::{self, Reference};
+use fouine_core::{cite::{self, Reference}, open};
+use fouine_daemon::{Client, Request};
+use fouine_names::{Names, answer, path_for};
+use serde_json::Value;
 use fouine_core::query::{explain, grouping, place::Place};
 use fouine_core::{Chapter, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, OcrLine, Passage, SearchQuery, Store, volumes::Mounts};
 use std::collections::HashMap;
@@ -30,6 +33,7 @@ pub struct Reponse {
     /// Les mêmes mots cherchés à nouveau parce que l'index a grandi : rien ne doit bouger sous les yeux.
     pub suite: bool,
 }
+pub struct Ailleurs { pub chemin: PathBuf, pub nom: String, pub dossier: String, pub est_dossier: bool }
 pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec<(u32, Arc<str>)>, mise: Mise } }
 /// Comment les lignes du texte extrait se remettent en page.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,17 +78,52 @@ pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<
     pub texte: bool }
 pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64) }
 pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String), Dossiers(Vec<Dossier>), Avancement(Option<Avancement>),
+    /// `fouined` sert-il cet index ?
+    Demon(bool), /// L'index a changé sans nous.
+    Grandi,
+    /// Des fichiers trouvés par leur nom, hors des documents lus, pour ces mots.
+    Ailleurs(String, Vec<Ailleurs>),
     /// Les lignes reconnues d'une page scannée.
     Calque { doc: i64, page: u32, lignes: Vec<OcrLine> } }
 
 #[derive(Clone)]
-pub struct Moteur { recherche: Boite<(String, Vec<Filtre>, bool)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)> }
+pub struct Moteur { recherche: Boite<(String, Vec<Filtre>, bool)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
+    dehors: std::sync::mpsc::Sender<Dehors> }
+
+/// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
+pub struct Dehors { pub chemin: PathBuf, pub page: Option<u32>, pub dossier: bool }
 
 impl Moteur {
     pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
+        let (dehors, sortants) = std::sync::mpsc::channel::<Dehors>();
         let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
-        let m = Self { recherche: Boite::new(), ouvre: Boite::new(), carnet: tx, calques };
+        let m = Self { recherche: Boite::new(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
+        let (b, e, d) = (m.noms.clone(), envoie.clone(), base.clone());
+        fil("noms", move || {
+            let mut noms = Noms::default();
+            loop {
+                let mots = b.attend();
+                let v = noms.cherche(&d, &mots);
+                if !b.perimee() { e(Nouvelle::Ailleurs(mots, v)); }
+            }
+        });
+        let e = envoie.clone();
+        fil("dehors", move || for x in sortants {
+            // Demander au bureau quel lecteur ouvre ce type prend un instant : pas dans la fenêtre.
+            let c = if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, None) };
+            if sans_ecran() {
+                let c = c.iter().map(|m| m.to_string_lossy()).collect::<Vec<_>>().join(" ");
+                eprintln!("fouine-app: {c}");
+                e(Nouvelle::Erreur(c));
+                continue
+            }
+            match open::launch(&c) {
+                // Ramassé quand il finit, sans retenir la suite.
+                Ok(mut p) => fil("lecteur", move || { let _ = p.wait(); }),
+                Err(x) => e(Nouvelle::Erreur(format!("Impossible d’ouvrir : {x}"))),
+            }
+        });
         let (e, d) = (envoie.clone(), base.clone());
         fil("calques", move || {
             let mut store = None;
@@ -127,8 +166,39 @@ impl Moteur {
     }
     pub fn cherche(&self, texte: &str, filtres: &[Filtre], suite: bool) { self.recherche.pose((texte.into(), filtres.to_vec(), suite)); }
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
+    pub fn noms(&self, mots: &str) { self.noms.pose(mots.into()); }
+    pub fn dehors(&self, d: Dehors) { let _ = self.dehors.send(d); }
     pub fn calque(&self, doc: i64, page: u32) { let _ = self.calques.send((doc, page)); }
     pub fn carnet(&self, c: Carnet) { let _ = self.carnet.send(c); }
+}
+
+/// Une capture sans écran ne doit rien ouvrir sur le bureau : elle dit ce qui le serait.
+fn sans_ecran() -> bool { std::env::args().any(|a| matches!(a.as_str(), "--snap" | "--tree" | "--script" | "--video")) }
+
+/// Au plus autant de noms d'ailleurs.
+const AILLEURS: usize = 6;
+
+/// Les noms de la machine : par le démon, sinon dans le fichier que `fouine names --update` ou un
+/// démon arrêté a laissé. Ni l'un ni l'autre : rien.
+#[derive(Default)]
+struct Noms { store: Option<Store>, lus: Option<(Names, std::time::SystemTime)> }
+impl Noms {
+    fn cherche(&mut self, base: &std::path::Path, mots: &str) -> Vec<Ailleurs> {
+        if mots.trim().chars().count() < 3 { return vec![] }
+        let demande = Request::Search { query: mots.into(), limit: 1, offset: 0, names: AILLEURS };
+        let reponse = match Client::connect(base).and_then(|mut c| c.ask::<Value>(&demande).ok()) { Some(v) => v, None => self.ici(base, mots).unwrap_or_default() };
+        reponse["files"].as_array().into_iter().flatten().filter(|f| f["approximate"] != true).filter_map(|f| Some(Ailleurs {
+            chemin: f["path"].as_str()?.into(), nom: f["name"].as_str()?.into(), est_dossier: f["is_dir"] == true,
+            dossier: fouine_crawl::policy::display(std::path::Path::new(f["folder"].as_str()?)),
+        })).collect()
+    }
+    fn ici(&mut self, base: &std::path::Path, mots: &str) -> Option<Value> {
+        let fichier = path_for(base);
+        let date = std::fs::metadata(&fichier).ok()?.modified().ok()?;
+        if self.lus.as_ref().is_none_or(|l| l.1 != date) { self.lus = Some((Names::open(&fichier)?, date)); }
+        let n = &self.lus.as_ref()?.0;
+        Some(answer(n, &n.elsewhere(lecteur(&mut self.store, base).ok()?, mots, AILLEURS), Default::default()))
+    }
 }
 
 fn fil(nom: &str, f: impl FnOnce() + Send + 'static) { std::thread::Builder::new().name(nom.into()).spawn(f).expect("fil"); }

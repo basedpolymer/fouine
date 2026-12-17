@@ -53,7 +53,7 @@ pub fn panneau(s: &Etat, t: &Theme, boite: El, (l, h): (f32, f32)) -> El {
             .child(mot(nom, theme::CORPS, if ici { t.papier } else { t.encre })).on_press(move |s: &mut Etat, tx: &mut Tx| s.habille(c, tx))
     });
     let corps = col().w_full().px(26.).pb(26.).gap(14.)
-        .child(titre("Dossiers lus")).child(dossiers).child(gestes)
+        .child(titre("Dossiers lus")).child(dossiers).child(gestes).child(demon(s, t))
         .child(mot(JAMAIS, theme::PETIT, t.doux).wrap().w_full())
         .child(el().w_full().h(1.).fill(t.trait_))
         .child(titre("Apparence")).child(row().role("radiogroup").gap(8.).flex_wrap().children(habits));
@@ -62,6 +62,16 @@ pub fn panneau(s: &Etat, t: &Theme, boite: El, (l, h): (f32, f32)) -> El {
             .child(bouton("fermer", "Fermer", t).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx))))
         .child(barre(col().key("defile-reglages").scroll(ScrollSpec { stick_bottom: false }).w_full().max_h(haut - 70.).child(corps), t).w_full())
 }
+
+/// Qui tient l'index à jour. L'application n'installe pas le démon : elle dit comment.
+fn demon(s: &Etat, t: &Theme) -> El {
+    if s.demon { return mot("Le démon fouined tourne : l’index suit tes fichiers, même Fouine fermée.", theme::PETIT, t.doux).wrap().w_full().key("demon") }
+    col().key("demon").w_full().gap(6.)
+        .child(mot("Le démon fouined ne tourne pas : l’index se met à jour au lancement de Fouine. Pour qu’il suive tes fichiers en continu :", theme::PETIT, t.doux).wrap().w_full())
+        .child(row().gap(10.).items_center().child(row().px(9.).py(4.).radius(5.).fill(t.bureau).child(mot(INSTALLE, theme::PETIT_CODE, t.encre).selectable(true)))
+            .child(lien("copie-installe".into(), "Copier", t).on_press(|s: &mut Etat, tx: &mut Tx| s.copie(INSTALLE.into(), "Commande copiée.", tx))))
+}
+const INSTALLE: &str = "fouine daemon install";
 
 fn dossier(s: &Etat, d: &Dossier, t: &Theme) -> El {
     let id = d.id;
