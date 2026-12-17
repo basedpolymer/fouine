@@ -23,6 +23,7 @@ mod paginate;
 mod pdf;
 mod plain;
 mod powerpoint;
+pub mod process;
 mod rtf;
 mod sheet;
 mod tool;

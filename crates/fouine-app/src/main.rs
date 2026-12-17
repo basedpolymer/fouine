@@ -19,6 +19,7 @@ pub(crate) fn poignee() -> Option<AppHandle<Etat>> { POIGNEE.with(|p| p.borrow()
 fn main() {
     // Les processus lecteurs sont ce même programme.
     if std::env::args_os().nth(1).is_some_and(|a| a == fouine_extract::WORKER_ARG) { fouine_extract::worker_main(); }
+    if std::env::args_os().nth(1).is_some_and(|a| a == pdf::DESSIN) { pdf::dessinateur(); }
     let spec = AppSpec {
         fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),
         poll: Some(|s: &mut Etat, t, _| s.horloge(t)),

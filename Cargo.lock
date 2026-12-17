@@ -352,6 +352,7 @@ dependencies = [
  "pdfium-render",
  "rune",
  "rune-kit-core",
+ "serde",
  "serde_json",
  "tempfile",
 ]

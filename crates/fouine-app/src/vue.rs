@@ -210,6 +210,7 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
     let th = *t;
     let rangs = match &d.contenu {
         Contenu::Attente => el(),
+        Contenu::Texte { pages, .. } if pages.is_empty() => return col().key("pages").grow(1.).h_full().child(message(t, "Rien à lire ici.", "Fouine n’a pas trouvé de texte dans ce document. « Ouvrir » le montre dans son application.", None)),
         Contenu::Pdf { tailles } => col().key(format!("doc{}", d.id)).w_full().growth(GrowthSpec::default())
             .virtual_rows(tailles.len(), 1000., |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_pdf(s, i, &th))
             .virtual_row_heights(|s: &Etat, i| s.taille(i)[1] + ECART).virtual_row_heights_version((s.largeur().to_bits(), d.id)),

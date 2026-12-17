@@ -1,7 +1,8 @@
 //! Ce que l'application sait, et ce que font les gestes.
 use crate::dossiers::{self, Avancement, Dossier, Dossiers, Ordre};
 use crate::moteur::{Mise, Carnet, Contenu, Doc, Filtre, Genre, Moteur, Nouvelle, Ouvre, Reponse, mots_tapes};
-use crate::pdf::{File, Rendu};
+use crate::pdf::{File, Rendu, Texte, calque};
+use crate::surligne::Formes;
 use crate::theme::{Choix, Theme};
 use fouine_core::{Passage, cite};
 use rune::{FileDialogOptions, Key, KeyEvent, Pixels, PositionedText, TextEdit, Tx};
@@ -22,6 +23,17 @@ pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub m
     /// Haut de chaque octet du texte, en points depuis le haut de la page.
     hauts: Vec<(u32, f32)> }
 
+impl Feuille {
+    fn pose(&mut self, (s, boites): Texte, taille: (f32, f32), formes: &Formes) {
+        if s.is_empty() { return }
+        self.marques = formes.dans(&s);
+        self.hauts = s.char_indices().zip(&boites).filter(|(_, b)| b[3] > 0.).map(|((i, _), b)| (i as u32, b[1])).collect();
+        self.texte = Some(PositionedText::new(s, boites).view_box(taille.0, taille.1));
+    }
+}
+/// Le seuil de caractères sous lequel la lecture envoie une page à la reconnaissance.
+const SCAN: usize = 100;
+
 pub struct Etat {
     pub moteur: Moteur, pub pdf: File,
     pub saisie: TextEdit, tape: String, pub filtres: Vec<Filtre>, pub reponse: Reponse,
@@ -30,8 +42,12 @@ pub struct Etat {
     pub page: u32, pub zoom: f32, pub haut: f32, pub zone: [f32; 2], pub echelle: Cell<f32>, vise: Option<(u32, f64)>,
     /// Page dont on attend le texte pour amener son passage à l'écran.
     attendu: Option<u32>,
+    /// On n'a pas défilé depuis le dernier saut.
+    immobile: bool,
     pub passages: Vec<Passage>, pub choisi: String, pub dit: Option<(String, f64)>,
     pub apparence: Choix, pub noctalia: Option<[Theme; 2]>,
+    /// PDF qui ne se dessinent pas : leur texte les remplace.
+    sans_image: HashSet<i64>,
     /// `None` tant que l'index n'a pas répondu ; vide : premier lancement.
     pub dossiers: Option<Vec<Dossier>>, pub avancement: Option<Avancement>, ecrit: Dossiers, rafraichi: f64,
     pub proposes: Vec<(PathBuf, bool)>,
@@ -48,8 +64,8 @@ impl Etat {
         Self {
             moteur, pdf, saisie, tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats, panneau: None,
             copies: HashSet::new(), doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], page: 1, zoom: 1., haut: 0., zone: [800., 700.],
-            echelle: Cell::new(1.), vise: None, attendu: None, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::lu(), noctalia: crate::theme::noctalia(),
-            dossiers: None, avancement: None, ecrit, rafraichi: 0., proposes: dossiers::proposes(), deplie: None, a_retirer: None, regle: TextEdit::new(""),
+            echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::lu(), noctalia: crate::theme::noctalia(),
+            sans_image: HashSet::new(), dossiers: None, avancement: None, ecrit, rafraichi: 0., proposes: dossiers::proposes(), deplie: None, a_retirer: None, regle: TextEdit::new(""),
         }
     }
 
@@ -96,6 +112,13 @@ impl Etat {
             Nouvelle::Doc(d, page) => self.pose_doc(*d, page, tx),
             Nouvelle::Carnet(p) => self.passages = p,
             Nouvelle::Erreur(e) => self.dire(e, tx),
+            Nouvelle::Calque { doc, page, lignes } => {
+                let Some(Doc { id, contenu: Contenu::Pdf { tailles }, formes, .. }) = &self.doc else { return };
+                let (Some(f), Some(t)) = (self.feuilles.get_mut(&page).filter(|_| *id == doc), tailles.get(page as usize - 1)) else { return };
+                f.pose(calque(&lignes, *t), *t, formes);
+                // Le saut attendait ce texte, celui du PDF étant vide.
+                if self.page == page && self.vise.is_some_and(|v| v.0 == page && tx.clock() - v.1 < 3.) && self.immobile { self.montre_passage(page, tx); }
+            }
             Nouvelle::Dossiers(d) => {
                 let premiers = self.accueil() && !d.is_empty();
                 self.dossiers = Some(d);
@@ -119,7 +142,7 @@ impl Etat {
         self.ouvre(doc, page);
     }
     pub fn ouvre(&self, doc: i64, page: Option<u32>) {
-        self.moteur.ouvre(Ouvre { doc, page, requete: self.reponse.requete.clone(), mots: mots_tapes(&self.tape) });
+        self.moteur.ouvre(Ouvre { doc, page, requete: self.reponse.requete.clone(), mots: mots_tapes(&self.tape), texte: self.sans_image.contains(&doc) });
     }
     /// Le document voisin dans la liste.
     pub fn voisin(&mut self, pas: isize, tx: &mut Tx) {
@@ -206,17 +229,19 @@ impl Etat {
                 let Some(Doc { contenu: Contenu::Pdf { tailles }, formes, .. }) = &self.doc else { return };
                 let f = self.feuilles.entry(page).or_insert_with(|| Feuille { image: Pixels::new(), texte: None, marques: vec![], hauts: vec![] });
                 f.image.set(largeur, hauteur, rgba);
-                if let Some((s, boites)) = texte {
-                    let t = tailles[page as usize - 1];
-                    f.marques = formes.dans(&s);
-                    f.hauts = s.char_indices().zip(&boites).filter(|(_, b)| b[3] > 0.).map(|((i, _), b)| (i as u32, b[1])).collect();
-                    f.texte = Some(PositionedText::new(s, boites).view_box(t.0, t.1));
+                if let Some(t) = texte {
+                    // Presque rien d'écrit : c'est sans doute un scan, dont l'index garde les lignes.
+                    if t.0.trim().chars().count() < SCAN && let Some(d) = &self.doc { self.moteur.calque(d.id, page); }
+                    f.pose(t, tailles[page as usize - 1], formes);
                 }
                 if self.attendu == Some(page) { self.montre_passage(page, tx); }
             }
             Rendu::Echec { tour, motif } if tour == self.tour => {
-                // Le fichier ne s'ouvre pas : son texte est dans l'index.
-                self.dire(format!("PDF illisible ({motif})"), tx);
+                // Le fichier ne se dessine pas : son texte est dans l'index.
+                let Some(id) = self.doc.as_ref().map(|d| d.id) else { return };
+                self.sans_image.insert(id);
+                self.ouvre(id, Some(self.page));
+                self.dire(format!("Ce PDF ne se dessine pas ({motif}) : voici son texte."), tx);
             }
             _ => {}
         }
@@ -254,7 +279,8 @@ impl Etat {
         // Une liste de pages qui vient d'apparaître s'annonce en haut, parfois après le saut demandé.
         if haut == 0. && self.haut > 0. && self.vise.is_some_and(|v| tx.clock() - v.1 < 0.4) { tx.scroll_to_instant("defile", 0., self.haut); return false }
         if haut == self.haut { return false }
-        self.haut = haut; self.attendu = None;
+        self.haut = haut;
+        (self.attendu, self.immobile) = (None, false);
         self.demande()
     }
 
@@ -274,6 +300,7 @@ impl Etat {
         let Some(d) = &self.doc else { return };
         self.page = page.clamp(1, d.n.max(1));
         self.vise = Some((self.page, tx.clock()));
+        self.immobile = true;
         match &d.contenu {
             Contenu::Attente => {}
             Contenu::Pdf { .. } => {
@@ -306,7 +333,7 @@ impl Etat {
         self.demande();
     }
     /// Estimation : assez pour savoir si un mot est sous le bas de l'écran.
-    fn hauteur_avant(&self, texte: &str, mise: Mise, formes: &crate::surligne::Formes) -> f32 {
+    fn hauteur_avant(&self, texte: &str, mise: Mise, formes: &Formes) -> f32 {
         let Some(m) = formes.dans(texte).into_iter().next() else { return 0. };
         let (ligne, car) = if mise == Mise::Code { (22., 8.8) } else { (30., 8.6) };
         let par_ligne = (self.largeur() * 0.8 / (car * self.zoom)).max(10.);

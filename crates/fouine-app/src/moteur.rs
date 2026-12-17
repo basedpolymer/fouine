@@ -3,7 +3,7 @@ use crate::dossiers::{Avancement, Dossier};
 use crate::surligne::{Formes, extrait};
 use fouine_core::cite::{self, Reference};
 use fouine_core::query::{explain, grouping, place::Place};
-use fouine_core::{Chapter, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, Passage, SearchQuery, Store, volumes::Mounts};
+use fouine_core::{Chapter, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, OcrLine, Passage, SearchQuery, Store, volumes::Mounts};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -69,17 +69,30 @@ impl<T> Boite<T> {
     fn perimee(&self) -> bool { self.0.0.lock().unwrap_or_else(|e| e.into_inner()).is_some() }
 }
 
-pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<SearchQuery>>, pub mots: Vec<String> }
+pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<SearchQuery>>, pub mots: Vec<String>,
+    /// Son image ne se dessine pas : montrer le texte de l'index.
+    pub texte: bool }
 pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64) }
-pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String), Dossiers(Vec<Dossier>), Avancement(Option<Avancement>) }
+pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String), Dossiers(Vec<Dossier>), Avancement(Option<Avancement>),
+    /// Les lignes reconnues d'une page scannée.
+    Calque { doc: i64, page: u32, lignes: Vec<OcrLine> } }
 
 #[derive(Clone)]
-pub struct Moteur { recherche: Boite<(String, Vec<Filtre>, bool)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet> }
+pub struct Moteur { recherche: Boite<(String, Vec<Filtre>, bool)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)> }
 
 impl Moteur {
     pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
-        let m = Self { recherche: Boite::new(), ouvre: Boite::new(), carnet: tx };
+        let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
+        let m = Self { recherche: Boite::new(), ouvre: Boite::new(), carnet: tx, calques };
+        let (e, d) = (envoie.clone(), base.clone());
+        fil("calques", move || {
+            let mut store = None;
+            for (doc, page) in voulus {
+                // Sans calque, la page se lit quand même : rien à dire.
+                if let Ok(Some(lignes)) = lecteur(&mut store, &d).and_then(|s| s.ocr_layout(doc, page)) { e(Nouvelle::Calque { doc, page, lignes }); }
+            }
+        });
         let (b, e, d) = (m.recherche.clone(), envoie.clone(), base.clone());
         fil("recherche", move || {
             let mut store = None;
@@ -114,6 +127,7 @@ impl Moteur {
     }
     pub fn cherche(&self, texte: &str, filtres: &[Filtre], suite: bool) { self.recherche.pose((texte.into(), filtres.to_vec(), suite)); }
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
+    pub fn calque(&self, doc: i64, page: u32) { let _ = self.calques.send((doc, page)); }
     pub fn carnet(&self, c: Carnet) { let _ = self.carnet.send(c); }
 }
 
@@ -212,7 +226,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         formes.extend(s.marked_forms(q, o.doc, &lues)?);
     }
     let chemin = Mounts::now().absolute(&d.vol_uuid, &d.rel_path).filter(|p| p.is_file());
-    let pdf = matches!(d.ext.as_str(), "pdf" | "ai") && chemin.is_some();
+    let pdf = matches!(d.ext.as_str(), "pdf" | "ai") && chemin.is_some() && !o.texte;
     let n = (d.n_pages.max(1)) as u32;
     let cles: Vec<(i64, u32)> = (1..=n).map(|p| (o.doc, p)).collect();
     let duree = Place::of(1, &d.ext, None).phrase().is_none() && s.page_meta(&[(o.doc, 1)])?.values().any(|m| m.source == fouine_core::PageSource::Transcript);
