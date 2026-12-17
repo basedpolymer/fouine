@@ -230,3 +230,78 @@ fn ctrl_c_laisse_une_file_coherente() {
     assert!(s.docs_failed + s.docs_skipped == 0 && s.docs_extracted < 4_000 && s.docs_extracted + s.docs_discovered == 4_000, "{s:?}");
     assert!(b.ok(&["index"]).contains(&format!("extracted {}", s.docs_discovered)));
 }
+
+/// Deux images blanches assez lourdes pour compter, et leur index.
+fn scans() -> Bench {
+    let b = Bench::new();
+    fs::create_dir(b.home().join("scans")).unwrap();
+    for name in ["a", "b"] {
+        // Un BMP se fabrique à la main : entête, puis 400 × 400 pixels blancs.
+        let (side, size) = (400u32, 400 * 400 * 3u32);
+        let mut bmp = b"BM".to_vec();
+        for n in [54 + size, 0, 54, 40, side, side, 1 | 24 << 16, 0, size, 2835, 2835, 0, 0] { bmp.extend(n.to_le_bytes()); }
+        bmp.resize(54 + size as usize, 255);
+        fs::write(b.home().join(format!("scans/{name}.bmp")), bmp).unwrap();
+    }
+    b.ok(&["root", "add", b.home().join("scans").to_str().unwrap()]);
+    assert!(b.ok(&["index"]).contains("queued for OCR 2"));
+    b
+}
+
+#[test]
+fn la_file_attend_son_modele_et_s_echange() {
+    let b = scans();
+    let ocr = |args: &[&str]| {
+        let o = b.command(&[&["ocr"], args].concat()).env("FOUINE_MODELS", b.dir.path().join("aucun")).output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8(o.stderr).unwrap())
+    };
+    let (code, why) = ocr(&[]);
+    assert!(code == 1 && why.contains("fouine models install ocr") && why.lines().count() == 1, "{code} {why}");
+    assert_eq!(b.json(&["status", "--json"])["ocr_queue_len"], 2, "rien n'a compté comme un échec");
+    assert_eq!(ocr(&["--only", "rien.bmp"]).0, 64);
+
+    let (jsonl, png) = (b.dir.path().join("file.jsonl"), b.dir.path().join("png"));
+    let (jsonl, png) = (jsonl.to_str().unwrap(), png.to_str().unwrap());
+    assert!(b.ok(&["ocr", "export", "--pending", "--out", jsonl, "--render-png", png]).contains("2 PNG"));
+    let mut lines: Vec<Value> = fs::read_to_string(jsonl).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    for (n, l) in lines.iter_mut().enumerate() {
+        let line = |t: &str, c: f64| serde_json::json!({"t": t, "x": 0.1, "y": 0.8, "w": 0.5, "h": 0.1, "c": c});
+        l["lines"] = serde_json::json!([line("la sublimation de l'iode violet", if n == 0 { 0.9 } else { 0.5 }), line("illisible", 0.1), {"t": "sans place"}]);
+    }
+    let mut back: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    back += "pas du json\n{\"rel_path\":\"x\",\"vol_uuid\":\"y\",\"page\":100000}\n{\"rel_path\":\"x\",\"vol_uuid\":\"y\",\"page\":1}\n";
+    fs::write(jsonl, back).unwrap();
+    let o = b.run(&["ocr", "import", jsonl]);
+    let told = String::from_utf8(o.stderr).unwrap();
+    assert!(String::from_utf8(o.stdout).unwrap().starts_with("2 page(s) imported") && told.contains("1 line(s) ignored") && told.contains("4 invalid"), "{told}");
+    assert_eq!(b.json(&["search", "sublimation", "--json"])["total_docs"], 2);
+    assert_eq!(b.json(&["search", "illisible", "--json"])["total_docs"], 0);
+    assert_eq!(ocr(&[]), (0, String::new()), "une file vide ne demande pas de modèle");
+
+    assert_eq!(b.json(&["ocr", "requeue", "--json"])["requeued"], 1);
+    assert!(b.ok(&["ocr", "requeue", "--no-lines"]).starts_with("0 page(s)"));
+}
+
+/// Avec la carte, les modèles (`FOUINE_MODELS`) et les deux programmes à côté de `fouine`. Le son et
+/// l'image viennent de ffmpeg : aucun fichier d'essai dans le dépôt.
+#[test]
+#[ignore = "demande les modèles"]
+fn lire_et_ecouter_pour_de_vrai() {
+    for gpu in ["1", "0"] {
+        let b = Bench::new();
+        b.put("docs/x.txt", "bonjour");
+        let image = b.home().join("docs/scan.png");
+        let draw = "color=c=white:s=1200x400,drawtext=text='La distillation de l eau':fontsize=64:x=80:y=80,drawtext=text='demande une colonne':fontsize=64:x=80:y=220";
+        for (out, args) in [(&image, ["-f", "lavfi", "-i", draw, "-frames:v", "1"]), (&b.home().join("docs/muet.wav"), ["-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "5"])] {
+            assert!(Command::new("ffmpeg").args(["-v", "error"]).args(args).arg(out).status().unwrap().success());
+        }
+        b.ok(&["root", "add", b.home().join("docs").to_str().unwrap()]);
+        let o = b.command(&["index", "--with-ocr"]).env("FOUINE_GPU", gpu).output().unwrap();
+        let told = String::from_utf8(o.stdout).unwrap();
+        assert!(o.status.success() && told.contains(if gpu == "1" { "graphics card" } else { "processor" }), "{told} {}", String::from_utf8_lossy(&o.stderr));
+        let found = b.json(&["search", "distillation colonne", "--json"]);
+        assert_eq!(found["total_docs"], 1, "{found}");
+        let s = b.json(&["status", "--json"]);
+        assert_eq!((&s["ocr_queue_len"], &s["docs_skipped"]), (&0.into(), &1.into()), "un silence n'a rien à chercher");
+    }
+}

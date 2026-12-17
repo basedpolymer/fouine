@@ -41,9 +41,6 @@ impl Link {
     pub fn pid(&self) -> Option<u32> { self.running.as_ref().map(Process::id) }
     /// Ce qu'il faut dire à l'utilisateur, une fois.
     pub fn notices(&mut self) -> Vec<String> { std::mem::take(&mut self.notices) }
-    /// Rend la mémoire de la carte.
-    pub fn release(&mut self) { self.running = None; }
-
     pub fn load(&mut self, stop: &(dyn Fn() -> bool + Sync)) -> Result<()> { self.loaded(stop).map(|_| ()) }
 
     fn loaded(&mut self, stop: &(dyn Fn() -> bool + Sync)) -> Result<&mut Process> {

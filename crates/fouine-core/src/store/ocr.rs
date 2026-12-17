@@ -151,19 +151,24 @@ impl Store {
         })
     }
 
-    /// Le réglage de la transcription a changé. Allumée, les enregistrements jamais écoutés se relisent
-    /// pour entrer dans la file ; éteinte, ceux qui attendaient en sortent. Ce qui est déjà écrit reste.
-    pub fn refresh_transcription(&self, media: &[&str], on: bool) -> Result<usize> {
+    /// Accorde la file au réglage de la transcription (`max_minutes` nul : éteinte). Les enregistrements
+    /// lus quand elle l'était, ou jugés trop longs pour une autre limite, redeviennent à lire ; éteinte,
+    /// ceux qui attendaient sortent de la file. Ce qui est déjà écrit reste. Rend le nombre de
+    /// documents changés.
+    pub fn refresh_transcription(&self, media: &[&str], max_minutes: u32) -> Result<usize> {
         let media = serde_json::to_string(media).expect("des mots");
+        let waiting = "id IN (SELECT doc_id FROM ocr_queue)";
         self.write(|c| {
-            let waiting = "id IN (SELECT doc_id FROM ocr_queue)";
-            if on {
-                return Ok(c.execute(&format!("UPDATE docs SET state = 0, err = NULL WHERE ext IN (SELECT value FROM json_each(?1))
-                    AND (state = 1 OR state = 3 AND err LIKE 'no metadata%') AND NOT {waiting}
-                    AND NOT EXISTS (SELECT 1 FROM page_src s WHERE s.doc_id = docs.id AND s.src = 3)"), [media])?)
+            if max_minutes == 0 {
+                let n = c.execute(&format!("UPDATE docs SET ocr_state = 0 WHERE ext IN (SELECT value FROM json_each(?1)) AND {waiting}"), [&media])?;
+                c.execute("DELETE FROM ocr_queue WHERE doc_id IN (SELECT id FROM docs WHERE ext IN (SELECT value FROM json_each(?1)))", [&media])?;
+                return Ok(n)
             }
-            c.execute(&format!("UPDATE docs SET ocr_state = 0 WHERE ext IN (SELECT value FROM json_each(?1)) AND {waiting}"), [&media])?;
-            Ok(c.execute("DELETE FROM ocr_queue WHERE doc_id IN (SELECT id FROM docs WHERE ext IN (SELECT value FROM json_each(?1)))", [&media])?)
+            Ok(c.execute(&format!("UPDATE docs SET state = 0, err = NULL WHERE ext IN (SELECT value FROM json_each(?1)) AND state IN (1, 3)
+                AND (state = 1 AND coalesce(err, '') NOT LIKE '%not transcribed:%' OR err = 'no metadata'
+                     OR err LIKE '%longer than % min%' AND err NOT LIKE ?2)
+                AND NOT {waiting} AND NOT EXISTS (SELECT 1 FROM page_src s WHERE s.doc_id = docs.id AND s.src = 3)"),
+                (media, format!("%longer than {max_minutes} min%")))?)
         })
     }
 

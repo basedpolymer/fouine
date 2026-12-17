@@ -41,6 +41,8 @@ impl Speech {
         self.link.ask(&SpeechRequest { languages: languages.to_vec() }, pcm, limit, stop)
     }
 
+    /// Charge le modèle maintenant plutôt qu'au premier morceau.
+    pub fn load(&mut self, stop: &(dyn Fn() -> bool + Sync)) -> Result<()> { self.link.load(stop) }
     pub fn device(&self) -> Option<&str> { self.link.name() }
     pub fn pid(&self) -> Option<u32> { self.link.pid() }
     pub fn notices(&mut self) -> Vec<String> { self.link.notices() }
@@ -51,9 +53,9 @@ const PARAGRAPH: f64 = 40.0;
 const LONGEST: f64 = 60.0;
 
 /// `[MM:SS] …` toutes les quarante secondes environ, à la fin d'une phrase. `offset` : l'instant du
-/// morceau dans l'enregistrement.
-pub fn paragraphs(words: &[Word], offset: f64) -> String {
-    let (mut out, mut open, mut ended) = (String::new(), None::<f64>, false);
+/// morceau dans l'enregistrement. Rend aussi l'instant de chaque mot du texte, repères exclus.
+pub fn paragraphs(words: &[Word], offset: f64) -> (String, Vec<f64>) {
+    let (mut out, mut times, mut open, mut ended) = (String::new(), vec![], None::<f64>, false);
     for w in words.iter().filter(|w| !w.text.trim().is_empty()) {
         let text = w.text.trim();
         match open {
@@ -65,9 +67,27 @@ pub fn paragraphs(words: &[Word], offset: f64) -> String {
             }
         }
         out.push_str(text);
+        times.extend(text.split_whitespace().map(|_| offset + w.start));
         ended = text.ends_with(['.', '!', '?', '…']);
     }
-    out
+    (out, times)
+}
+
+const RATE: usize = 16_000;
+/// On compare des dixièmes de seconde, et l'on coupe au milieu d'un demi-silence de cinq.
+const FRAME: usize = RATE / 10;
+const PAUSE: usize = 5;
+
+/// Où couper `pcm` (f32 petit-boutistes) sans couper un mot : l'endroit le plus calme, le plus près du
+/// milieu à calme égal. En octets. Deux morceaux voisins, qui regardent le même passage, trouvent le
+/// même endroit ; compter en décibels entiers les y aide si le décodage diffère d'un rien.
+pub fn quietest(pcm: &[u8]) -> usize {
+    let frames: Vec<f64> = pcm.as_chunks::<4>().0.as_chunks::<FRAME>().0.iter()
+        .map(|f| f.iter().map(|b| f64::from(f32::from_le_bytes(*b)).powi(2)).sum()).collect();
+    let middle = frames.len().saturating_sub(PAUSE) / 2;
+    let level = |w: &[f64]| (10.0 * (w.iter().sum::<f64>() + 1e-3).log10()).round() as i64;
+    let at = frames.windows(PAUSE).enumerate().min_by_key(|(i, w)| (level(w), i.abs_diff(middle))).map_or(middle, |(i, _)| i);
+    ((at * FRAME + PAUSE * FRAME / 2) * 4).min(pcm.len() / 4 * 4)
 }
 
 #[cfg(test)]
@@ -77,7 +97,21 @@ mod tests {
     fn un_paragraphe_finit_avec_sa_phrase() {
         let w = |start, text: &str| Word { start, text: text.into() };
         let words = [w(1.0, "Un"), w(39.0, "deux."), w(42.0, "Trois"), w(80.0, "quatre"), w(90.0, " "), w(101.0, "cinq"), w(103.0, "six")];
-        assert_eq!(paragraphs(&words, 3590.0), "[59:51] Un deux.\n\n[1:00:32] Trois quatre cinq\n\n[1:01:33] six");
-        assert_eq!(paragraphs(&[], 0.0), "");
+        let (text, times) = paragraphs(&words, 3590.0);
+        assert_eq!(text, "[59:51] Un deux.\n\n[1:00:32] Trois quatre cinq\n\n[1:01:33] six");
+        assert_eq!(times, [3591.0, 3629.0, 3632.0, 3670.0, 3691.0, 3693.0]);
+        assert_eq!(paragraphs(&[], 0.0), (String::new(), vec![]));
+    }
+    #[test]
+    fn couper_dans_un_silence() {
+        // Dix secondes de bruit, une pause de 2 à 3 s, une autre, moins calme, au milieu.
+        let pcm: Vec<u8> = (0..10 * RATE).flat_map(|i| {
+            let loud = match i * 10 / RATE { 20..30 => 0.0, 45..55 => 0.01, _ => 0.5 };
+            (loud * if i % 2 == 0 { 1f32 } else { -1.0 }).to_le_bytes()
+        }).collect();
+        let second = quietest(&pcm) as f64 / (4 * RATE) as f64;
+        assert!((2.0..3.0).contains(&second), "{second}");
+        assert_eq!(quietest(&vec![0; 4 * 10 * RATE]) as f64 / (4 * RATE) as f64, 4.95);
+        assert_eq!(quietest(&[]), 0);
     }
 }

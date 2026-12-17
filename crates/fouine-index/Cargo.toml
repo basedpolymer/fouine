@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 fouine-core.workspace = true
 fouine-crawl.workspace = true
+fouine-engine.workspace = true
 fouine-extract.workspace = true
 
 [dev-dependencies]

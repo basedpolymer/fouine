@@ -175,7 +175,7 @@ fn un_enregistrement_se_range_par_morceaux() {
     let queue = |name: &str, pages: Vec<PageText>, waiting: &[u32]| {
         let id = db.upsert_doc(&record(name)).unwrap();
         let meta = DocMeta { lang: Some("en".into()), ..Default::default() };
-        db.store_extraction(id, &Extraction { pages, page_count: 3, ocr_candidates: waiting.to_vec(), meta, ..Default::default() }, 4).unwrap();
+        db.store_extraction(id, &Extraction { pages, page_count: 3, ocr_candidates: waiting.to_vec(), meta }, 4).unwrap();
         id
     };
     let state = |id| { let d = db.doc_row(id).unwrap().unwrap().record; (d.state, d.ocr_state, d.lang) };
@@ -192,9 +192,14 @@ fn un_enregistrement_se_range_par_morceaux() {
     // Le réglage change : seuls bougent ceux qu'on n'a jamais écoutés.
     let (waiting, unheard) = (queue("c.mp3", vec![], &[1]), queue("d.mp3", vec![page(1, "Title: y")], &[]));
     let scan = queue("e.pdf", vec![], &[1]);
-    assert_eq!(db.refresh_transcription(&["mp3"], true).unwrap(), 1);
+    let long = db.upsert_doc(&record("f.mp3")).unwrap();
+    let too_long = || db.set_doc_state(long, DocState::Skipped, Some("no metadata (longer than 60 min)")).unwrap();
+    too_long();
+    assert_eq!((db.refresh_transcription(&["mp3"], 60).unwrap(), state(long).0), (1, DocState::Skipped));
+    db.set_doc_state(unheard, DocState::Extracted, None).unwrap();
+    assert_eq!(db.refresh_transcription(&["mp3"], 120).unwrap(), 2);
     assert_eq!((state(unheard).0, state(waiting).0, state(silent).0), (DocState::Discovered, DocState::Extracted, DocState::Skipped));
-    assert_eq!(db.refresh_transcription(&["mp3"], false).unwrap(), 1);
+    assert_eq!(db.refresh_transcription(&["mp3"], 0).unwrap(), 1);
     assert_eq!((state(waiting).1, state(scan).1), (OcrState::NotNeeded, OcrState::Queued));
 }
 
