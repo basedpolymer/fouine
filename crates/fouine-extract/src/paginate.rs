@@ -95,6 +95,14 @@ impl<'a> Pager<'a> {
         }
         placed
     }
+    /// Une section dont on connaît les titres : ils tombent sur leurs pages.
+    pub fn headed(&mut self, text: String, headings: &[Heading], keep: bool) {
+        let placed = self.section(text, keep);
+        for h in headings {
+            let page = placed.page(h.offset);
+            if page <= self.out.page_count { self.chapter(page, h.level, &h.title); }
+        }
+    }
     pub fn chapter(&mut self, page: u32, level: u8, title: &str) { add_chapter(&mut self.out.meta, page, level, title); }
     pub fn finish(mut self) -> Extraction {
         if self.budget.cut { add_note(&mut self.out.meta, &format!("text beyond {} bytes dropped", self.limits.max_text_bytes)); }
@@ -107,11 +115,7 @@ pub struct Heading { pub offset: usize, pub level: u8, pub title: String }
 
 pub fn from_text(text: String, headings: &[Heading], meta: DocMeta, limits: &ExtractLimits) -> Extraction {
     let mut pager = Pager::new(limits, meta);
-    let placed = pager.section(text, false);
-    for h in headings {
-        let page = placed.page(h.offset);
-        if page <= pager.out.page_count { pager.chapter(page, h.level, &h.title); }
-    }
+    pager.headed(text, headings, false);
     pager.finish()
 }
 

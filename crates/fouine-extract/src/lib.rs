@@ -6,13 +6,20 @@ mod archive;
 mod cite;
 mod date;
 mod decode;
+mod excel;
 mod guard;
 mod html;
 mod lang;
+mod ole;
+mod ooxml;
 mod paginate;
 mod pdf;
 mod plain;
+mod powerpoint;
+mod rtf;
+mod sheet;
 mod tool;
+mod word;
 mod worker;
 mod xml;
 
@@ -57,6 +64,10 @@ const FORMATS: &[Format] = &[
     format(plain::SOURCES, plain::read_source, true),
     format(&["html", "htm"], html::read, true),
     cited(format(&["pdf"], pdf::read, false)),
+    cited(format(&["docx", "odt", "ods", "odp", "xlsx", "pptx"], ooxml::read, true)),
+    cited(format(&["doc", "rtf", "rtfd"], word::read, true)),
+    format(&["xls"], excel::read, true),
+    format(&["ppt"], powerpoint::read, true),
 ];
 
 impl Format {
@@ -83,4 +94,28 @@ pub fn extract(path: &Path, ext: &str, options: &ExtractOptions) -> Result<Extra
     if format.cited { cite::identify(&mut out.meta, &out.pages, out.page_count); }
     out.meta.fingerprint = cite::fingerprint(&out.pages);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// Lit des octets comme s'ils étaient un fichier de ce nom.
+    pub fn extract(name: &str, data: &[u8]) -> Result<Extraction> { extract_with(name, data, &ExtractOptions::default()) }
+    pub fn extract_with(name: &str, data: &[u8], options: &ExtractOptions) -> Result<Extraction> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, data).unwrap();
+        super::extract(&path, &archive::extension(name), options)
+    }
+
+    pub fn zipped(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, text) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
 }

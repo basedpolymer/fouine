@@ -7,6 +7,7 @@ pub enum Node<'a> { Start(&'a str, &'a BytesStart<'a>), End(&'a str), Text(&'a s
 
 pub type Flow = ControlFlow<()>;
 pub const GO: Flow = ControlFlow::Continue(());
+pub const STOP: Flow = ControlFlow::Break(());
 
 /// Les noms sont LOCAUX (sans préfixe). `visit` peut arrêter la lecture. Une erreur n'annule pas ce
 /// qui a déjà été visité : à l'appelant de juger.
@@ -39,6 +40,8 @@ pub fn attr(e: &BytesStart, name: &str) -> Option<String> {
     e.attributes().with_checks(false).flatten().find(|a| local(a.key.as_ref()) == name).map(|a| crate::html::unescape(&a.value))
 }
 
+pub fn number(e: &BytesStart, name: &str) -> Option<usize> { attr(e, name)?.trim().parse().ok() }
+
 /// Le contenu du premier élément de ce nom local, sans blancs autour.
 pub fn first(data: &[u8], name: &str) -> Option<String> {
     let (mut inside, mut out) = (false, String::new());
@@ -46,7 +49,7 @@ pub fn first(data: &[u8], name: &str) -> Option<String> {
         match n {
             Node::Start(n, _) if n == name => inside = true,
             Node::Text(t) if inside => out.push_str(t),
-            Node::End(n) if n == name => return if out.trim().is_empty() { inside = false; GO } else { Flow::Break(()) },
+            Node::End(n) if n == name => return if out.trim().is_empty() { inside = false; GO } else { STOP },
             _ => {}
         }
         GO

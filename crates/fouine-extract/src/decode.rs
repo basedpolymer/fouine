@@ -27,6 +27,12 @@ pub fn plausible(text: &str) -> bool { suspicious_ratio(text) <= 0.30 }
 
 fn bom(data: &[u8]) -> Option<(&'static Encoding, usize)> { Encoding::for_bom(data) }
 
+/// L'encodage d'un numéro de page de codes Windows ; l'occidental à défaut.
+pub fn codepage(number: u32) -> &'static Encoding {
+    let label = match number { 932 => "shift_jis", 936 => "gbk", 949 => "euc-kr", 950 => "big5", 10_000 => "macintosh", 65_001 => "utf-8", n => &format!("windows-{n}") };
+    Encoding::for_label(label.as_bytes()).unwrap_or(WINDOWS_1252)
+}
+
 /// Un octet nul en tête, hors UTF-16, trahit un binaire.
 fn looks_binary(data: &[u8]) -> bool { data[..data.len().min(SNIFF)].contains(&0) }
 
