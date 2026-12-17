@@ -1,12 +1,15 @@
 //! Ce qu'on demande à l'index et ce qu'il répond.
 pub mod advice;
 pub mod digest;
+pub mod dates;
 pub mod explain;
 pub mod folders;
 pub mod fuzzy;
 pub mod grouping;
 pub mod morphology;
 pub mod parser;
+pub mod place;
+mod search;
 pub mod toc;
 
 use crate::{DocumentListing, PageSource, schema};
@@ -122,6 +125,9 @@ pub struct SearchResults {
     pub name_matches: Vec<DocumentListing>,
     /// Peu de pages portaient tous les mots : celles qui en portent la plupart suivent.
     pub quorum: bool,
+    /// La requête élargie qui a donné ces pages, s'il a fallu élargir : c'est elle qu'il faut
+    /// donner à `facets` et `matched_pages` pour compter ce qui est affiché.
+    pub widened: Option<Box<SearchQuery>>,
     pub elapsed_ms: f64,
 }
 
@@ -159,7 +165,10 @@ pub fn relevance_percentages(scores: &[f64]) -> Vec<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod relevance {
     use super::*;
     #[test]
     fn pertinence() {

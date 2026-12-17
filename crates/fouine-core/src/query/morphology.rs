@@ -95,7 +95,7 @@ fn pieces(fts: &str) -> Vec<(&str, bool)> {
         match c {
             '"' => quoted = !quoted,
             '(' if !quoted => parens.push(false),
-            ')' if !quoted => if parens.pop() == Some(true) { near -= 1 },
+            ')' if !quoted && parens.pop() == Some(true) => near -= 1,
             _ => {}
         }
         out.push((&fts[i..i + c.len_utf8()], false));

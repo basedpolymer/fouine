@@ -98,6 +98,17 @@ pub fn absolute(uuid: &str, rel_path: &str) -> Result<PathBuf> {
     Ok(if rel_path.is_empty() { m } else { relpath::resolve(&m, rel_path) })
 }
 
+/// Les montages lus une fois, pour résoudre toute une liste.
+pub struct Mounts(Vec<Volume>);
+impl Mounts {
+    pub fn now() -> Self { Self(mounted()) }
+    /// `None` quand le volume n'est pas monté. Le fichier, lui, peut avoir disparu.
+    pub fn absolute(&self, uuid: &str, rel_path: &str) -> Option<PathBuf> {
+        let m = self.0.iter().filter(|v| v.uuid == uuid).map(|v| &v.mount).min_by_key(|m| m.as_os_str().len())?;
+        Some(if rel_path.is_empty() { m.clone() } else { relpath::resolve(m, rel_path) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -70,6 +70,7 @@ impl Store {
             replace_pages(c, id, &e.pages)?;
             c.prepare_cached("UPDATE docs SET n_pages = ?, lang = ?, doc_date = ? WHERE id = ?")?
                 .execute((e.page_count, &e.meta.lang, e.meta.doc_date, id))?;
+            super::extras::replace(c, id, &e.meta)?;
             set_state(c, id, DocState::Extracted, e.meta.note.as_deref())?;
             super::ocr::enqueue(c, id, &e.ocr_candidates, ocr_priority)
         })
@@ -108,7 +109,9 @@ fn upsert(c: &Connection, d: &DocRecord) -> Result<i64> {
                               ocr_state, lang, err, indexed_at, inode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")?
                 .execute(params![d.vol_uuid, d.rel_path, d.ext, d.top_folder, d.size, d.mtime, d.n_pages,
                                  d.state.code(), d.ocr_state.code(), d.lang, d.err, now(), d.inode])?;
-            c.last_insert_rowid()
+            let id = c.last_insert_rowid();
+            super::passages::attach(c, id, &d.vol_uuid, &d.rel_path)?;
+            id
         }
     };
     index_name(c, id, &d.rel_path)?;
@@ -130,6 +133,8 @@ pub(super) fn index_name(c: &Connection, id: i64, rel_path: &str) -> Result<()> 
 
 /// Les pages partent par plage de rowid : `WHERE doc_id = ?` balaierait tout l'index.
 pub(super) fn purge(c: &Connection, id: i64) -> Result<()> {
+    super::passages::detach(c, id)?;
+    super::extras::forget(c, id)?;
     let range = schema::rowid_range(id);
     for sql in ["DELETE FROM page_fts WHERE rowid BETWEEN ? AND ?", "DELETE FROM ocr_layout WHERE rowid BETWEEN ? AND ?"] {
         c.prepare_cached(sql)?.execute(range)?;

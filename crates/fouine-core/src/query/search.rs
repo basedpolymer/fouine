@@ -1,0 +1,620 @@
+//! La recherche : une requête FTS5, des bonus de classement, puis la tranche demandée.
+//!
+//! Trois règles tiennent tout le fichier. `doc_id` et `page` se tirent du ROWID : lire les
+//! colonnes de `page_fts` relirait le texte de chaque page. Les filtres s'appliquent DANS la
+//! sous-requête FTS, avant `LIMIT`. Extraits et chemins ne se lisent que pour la tranche rendue.
+use super::morphology::{self, Expansions};
+use super::parser::{self, quote};
+use super::{FacetKey, FuzzyMode, FuzzyScope, Hit, SearchQuery, SearchResults, UNDETERMINED_LANGUAGE, fuzzy, place, toc};
+use crate::store::page_meta;
+use crate::{DocumentListing, PageSource, Result, Store, schema, text};
+use rusqlite::types::Value;
+use rusqlite::{Connection, params_from_iter};
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+/// En mode `auto`, les orthographes proches n'entrent que sous ce nombre de pages exactes.
+const AUTO_FUZZY_THRESHOLD: i64 = 20;
+const FUZZY_VARIANT_CAP: usize = 12;
+/// Trois mots à trois formes : au-delà, la phrase ne se cherche que telle que tapée.
+const PROBE_COMBINATIONS_CAP: usize = 27;
+const PER_DOC: i64 = schema::PAGES_PER_DOC;
+
+type Args = Vec<Value>;
+
+fn text_args(v: &[String]) -> impl Iterator<Item = Value> { v.iter().map(|s| Value::Text(s.clone())) }
+fn lower_args(v: &[String]) -> impl Iterator<Item = Value> { v.iter().map(|s| Value::Text(s.to_lowercase())) }
+fn marks(n: usize) -> String { vec!["?"; n].join(",") }
+fn list<T: ToString>(v: impl IntoIterator<Item = T>) -> String { v.into_iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
+
+impl Store {
+    pub fn search(&self, q: &SearchQuery) -> Result<SearchResults> {
+        let start = Instant::now();
+        let mut out = self.read(|c| search(c, q))?;
+        out.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        Ok(out)
+    }
+
+    /// Nombre de pages par valeur, la plus fournie d'abord. Après une recherche élargie,
+    /// passer [`SearchResults::widened`] pour compter ce qui est affiché.
+    pub fn facets(&self, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
+        if q.fts.trim().is_empty() && !q.searches_names_only() { return Ok(vec![]) }
+        self.read(|c| facets(c, q, key))
+    }
+
+    /// Pages touchées par document, sur tout le résultat et pas seulement la tranche rendue.
+    pub fn matched_page_counts(&self, q: &SearchQuery) -> Result<HashMap<i64, i64>> {
+        if q.fts.trim().is_empty() { return Ok(HashMap::new()) }
+        self.read(|c| {
+            let (prelude, args) = grouping_prelude(c, q, None)?;
+            let mut st = c.prepare(&format!("{prelude} SELECT doc_id, count(*)
+                FROM (SELECT doc_id, page FROM u GROUP BY doc_id, page) GROUP BY doc_id"))?;
+            Ok(st.query_map(params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+        })
+    }
+
+    /// La carte du livre : les pages de ce document qui répondent, dans l'ordre.
+    pub fn matched_pages(&self, q: &SearchQuery, doc_id: i64) -> Result<Vec<u32>> {
+        if q.fts.trim().is_empty() { return Ok(vec![]) }
+        self.read(|c| {
+            let (prelude, args) = grouping_prelude(c, q, Some(doc_id))?;
+            let mut st = c.prepare(&format!("{prelude} SELECT DISTINCT page FROM u WHERE doc_id = {doc_id} ORDER BY page"))?;
+            Ok(st.query_map(params_from_iter(args), |r| r.get(0))?.collect::<Result<_, _>>()?)
+        })
+    }
+}
+
+// Les filtres
+
+/// `docs.lang` absent, vide ou « und » : la même chose pour qui cherche.
+fn language_sql(column: &str) -> String {
+    format!("CASE WHEN {column} IS NULL OR {column} = '' THEN '{UNDETERMINED_LANGUAGE}' ELSE lower({column}) END")
+}
+
+/// Ce qui se juge sur la ligne de `docs`. `a` : préfixe de colonne, « d. » ou rien.
+fn doc_clauses(q: &SearchQuery, a: &str) -> (Vec<String>, Args) {
+    let (mut sql, mut args) = (Vec::new(), Args::new());
+    if !q.folders.is_empty() { sql.push(format!("{a}top_folder IN ({})", marks(q.folders.len()))); args.extend(text_args(&q.folders)); }
+    if !q.exts.is_empty() { sql.push(format!("{a}ext IN ({})", marks(q.exts.len()))); args.extend(lower_args(&q.exts)); }
+    if !q.langs.is_empty() {
+        sql.push(format!("{} IN ({})", language_sql(&format!("{a}lang")), marks(q.langs.len())));
+        args.extend(lower_args(&q.langs));
+    }
+    if let Some(t) = q.modified_after { sql.push(format!("{a}mtime >= ?")); args.push(t.into()); }
+    for (needles, op) in [(&q.path_contains, ">"), (&q.path_excludes, "=")] {
+        for n in needles { sql.push(format!("instr(fold({a}rel_path), ?) {op} 0")); args.push(text::fold(n).into()); }
+    }
+    if !q.folder_excludes.is_empty() {
+        sql.push(format!("{a}top_folder NOT IN ({})", marks(q.folder_excludes.len())));
+        args.extend(text_args(&q.folder_excludes));
+    }
+    if !q.ext_excludes.is_empty() {
+        sql.push(format!("{a}ext NOT IN ({})", marks(q.ext_excludes.len())));
+        args.extend(lower_args(&q.ext_excludes));
+    }
+    (sql, args)
+}
+
+/// Un mot part avec ses déclinaisons, une valeur à espace est une phrase.
+fn name_match(q: &SearchQuery) -> Option<String> {
+    if q.name_terms.is_empty() { return None }
+    let words: Vec<&String> = q.name_terms.iter().filter(|v| !v.contains(char::is_whitespace)).collect();
+    Some(q.name_terms.iter().map(|v| {
+        if v.contains(char::is_whitespace) { return quote(v) }
+        any_of(&if q.morphology { morphology::forms_among(v, &words) } else { vec![morphology::fold(v)] })
+    }).collect::<Vec<_>>().join(" AND "))
+}
+
+fn name_exclude(q: &SearchQuery) -> Option<String> {
+    (!q.name_excludes.is_empty()).then(|| q.name_excludes.iter().map(|v| quote(v)).collect::<Vec<_>>().join(" OR "))
+}
+
+fn any_of(forms: &[String]) -> String {
+    let quoted: Vec<_> = forms.iter().map(|f| quote(f)).collect();
+    if quoted.len() == 1 { quoted.into_iter().next().unwrap() } else { format!("({})", quoted.join(" OR ")) }
+}
+
+fn source_codes(q: &SearchQuery) -> String {
+    let mut v: Vec<i64> = q.sources.iter().map(|s| s.code()).collect();
+    v.sort_unstable();
+    list(v)
+}
+
+/// Une page absente de `page_src` est du texte natif : d'où le `LEFT JOIN` quand il est demandé.
+fn source_filter(q: &SearchQuery, rowid: &str) -> (String, String) {
+    if q.keeps_all_sources() { return Default::default() }
+    let on = format!("pf.doc_id = {rowid} / {PER_DOC} AND pf.page = {rowid} % {PER_DOC}");
+    let codes = source_codes(q);
+    if q.sources.contains(&PageSource::Native) {
+        (format!(" LEFT JOIN page_src pf ON {on}"), format!(" AND coalesce(pf.src, 0) IN ({codes})"))
+    } else { (format!(" JOIN page_src pf ON {on}"), format!(" AND pf.src IN ({codes})")) }
+}
+
+struct Filter { join: String, sql: String, args: Args }
+
+/// Tous les filtres, sur les pages d'une table FTS désignée par son rowid.
+fn page_filter(q: &SearchQuery, rowid: &str) -> Filter {
+    let doc = format!("({rowid} / {PER_DOC})");
+    let (join, mut sql) = source_filter(q, rowid);
+    let (clauses, mut args) = doc_clauses(q, "");
+    if !clauses.is_empty() { sql += &format!(" AND {doc} IN (SELECT id FROM docs WHERE {})", clauses.join(" AND ")); }
+    match q.in_doc_ids[..] {
+        [] => {}
+        // Une plage : FTS5 saute alors tout ce qui n'est pas ce document.
+        [id] => { let (lo, hi) = schema::rowid_range(id); sql += &format!(" AND {rowid} BETWEEN {lo} AND {hi}"); }
+        _ => sql += &format!(" AND {doc} IN ({})", list(&q.in_doc_ids)),
+    }
+    for (names, op) in [(name_match(q), "IN"), (name_exclude(q), "NOT IN")] {
+        let Some(names) = names else { continue };
+        sql += &format!(" AND {doc} {op} (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?)");
+        args.push(names.into());
+    }
+    if let Some(n) = negative(q, applies_morphology(q)) {
+        sql += &format!(" AND {doc} NOT IN (SELECT page_fts.rowid / {PER_DOC} FROM page_fts WHERE page_fts MATCH ?)");
+        args.push(n.into());
+    }
+    Filter { join, sql, args }
+}
+
+fn negative(q: &SearchQuery, morphology: bool) -> Option<String> {
+    q.negative.as_ref().filter(|n| !n.trim().is_empty()).map(|n| morphology::effective(n, morphology))
+}
+
+/// Jamais sur une chaîne FTS5 brute : elle part telle quelle.
+fn applies_morphology(q: &SearchQuery) -> bool { q.morphology && !q.terms.is_empty() }
+
+// Une recherche
+
+fn search(c: &Connection, q: &SearchQuery) -> Result<SearchResults> {
+    if q.searches_names_only() { return by_name(c, q) }
+    let exact = search_once(c, q, q)?;
+    let name_matches = if q.offset == 0 { documents_matching_name(c, q, 5)? } else { vec![] };
+    // Le quorum d'abord : il garde les mots tapés, la tolérance en change l'orthographe.
+    if let Some(r) = quorum_pass(c, q, &exact)? { return Ok(SearchResults { name_matches, ..r }) }
+    // Sur le TOTAL : une tranche vide au-delà du dernier résultat n'est pas une recherche vide.
+    let deserves = exact.total_pages == 0 && !q.terms.is_empty() && q.fuzzy != FuzzyMode::Off
+        && !(q.fuzzy == FuzzyMode::On && q.fuzzy_scope == FuzzyScope::All);
+    if deserves {
+        let retry = SearchQuery { fuzzy: FuzzyMode::On, fuzzy_scope: FuzzyScope::All, ..q.clone() };
+        let r = search_once(c, &retry, &retry)?;
+        if !r.hits.is_empty() {
+            return Ok(SearchResults { fuzzy_fallback: true, name_matches, widened: Some(Box::new(retry)), ..r })
+        }
+    }
+    Ok(SearchResults { name_matches, ..exact })
+}
+
+struct Row { doc: i64, page: u32, fz: u32, r: f64 }
+impl Row { fn rowid(&self) -> i64 { schema::rowid(self.doc, self.page) } }
+
+#[derive(Clone, Copy)]
+struct Totals { pages: i64, docs: i64, approximate: bool }
+impl Totals {
+    fn capped(pages: i64, docs: i64, at: i64) -> Self {
+        if pages > at { Self { pages: at, docs: docs.min(at), approximate: true } } else { Self { pages, docs, approximate: false } }
+    }
+}
+
+/// `typed` : la requête d'où viennent les bonus, quand ce n'est pas `q` (quorum).
+fn search_once(c: &Connection, q: &SearchQuery, typed: &SearchQuery) -> Result<SearchResults> {
+    if q.fts.trim().is_empty() { return Ok(SearchResults::default()) }
+    let fts = morphology::effective(&q.fts, applies_morphology(q));
+    let filter = page_filter(q, "page_fts.rowid");
+    let mut totals = count(c, &fts, &filter, q.approximate_threshold)?;
+    let plan = fuzzy_plan(c, q, &fts, &filter, totals.pages)?;
+    let probes = probes(typed, totals.pages);
+    let diversity = q.diversify_documents && totals.pages < q.approximate_threshold && q.in_doc_ids.len() != 1;
+    let (limit, offset) = (q.limit as i64, q.offset as i64);
+
+    let (rows, widest) = if let Some(plan) = plan {
+        let l = layers("g", &probes, diversity);
+        let n = q.approximate_threshold + 1;
+        let sql = format!("{}, g AS MATERIALIZED (SELECT doc_id, page, min(fz) AS fz, min(r) AS r FROM u GROUP BY doc_id, page){}{}
+            SELECT doc_id, page, fz, {} AS r, (SELECT count(*) FROM (SELECT 1 FROM g LIMIT {n})),
+                   (SELECT count(DISTINCT doc_id) FROM (SELECT doc_id FROM g LIMIT {n}))
+            FROM {} ORDER BY r ASC, fz ASC, doc_id, page LIMIT ? OFFSET ?",
+            plan.prelude, probe_ctes(&probes), l.ctes, l.score, l.source);
+        let args = plan.args.iter().cloned().chain(probe_args(&probes)).chain([limit.into(), offset.into()]);
+        let mut seen = None;
+        let rows = c.prepare(&sql)?.query_map(params_from_iter(args), |r| {
+            seen = Some((r.get(4)?, r.get(5)?));
+            row(r)
+        })?.collect::<Result<Vec<_>, _>>()?;
+        totals = match seen {
+            Some((p, d)) => Totals::capped(p, d, q.approximate_threshold),
+            // Au-delà du dernier résultat, aucune ligne ne porte les totaux.
+            None if q.offset > 0 => {
+                let (p, d) = c.query_row(&format!("{} SELECT count(*), count(DISTINCT doc_id)
+                    FROM (SELECT doc_id, page FROM u GROUP BY doc_id, page LIMIT {n})", plan.prelude),
+                    params_from_iter(&plan.args), |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Totals::capped(p, d, q.approximate_threshold)
+            }
+            None => Totals { pages: 0, docs: 0, approximate: false },
+        };
+        (rows, plan.widest)
+    } else {
+        let l = layers("m", &probes, diversity);
+        let sql = format!("WITH m AS (
+              SELECT page_fts.rowid / {PER_DOC} AS doc_id, page_fts.rowid % {PER_DOC} AS page, bm25(page_fts) AS r, 0 AS fz
+              FROM page_fts{} WHERE page_fts MATCH ?{}){}{}
+            SELECT doc_id, page, fz, {} AS r FROM {} ORDER BY r ASC, fz ASC, doc_id, page LIMIT ? OFFSET ?",
+            filter.join, filter.sql, probe_ctes(&probes), l.ctes, l.score, l.source);
+        let args = std::iter::once(Value::Text(fts.clone())).chain(filter.args).chain(probe_args(&probes))
+            .chain([limit.into(), offset.into()]);
+        (c.prepare(&sql)?.query_map(params_from_iter(args), row)?.collect::<Result<Vec<_>, _>>()?, fts)
+    };
+
+    let (rows, tables) = demote_tables_of_contents(c, q, rows)?;
+    let keys: Vec<(i64, u32)> = rows.iter().map(|r| (r.doc, r.page)).collect();
+    let (mut snippets, meta, paths) = (snippets(c, q, &rows, &widest)?, page_meta(c, &keys)?, rel_paths(c, &keys)?);
+    Ok(SearchResults {
+        hits: rows.iter().map(|r| Hit {
+            doc_id: r.doc, page: r.page, score: r.r, fuzzy_distance: r.fz,
+            path: paths.get(&r.doc).cloned().unwrap_or_default(),
+            snippet: snippets.remove(&r.rowid()).unwrap_or_default(),
+            source: meta.get(&r.rowid()).map_or(PageSource::Native, |m| m.source),
+            table_of_contents: tables.contains(&r.rowid()),
+        }).collect(),
+        total_pages: totals.pages, total_docs: totals.docs, totals_approximate: totals.approximate,
+        ..Default::default()
+    })
+}
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> { Ok(Row { doc: r.get(0)?, page: r.get(1)?, fz: r.get(2)?, r: r.get(3)? }) }
+
+/// Pages et documents en un seul parcours, arrêté au seuil.
+fn count(c: &Connection, fts: &str, f: &Filter, at: i64) -> Result<Totals> {
+    let args = std::iter::once(Value::Text(fts.into())).chain(f.args.iter().cloned());
+    let (p, d) = c.prepare(&format!("SELECT count(*), count(DISTINCT doc_id) FROM (
+            SELECT page_fts.rowid / {PER_DOC} AS doc_id FROM page_fts{} WHERE page_fts MATCH ?{} LIMIT {})", f.join, f.sql, at + 1))?
+        .query_row(params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(Totals::capped(p, d, at))
+}
+
+fn snippets(c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str) -> Result<HashMap<i64, String>> {
+    if rows.is_empty() { return Ok(HashMap::new()) }
+    let mut st = c.prepare(&format!("SELECT rowid, snippet(page_fts, 0, ?, ?, '…', {}) FROM page_fts
+        WHERE page_fts MATCH ? AND rowid IN ({})", q.snippet_words.clamp(1, 64), list(rows.iter().map(Row::rowid))))?;
+    Ok(st.query_map((&q.snippet_markers.0, &q.snippet_markers.1, fts), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+}
+
+fn rel_paths(c: &Connection, keys: &[(i64, u32)]) -> Result<HashMap<i64, String>> {
+    if keys.is_empty() { return Ok(HashMap::new()) }
+    let ids: HashSet<i64> = keys.iter().map(|k| k.0).collect();
+    let mut st = c.prepare(&format!("SELECT id, rel_path FROM docs WHERE id IN ({})", list(ids)))?;
+    Ok(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+}
+
+/// Les sommaires descendent à la fin des premières lignes ; rien ne disparaît. Première
+/// tranche seulement : plus bas, reculer une page ne change plus rien d'utile.
+fn demote_tables_of_contents(c: &Connection, q: &SearchQuery, mut rows: Vec<Row>) -> Result<(Vec<Row>, HashSet<i64>)> {
+    let mut tables = HashSet::new();
+    if !q.demote_table_of_contents || q.offset != 0 || rows.is_empty() { return Ok((rows, tables)) }
+    let depth = rows.len().min(schema::TOC_PROBE_DEPTH);
+    let mut st = c.prepare(&format!("SELECT rowid, body FROM page_fts WHERE rowid IN ({})", list(rows[..depth].iter().map(Row::rowid))))?;
+    let mut found = st.query([])?;
+    while let Some(r) = found.next()? {
+        if toc::is_table_of_contents(r.get_ref(1)?.as_str().unwrap_or("")) { tables.insert(r.get(0)?); }
+    }
+    rows[..depth].sort_by_key(|r| tables.contains(&r.rowid())); // tri stable
+    Ok((rows, tables))
+}
+
+// Le quorum
+
+/// Trois mots au moins, peu de pages qui les portent tous, et rien que des mots nus : une
+/// phrase, un `pres:`, un préfixe ou une exclusion disent déjà ce qui est voulu.
+fn quorum_expression(q: &SearchQuery, strict_pages: i64) -> Option<String> {
+    let ok = q.quorum && q.negative.is_none() && strict_pages < schema::QUORUM_TRIGGER && q.terms.len() >= 3
+        && q.name_terms.is_empty() && q.keeps_all_sources() && only_bare_words(q);
+    if ok { parser::quorum_fts(&q.terms) } else { None }
+}
+
+fn only_bare_words(q: &SearchQuery) -> bool {
+    !q.fts.contains(['"', '*', '(', ')']) && !q.fts.contains(" OR ")
+        && q.terms.iter().all(|t| morphology::is_substitutable(t, &q.fts))
+}
+
+/// Les pages qui portent tous les mots d'abord, puis celles qui en portent la plupart.
+fn quorum_pass(c: &Connection, q: &SearchQuery, strict: &SearchResults) -> Result<Option<SearchResults>> {
+    let Some(fts) = quorum_expression(q, strict.total_pages) else { return Ok(None) };
+    let trigger = schema::QUORUM_TRIGGER as usize;
+    let head = if q.offset == 0 && q.limit >= trigger { strict.hits.clone() }
+               else { search_once(c, &SearchQuery { offset: 0, limit: trigger, ..q.clone() }, q)?.hits };
+    let wide = SearchQuery { fts, offset: 0, limit: q.offset + q.limit + head.len(), ..q.clone() };
+    let relaxed = search_once(c, &wide, q)?;
+    // À total égal, rien n'a été relâché : ne pas l'annoncer.
+    if relaxed.total_pages <= strict.total_pages { return Ok(None) }
+    let known: HashSet<(i64, u32)> = head.iter().map(|h| (h.doc_id, h.page)).collect();
+    let tail = relaxed.hits.into_iter().filter(|h| !known.contains(&(h.doc_id, h.page)));
+    let hits = head.into_iter().chain(tail).skip(q.offset).take(q.limit).collect();
+    let widened = Some(Box::new(SearchQuery { offset: q.offset, limit: q.limit, ..wide }));
+    Ok(Some(SearchResults { hits, quorum: true, widened, total_pages: relaxed.total_pages, total_docs: relaxed.total_docs,
+                            totals_approximate: relaxed.totals_approximate, ..Default::default() }))
+}
+
+// Les bonus de classement
+
+#[derive(Default)]
+struct Probes { phrase: Option<String>, near: Option<String>, name: Option<String>, typed: Option<String> }
+
+/// Vide au-delà du seuil de comptage : une phrase de mots-outils parcourrait des listes
+/// gigantesques pour départager des pages que personne ne saurait classer.
+fn probes(q: &SearchQuery, matched: i64) -> Probes {
+    let none = Probes::default();
+    if !(q.ranking_boosts || q.typed_form_boost) || q.terms.is_empty() || matched >= q.approximate_threshold
+        || !only_bare_words(q) { return none }
+    let forms = term_forms(q);
+    // Seulement si la déclinaison a ajouté une forme : sinon toutes les pages l'auraient.
+    let typed = (q.typed_form_boost && applies_morphology(q) && forms.iter().any(|f| f.len() > 1))
+        .then(|| forms.iter().map(|f| quote(&f[0])).collect::<Vec<_>>().join(" AND "));
+    // Deux mots au moins, pour le nom aussi : à un seul, toutes les pages du livre dont le
+    // titre porte le mot montent d'un bloc.
+    if !q.ranking_boosts || q.terms.len() < 2 { return Probes { typed, ..none } }
+    let combinations = forms.iter().map(Vec::len).product::<usize>();
+    let sequences: Vec<Vec<&str>> = if combinations <= PROBE_COMBINATIONS_CAP {
+        forms.iter().fold(vec![vec![]], |out, list| {
+            out.iter().flat_map(|p| list.iter().map(|f| { let mut p = p.clone(); p.push(f.as_str()); p })).collect()
+        })
+    } else { vec![forms.iter().map(|f| f[0].as_str()).collect()] };
+    let or = |f: &dyn Fn(&Vec<&str>) -> String| Some(sequences.iter().map(f).collect::<Vec<_>>().join(" OR "));
+    let mut names: Vec<&String> = Vec::new();
+    for f in forms.iter().flatten() { if !names.contains(&f) { names.push(f); } }
+    Probes {
+        phrase: or(&|s| quote(&s.join(" "))),
+        near: or(&|s| format!("NEAR({}, {})", s.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" "), schema::PROXIMITY_WINDOW)),
+        name: q.name_boost.then(|| names.iter().map(|n| quote(n)).collect::<Vec<_>>().join(" OR ")),
+        typed,
+    }
+}
+
+/// Les formes de chaque mot, la forme tapée en tête.
+fn term_forms(q: &SearchQuery) -> Vec<Vec<String>> {
+    let m = applies_morphology(q);
+    q.terms.iter().map(|t| if m { morphology::forms_among(t, &q.terms) } else { vec![morphology::fold(t)] }).collect()
+}
+
+impl Probes {
+    /// (table, expression, poids, sur le document plutôt que sur la page)
+    fn each(&self) -> impl Iterator<Item = (&'static str, &String, f64, bool)> {
+        [("ph", &self.phrase, schema::PHRASE_BOOST, false), ("nr", &self.near, schema::NEAR_BOOST, false),
+         ("dn", &self.name, schema::DOCUMENT_NAME_BOOST, true), ("tf", &self.typed, schema::TYPED_FORM_BOOST, false)]
+            .into_iter().filter_map(|(t, e, w, d)| Some((t, e.as_ref()?, w, d)))
+    }
+}
+
+fn probe_ctes(p: &Probes) -> String {
+    p.each().map(|(t, _, _, doc)| {
+        let fts = if doc { "docs_fts" } else { "page_fts" };
+        format!(", {t} AS (SELECT rowid AS id FROM {fts} WHERE {fts} MATCH ?)")
+    }).collect()
+}
+fn probe_args(p: &Probes) -> impl Iterator<Item = Value> { p.each().map(|e| Value::Text(e.1.clone())) }
+
+struct Layers { ctes: String, source: &'static str, score: String }
+
+/// Les bonus multiplient un score NÉGATIF : plus grand, plus haut. Puis la diversité : les
+/// pages d'un même document au-delà de la troisième perdent la moitié de leur score.
+fn layers(base: &'static str, p: &Probes, diversity: bool) -> Layers {
+    let mut l = Layers { ctes: String::new(), source: base, score: "r".into() };
+    let terms: String = p.each().map(|(t, _, weight, doc)| {
+        let id = if doc { "doc_id".into() } else { format!("(doc_id * {PER_DOC} + page)") };
+        format!(" + {weight} * ({id} IN (SELECT id FROM {t}))")
+    }).collect();
+    if !terms.is_empty() {
+        // Matérialisée : sinon la fenêtre recalcule les bonus pour trier.
+        l.ctes = format!(", gb AS MATERIALIZED (SELECT doc_id, page, fz, r * (1.0{terms}) AS r FROM {base})");
+        l.source = "gb";
+    }
+    if diversity {
+        l.ctes += &format!(", dv AS (SELECT doc_id, page, fz, r,
+            row_number() OVER (PARTITION BY doc_id ORDER BY r, fz, page) AS k FROM {})", l.source);
+        l.source = "dv";
+        l.score = format!("CASE WHEN k <= {} THEN r ELSE r * {} END", schema::DIVERSITY_FULL_STRENGTH_PAGES, schema::DIVERSITY_DEMOTION);
+    }
+    l
+}
+
+// La tolérance aux fautes
+
+struct FuzzyPlan { prelude: String, args: Args, widest: String }
+
+/// `None` quand il n'y a aucune orthographe proche à ajouter.
+fn fuzzy_plan(c: &Connection, q: &SearchQuery, exact: &str, filter: &Filter, matched: i64) -> Result<Option<FuzzyPlan>> {
+    let variants = fuzzy_variants(c, q, matched)?;
+    if variants.is_empty() { return Ok(None) }
+    let mut prelude = format!("WITH ex AS (
+        SELECT page_fts.rowid / {PER_DOC} AS doc_id, page_fts.rowid % {PER_DOC} AS page, bm25(page_fts) AS r, 0 AS fz
+        FROM page_fts{} WHERE page_fts MATCH ?{})", filter.join, filter.sql);
+    let mut args: Args = vec![exact.to_owned().into()];
+    args.extend(filter.args.iter().cloned());
+    let (mut branches, mut widest) = (String::from("SELECT * FROM ex"), exact.to_owned());
+    let f = page_filter(q, "f.rowid");
+    let (join, clause) = if q.fuzzy_scope == FuzzyScope::OcrOnly {
+        (format!("JOIN page_src s ON s.doc_id = f.rowid / {PER_DOC} AND s.page = f.rowid % {PER_DOC}"), " AND s.src != 0")
+    } else { Default::default() };
+    // Une branche par distance : une page à une faute près ne doit pas payer pour deux.
+    for d in 1..=2usize {
+        let mut table: Expansions = if applies_morphology(q) { morphology::expansions(&q.fts) } else { Expansions::new() };
+        for (term, list) in &variants {
+            let kept: Vec<_> = list.iter().filter(|v| v.0 <= d).map(|v| v.1.clone()).collect();
+            if !kept.is_empty() { table.entry(term.to_lowercase()).or_default().extend(kept); }
+        }
+        let expanded = morphology::substitute(&q.fts, &table);
+        if expanded == exact || expanded == widest { continue }
+        prelude += &format!(", fz{d} AS (
+            SELECT f.rowid / {PER_DOC} AS doc_id, f.rowid % {PER_DOC} AS page, bm25(page_fts) / {}.0 AS r, {d} AS fz
+            FROM page_fts f {join}{} WHERE page_fts MATCH ?{clause}{})", 1 + d, f.join, f.sql);
+        branches += &format!(" UNION ALL SELECT * FROM fz{d}");
+        args.push(expanded.clone().into());
+        args.extend(f.args.iter().cloned());
+        widest = expanded;
+    }
+    if widest == exact { return Ok(None) }
+    prelude += &format!(", u AS ({branches})");
+    Ok(Some(FuzzyPlan { prelude, args, widest }))
+}
+
+/// Pour chaque terme tapé, ses voisins et leur distance.
+type Variants = Vec<(String, Vec<(usize, String)>)>;
+
+fn fuzzy_variants(c: &Connection, q: &SearchQuery, matched: i64) -> Result<Variants> {
+    let mut out = Variants::new();
+    if q.fuzzy == FuzzyMode::Off || (q.fuzzy == FuzzyMode::Auto && matched >= AUTO_FUZZY_THRESHOLD) || q.terms.is_empty() {
+        return Ok(out)
+    }
+    // `> 0` et pas `!= 0` : l'index répond en un saut.
+    if q.fuzzy_scope == FuzzyScope::OcrOnly
+        && !c.query_row("SELECT EXISTS(SELECT 1 FROM page_src WHERE src > 0)", [], |r| r.get(0))? { return Ok(out) }
+    for t in &q.terms {
+        if out.iter().any(|o| o.0 == *t) || text::char_count(&text::fold(t)) < fuzzy::MIN_LENGTH
+            || !morphology::is_substitutable(t, &q.fts) { continue }
+        let mut near = fuzzy::expand(c, t, FUZZY_VARIANT_CAP, fuzzy::max_distance(t, q.fuzzy_scope))?;
+        near.retain(|n| n.0 > 0);
+        if !near.is_empty() { out.push((t.clone(), near)); }
+    }
+    Ok(out)
+}
+
+// Les noms
+
+/// Le NOM DU FICHIER porte-t-il une forme de chaque mot ? `docs_fts` connaît aussi le dossier
+/// parent, qui ferait annoncer « cours » pour tout ce qui est rangé dans « Cours ».
+fn name_carries(forms: &[Vec<String>], rel_path: &str) -> bool {
+    let name = morphology::fold(schema::strip_extension(rel_path.rsplit('/').next().unwrap_or(rel_path)));
+    forms.iter().all(|list| list.iter().any(|f| name.contains(f.as_str())))
+}
+
+fn documents_matching_name(c: &Connection, q: &SearchQuery, limit: usize) -> Result<Vec<DocumentListing>> {
+    if !q.name_boost || !q.terms.iter().any(|t| text::char_count(t) >= 3) { return Ok(vec![]) }
+    let forms = term_forms(q);
+    if forms.iter().any(|f| f.iter().all(String::is_empty)) { return Ok(vec![]) }
+    let mut expr = forms.iter().map(|f| any_of(f)).collect::<Vec<_>>().join(" AND ");
+    if let Some(n) = name_match(q) { expr += &format!(" AND {n}"); }
+    let (clauses, more) = doc_clauses(q, "d.");
+    let mut args: Args = vec![expr.into()];
+    let mut sql: String = clauses.iter().map(|c| format!(" AND {c}")).collect();
+    args.extend(more);
+    if !q.in_doc_ids.is_empty() { sql += &format!(" AND d.id IN ({})", list(&q.in_doc_ids)); }
+    if !q.keeps_all_sources() {
+        sql += &format!(" AND EXISTS (SELECT 1 FROM page_src ps WHERE ps.doc_id = d.id AND ps.src IN ({}))", source_codes(q));
+    }
+    if let Some(x) = name_exclude(q) {
+        sql += " AND d.id NOT IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?)";
+        args.push(x.into());
+    }
+    // Quatre fois la place : le tamis du nom écarte ce que seul le dossier faisait répondre.
+    let mut st = c.prepare(&format!("SELECT {} FROM docs_fts f JOIN docs d ON d.id = f.rowid
+        WHERE docs_fts MATCH ?{sql} ORDER BY d.mtime DESC, d.id ASC LIMIT {}", DocumentListing::COLUMNS, limit * 4))?;
+    let rows = st.query_map(params_from_iter(args), DocumentListing::from_row)?.collect::<Result<Vec<_>, _>>()?;
+    Ok(rows.into_iter().filter(|d| name_carries(&forms, &d.rel_path)).take(limit).collect())
+}
+
+/// `FROM … WHERE …` des documents choisis par `nom:` ou `chemin:`.
+fn name_candidates(q: &SearchQuery) -> (String, Args) {
+    let mut args = Args::new();
+    let mut sql = match name_match(q) {
+        None => "FROM docs d WHERE 1".to_owned(),
+        Some(m) => { args.push(m.into()); "FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ?".into() }
+    };
+    let (clauses, more) = doc_clauses(q, "d.");
+    for c in clauses { sql += &format!(" AND {c}"); }
+    args.extend(more);
+    if !q.in_doc_ids.is_empty() { sql += &format!(" AND d.id IN ({})", list(&q.in_doc_ids)); }
+    if let Some(x) = name_exclude(q) {
+        sql += " AND d.id NOT IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?)";
+        args.push(x.into());
+    }
+    if let Some(n) = negative(q, q.morphology) {
+        sql += &format!(" AND d.id NOT IN (SELECT page_fts.rowid / {PER_DOC} FROM page_fts WHERE page_fts MATCH ?)");
+        args.push(n.into());
+    }
+    (sql, args)
+}
+
+/// Rowid de la première page qui porte du texte, celle qu'ouvre un document trouvé par son nom.
+fn first_text_rowid(q: &SearchQuery, doc: &str) -> String {
+    let (join, sql) = source_filter(q, "t.rowid");
+    format!("(SELECT t.rowid FROM page_fts t{join} WHERE t.rowid BETWEEN {doc} * {PER_DOC} + 1 AND {doc} * {PER_DOC} + {}{sql}
+        ORDER BY t.rowid LIMIT 1)", PER_DOC - 1)
+}
+
+/// Une ligne par document : pertinence du nom, puis le plus récent. Les totaux comptent des documents.
+fn by_name(c: &Connection, q: &SearchQuery) -> Result<SearchResults> {
+    let (from, args) = name_candidates(q);
+    let rank = if q.name_terms.is_empty() { "0.0" } else { "bm25(docs_fts)" };
+    let order = "ORDER BY r ASC, mtime DESC, doc_id";
+    let base = format!("WITH n AS MATERIALIZED (SELECT d.id AS doc_id, d.mtime AS mtime, {rank} AS r {from})");
+    let slice = args.iter().cloned().chain([(q.limit as i64).into(), (q.offset as i64).into()]);
+    let (total, rows) = if q.keeps_all_sources() {
+        (format!("{base} SELECT count(*) FROM n"),
+         format!("{base}, s AS MATERIALIZED (SELECT doc_id, mtime, r FROM n {order} LIMIT ? OFFSET ?)
+                  SELECT doc_id, r, {} FROM s {order}", first_text_rowid(q, "s.doc_id")))
+    } else {
+        // La provenance décide de qui entre : la première page se lit pour tous.
+        let s = format!("{base}, s AS MATERIALIZED (SELECT doc_id, mtime, r, {} AS rid FROM n)", first_text_rowid(q, "n.doc_id"));
+        (format!("{s} SELECT count(*) FROM s WHERE rid IS NOT NULL"),
+         format!("{s} SELECT doc_id, r, rid FROM s WHERE rid IS NOT NULL {order} LIMIT ? OFFSET ?"))
+    };
+    let total: i64 = c.query_row(&total, params_from_iter(&args), |r| r.get(0))?;
+    let rows: Vec<(i64, f64, u32)> = c.prepare(&rows)?.query_map(params_from_iter(slice), |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<i64>>(2)?.map_or(1, |id| (id % PER_DOC) as u32)))
+    })?.collect::<Result<_, _>>()?;
+    let keys: Vec<_> = rows.iter().map(|r| (r.0, r.2)).collect();
+    let (meta, paths) = (page_meta(c, &keys)?, rel_paths(c, &keys)?);
+    let hits = rows.into_iter().map(|(doc_id, score, page)| {
+        let path = paths.get(&doc_id).cloned().unwrap_or_default();
+        Hit { doc_id, page, score, snippet: path.rsplit('/').next().unwrap_or("").to_owned(), path, fuzzy_distance: 0,
+              source: meta.get(&schema::rowid(doc_id, page)).map_or(PageSource::Native, |m| m.source), table_of_contents: false }
+    }).collect();
+    Ok(SearchResults { hits, total_pages: total, total_docs: total, ..Default::default() })
+}
+
+// Les comptes
+
+/// `WITH u AS (doc_id, page)` : les pages du résultat, sans score. `only` restreint à un
+/// document SANS changer la décision de tolérance, prise sur tout le résultat.
+fn grouping_prelude(c: &Connection, q: &SearchQuery, only: Option<i64>) -> Result<(String, Args)> {
+    if q.searches_names_only() {
+        let (from, args) = name_candidates(q);
+        let kept = if q.keeps_all_sources() { "" } else { " WHERE rid IS NOT NULL" };
+        return Ok((format!("WITH n AS (SELECT d.id AS doc_id, {} AS rid {from}),
+            u AS (SELECT doc_id, coalesce(rid % {PER_DOC}, 1) AS page FROM n{kept})", first_text_rowid(q, "d.id")), args))
+    }
+    let fts = morphology::effective(&q.fts, applies_morphology(q));
+    let mut filter = page_filter(q, "page_fts.rowid");
+    let matched = count(c, &fts, &filter, AUTO_FUZZY_THRESHOLD)?.pages;
+    let narrowed = only.map(|id| SearchQuery { in_doc_ids: vec![id], ..q.clone() });
+    if let Some(n) = &narrowed { filter = page_filter(n, "page_fts.rowid"); }
+    if let Some(p) = fuzzy_plan(c, narrowed.as_ref().unwrap_or(q), &fts, &filter, matched)? { return Ok((p.prelude, p.args)) }
+    let mut args: Args = vec![fts.into()];
+    args.extend(filter.args);
+    Ok((format!("WITH u AS (SELECT page_fts.rowid / {PER_DOC} AS doc_id, page_fts.rowid % {PER_DOC} AS page
+        FROM page_fts{} WHERE page_fts MATCH ?{})", filter.join, filter.sql), args))
+}
+
+fn facets(c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
+    let lang = language_sql("d.lang");
+    let (value, join) = match key {
+        FacetKey::Folder => ("d.top_folder", ""),
+        FacetKey::Ext => ("d.ext", ""),
+        FacetKey::Lang => (lang.as_str(), ""),
+        FacetKey::ModifiedYear => ("strftime('%Y', d.mtime, 'unixepoch', 'localtime')", ""),
+        // Sans fuseau : c'est un jour civil, écrit à midi UTC.
+        FacetKey::DocYear => ("coalesce(strftime('%Y', d.doc_date, 'unixepoch'), '')", ""),
+        FacetKey::Source => ("coalesce(s.src, 0)", "LEFT JOIN page_src s ON s.doc_id = x.doc_id AND s.page = x.page"),
+    };
+    let (prelude, args) = grouping_prelude(c, q, None)?;
+    let mut st = c.prepare(&format!("{prelude} SELECT {value} AS k, count(*) AS n
+        FROM (SELECT doc_id, page FROM u GROUP BY doc_id, page) AS x JOIN docs d ON d.id = x.doc_id {join}
+        GROUP BY k ORDER BY n DESC, k"))?;
+    let rows = st.query_map(params_from_iter(args), |r| {
+        let k = match r.get(0)? {
+            Value::Integer(n) => place::source_label(PageSource::from_code(n).unwrap_or(PageSource::Native)).to_owned(),
+            Value::Text(t) => t,
+            _ => String::new(),
+        };
+        Ok((k, r.get(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
