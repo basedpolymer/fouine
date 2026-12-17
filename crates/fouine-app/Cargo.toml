@@ -12,11 +12,17 @@ workspace = true
 [dependencies]
 fouine-core.workspace = true
 fouine-extract.workspace = true
+fouine-crawl.workspace = true
+fouine-index.workspace = true
 # Pas de version publiée : un commit précis. Tout Rune reste dans cette caisse.
+serde.workspace = true
 serde_json.workspace = true
 rune = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fcfa4eafec70ff7c6366f", features = ["tooling"] }
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fcfa4eafec70ff7c6366f", default-features = false }
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [[bin]]
 name = "fouine-app"

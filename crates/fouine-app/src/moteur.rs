@@ -1,8 +1,9 @@
 //! Les fils qui parlent à l'index. La vue poste une demande ; seule la dernière compte.
+use crate::dossiers::{Avancement, Dossier};
 use crate::surligne::{Formes, extrait};
 use fouine_core::cite::{self, Reference};
 use fouine_core::query::{explain, grouping, place::Place};
-use fouine_core::{Chapter, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, Passage, SearchQuery, Store, volumes::Mounts};
+use fouine_core::{Chapter, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, OcrLine, Passage, SearchQuery, Store, volumes::Mounts};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -26,10 +27,17 @@ pub struct Reponse {
     pub groupes: Vec<Groupe>, pub noms: Vec<DocumentListing>, pub docs: i64, pub pages: i64, pub environ: bool,
     pub elargie: Option<&'static str>, pub erreur: Option<String>, pub requete: Option<Arc<SearchQuery>>,
     pub facettes: Vec<(Genre, Vec<(String, i64)>)>, pub ms: f64, pub vide: bool,
+    /// Les mêmes mots cherchés à nouveau parce que l'index a grandi : rien ne doit bouger sous les yeux.
+    pub suite: bool,
 }
-pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec<(u32, Arc<str>)>, code: bool } }
+pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec<(u32, Arc<str>)>, mise: Mise } }
+/// Comment les lignes du texte extrait se remettent en page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mise { Code, /// Une ligne, un paragraphe.
+    Paragraphes, /// Lignes coupées à la largeur d'une page.
+    Coupee }
 pub struct Doc {
-    pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub rel: String, pub n: u32,
+    pub id: i64, pub titre: String, pub chemin: Option<PathBuf>, pub n: u32,
     pub chapitres: Vec<Chapter>, pub touches: Vec<u32>, pub formes: Formes, pub etiquettes: HashMap<u32, String>,
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
 }
@@ -61,24 +69,37 @@ impl<T> Boite<T> {
     fn perimee(&self) -> bool { self.0.0.lock().unwrap_or_else(|e| e.into_inner()).is_some() }
 }
 
-pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<SearchQuery>>, pub mots: Vec<String> }
+pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<SearchQuery>>, pub mots: Vec<String>,
+    /// Son image ne se dessine pas : montrer le texte de l'index.
+    pub texte: bool }
 pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64) }
-pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String) }
+pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String), Dossiers(Vec<Dossier>), Avancement(Option<Avancement>),
+    /// Les lignes reconnues d'une page scannée.
+    Calque { doc: i64, page: u32, lignes: Vec<OcrLine> } }
 
 #[derive(Clone)]
-pub struct Moteur { recherche: Boite<(String, Vec<Filtre>)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet> }
+pub struct Moteur { recherche: Boite<(String, Vec<Filtre>, bool)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)> }
 
 impl Moteur {
     pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
-        let m = Self { recherche: Boite::new(), ouvre: Boite::new(), carnet: tx };
+        let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
+        let m = Self { recherche: Boite::new(), ouvre: Boite::new(), carnet: tx, calques };
+        let (e, d) = (envoie.clone(), base.clone());
+        fil("calques", move || {
+            let mut store = None;
+            for (doc, page) in voulus {
+                // Sans calque, la page se lit quand même : rien à dire.
+                if let Ok(Some(lignes)) = lecteur(&mut store, &d).and_then(|s| s.ocr_layout(doc, page)) { e(Nouvelle::Calque { doc, page, lignes }); }
+            }
+        });
         let (b, e, d) = (m.recherche.clone(), envoie.clone(), base.clone());
         fil("recherche", move || {
             let mut store = None;
             loop {
-                let (texte, filtres) = b.attend();
+                let (texte, filtres, suite) = b.attend();
                 let r = lecteur(&mut store, &d).and_then(|s| cherche(s, &texte, &filtres, &|| b.perimee()));
-                match r { Ok(Some(r)) => e(Nouvelle::Reponse(r)), Ok(None) => {}, Err(x) => e(Nouvelle::Reponse(Reponse { erreur: Some(dit(&x)), ..Default::default() })) }
+                match r { Ok(Some(r)) => e(Nouvelle::Reponse(Reponse { suite, ..r })), Ok(None) => {}, Err(x) => e(Nouvelle::Reponse(Reponse { erreur: Some(dit(&x)), suite, ..Default::default() })) }
             }
         });
         let (b, e, d) = (m.ouvre.clone(), envoie.clone(), base.clone());
@@ -90,6 +111,8 @@ impl Moteur {
             }
         });
         fil("carnet", move || for c in rx {
+            // Avant le premier dossier choisi, il n'y a rien à lire ni à créer.
+            if !base.exists() { continue }
             let r = (|| {
                 let s = match c {
                     Carnet::Relis => Store::open_read_only(&base)?,
@@ -102,8 +125,9 @@ impl Moteur {
         });
         m
     }
-    pub fn cherche(&self, texte: &str, filtres: &[Filtre]) { self.recherche.pose((texte.into(), filtres.to_vec())); }
+    pub fn cherche(&self, texte: &str, filtres: &[Filtre], suite: bool) { self.recherche.pose((texte.into(), filtres.to_vec(), suite)); }
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
+    pub fn calque(&self, doc: i64, page: u32) { let _ = self.calques.send((doc, page)); }
     pub fn carnet(&self, c: Carnet) { let _ = self.carnet.send(c); }
 }
 
@@ -165,7 +189,12 @@ fn cherche(s: &Store, texte: &str, filtres: &[Filtre], perimee: &dyn Fn() -> boo
     }).collect();
     if perimee() { return Ok(None) }
     let facettes = [(Genre::Type, FacetKey::Ext), (Genre::Dossier, FacetKey::Folder), (Genre::Langue, FacetKey::Lang)].into_iter()
-        .map(|(g, k)| Ok((g, s.facets(&q, k)?.into_iter().filter(|f| !f.0.is_empty() && f.0 != "und").take(9).collect()))).collect::<fouine_core::Result<_>>()?;
+        .map(|(g, k)| {
+            // Un filtre posé ne doit pas cacher les autres valeurs de son genre.
+            let mut q = q.clone();
+            match g { Genre::Type => q.exts.clear(), Genre::Dossier => q.folders.clear(), _ => q.langs.clear() }
+            Ok((g, s.facets(&q, k)?.into_iter().filter(|f| !f.0.is_empty() && f.0 != "und").take(9).collect()))
+        }).collect::<fouine_core::Result<_>>()?;
     Ok(Some(Reponse {
         groupes, noms: std::mem::take(&mut r.name_matches), docs: r.total_docs, pages: r.total_pages, environ: r.totals_approximate,
         elargie: if r.fuzzy_fallback { Some("Rien d’exact : voici les mots proches.") } else if r.quorum { Some("Peu de pages ont tous les mots : suivent celles qui en ont la plupart.") } else { None },
@@ -197,22 +226,24 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         formes.extend(s.marked_forms(q, o.doc, &lues)?);
     }
     let chemin = Mounts::now().absolute(&d.vol_uuid, &d.rel_path).filter(|p| p.is_file());
-    let pdf = matches!(d.ext.as_str(), "pdf" | "ai") && chemin.is_some();
+    let pdf = matches!(d.ext.as_str(), "pdf" | "ai") && chemin.is_some() && !o.texte;
     let n = (d.n_pages.max(1)) as u32;
     let cles: Vec<(i64, u32)> = (1..=n).map(|p| (o.doc, p)).collect();
     let duree = Place::of(1, &d.ext, None).phrase().is_none() && s.page_meta(&[(o.doc, 1)])?.values().any(|m| m.source == fouine_core::PageSource::Transcript);
     let contenu = if pdf { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
-        Contenu::Texte { pages, code: CODE.contains(&d.ext.as_str()) }
+        let e = d.ext.as_str();
+        Contenu::Texte { pages, mise: if CODE.contains(&e) { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
     };
     Ok((Doc {
-        id: o.doc, titre: titre(&d.rel_path), ext: d.ext, chemin, rel: d.rel_path, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
+        id: o.doc, titre: titre(&d.rel_path), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree,
     }, page))
 }
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",
     "json", "toml", "yaml", "yml", "xml", "css", "scss", "sql", "ini", "conf", "csv", "tsv"];
+const PARAGRAPHES: [&str; 14] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "xlsx", "xls", "ods", "ipynb"];
 
 /// Les mots tapés, pour surligner même ce que le moteur n'a pas marqué (titre, faute tolérée).
 pub fn mots_tapes(texte: &str) -> Vec<String> { explain::words_of(texte).into_iter().map(|w| w.text).collect() }
