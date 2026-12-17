@@ -14,6 +14,8 @@ and is available in English and French, and its built-in guide exists in both
 | [`search.md`](search.md) | search syntax, typing mistakes, filters, how to read a result. |
 | [`formats.md`](formats.md) | every format Fouine reads, family by family, and what each one needs. |
 | [`cli.md`](cli.md) | the `fouine` command: every subcommand, its options, the JSON contract, exit codes, environment variables. |
+| [`demon.md`](demon.md) | `fouined`, the Linux background service, and its socket (in French). |
+| [`lanceurs.md`](lanceurs.md) | the Vicinae extension and the Noctalia plugin (in French). |
 | [`mcp.md`](mcp.md) | `fouine mcp --stdio`: letting an assistant read the index, read-only and with no network. |
 | [`privacy.md`](privacy.md) | what is stored, where, what goes out on the network, and how to check it yourself. |
 | [`permissions.md`](permissions.md) | the macOS permissions: what a refusal breaks, and how to repair it. |

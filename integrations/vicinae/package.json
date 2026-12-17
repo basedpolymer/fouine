@@ -1,0 +1,49 @@
+{
+  "$schema": "https://raw.githubusercontent.com/vicinaehq/vicinae/refs/heads/main/extra/schemas/extension.json",
+  "name": "fouine",
+  "title": "Fouine",
+  "description": "Chercher dans le texte de ses documents, et ouvrir la bonne page",
+  "author": "basedpolymer",
+  "license": "MIT",
+  "icon": "fouine.png",
+  "categories": ["Productivity"],
+  "platforms": ["Linux"],
+  "commands": [
+    {
+      "name": "documents",
+      "title": "Chercher dans mes documents",
+      "description": "Les passages trouvés à gauche, la page à droite. À choisir comme commande de repli.",
+      "keywords": ["fouine", "pdf", "texte", "passage"],
+      "mode": "view"
+    },
+    {
+      "name": "names",
+      "title": "Chercher un fichier de l'ordinateur",
+      "description": "Par son nom, sur tout le disque",
+      "keywords": ["fouine", "nom"],
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "program",
+      "title": "Commande fouine",
+      "description": "Chemin du programme, s'il n'est ni dans le PATH de Vicinae ni dans ~/.local/bin",
+      "type": "textfield",
+      "default": "fouine",
+      "required": false
+    }
+  ],
+  "scripts": {
+    "build": "vici build",
+    "check": "vici build --out build/fouine"
+  },
+  "dependencies": {
+    "@vicinae/api": "0.31.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "19.1.17",
+    "typescript": "5.9.2"
+  }
+}

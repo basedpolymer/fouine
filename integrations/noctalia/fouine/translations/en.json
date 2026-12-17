@@ -1,0 +1,11 @@
+{
+  "settings.program.label": "fouine command",
+  "settings.program.description": "Path of the program, when it is neither on the PATH of Noctalia nor in ~/.local/bin",
+  "hint": "Search your documents",
+  "searching": "Searching…",
+  "nothing": "Nothing found",
+  "missing": "The fouine command cannot be found",
+  "failed": "Fouine could not search",
+  "cannot_open": "Fouine cannot open it",
+  "page": "p. {page}"
+}

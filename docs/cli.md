@@ -86,6 +86,9 @@ USAGE: fouine <subcommand>
 | `fouine search` | search the index |
 | `fouine list` | browse the indexed documents, without searching |
 | `fouine read` | read the indexed text of one page |
+| `fouine names` | find any file of this computer by its name (Linux) |
+| `fouine open` | open a document at the right page (Linux) |
+| `fouine daemon` | the background service: state, installation (Linux) |
 | `fouine config` | read and write the settings shared by app, CLI and agent |
 | `fouine status` | state of the index and of the folders |
 | `fouine doctor` | diagnosis: volumes, effective read, recognition queue |
@@ -1001,6 +1004,53 @@ A page that exists but has no indexed text is a success with an empty text and a
 `note`: it is an image waiting for recognition, not a missing page. A page the
 document does not have, or an unknown `doc_id`, is a usage error (exit 64), and
 the message gives the real number of pages of the document.
+
+### `fouine names <words> [--limit N] [--json]`
+
+Finds files and folders by their name, on the whole computer, whether Fouine reads
+them or not. Words come in any order, case and accents do not matter, `foo bar` finds
+`foo_bar`, and a word may come from a folder that contains the file. Under three answers,
+close spellings are added, marked `approximate`. Names inside folders of keys, passwords and
+browser profiles are never listed.
+
+```json
+{"files": [{"path": "/home/…/Facture_EDF 2025.pdf", "name": "Facture_EDF 2025.pdf", "folder": "/home/…",
+            "is_dir": false, "size": 81234, "modified": "2025-03-02"}],
+ "entries": 705000, "age_seconds": 120, "elapsed_ms": 2.4}
+```
+
+This shape is a contract, like that of `search`. `approximate: true` is present only when it
+applies. `--limit` goes from 1 to 1000 (20 by default).
+
+The list is a file next to the index (`fouine.names`, mode 0600). `fouined` keeps it up to date;
+without it, `fouine names --update` walks the disks again, in about a second. A file deleted
+since the last walk is never returned; a new one waits for the next walk. With no list yet:
+exit 3.
+
+`fouine search --names N` adds to a search up to N of these files, those the index does not
+hold: `files`, same shape, in the JSON.
+
+### `fouine open <doc_id|path> [--page N] [--time S] [--folder] [--print]`
+
+Opens a document and returns at once. `--page` and `--time` are honoured when the default
+program for this file can start there: Okular, Evince, Papers, Xreader, Atril, Zathura, Sioyek, the
+browsers for a PDF, mpv and VLC for a recording. Any other program opens the document at its
+beginning. `--folder` opens the folder that holds it; `--print` shows the command, one word a
+line, and opens nothing.
+
+### `fouine daemon [status [--json] | stop | install [--print] | uninstall]`
+
+`fouined` keeps the index up to date on its own ([`demon.md`](demon.md), in French). While it runs,
+`index`, `crawl`, `extract`, `root add`, `root remove` and `root ignore` hand it the work and
+report what it did, with the same output and the same exit codes; `--jobs` and
+`--budget-minutes` are then ignored, and the command says so.
+
+`install` writes `~/.config/systemd/user/fouined.service` for the `fouined` that sits next to
+`fouine`, and starts it with your session; `FOUINE_DB` and `FOUINE_PDFIUM`, when set, are written into
+it. `--print` only shows the file. `stop` ends the pass under way, not the service.
+
+`status --json` is `{"running": …, "installed": …, "state": {…}}`; `state`, present when it runs,
+is described in `demon.md`.
 
 ## Diagnosis
 

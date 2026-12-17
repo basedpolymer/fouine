@@ -63,9 +63,10 @@ pub(crate) fn run(d: &Arc<Daemon>) {
             if m.optimize_is_due() && m.optimize(d) { continue }
             if idle::work(d, &|| d.has_work()) { continue }
             m.rest(d);
-            let nap = m.rest_until.map_or(poll, |t| t.saturating_duration_since(Instant::now()).min(poll));
-            let resting = m.is_resting();
-            d.sleep(nap.max(Duration::from_millis(50)), |t| t.reload || !t.jobs.is_empty() || !resting && !t.moved.is_empty());
+            // Un repos fini n'abrège plus rien : il ferait tourner ce fil sans fin.
+            let left = m.rest_until.map(|t| t.saturating_duration_since(Instant::now())).filter(|l| !l.is_zero());
+            let resting = left.is_some();
+            d.sleep(left.unwrap_or(poll).min(poll), |t| t.reload || !t.jobs.is_empty() || !resting && !t.moved.is_empty());
             continue;
         };
         let number = job.number;
