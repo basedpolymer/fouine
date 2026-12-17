@@ -14,7 +14,7 @@ pub struct WhyArgs { /// A file or a folder
 
 pub fn why(a: WhyArgs) -> Result<()> {
     let store = open_reader()?;
-    let reading = Reading::load(&store)?;
+    let reading = Reading::load(&store);
     let verdict = fouine_crawl::why(&Crawler::new(&store, &reading.extensions), &expand(&a.path))?;
     let (status, text, mut out) = match &verdict {
         Verdict::NoRoot => ("no-root", "not indexed: it is in none of your indexed folders — `fouine root add <folder>`".to_owned(), json!({})),

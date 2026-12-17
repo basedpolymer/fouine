@@ -1,0 +1,230 @@
+//! Le vrai binaire, de la racine ajoutée au résultat lu. Base et dossier personnel jetables.
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+struct Bench { dir: tempfile::TempDir }
+
+impl Bench {
+    fn new() -> Self {
+        let b = Self { dir: tempfile::tempdir().unwrap() };
+        fs::create_dir(b.home()).unwrap();
+        b
+    }
+    fn home(&self) -> PathBuf { self.dir.path().canonicalize().unwrap().join("home") }
+    fn db(&self) -> PathBuf { self.dir.path().join("base/fouine.db") }
+    fn put(&self, rel: &str, text: &str) {
+        let p = self.home().join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_fouine"));
+        c.args(args).env("FOUINE_DB", self.db()).env("HOME", self.home()).current_dir(self.dir.path());
+        c
+    }
+    fn run(&self, args: &[&str]) -> Output { self.command(args).output().unwrap() }
+    fn ok(&self, args: &[&str]) -> String {
+        let o = self.run(args);
+        assert!(o.status.success(), "{args:?}: {o:?}");
+        let text = String::from_utf8(o.stdout).unwrap();
+        assert!(!text.contains('\x1b'), "ni couleur ni lien hors d'un terminal");
+        text
+    }
+    fn json(&self, args: &[&str]) -> Value { serde_json::from_str(&self.ok(args)).unwrap() }
+    /// Code de sortie, et ce que l'erreur dit.
+    fn refused(&self, args: &[&str]) -> (i32, String) {
+        let o = self.run(args);
+        (o.status.code().unwrap(), String::from_utf8(o.stderr).unwrap())
+    }
+}
+
+const TEXT: &str = "La distillation de l'azote liquide demande une colonne et de la patience.";
+
+#[test]
+fn une_lecture_ne_cree_rien() {
+    let b = Bench::new();
+    for args in [&["search", "azote"][..], &["status"], &["doctor"], &["doctor", "--deep"], &["list"], &["read", "1", "1"], &["root"],
+                 &["config"], &["why", "."], &["volume"], &["backup", "copie.db"]] {
+        let (code, why) = b.refused(args);
+        assert!(code == 3 && why.contains("no Fouine index"), "{args:?}: {code} {why}");
+    }
+    assert_eq!(b.refused(&["root", "add", "/usr"]).0, 64);
+    assert!(!b.db().parent().unwrap().exists());
+}
+
+#[test]
+fn le_corpus_de_bout_en_bout() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Tests/Fixtures/corpus").canonicalize().unwrap();
+    let manifest: Value = serde_json::from_slice(&fs::read(corpus.join("manifest.json")).unwrap()).unwrap();
+    let b = Bench::new();
+    b.ok(&["root", "add", corpus.to_str().unwrap(), "--label", "Corpus"]);
+    b.ok(&["index"]);
+    assert!(b.ok(&["index"]).contains("no document to extract"));
+    let known = fouine_extract::supported_extensions(&fouine_extract::ExtractOptions { images: true, media: true, ..Default::default() });
+    let pdf = fouine_extract::check_pdfium().is_ok();
+    let docs = b.json(&["list", "--limit", "500", "--json"]);
+    let (mut wrong, mut checked) = (vec![], 0);
+    for f in manifest["files"].as_array().unwrap() {
+        let (name, ext, state) = (f["name"].as_str().unwrap(), f["ext"].as_str().unwrap(), f["state"].as_str().unwrap());
+        // Sans PDFium, ce qui passe par un PDF ne se juge pas ici.
+        if !known.contains(ext) || !pdf && matches!(ext, "pdf" | "ai" | "pages" | "numbers" | "key") { continue }
+        let path = corpus.join(name);
+        let Some(d) = docs["documents"].as_array().unwrap().iter().find(|d| d["path"] == path.to_str().unwrap()) else {
+            wrong.push(format!("{name}: absent"));
+            continue;
+        };
+        checked += 1;
+        let got = d["state"].as_str().unwrap_or("extracted");
+        if got != state { wrong.push(format!("{name}: {got} ({}), attendu {state}", d["error"])); continue }
+        let id = d["doc_id"].to_string();
+        for w in f["witnesses"].as_array().into_iter().flatten().filter(|w| w["source"] == "native") {
+            let query = w["query"].as_str().or(w["term"].as_str()).unwrap();
+            // La note du témoin dit quand la requête est une faute de frappe voulue.
+            let fuzzy = if w["note"].as_str().is_some_and(|n| n.contains("--fuzzy on")) { "on" } else { "off" };
+            let found = b.json(&["search", "--in", &id, "--limit", "500", "--fuzzy", fuzzy, "--fuzzy-scope", "all", "--no-morphology", "--no-quorum",
+                                 "--json", "--", query]);
+            let pages: BTreeSet<u64> = found["hits"].as_array().unwrap().iter().map(|h| h["page"].as_u64().unwrap()).collect();
+            let want: BTreeSet<u64> = w["pages"].as_array().unwrap().iter().map(|p| p.as_u64().unwrap()).collect();
+            if pages != want { wrong.push(format!("{name}: « {query} » en {pages:?}, attendu {want:?}")); }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(checked >= 15, "{checked} documents jugés");
+    assert_eq!(b.json(&["doctor", "--deep", "--json"])["database"]["doc_names"]["consistent"], true);
+}
+
+/// Le mot témoin ne doit se trouver nulle part dans les octets de l'index.
+#[test]
+fn les_secrets_n_entrent_pas_dans_l_index() {
+    let b = Bench::new();
+    let secret = "motdepassetemoin";
+    for f in [".ssh/config.txt", ".gnupg/notes.txt", ".mozilla/firefox/p/prefs.json", ".config/google-chrome/Default/a.json",
+              ".local/share/keyrings/login.txt", ".password-store/banque.txt", ".env", "Projet/.env", "Projet/.env.local", "Projet/secrets.yaml",
+              "Projet/credentials.json", "Documents/Firefox Passwords.csv", "Documents/recovery-codes.txt", "Documents/vpn.ovpn",
+              "Sauvegarde/.ssh/notes.txt", "Sauvegarde/keyrings/login.txt"] { b.put(f, secret); }
+    b.put("Sauvegarde/profil/logins.json", secret);
+    b.put("Sauvegarde/profil/places.sqlite", secret);
+    b.put("Sauvegarde/profil/autre.txt", secret);
+    b.put("Documents/cle.txt", &format!("-----BEGIN RSA PRIVATE KEY-----\n{secret}\n-----END RSA PRIVATE KEY-----\n"));
+    b.put("Documents/cours.txt", TEXT);
+    b.ok(&["root", "add", b.home().to_str().unwrap()]);
+    // Des dossiers cachés désignés exprès : ce qu'ils ont de secret reste dehors.
+    for hidden in [".config", ".local/share"] { b.ok(&["root", "add", b.home().join(hidden).to_str().unwrap()]); }
+    for refused in [".ssh", ".gnupg", ".mozilla/firefox/p", ".local/share/keyrings", ".password-store", ".config/google-chrome"] {
+        assert_eq!(b.refused(&["root", "add", b.home().join(refused).to_str().unwrap()]).0, 64, "{refused}");
+    }
+    b.ok(&["index"]);
+    assert_eq!(b.json(&["search", "azote", "--json"])["total_docs"], 1);
+    assert_eq!(b.json(&["list", "--state", "indexed", "--json"])["total"], 1);
+    b.ok(&["maintain"]);
+    for f in fs::read_dir(b.db().parent().unwrap()).unwrap().flatten() {
+        let bytes = fs::read(f.path()).unwrap();
+        assert!(!bytes.windows(secret.len()).any(|w| w.eq_ignore_ascii_case(secret.as_bytes())), "{:?}", f.file_name());
+    }
+    assert!(b.ok(&["why", b.home().join(".ssh/config.txt").to_str().unwrap()]).contains("never read"));
+    assert!(b.ok(&["why", b.home().join("Documents/cle.txt").to_str().unwrap()]).contains("never read"));
+}
+
+#[test]
+fn fautes_d_usage_et_codes() {
+    let b = Bench::new();
+    b.put("D/a.txt", TEXT);
+    assert_eq!(b.refused(&["search"]).0, 64);
+    assert_eq!(b.refused(&["root", "add", "absent"]).0, 64);
+    b.ok(&["root", "add", "home/D"]);
+    b.ok(&["index"]);
+    for (args, say) in [
+        (&["search", "type:pdf azote"][..], "not a filter"), (&["search", "azote OR eau"], "search operator"), (&["search", ""], "empty query"),
+        (&["search", "folder:X azote"], "yours are: D"), (&["search", "azote", "--lang", "xx"], "unknown language"),
+        (&["search", "azote", "--in", "99"], "unknown document"), (&["search", "azote", "--since", "hier"], "YYYY-MM-DD"),
+        (&["search", "-type:pdf", "azote"], "fouine search -- '-type:pdf azote'"), (&["search", "azote", "--limit=-1"], "invalid value"),
+        (&["list", "--folder", "X"], "folders in this index: D"), (&["list", "--limit", "501"], "500"), (&["read", "1", "9"], "it has 1 page"),
+        (&["read", "99", "1"], "no document 99"), (&["read", "1", "1", "--context", "3"], "0..=2"), (&["config", "set", "x", "1"], "Valid keys"),
+        (&["config", "set", "extract.images", "peut-être"], "not a boolean"), (&["config", "set", "roots.pinned", "9"], "nothing was written"),
+        (&["root", "ignore", "add", "D", "!a"], "negation"), (&["root", "ignore", "remove", "D", "*.md"], "does not skip"),
+        (&["extract", "--only", "absent.pdf"], "no indexed document"), (&["why", "absent"], "No such file"), (&["nimporte"], "unrecognized"),
+    ] {
+        let (code, why) = b.refused(args);
+        assert!(code == 64 && why.contains(say), "{args:?}: {code} {why}");
+    }
+    assert_eq!(b.refused(&["root", "remove", "X"]).0, 5);
+    assert_eq!(b.ok(&["--version"]), format!("{}\n", env!("CARGO_PKG_VERSION")));
+    assert_eq!(b.ok(&["search", "--version"]), b.ok(&["--version"]));
+    assert!(b.ok(&["completions", "zsh"]).contains("_fouine"));
+}
+
+#[test]
+fn racines_regles_et_reglages() {
+    let b = Bench::new();
+    assert_eq!(b.refused(&["config", "set", "extract.images", "non"]).0, 0);
+    assert_eq!(b.refused(&["index"]).0, 5, "aucune racine");
+    b.put("D/a.txt", TEXT);
+    b.put("D/b.md", TEXT);
+    b.put("D/Privé/c.txt", TEXT);
+    b.put("D/.fouineignore", "Privé/\n");
+    assert!(b.ok(&["root", "add", "home/D", "--label", "Cours"]).contains(".fouineignore found: 1 rule "));
+    assert!(b.ok(&["index"]).contains("[Cours] seen 2 · added 2 · updated 0 · removed 0 · skipped 1"));
+    let r = b.json(&["root", "ignore", "add", "Cours", "*.md", "--json"]);
+    assert_eq!((&r["changed"], &r["documents_matching"]), (&true.into(), &1.into()));
+    assert_eq!(b.json(&["root", "ignore", "add", "Cours", "prive/", "--json"])["changed"], false, "déjà dans le fichier");
+    assert_eq!(b.json(&["root", "list", "--json"])[0]["ignore_rules"], 2);
+    assert!(b.ok(&["crawl"]).contains("removed 1"));
+    b.ok(&["root", "ignore", "remove", "Cours", "*.MD"]);
+    b.ok(&["index"]);
+    fs::rename(b.home().join("D/a.txt"), b.home().join("D/z.txt")).unwrap();
+    assert!(b.ok(&["index"]).contains("· moved 1\nno document to extract"));
+    assert_eq!(b.json(&["search", "azote", "--json"])["total_docs"], 2);
+    let status = b.json(&["status", "--json"]);
+    assert_eq!((&status["docs_extracted"], &status["write_lock"]["status"]), (&2.into(), &"free".into()));
+    b.ok(&["root", "remove", "Cours", "--purge"]);
+    assert_eq!(b.json(&["status", "--json"])["docs_total"], 0);
+    // Le disque est intact.
+    assert!(b.home().join("D/b.md").exists());
+}
+
+#[test]
+fn budget_verrou_et_echec_de_racine() {
+    let b = Bench::new();
+    b.put("D/a.txt", TEXT);
+    b.put("E/b.txt", TEXT);
+    b.ok(&["root", "add", "home/D"]);
+    b.ok(&["root", "add", "home/E"]);
+    let (code, why) = b.refused(&["index", "--budget-minutes", "0"]);
+    assert!(code == 4 && why.contains("2 left"), "{why}");
+    // Une racine disparue n'empêche pas l'autre, et le code le dit.
+    fs::rename(b.home().join("D"), b.home().join("D2")).unwrap();
+    let (code, why) = b.refused(&["index"]);
+    assert!(code == 5 && why.contains("[D] left as it was"), "{why}");
+    assert_eq!(b.json(&["search", "azote", "--json"])["total_docs"], 1);
+    assert_eq!(b.refused(&["doctor"]).0, 5);
+    // Un autre programme écrit : refus nommé, et la lecture passe.
+    let store = fouine_core::Store::open(&b.db()).unwrap();
+    let _held = store.write_lock(fouine_core::LockRole::App).unwrap();
+    let (code, why) = b.refused(&["index"]);
+    assert!(code == 3 && why.contains("the app (pid"), "{why}");
+    assert_eq!(b.json(&["search", "azote", "--json"])["total_docs"], 1);
+    assert_eq!(b.json(&["status", "--json"])["write_lock"]["role"], "app");
+}
+
+#[test]
+fn ctrl_c_laisse_une_file_coherente() {
+    let b = Bench::new();
+    for n in 0..4_000 { b.put(&format!("D/{n}.txt"), &TEXT.repeat(50)); }
+    b.ok(&["root", "add", "home/D"]);
+    let child = b.command(&["index", "--jobs", "1"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    // Assez pour être au milieu : les premières pages sont en base.
+    let reader = loop {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if let Ok(s) = fouine_core::Store::open_read_only(&b.db()) && s.stats().is_ok_and(|s| s.docs_extracted > 0) { break s }
+    };
+    Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap();
+    let o = child.wait_with_output().unwrap();
+    let s = reader.stats().unwrap();
+    assert!(o.status.code() == Some(130) && o.status.signal().is_none(), "{o:?}");
+    assert!(s.docs_failed + s.docs_skipped == 0 && s.docs_extracted < 4_000 && s.docs_extracted + s.docs_discovered == 4_000, "{s:?}");
+    assert!(b.ok(&["index"]).contains(&format!("extracted {}", s.docs_discovered)));
+}

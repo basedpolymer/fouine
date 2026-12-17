@@ -1,6 +1,8 @@
 //! La commande `fouine`. Sortie en anglais, contrat dans docs/cli.md.
+mod config;
 mod index;
 mod licenses;
+mod maintain;
 mod out;
 mod roots;
 mod search;
@@ -13,7 +15,7 @@ use std::path::PathBuf;
 use std::process::exit;
 
 #[derive(Parser)]
-#[command(name = "fouine", version, about = "Full-text search in your documents, down to the page.",
+#[command(name = "fouine", version, propagate_version = true, about = "Full-text search in your documents, down to the page.",
           after_help = "A read never creates an index: start with `fouine root add <folder>`, then `fouine index`.")]
 struct Cli { #[command(subcommand)] command: Command }
 
@@ -37,10 +39,16 @@ enum Command {
     Read(search::ReadArgs),
     /// Say why a file is, or is not, in the index
     Why(why::WhyArgs),
+    /// Read and write the settings shared by every Fouine program
+    Config(config::ConfigArgs),
     /// State of the index and of the folders
     Status(status::StatusArgs),
     /// Diagnosis: volumes, effective read of the folders, recognition queue
     Doctor(status::DoctorArgs),
+    /// Copy the index to a file, even while it is being written
+    Backup(maintain::BackupArgs),
+    /// Optimize, repair or compact the index
+    Maintain(maintain::MaintainArgs),
     /// The licence of Fouine and of the components it ships
     Licenses(licenses::LicensesArgs),
     /// Print the completion script of a shell
@@ -50,8 +58,10 @@ enum Command {
 fn main() {
     if std::env::args_os().nth(1).is_some_and(|a| a == fouine_extract::WORKER_ARG) { fouine_extract::worker_main(); }
     let cli = Cli::try_parse().unwrap_or_else(|e| {
+        // Le numéro seul : des scripts le lisent.
+        if e.kind() == ErrorKind::DisplayVersion { say!("{}", env!("CARGO_PKG_VERSION")); exit(0) }
         let _ = e.print();
-        if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) { exit(0) }
+        if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) { exit(0) }
         if let Some(hint) = dashed_query_hint(&std::env::args().collect::<Vec<_>>()) { eprintln!("{hint}"); }
         exit(64)
     });
@@ -67,6 +77,9 @@ fn main() {
         Command::Why(a) => why::why(a),
         Command::Status(a) => status::status(a),
         Command::Doctor(a) => status::doctor(a),
+        Command::Config(a) => config::config(a),
+        Command::Backup(a) => maintain::backup(a),
+        Command::Maintain(a) => maintain::maintain(a),
         Command::Licenses(a) => licenses::licenses(a),
         Command::Completions { shell } => {
             let mut script = vec![];

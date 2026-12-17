@@ -44,21 +44,12 @@ pub fn plain(text: &str) -> String {
     text.chars().map(|c| if c.is_control() && c != '\n' && c != '\t' { '\u{fffd}' } else { c }).collect()
 }
 
-/// Comme les gestionnaires de fichiers comptent : 2.83 GB.
-pub fn human(bytes: u64) -> String {
-    let v = bytes as f64;
-    let trimmed = |s: String| s.trim_end_matches('0').trim_end_matches('.').to_owned();
-    if v < 1e6 { format!("{:.0} kB", v / 1e3) } else if v < 1e9 { trimmed(format!("{:.1}", v / 1e6)) + " MB" }
-    else { trimmed(format!("{:.2}", v / 1e9)) + " GB" }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn liens_et_tailles() {
+    fn liens_et_controles() {
         assert_eq!(hyperlink(Path::new("/a b/é.pdf"), "x"), "\x1b]8;;file:///a%20b/%C3%A9.pdf\x1b\\x\x1b]8;;\x1b\\");
-        assert_eq!([human(274_992), human(2_833_777_480), human(800_000_000)], ["275 kB", "2.83 GB", "800 MB"]);
         assert_eq!(plain("a\x1b]0;b\x07.pdf"), "a\u{fffd}]0;b\u{fffd}.pdf");
     }
 }

@@ -1,7 +1,8 @@
 //! `fouine crawl`, `fouine extract`, `fouine index` : la passe, racontée ligne à ligne.
 use crate::{expand, open_writer, out, roots, say, usage};
 use clap::Args;
-use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Store, paths};
+use fouine_core::settings::{self, Kind};
+use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Settings, Store, paths};
 use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
 use fouine_index::{Counters, Event, Options, Pass};
 use std::collections::BTreeSet;
@@ -24,7 +25,7 @@ pub struct CrawlArgs {
 
 #[derive(Args)]
 pub struct Limits {
-    /// Documents read at the same time, 1 to 4 (default: the `extract.jobs` setting)
+    /// Documents read at the same time (default: the `extract.jobs` setting)
     #[arg(long)] jobs: Option<usize>,
     /// Stop cleanly after M minutes (exit 4; run again to resume)
     #[arg(long)] budget_minutes: Option<u64>,
@@ -39,9 +40,6 @@ pub struct ExtractArgs {
 
 #[derive(Args)]
 pub struct IndexArgs { #[command(flatten)] limits: Limits }
-
-/// Au-delà, la mémoire des lecteurs compte plus que les cœurs.
-const MAX_JOBS: usize = 4;
 
 pub fn crawl(a: CrawlArgs) -> Result<()> {
     let _ = (a.full, a.delta);
@@ -89,28 +87,28 @@ fn document(store: &Store, asked: &str) -> Result<i64> {
 pub struct Reading { pub options: ExtractOptions, pub extensions: BTreeSet<&'static str>, pub jobs: usize, pub pinned: BTreeSet<i64> }
 
 impl Reading {
-    pub fn load(store: &Store) -> Result<Self> {
-        let rows = store.settings_rows()?;
-        let value = |key: &str, env: &str| std::env::var(env).ok().filter(|v| !v.is_empty()).or_else(|| rows.get(key).cloned());
-        let on = |key, env| value(key, env).is_none_or(|v| !matches!(v.to_lowercase().as_str(), "0" | "false" | "no" | "off" | "non" | "faux"));
-        let options = ExtractOptions { images: on("extract.images", "FOUINE_EXTRACT_IMAGES"), media: on("extract.media", "FOUINE_EXTRACT_MEDIA"),
-                                       ..Default::default() };
-        Ok(Self {
-            extensions: supported_extensions(&options), options,
-            jobs: value("extract.jobs", "FOUINE_EXTRACT_JOBS").and_then(|v| v.trim().parse().ok()).unwrap_or(MAX_JOBS).clamp(1, MAX_JOBS),
-            pinned: value("roots.pinned", "FOUINE_PINNED_ROOTS").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect(),
-        })
+    pub fn load(store: &Store) -> Self {
+        let s = Settings::load(Some(store));
+        for w in &s.warnings { out::warn(w); }
+        let options = ExtractOptions { images: s.bool(&settings::EXTRACT_IMAGES), media: s.bool(&settings::EXTRACT_MEDIA), ..Default::default() };
+        Self { extensions: supported_extensions(&options), options, jobs: s.int(&settings::EXTRACT_JOBS) as usize,
+               pinned: s.ids(&settings::PINNED_ROOTS) }
     }
+}
+
+/// `--jobs` ramené aux bornes du réglage, et dit.
+fn jobs(asked: usize) -> usize {
+    let Kind::Int { min, max } = settings::EXTRACT_JOBS.kind else { unreachable!() };
+    let kept = asked.clamp(min as usize, max as usize);
+    if kept != asked { say!("--jobs {asked} is outside {min}–{max}: {kept} used"); }
+    kept
 }
 
 fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnce(&mut Options)) -> Result<()> {
     let deadline = limits.budget_minutes.map(|m| Instant::now() + Duration::from_secs(m.saturating_mul(60).min(1 << 32)));
     if roots.is_empty() { say!("no active root"); return Ok(()) }
-    let reading = Reading::load(store)?;
-    let jobs = limits.jobs.unwrap_or(reading.jobs);
-    if jobs > MAX_JOBS { say!("--jobs {jobs} capped to {MAX_JOBS}: each reader may need hundreds of megabytes"); }
-    if jobs < 1 { say!("--jobs 0 raised to 1"); }
-    let mut options = Options { crawl: true, extract: true, only: None, jobs: jobs.clamp(1, MAX_JOBS), deadline, consolidate: true,
+    let reading = Reading::load(store);
+    let mut options = Options { crawl: true, extract: true, only: None, jobs: limits.jobs.map_or(reading.jobs, jobs), deadline, consolidate: true,
                                 pinned_roots: reading.pinned, role: LockRole::Cli };
     adjust(&mut options);
 
