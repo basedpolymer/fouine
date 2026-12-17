@@ -1,9 +1,13 @@
 //! docx, xlsx, pptx et les formats OpenDocument : des archives de XML.
-use crate::{ExtractOptions, archive::{Archive, natural}, date, paginate::{Heading, Pager}, sheet::Formats, xml::{self, GO, Node, STOP}};
+use crate::{ExtractOptions, archive::{Archive, natural}, date, guard, ole::{self, Ole}, paginate::{Heading, Pager}, sheet::Formats, xml::{self, GO, Node, STOP}};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use std::{collections::HashMap, path::Path};
 
 pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
+    // Chiffré, un document récent est rangé dans un conteneur ancien.
+    if guard::read_up_to(path, 8)?.0.starts_with(ole::SIGNATURE) {
+        return Err(if Ole::open(path)?.stream("EncryptedPackage").is_some() { FouineError::Skipped("password-protected document".into()) } else { FouineError::Extraction("an older Office file under this name".into()) });
+    }
     let mut a = Archive::open(path)?;
     // Le contenu décide, pas le nom ; l'extension ne sert qu'à dire ce qui manque.
     let body = ["word/document.xml", "xl/workbook.xml", "ppt/presentation.xml", "content.xml"].into_iter().find(|b| a.has(b));
@@ -321,6 +325,11 @@ mod tests {
         let out = extract("a.odt", &zipped(&[("content.xml", body), ("meta.xml", meta)])).unwrap();
         assert_eq!(out.pages[0].text, "Titre\na b\tc\n");
         assert_eq!((out.meta.chapters.len(), out.meta.chapters[0].level, out.meta.author.as_deref(), out.meta.doc_date), (1, 2, Some("Un"), Some(1_709_640_000.0)));
+    }
+    #[test]
+    fn chiffre() {
+        let file = crate::ole::build::ole(&[("EncryptedPackage", vec![1; 600]), ("EncryptionInfo", vec![2; 60])]);
+        assert_eq!(extract("a.docx", &file), Err(FouineError::Skipped("password-protected document".into())));
     }
     #[test]
     fn bombe_et_archives_abimees() {
