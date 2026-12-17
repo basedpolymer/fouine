@@ -1,8 +1,11 @@
 //! L'index SQLite : une connexion d'écriture sous verrou, des connexions de lecture réutilisées.
+mod agent;
 mod docs;
 mod extras;
+mod language;
 mod listing;
 mod lock;
+mod maintenance;
 mod ocr;
 mod passages;
 mod roots;
@@ -10,12 +13,15 @@ mod settings;
 #[cfg(test)]
 pub(crate) mod testing;
 
+pub use agent::{AgentPhase, AgentStatus};
 pub use extras::{DocInfo, chapter_path};
+pub use language::LanguageReport;
 pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder, Stats};
 pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
 pub(crate) use ocr::page_meta;
 pub use passages::Passage;
-pub use ocr::{OcrPopulation, PageMeta, PendingOcr, decode_layout, encode_layout};
+pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step};
+pub use ocr::{OcrPopulation, OcrRequeue, PageMeta, PendingOcr, decode_layout, encode_layout};
 
 use crate::{FouineError, Result, paths, schema, text};
 use lock::ExclusiveLock;

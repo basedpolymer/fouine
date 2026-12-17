@@ -227,3 +227,77 @@ fn reglages_bruts() {
     db.remove_setting("ocr.jobs").unwrap();
     assert!(db.settings_rows().unwrap().is_empty());
 }
+
+#[test]
+fn sauvegarde() {
+    let db = db();
+    db.doc("a.pdf", &["azote"]);
+    let out = tempfile::tempdir().unwrap();
+    let to = out.path().join("sous/copie.db");
+    let r = db.backup(&to, false).unwrap();
+    assert_eq!((r.quick_check.as_str(), std::fs::metadata(&to).unwrap().permissions().mode() & 0o777), ("ok", 0o600));
+    assert_eq!(Store::open_read_only(&to).unwrap().stats().unwrap().pages_indexed, 1);
+    let say = |r: Result<BackupReport>| r.unwrap_err().to_string();
+    assert!(say(db.backup(&to, false)).contains("already exists"));
+    assert!(say(db.backup(db.path(), true)).contains("source database"));
+    assert!(say(db.backup(&db.dir.path().join("x.db"), true)).contains("inside the database directory"));
+    db.doc("b.pdf", &["carbone"]);
+    db.backup(&to, true).unwrap();
+    assert_eq!(Store::open_immutable(&to).unwrap().stats().unwrap().docs_total, 2);
+    let left: Vec<_> = std::fs::read_dir(to.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, ["copie.db"]);
+}
+
+#[test]
+fn entretien_et_controle() {
+    let db = db();
+    let a = db.doc("a.pdf", &["azote"; 400]);
+    db.write(|c| Ok(c.execute_batch("DELETE FROM docs_fts; UPDATE docs SET ocr_state = 4, err = 'OCR gave up after 3 attempts (page 1)'")?)).unwrap();
+    assert!(!db.deep_check(|_| {}).unwrap().doc_names.consistent);
+    let r = db.maintain(MaintainOptions { repair: true, ..Default::default() }, |_| {}).unwrap();
+    assert_eq!((r.ocr_failures_cleared, r.vacuum_executed), (Some(1), false));
+    let d = db.doc_row(a).unwrap().unwrap().record;
+    assert_eq!((d.ocr_state, d.err), (OcrState::NotNeeded, None));
+    db.remove_docs(&[a]).unwrap();
+    let r = db.maintain(MaintainOptions { vacuum: true, ..Default::default() }, |_| {}).unwrap();
+    assert!(r.vacuum_executed && r.freelist_before > 0 && r.freelist_after == 0 && r.bytes_reclaimed > 0, "{r:?}");
+    let c = db.deep_check(|_| {}).unwrap();
+    assert_eq!((c.quick_check.as_str(), c.fts_integrity.as_str(), c.doc_names.consistent), ("ok", "ok", true));
+    assert_eq!(db.lock_status(), LockStatus::Free);
+}
+
+#[test]
+fn remettre_en_file() {
+    let db = db();
+    let id = db.upsert_doc(&record("s.pdf")).unwrap();
+    for (p, conf) in [(1, 0.9), (2, 0.4), (3, 0.0)] { db.complete_ocr(id, p, &ocr_page("une page bien reconnue ici", conf)).unwrap(); }
+    let s = db.stats().unwrap();
+    assert_eq!((s.pages_ocr, s.pages_ocr_low_conf, s.pages_ocr_no_lines), (3, 1, 1));
+    assert_eq!(db.requeue_ocr(OcrPopulation::Doubtful, None, 10).unwrap().requeued, 1);
+    let r = db.requeue_ocr_page(id, 2).unwrap();
+    assert_eq!((r.requeued, r.already_queued), (0, 1));
+    assert!(db.requeue_ocr_page(id, 9).is_err());
+    assert_eq!(db.set_ocr_priorities(&[(id, 0)]).unwrap(), 1);
+    assert_eq!((db.pending_ocr_pages(9).unwrap()[0].priority, db.ocr_queue_length().unwrap()), (0, 1));
+}
+
+#[test]
+fn listes() {
+    let db = db();
+    let (a, b) = (db.doc("x/100%_a.pdf", &["un", "deux"]), db.doc("x/b.md", &["trois"]));
+    db.set_doc_state(b, DocState::Failed, Some("cassé")).unwrap();
+    db.set_doc_language(a, Some("fr")).unwrap();
+    let ids = |f: DocumentFilter| db.list_documents(&f, DocumentOrder::Path, 10, 0).unwrap().iter().map(|d| d.id).collect::<Vec<_>>();
+    assert_eq!(ids(DocumentFilter { path_contains: Some("0%_".into()), ..Default::default() }), [a]);
+    assert_eq!(ids(DocumentFilter { ext: Some(".MD".into()), ..Default::default() }), [b]);
+    assert_eq!(ids(DocumentFilter { states: Some(vec![]), ..Default::default() }), [0i64; 0]);
+    assert_eq!(db.count_documents(&Default::default()).unwrap(), 2);
+    assert_eq!(db.unreadable_documents(9).unwrap()[0].id, b);
+    assert_eq!(db.known_languages(&["Livres".into()]).unwrap(), ["fr"]);
+    assert_eq!(db.unknown_doc_ids(&[a, 77, 77]).unwrap(), [77]);
+    assert_eq!(db.indexed_page_counts(&[a, b, 77]).unwrap(), [(a, 2), (b, 1)].into());
+    assert_eq!((db.text_pages(a).unwrap(), db.page_texts(a, 2, 9).unwrap()), (vec![1, 2], vec![(2, "deux".to_owned())]));
+    assert_eq!(db.documents_changed(0.0, 9).unwrap().len(), 2);
+    assert_eq!(db.warm_vocabulary_with(&["mot neuf".into()]).unwrap(), 2);
+    assert_eq!(db.warm_vocabulary_with(&["mot neuf".into()]).unwrap(), 0);
+}

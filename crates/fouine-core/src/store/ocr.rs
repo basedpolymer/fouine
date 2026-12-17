@@ -27,6 +27,24 @@ pub enum OcrPopulation { /// Aucune ligne reconnue.
     NoLines, /// Confiance sous le seuil.
     Doubtful }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct OcrRequeue { pub requeued: usize, pub already_queued: usize, pub total_candidates: usize }
+
+/// Après tout ce qui n'a pas encore été lu une première fois.
+const REQUEUE_PRIORITY: i64 = 3;
+
+fn requeue(c: &Connection, pages: &[(i64, u32)]) -> Result<OcrRequeue> {
+    let mut out = OcrRequeue { total_candidates: pages.len(), ..Default::default() };
+    for (doc, page) in pages {
+        let new = c.prepare_cached("INSERT OR IGNORE INTO ocr_queue(doc_id, page, prio, attempts) VALUES (?, ?, ?, 0)")?
+            .execute((doc, page, REQUEUE_PRIORITY))?;
+        if new == 0 { out.already_queued += 1; continue }
+        out.requeued += 1;
+        c.prepare_cached("UPDATE docs SET ocr_state = ? WHERE id = ?")?.execute((OcrState::Queued.code(), doc))?;
+    }
+    Ok(out)
+}
+
 impl OcrPopulation {
     pub(super) fn clause(self) -> &'static str {
         match self {
@@ -111,6 +129,54 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    /// Remet en file des pages déjà reconnues ; leur texte reste cherchable en attendant.
+    pub fn requeue_ocr(&self, which: OcrPopulation, below: Option<f64>, limit: usize) -> Result<OcrRequeue> {
+        self.write(|c| {
+            let pages: Vec<(i64, u32)> = c.prepare(&format!(
+                "SELECT s.doc_id, s.page FROM page_src s WHERE {} ORDER BY s.conf, s.doc_id, s.page LIMIT ?2", which.clause()))?
+                .query_map((below.unwrap_or(DOUBTFUL_CONFIDENCE), limit as i64), |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            requeue(c, &pages)
+        })
+    }
+
+    pub fn requeue_ocr_page(&self, doc_id: i64, page: u32) -> Result<OcrRequeue> {
+        self.write(|c| {
+            let src: Option<i64> = c.query_row("SELECT src FROM page_src WHERE doc_id = ? AND page = ?", (doc_id, page), |r| r.get(0)).optional()?;
+            if src != Some(PageSource::Ocr.code()) {
+                return Err(FouineError::Ocr(format!(
+                    "page {page} of document {doc_id} does not come from OCR: there is no scanned image to read again")));
+            }
+            requeue(c, &[(doc_id, page)])
+        })
+    }
+
+    /// Documents en file sous cette racine : (document, extension, pages).
+    pub fn queued_documents(&self, root_id: i64) -> Result<Vec<(i64, String, i64)>> {
+        self.read(|c| {
+            let Some((vol, rel)) = super::roots::root_place(c, root_id)? else { return Ok(vec![]) };
+            let (n, prefix) = super::roots::prefix(&rel);
+            let mut st = c.prepare(&format!("SELECT id, ext, n_pages FROM docs WHERE {} AND id IN (SELECT doc_id FROM ocr_queue) ORDER BY id",
+                                            super::roots::UNDER))?;
+            Ok(st.query_map((vol, n, prefix), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?)
+        })
+    }
+
+    /// Rend le nombre de pages dont la priorité a été écrite.
+    pub fn set_ocr_priorities(&self, priorities: &[(i64, i64)]) -> Result<usize> {
+        if priorities.is_empty() { return Ok(0) }
+        self.write(|c| {
+            let mut st = c.prepare_cached("UPDATE ocr_queue SET prio = ? WHERE doc_id = ?")?;
+            let mut n = 0;
+            for (doc, prio) in priorities { n += st.execute((prio, doc))?; }
+            Ok(n)
+        })
+    }
+
+    pub fn ocr_queue_length(&self) -> Result<i64> {
+        self.read(|c| Ok(c.query_row("SELECT count(*) FROM ocr_queue", [], |r| r.get(0))?))
     }
 
     /// Les lignes d'une page reconnue, y compris rejetées, pour surligner sur l'image.
