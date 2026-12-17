@@ -64,6 +64,28 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Les mots de ce document que la requête a trouvés, tels qu'ils sont écrits (déclinaisons
+    /// comprises) : de quoi les surligner sur la page elle-même. `pages` borne la lecture.
+    pub fn marked_forms(&self, q: &SearchQuery, doc_id: i64, pages: &[u32]) -> Result<Vec<String>> {
+        if q.fts.trim().is_empty() || pages.is_empty() { return Ok(vec![]) }
+        self.read(|c| {
+            let fts = morphology::effective(&q.fts, applies_morphology(q));
+            let rows = list(pages.iter().map(|p| schema::rowid(doc_id, *p)));
+            let mut st = c.prepare(&format!("SELECT highlight(page_fts, 0, char(1), char(2)) FROM page_fts
+                WHERE page_fts MATCH ? AND +rowid IN ({rows})"))?;
+            let (mut out, mut found) = (Vec::new(), st.query([fts])?);
+            while let Some(r) = found.next()? {
+                for piece in r.get_ref(0)?.as_str().unwrap_or("").split('\u{1}').skip(1) {
+                    let form = text::fold(piece.split('\u{2}').next().unwrap_or(""));
+                    if !form.is_empty() && !out.contains(&form) { out.push(form); }
+                }
+            }
+            Ok(out)
+        })
+    }
+}
+
 // Les filtres
 
 /// `docs.lang` absent, vide ou « und » : la même chose pour qui cherche.
