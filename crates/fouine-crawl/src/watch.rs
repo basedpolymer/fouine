@@ -1,0 +1,183 @@
+//! Surveillance : dire quelles racines ont bougé, pour les reparcourir.
+//!
+//! Elle se pose AVANT le premier parcours, sinon ce qui change entre les deux est perdu. Sous Linux,
+//! inotify veut une surveillance par dossier : seuls les dossiers retenus par le parcours en ont une,
+//! les caches et les dépendances n'en coûtent pas.
+use crate::crawl::{Crawler, Place};
+use crate::{exclusions, ignore};
+use fouine_core::{FouineError, Result, RootRecord, Store};
+use notify::event::{CreateKind, EventKind, EventKindMask, RemoveKind};
+use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher as _};
+use std::collections::BTreeSet;
+use std::ops::Bound;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// Des changements, regroupés.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Batch {
+    /// Racines à reparcourir.
+    pub roots: BTreeSet<i64>,
+    /// Le noyau a perdu des événements : tout est à revoir.
+    pub overflow: bool,
+}
+
+enum Message { Event(notify::Result<Event>), Stop }
+
+pub struct Watcher { send: Sender<Message>, thread: Option<std::thread::JoinHandle<()>>, partial: Arc<AtomicBool>, dirs: usize }
+
+impl Watcher {
+    /// Revient quand chaque dossier est surveillé : le parcours peut commencer. Les événements
+    /// arrivent après `latency` de calme, au plus tard dix fois cette durée.
+    pub fn start(store: Arc<Store>, extensions: BTreeSet<&'static str>, roots: &[RootRecord], latency: Duration,
+                 on_batch: impl Fn(Batch) + Send + 'static) -> Result<Self> {
+        let (send, receive) = channel();
+        let forward = send.clone();
+        // La fin d'écriture plutôt que chaque écriture : un téléchargement en ferait des milliers.
+        let content = if cfg!(target_os = "linux") { EventKindMask::ACCESS_CLOSE } else { EventKindMask::MODIFY_DATA };
+        let config = Config::default().with_follow_symlinks(false).with_event_kinds(
+            EventKindMask::CREATE | EventKindMask::REMOVE | EventKindMask::MODIFY_NAME | content);
+        let inner = RecommendedWatcher::new(move |e| { let _ = forward.send(Message::Event(e)); }, config)
+            .map_err(|e| FouineError::RootUnreadable { path: String::new(), reason: format!("cannot watch folders: {e}") })?;
+        let partial = Arc::new(AtomicBool::new(false));
+        let mut state = State { store, extensions, inner: Mutex::new(inner), watched: Mutex::default(), places: vec![],
+                                partial: partial.clone() };
+        state.cover_roots(roots)?;
+        let dirs = state.watched().len();
+        let thread = std::thread::Builder::new().name("fouine-watch".into())
+            .spawn(move || state.run(&receive, latency, &on_batch))
+            .map_err(|e| FouineError::RootUnreadable { path: String::new(), reason: e.to_string() })?;
+        Ok(Self { send, thread: Some(thread), partial, dirs })
+    }
+
+    /// Faux quand le noyau refuse d'autres surveillances (`fs.inotify.max_user_watches`) : il faut
+    /// alors reparcourir périodiquement.
+    pub fn is_complete(&self) -> bool { !self.partial.load(Ordering::Relaxed) }
+    /// Dossiers surveillés au démarrage.
+    pub fn dirs(&self) -> usize { self.dirs }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        let _ = self.send.send(Message::Stop);
+        if let Some(t) = self.thread.take() { let _ = t.join(); }
+    }
+}
+
+struct State {
+    store: Arc<Store>,
+    extensions: BTreeSet<&'static str>,
+    inner: Mutex<RecommendedWatcher>,
+    watched: Mutex<BTreeSet<PathBuf>>,
+    places: Vec<Place>,
+    partial: Arc<AtomicBool>,
+}
+
+impl State {
+    fn watched(&self) -> std::sync::MutexGuard<'_, BTreeSet<PathBuf>> { self.watched.lock().unwrap_or_else(PoisonError::into_inner) }
+
+    fn cover_roots(&mut self, roots: &[RootRecord]) -> Result<()> {
+        let all = self.store.roots()?;
+        let crawler = Crawler::new(&self.store, &self.extensions);
+        // Une racine absente n'empêche pas de surveiller les autres.
+        self.places = roots.iter().filter_map(|r| crawler.place(r, &all).ok().map(|(p, _)| p)).collect();
+        for p in &self.places { self.cover(p, &p.path); }
+        Ok(())
+    }
+
+    /// Surveille `from` et ce qu'il contient, chaque dossier AVANT d'être listé.
+    fn cover(&self, place: &Place, from: &Path) {
+        let home = fouine_core::paths::home();
+        let home = home.canonicalize().unwrap_or(home);
+        let scan = place.scan(&home, &self.extensions);
+        let sub = from.strip_prefix(&place.path).ok().and_then(Path::to_str).unwrap_or_default();
+        let mode = if cfg!(target_os = "macos") { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
+        let enter = |dir: &Path| {
+            if cfg!(target_os = "macos") && dir != place.path || !self.watched().insert(dir.to_owned()) { return }
+            let added = self.inner.lock().unwrap_or_else(PoisonError::into_inner).watch(dir, mode);
+            if let Err(e) = added {
+                self.watched().remove(dir);
+                // Un dossier disparu entre-temps n'est pas un trou.
+                if !matches!(e.kind, notify::ErrorKind::PathNotFound) && dir.exists() { self.partial.store(true, Ordering::Relaxed); }
+            }
+        };
+        scan.walk_from(from.to_path_buf(), fouine_core::relpath::normalized(sub), &enter, &|| false);
+    }
+
+    /// Un dossier parti ou renommé : sa surveillance suit l'inode et parlerait sous l'ancien nom.
+    fn forget(&self, path: &Path) {
+        let mut watched = self.watched();
+        let gone: Vec<_> = watched.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
+            .take_while(|p| p.starts_with(path)).cloned().collect();
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        for p in gone { let _ = inner.unwatch(&p); watched.remove(&p); }
+    }
+
+    fn run(&mut self, receive: &Receiver<Message>, latency: Duration, on_batch: &dyn Fn(Batch)) {
+        let (mut batch, mut since) = (Batch::default(), None::<Instant>);
+        loop {
+            let message = match since {
+                None => receive.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(t) if t.elapsed() >= latency * 10 => Err(RecvTimeoutError::Timeout),
+                Some(_) => receive.recv_timeout(latency),
+            };
+            match message {
+                Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(Message::Event(Ok(e))) => self.see(&e, &mut batch),
+                Ok(Message::Event(Err(_))) => batch.overflow = true,
+                Err(RecvTimeoutError::Timeout) => {
+                    if batch.overflow {
+                        // Des dossiers ont pu apparaître sans qu'on le sache.
+                        let roots: Vec<_> = self.places.iter().map(|p| p.root.clone()).collect();
+                        self.watched().clear();
+                        let _ = self.cover_roots(&roots);
+                        batch.roots = roots.iter().map(|r| r.id).collect();
+                    }
+                    on_batch(std::mem::take(&mut batch));
+                    since = None;
+                    continue;
+                }
+            }
+            if batch != Batch::default() { since.get_or_insert_with(Instant::now); }
+        }
+    }
+
+    /// Un renommage arrive en trois événements : `From`, `To`, puis `Both`. Regarder le DISQUE à
+    /// chacun, dans l'ordre, rend les trois idempotents ; et l'ancien nom est oublié avant que le
+    /// nouveau soit surveillé.
+    fn see(&self, e: &Event, batch: &mut Batch) {
+        if e.need_rescan() { batch.overflow = true; return }
+        for path in &e.paths {
+            let Some(place) = self.places.iter().filter(|p| path.starts_with(&p.path))
+                .max_by_key(|p| p.path.as_os_str().len()) else { continue };
+            let is_dir = match path.symlink_metadata() {
+                Ok(m) => m.is_dir(),
+                Err(_) => {
+                    let known = self.watched().contains(path);
+                    if known { self.forget(path); }
+                    known || matches!(e.kind, EventKind::Remove(RemoveKind::Folder))
+                }
+            };
+            if self.concerns(place, path, is_dir) { batch.roots.insert(place.root.id); } else { continue }
+            let appeared = matches!(e.kind, EventKind::Create(CreateKind::Folder | CreateKind::Any) | EventKind::Modify(_));
+            if is_dir && appeared && path.exists() { self.cover(place, path); }
+        }
+    }
+
+    fn concerns(&self, place: &Place, path: &Path, is_dir: bool) -> bool {
+        if path == place.path { return true }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+        if name == ignore::FILE_NAME { return true }
+        let lower = name.to_lowercase();
+        let parent = path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if exclusions::by_name(&lower, is_dir, &parent).is_some() { return false }
+        let sub = path.strip_prefix(&place.path).ok().and_then(Path::to_str).unwrap_or_default();
+        place.ignore.matches(sub, is_dir).is_none() && (is_dir || self.extensions.contains(exclusions::ext(&lower)))
+    }
+}
+
+#[cfg(test)]
+mod tests;

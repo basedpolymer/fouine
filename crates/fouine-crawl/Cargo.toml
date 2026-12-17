@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 fouine-core.workspace = true
+serde_json.workspace = true
+notify = "9"
 
 [dev-dependencies]
 tempfile.workspace = true
