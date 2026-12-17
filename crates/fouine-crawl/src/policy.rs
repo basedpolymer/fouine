@@ -26,8 +26,7 @@ fn check_in(path: &Path, home: &Path) -> Result<PathBuf, String> {
         return Err("The whole disk cannot be a root: Fouine would index the system and the caches. Choose your home \
                     folder or a folder of documents.".into());
     }
-    let inside = |trees: &[&str]| trees.iter().find(|t| real.starts_with(t)).copied();
-    if let Some(tree) = inside(SYSTEM).filter(|_| !ALLOWED.iter().any(|a| real.starts_with(a) && real != Path::new(a))) {
+    if let Some(tree) = SYSTEM.iter().find(|t| real.starts_with(t)).filter(|_| !ALLOWED.iter().any(|a| real.starts_with(a) && real != Path::new(a))) {
         return Err(format!("“{tree}” is a system folder: it holds no documents to index."));
     }
     if cfg!(target_os = "macos") && real.starts_with(home.join("Library")) {

@@ -1,8 +1,10 @@
 //! Le parcours : plusieurs fils, une pile de dossiers partagée, un `stat` par document seulement.
 use crate::exclusions::{self, Markers, Rule};
 use crate::ignore::IgnoreRules;
-use fouine_core::relpath;
-use std::collections::{BTreeSet, HashSet};
+use fouine_core::{FouineError, Result, relpath};
+use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::fs::File;
+use std::io::{ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -64,12 +66,43 @@ pub(crate) fn join(sub: &str, name: &str) -> String {
 }
 
 impl Scan<'_> {
-    /// Tous les documents de la racine. `enter` est appelé AVANT de lister chaque dossier : une
-    /// surveillance posée là ne rate rien de ce qui arrive ensuite.
-    pub fn walk(&self, enter: &(dyn Fn(&Path) + Sync), stop: &(dyn Fn() -> bool + Sync)) -> Walked {
-        self.walk_from(self.root.to_path_buf(), String::new(), enter, stop)
+    /// Tous les documents de la racine.
+    pub fn walk(&self, stop: &(dyn Fn() -> bool + Sync)) -> Walked {
+        self.walk_from(self.root.to_path_buf(), String::new(), &|_| {}, stop)
     }
 
+    /// Lit VRAIMENT un octet d'un document : un dossier peut se lister et refuser ses fichiers.
+    /// Borné, et sous les mêmes exclusions que le parcours : jamais un secret n'est ouvert ici.
+    pub(crate) fn probe(&self) -> Result<()> {
+        let refuse = |e: std::io::Error| {
+            let reason = match e.kind() {
+                ErrorKind::PermissionDenied => "read denied (file permissions)".into(),
+                ErrorKind::NotFound => "folder not found (moved, renamed or deleted)".into(),
+                _ => e.to_string(),
+            };
+            FouineError::RootUnreadable { path: self.root.display().to_string(), reason }
+        };
+        std::fs::read_dir(self.root).map_err(refuse)?;
+        let mut queue = VecDeque::from([(self.root.to_path_buf(), String::new())]);
+        let (mut out, mut tried, mut denied) = (Walked::default(), 0, None);
+        for _ in 0..64 {
+            let Some((dir, sub)) = queue.pop_front() else { break };
+            queue.extend(self.list(&dir, &sub, &mut out));
+            for f in out.files.drain(..).filter(|f| !exclusions::is_package(&f.ext)) {
+                match File::open(relpath::resolve(self.root, &f.sub)).and_then(|mut f| f.read(&mut [0])) {
+                    Err(e) if e.kind() == ErrorKind::PermissionDenied => denied = Some(e),
+                    _ => return Ok(()),
+                }
+                tried += 1;
+                if tried >= 32 { break }
+            }
+            if tried >= 32 { break }
+        }
+        denied.map_or(Ok(()), |e| Err(refuse(e)))
+    }
+
+    /// `enter` est appelé AVANT de lister chaque dossier : une surveillance posée là ne rate rien
+    /// de ce qui arrive ensuite.
     pub(crate) fn walk_from(&self, start: PathBuf, sub: String, enter: &(dyn Fn(&Path) + Sync),
                             stop: &(dyn Fn() -> bool + Sync)) -> Walked {
         let queue = Queue { state: Mutex::new((vec![(start, sub)], 0)), ready: Condvar::new() };
@@ -191,7 +224,7 @@ impl Drop for Done<'_> {
 }
 
 /// Points de montage sous `root`, tous systèmes de fichiers confondus.
-pub(crate) fn mounts_below(root: &Path) -> HashSet<PathBuf> {
+pub fn mounts_below(root: &Path) -> HashSet<PathBuf> {
     let text = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
     text.split(|b| *b == b'\n').filter_map(|l| l.split(|b| *b == b' ').nth(4)).map(octal)
         .filter(|p| p != root && p.starts_with(root)).collect()

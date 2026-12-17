@@ -117,7 +117,7 @@ impl State {
     }
 
     fn run(&mut self, receive: &Receiver<Message>, latency: Duration, on_batch: &dyn Fn(Batch)) {
-        let (mut batch, mut since) = (Batch::default(), None::<Instant>);
+        let (mut batch, mut since, mut rules_changed) = (Batch::default(), None::<Instant>, false);
         loop {
             let message = match since {
                 None => receive.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -126,15 +126,18 @@ impl State {
             };
             match message {
                 Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
-                Ok(Message::Event(Ok(e))) => self.see(&e, &mut batch),
+                Ok(Message::Event(Ok(e))) => {
+                    rules_changed |= self.places.iter().any(|p| e.paths.contains(&p.path.join(ignore::FILE_NAME)));
+                    self.see(&e, &mut batch);
+                }
                 Ok(Message::Event(Err(_))) => batch.overflow = true,
                 Err(RecvTimeoutError::Timeout) => {
-                    if batch.overflow {
-                        // Des dossiers ont pu apparaître sans qu'on le sache.
+                    if batch.overflow || std::mem::take(&mut rules_changed) {
+                        // Des dossiers ont pu apparaître sans qu'on le sache, ou cesser d'être exclus.
                         let roots: Vec<_> = self.places.iter().map(|p| p.root.clone()).collect();
                         self.watched().clear();
                         let _ = self.cover_roots(&roots);
-                        batch.roots = roots.iter().map(|r| r.id).collect();
+                        if batch.overflow { batch.roots = roots.iter().map(|r| r.id).collect(); }
                     }
                     on_batch(std::mem::take(&mut batch));
                     since = None;

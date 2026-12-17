@@ -58,7 +58,7 @@ pub fn by_name(lower: &str, is_dir: bool, parent: &str) -> Option<Rule> {
         | "lost+found" | ".snapshots")
         || lower.starts_with("._") || lower.starts_with(".trash-") || lower.starts_with(".fuse_hidden")
         || lower.ends_with(".noindex") { return Some(Rule::System) }
-    if is_dir && matches!(lower, "node_modules" | ".venv" | "venv" | "__pycache__" | "deriveddata" | "pods" | "carthage"
+    if is_dir && matches!(lower, "node_modules" | ".venv" | "venv" | "__pycache__" | "deriveddata"
         | ".build" | ".tox" | ".npm" | ".cargo" | ".rustup" | ".gradle" | ".m2" | ".git" | ".svn" | ".hg"
         | "jspm_packages") { return Some(Rule::Dependency) }
     if is_dir && matches!(lower, ".cache" | "cache" | "caches" | "code cache" | "gpucache" | "cachestorage" | "cache_data"
@@ -68,7 +68,7 @@ pub fn by_name(lower: &str, is_dir: bool, parent: &str) -> Option<Rule> {
 
 const BROWSERS: &[&str] = &["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "bravesoftware",
     "vivaldi", "opera", "opera-beta", "microsoft-edge", "microsoft-edge-dev", "thorium", "net.imput.helium", "firefox",
-    "google", "arc", "bitwarden", "bitwarden cli", "1password", "keepassxc", "enpass", "gcloud", "gh", "rclone", "op"];
+    "google", "arc", "bitwarden", "bitwarden cli", "1password", "keepassxc", "enpass", "gcloud", "gh", "rclone", "op", "signal", "signal-desktop"];
 
 fn is_secret(lower: &str, is_dir: bool, parent: &str) -> bool {
     if matches!(lower, ".ssh" | ".gnupg" | ".password-store" | "password-store" | ".pki" | ".aws" | ".azure" | ".kube"
@@ -76,7 +76,10 @@ fn is_secret(lower: &str, is_dir: bool, parent: &str) -> bool {
         | ".tor-browser" | "tor-browser" | "keyrings" | "keychains" | "kwalletd" | ".bitcoin" | ".electrum" | ".monero"
         | ".age" | ".passage" | "private-keys-v1.d" | "openpgp-revocs.d") { return true }
     if is_dir {
-        return matches!(parent, ".config" | "config" | "application support") && BROWSERS.contains(&lower)
+        // Les jetons de session des applications web vivent dans ces bases (des `.log` LevelDB).
+        if matches!(lower, "local storage" | "session storage" | "indexeddb" | "leveldb") { return true }
+        // `common` : là où snap range la configuration.
+        return matches!(parent, ".config" | "config" | "common" | "application support") && BROWSERS.contains(&lower)
             || matches!(ext(lower), "agilekeychain" | "opvault" | "keychain");
     }
     let ext = ext(lower);
@@ -147,20 +150,21 @@ impl Markers {
             "cachedir.tag" => self.cache = true,
             "package.json" | "cargo.toml" | "pom.xml" | "build.gradle" | "build.gradle.kts" | "pyproject.toml"
             | "setup.py" | "go.mod" | "package.swift" | "gemfile" | "composer.json" | ".git" | "cmakelists.txt"
-            | "meson.build" => self.project = true,
+            | "meson.build" | "podfile" | "cartfile" => self.project = true,
             _ => {}
         }
     }
-    /// Le dossier entier est à laisser. Une racine désignée passe outre, sauf pour un secret.
+    /// Le dossier entier est à laisser. Une racine désignée passe outre, sauf pour un profil ou un
+    /// trousseau. Deux clés ssh égarées en tête d'une racine s'écartent une par une, par leur nom.
     pub fn verdict(self, is_root: bool) -> Option<Rule> {
-        if self.firefox.max(self.chromium).max(self.ssh).max(self.gnupg) >= 2 { return Some(Rule::Secret) }
+        if self.firefox.max(self.chromium).max(self.gnupg) >= 2 || self.ssh >= 2 && !is_root { return Some(Rule::Secret) }
         if is_root { return None }
         if self.environment { return Some(Rule::Dependency) }
         self.cache.then_some(Rule::Cache)
     }
     /// `build` ou `target` sont des noms ordinaires, sauf à côté d'un `package.json`.
     pub fn is_build(self, lower: &str) -> bool {
-        self.project && matches!(lower, "dist" | "build" | "out" | "target" | ".next" | ".nuxt" | "coverage" | "vendor"
+        self.project && matches!(lower, "dist" | "build" | "out" | "target" | ".next" | ".nuxt" | "coverage" | "vendor" | "pods" | "carthage"
             | "bower_components" | ".pytest_cache" | ".mypy_cache" | ".ruff_cache" | ".dart_tool" | ".terraform"
             | "site-packages" | "__snapshots__")
     }

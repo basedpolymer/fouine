@@ -10,6 +10,6 @@ mod why;
 pub use crawl::{Crawler, RootCrawl, owner};
 pub use exclusions::Rule;
 pub use ignore::{IgnoreRules, RuleSource, StoredRules};
-pub use walk::{Counts, Found, Scan, Walked};
+pub use walk::{Counts, Found, Scan, Walked, mounts_below};
 pub use watch::{Batch, Watcher};
 pub use why::{Verdict, why};

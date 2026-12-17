@@ -1,8 +1,8 @@
 //! « Pourquoi ce fichier n'est-il pas dans l'index ? »
-use crate::crawl::{Crawler, owner};
+use crate::crawl::Crawler;
 use crate::exclusions::{self, Markers, Rule};
 use crate::walk::{Dir, join};
-use fouine_core::{FouineError, Result, RootRecord, relpath, volumes};
+use fouine_core::{FouineError, Result, RootRecord, volumes};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,12 +25,10 @@ pub fn why(crawler: &Crawler, path: &Path) -> Result<Verdict> {
     let meta = real.symlink_metadata().map_err(unreadable)?;
 
     let all = crawler.store.roots()?;
-    let at = volumes::resolve(real.parent().unwrap_or(&real))?;
-    let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let rel = join(&at.rel_path, &name);
-    let own = owner(&all, &at.volume.uuid, &rel)
-        .or_else(|| all.iter().find(|r| r.enabled && r.vol_uuid == at.volume.uuid && r.rel_path == rel));
-    let Some(root) = own else {
+    let own = all.iter().filter(|r| r.enabled)
+        .filter_map(|r| Some((volumes::absolute(&r.vol_uuid, &r.rel_path).ok().filter(|p| real.starts_with(p))?, r)))
+        .max_by_key(|(p, _)| p.as_os_str().len());
+    let Some((_, root)) = own else {
         let secret = exclusions::is_secret_path(&real, meta.is_dir());
         return Ok(if secret { Verdict::Excluded { at: real, rule: Rule::Secret, detail: None } } else { Verdict::NoRoot });
     };
@@ -63,7 +61,7 @@ pub fn why(crawler: &Crawler, path: &Path) -> Result<Verdict> {
     if meta.is_dir() && let Some(rule) = markers(&real).verdict(below.is_empty()) {
         return Ok(Verdict::Excluded { at: real, rule, detail: None });
     }
-    Ok(Verdict::Kept { root: root.clone(), rel_path: relpath::normalized(&rel), is_dir: meta.is_dir() })
+    Ok(Verdict::Kept { root: root.clone(), rel_path: if root.rel_path.is_empty() { sub } else if sub.is_empty() { root.rel_path.clone() } else { format!("{}/{sub}", root.rel_path) }, is_dir: meta.is_dir() })
 }
 
 fn markers(dir: &Path) -> Markers {
