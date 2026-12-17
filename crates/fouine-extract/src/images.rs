@@ -1,7 +1,7 @@
 //! Images et archives d'images : aucune lettre à lire ici, mais des pages à reconnaître.
 use crate::{ExtractOptions, MAX_PAGE, archive::Archive, date, guard};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
-use std::{fs::File, io::{BufReader, Read, Seek, SeekFrom}, path::Path};
+use std::{fs::File, io::{BufReader, Cursor, Read, Seek, SeekFrom}, path::Path};
 
 pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "avif", "webp", "gif", "bmp", "psd"];
 /// Négatifs d'appareil photo : leur première image est une vignette, ses dimensions ne disent rien.
@@ -42,6 +42,31 @@ fn taken(path: &Path) -> Option<f64> {
         exif::Value::Ascii(lines) => date::parse(&String::from_utf8_lossy(lines.first()?)),
         _ => None,
     })
+}
+
+/// Comment l'appareil était tenu, quand la photo elle-même ne le dit pas.
+pub fn orientation(data: &[u8]) -> Option<image::metadata::Orientation> {
+    let exif = exif::Reader::new().continue_on_error(true).read_from_container(&mut Cursor::new(data))
+        .or_else(|e| e.distill_partial_result(|_| {})).ok()?;
+    let turn = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?.value.get_uint(0)?;
+    image::metadata::Orientation::from_exif(turn as u8)
+}
+
+/// Fait de la n-ième image d'un TIFF la première : les décodeurs ne lisent que celle-là.
+pub fn start_tiff_at(data: &mut [u8], nth: usize) -> Option<()> {
+    let little = data.starts_with(b"II*\0");
+    if !little && !data.starts_with(b"MM\0*") { return None }
+    let bytes = |at: usize, n: usize| data.get(at..at.checked_add(n)?);
+    let next = |at: usize| { let b = bytes(at, 4)?.try_into().ok()?; Some(if little { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) } as usize) };
+    let mut at = next(4)?;
+    for _ in 0..nth {
+        let b = bytes(at, 2)?.try_into().ok()?;
+        at = next(at + 2 + 12 * usize::from(if little { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) }))?;
+        if at == 0 { return None }
+    }
+    let at = at as u32;
+    data[4..8].copy_from_slice(&if little { at.to_le_bytes() } else { at.to_be_bytes() });
+    Some(())
 }
 
 /// La chaîne des répertoires d'un TIFF. Elle peut tourner en rond : au-delà du plafond, on refuse.

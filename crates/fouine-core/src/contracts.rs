@@ -90,7 +90,14 @@ impl Default for ExtractLimits {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrLine { pub text: String, /// Normalisés 0..1, origine en BAS à gauche.
-    pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub confidence: f64 }
+    pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub confidence: f64,
+    /// La place de chaque mot de `text` (séparés par des blancs), même repère. Vide si elle n'est pas
+    /// connue : un index venu du Mac n'a que les lignes.
+    #[serde(default)]
+    pub words: Vec<WordBox> }
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WordBox { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrPage {

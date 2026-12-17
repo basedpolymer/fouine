@@ -5,7 +5,8 @@ use serde_json::Value;
 use std::path::Path;
 
 const MAX_PDF: usize = 512 << 20;
-const PREVIEW: &str = "QuickLook/Preview.pdf";
+pub const PREVIEW: &str = "QuickLook/Preview.pdf";
+const SKETCH_PREVIEW: &str = "previews/preview.png";
 
 fn skipped(why: &str) -> FouineError { FouineError::Skipped(why.into()) }
 
@@ -58,7 +59,7 @@ pub fn read_sketch(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extrac
         if pager.full() { break; }
     }
     let mut out = pager.finish();
-    if o.images && a.has("previews/preview.png") { out.page_count += 1; out.ocr_candidates.push(out.page_count); }
+    if o.images && a.has(SKETCH_PREVIEW) { out.page_count += 1; out.ocr_candidates.push(out.page_count); }
     Ok(out)
 }
 
@@ -73,15 +74,34 @@ fn walk<'a>(node: &'a Value, depth: usize, boards: &mut Vec<&'a str>, texts: &mu
     for layer in node["layers"].as_array().into_iter().flatten() { walk(layer, depth + 1, boards, texts); }
 }
 
+/// L'image qu'une maquette laisse voir d'elle-même.
+pub fn preview(path: &Path, ext: &str) -> Result<Option<Vec<u8>>> {
+    let data = match ext {
+        "indd" => {
+            let (mut head, _) = guard::read_up_to(path, 2 << 20)?;
+            let at = head.windows(3).position(|w| w == [0xFF, 0xD8, 0xFF]).into_iter().chain(head.windows(8).position(|w| w == b"\x89PNG\r\n\x1a\n")).min();
+            at.map(|at| head.split_off(at))
+        }
+        _ if guard::read_up_to(path, 2)?.0 != b"PK" => None,
+        _ => Archive::open(path)?.optional(if ext == "fig" { "thumbnail.png" } else { SKETCH_PREVIEW }),
+    };
+    Ok(data.filter(|d| imagesize::blob_size(d).is_ok()))
+}
+
+/// Le PDF rangé dans un document iWork ou derrière un en-tête PostScript ; `None` quand un fichier
+/// PDF se lit directement.
+pub fn inner_pdf(path: &Path, ext: &str) -> Result<Option<Vec<u8>>> {
+    if path.is_dir() { return Ok(None) }
+    if ext != "ai" { return Archive::open(path)?.read(PREVIEW).map(Some) }
+    match guard::read_up_to(path, 1024)?.0.windows(5).position(|w| w == b"%PDF-") {
+        Some(at) if at > 0 => Ok(Some(guard::read_up_to(path, MAX_PDF)?.0.split_off(at))),
+        _ => Ok(None),
+    }
+}
+
 /// Figma et InDesign : seul l'aperçu se lit, par reconnaissance, si les images sont allumées.
 pub fn read_preview(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
-    let found = o.images && if ext == "fig" {
-        guard::read_up_to(path, 2)?.0 == b"PK" && Archive::open(path)?.optional("thumbnail.png").is_some_and(|d| imagesize::blob_size(&d).is_ok())
-    } else {
-        let (head, _) = guard::read_up_to(path, 2 << 20)?;
-        let at = head.windows(3).position(|w| w == [0xFF, 0xD8, 0xFF]).into_iter().chain(head.windows(8).position(|w| w == b"\x89PNG\r\n\x1a\n")).min();
-        at.is_some_and(|at| imagesize::blob_size(&head[at..]).is_ok())
-    };
+    let found = o.images && preview(path, ext)?.is_some();
     if !found { return Err(skipped(if ext == "fig" { "fig: no text layer readable — export the frames as PDF or SVG" } else { "indd: no readable text — export as PDF or IDML" })); }
     Ok(Extraction { page_count: 1, ocr_candidates: vec![1], ..Default::default() })
 }

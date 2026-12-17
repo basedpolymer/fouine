@@ -1,7 +1,7 @@
 //! docx, xlsx, pptx et les formats OpenDocument : des archives de XML.
 use crate::{ExtractOptions, archive::{Archive, natural}, date, guard, ole::{self, Ole}, paginate::{Heading, Pager}, sheet::Formats, xml::{self, GO, Node, STOP}};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::SystemTime};
 
 pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     // Chiffré, un document récent est rangé dans un conteneur ancien.
@@ -22,10 +22,28 @@ pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     };
     properties(&mut a, &mut out.meta);
     // Les images embarquées (figures scannées, schémas) : des pages à reconnaître, APRÈS le texte.
-    let images = a.images(&["word/media/", "ppt/media/", "xl/media/"]).len() as u32;
+    let images = pictures(&a).len() as u32;
     out.ocr_candidates.extend(out.page_count + 1..=out.page_count + images);
     out.page_count += images;
     Ok(out)
+}
+
+fn pictures(a: &Archive) -> Vec<String> { a.images(&["word/media/", "ppt/media/", "xl/media/"]) }
+
+/// L'image que la lecture a numérotée `page`. Le nombre de pages de texte ne se devine pas : on
+/// relit, une fois par document.
+pub fn image_of_page(path: &Path, ext: &str, page: u32, o: &ExtractOptions) -> Result<Option<(Archive, String)>> {
+    static LAST: Mutex<Option<(PathBuf, Option<SystemTime>, u32)>> = Mutex::new(None);
+    let a = Archive::open(path)?;
+    let names = pictures(&a);
+    let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let text_pages = match &*last {
+        Some((p, t, n)) if p == path && *t == changed => *n,
+        _ => read(path, ext, o)?.page_count - names.len() as u32,
+    };
+    *last = Some((path.into(), changed, text_pages));
+    Ok(page.checked_sub(text_pages + 1).and_then(|n| names.into_iter().nth(n as usize)).map(|name| (a, name)))
 }
 
 fn properties(a: &mut Archive, meta: &mut DocMeta) {

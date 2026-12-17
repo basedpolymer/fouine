@@ -1,0 +1,16 @@
+[package]
+name = "fouine-speech"
+description = "Le processus de transcription de la parole (Cohere Transcribe 2, Vulkan ou processeur)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fouine-engine.workspace = true
+fouine-extract.workspace = true
+serde.workspace = true
+transcribe-cpp = { version = "0.6.0", default-features = false, features = ["vulkan"] }

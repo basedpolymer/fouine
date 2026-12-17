@@ -23,6 +23,8 @@ mod paginate;
 mod pdf;
 mod plain;
 mod powerpoint;
+pub mod process;
+mod render;
 mod rtf;
 mod sheet;
 mod tool;
@@ -33,6 +35,9 @@ mod xml;
 pub use date::parse as parse_date;
 pub use pdf::check_pdfium;
 pub use lang::detect_language;
+pub use media::{EXTENSIONS as MEDIA_EXTENSIONS, Media, timestamp};
+pub use paginate::{fold_typography, rejoin};
+pub use render::{Raster, render};
 pub use worker::{WORKER_ARG, WorkerPool, worker_main};
 
 use fouine_core::{ExtractLimits, Extraction, FouineError, Result};

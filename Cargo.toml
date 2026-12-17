@@ -16,6 +16,7 @@ fouine-core = { path = "crates/fouine-core" }
 fouine-extract = { path = "crates/fouine-extract" }
 fouine-crawl = { path = "crates/fouine-crawl" }
 fouine-index = { path = "crates/fouine-index" }
+fouine-engine = { path = "crates/fouine-engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 rusqlite = { version = "0.44", features = ["bundled", "functions", "backup", "blob"] }

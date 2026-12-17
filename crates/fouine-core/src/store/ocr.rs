@@ -1,7 +1,7 @@
 //! File d'OCR, pages reconnues et boîtes de lignes.
 use super::docs::check_page;
 use super::{DOUBTFUL_CONFIDENCE, MIN_INDEXED_CHARS, Store, now};
-use crate::{FouineError, OcrEngineId, OcrLine, OcrPage, OcrState, PageSource, Result, schema, text};
+use crate::{FouineError, OcrEngineId, OcrLine, OcrPage, OcrState, PageSource, Result, WordBox, schema, text};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -226,14 +226,34 @@ fn remaining(c: &Connection, doc_id: i64) -> Result<i64> {
     Ok(c.prepare_cached("SELECT count(*) FROM ocr_queue WHERE doc_id = ?")?.query_row([doc_id], |r| r.get(0))?)
 }
 
-/// Une ligne telle que rangée : JSON en DEFLATE brut (sans en-tête zlib), comme sur Mac.
+/// Une ligne telle que rangée : JSON en DEFLATE brut (sans en-tête zlib), comme sur Mac. `m`, les
+/// mots, en dix-millièmes : abscisse et largeur quand ils ont la hauteur de la ligne, les quatre
+/// nombres sinon (une page lue de côté).
 #[derive(Serialize, Deserialize)]
-struct Packed { t: String, x: f64, y: f64, w: f64, h: f64, c: f64 }
+struct Packed { t: String, x: f64, y: f64, w: f64, h: f64, c: f64, #[serde(default, skip_serializing_if = "Vec::is_empty")] m: Vec<i32> }
+
+const UNIT: f64 = 10_000.0;
+
+fn pack_words(l: &OcrLine) -> Vec<i32> {
+    let n = |v: f64| (v * UNIT).round() as i32;
+    let flat = l.words.iter().all(|w| (n(w.y), n(w.h)) == (n(l.y), n(l.h)));
+    l.words.iter().flat_map(|w| if flat { vec![n(w.x), n(w.w)] } else { vec![n(w.x), n(w.y), n(w.w), n(w.h)] }).collect()
+}
+
+fn unpack_words(p: &Packed) -> Vec<WordBox> {
+    let (count, f) = (p.t.split_whitespace().count(), |v: i32| f64::from(v) / UNIT);
+    if count == 0 { return vec![] }
+    match p.m.len() {
+        n if n == 2 * count => p.m.as_chunks::<2>().0.iter().map(|w| WordBox { x: f(w[0]), y: p.y, w: f(w[1]), h: p.h }).collect(),
+        n if n == 4 * count => p.m.as_chunks::<4>().0.iter().map(|w| WordBox { x: f(w[0]), y: f(w[1]), w: f(w[2]), h: f(w[3]) }).collect(),
+        _ => vec![],
+    }
+}
 
 pub fn encode_layout(lines: &[OcrLine]) -> Result<Vec<u8>> {
-    let r = |v: f64| (v * 10_000.0).round() / 10_000.0;
+    let r = |v: f64| (v * UNIT).round() / UNIT;
     let packed: Vec<_> = lines.iter().map(|l| Packed {
-        t: l.text.clone(), x: r(l.x), y: r(l.y), w: r(l.w), h: r(l.h), c: r(l.confidence),
+        t: l.text.clone(), x: r(l.x), y: r(l.y), w: r(l.w), h: r(l.h), c: r(l.confidence), m: pack_words(l),
     }).collect();
     let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
     serde_json::to_vec(&packed).map_err(std::io::Error::from).and_then(|j| z.write_all(&j)).and_then(|()| z.finish())
@@ -245,5 +265,5 @@ pub fn decode_layout(blob: &[u8]) -> Result<Vec<OcrLine>> {
     let mut json = Vec::new();
     flate2::read::DeflateDecoder::new(blob).read_to_end(&mut json).map_err(fail)?;
     let packed: Vec<Packed> = serde_json::from_slice(&json).map_err(|e| fail(e.into()))?;
-    Ok(packed.into_iter().map(|p| OcrLine { text: p.t, x: p.x, y: p.y, w: p.w, h: p.h, confidence: p.c }).collect())
+    Ok(packed.into_iter().map(|p| OcrLine { words: unpack_words(&p), text: p.t, x: p.x, y: p.y, w: p.w, h: p.h, confidence: p.c }).collect())
 }
