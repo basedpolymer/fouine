@@ -6,10 +6,12 @@ mod archive;
 mod cite;
 mod date;
 mod decode;
+mod epub;
 mod excel;
 mod guard;
 mod html;
 mod lang;
+mod mail;
 mod ole;
 mod ooxml;
 mod paginate;
@@ -68,6 +70,10 @@ const FORMATS: &[Format] = &[
     cited(format(&["doc", "rtf", "rtfd"], word::read, true)),
     format(&["xls"], excel::read, true),
     format(&["ppt"], powerpoint::read, true),
+    cited(format(&["epub"], epub::read, true)),
+    format(mail::MAILS, mail::read, true),
+    format(&["mbox"], mail::read_mbox, true),
+    format(&["msg"], mail::read_msg, true),
 ];
 
 impl Format {

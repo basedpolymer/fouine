@@ -90,7 +90,7 @@ fn sheets(stream: &[u8], max: usize) -> Result<Vec<Sheet>> {
             0x0204 => put(cell, if wide { Cursor::new(vec![body.get(6..).unwrap_or_default()]).string().unwrap_or_default() } else { byte_string(body, 6) }),
             0x0203 => put(cell, number(f64::from_bits(u64_at(body, 6)), u16_at(body, 4))),
             0x027E => put(cell, number(rk(u32_at(body, 6)), u16_at(body, 4))),
-            0xBD => for (i, item) in body.get(4..body.len().saturating_sub(2)).unwrap_or_default().chunks_exact(6).enumerate() {
+            0xBD => for (i, item) in body.get(4..body.len().saturating_sub(2)).unwrap_or_default().as_chunks::<6>().0.iter().enumerate() {
                 put((cell.0, cell.1.saturating_add(i as u16)), number(rk(u32_at(item, 2)), u16_at(item, 0)));
             },
             0x06 if body.len() >= 14 => if body[12..14] == [0xFF, 0xFF] { formula = (body[6] == 0).then_some(cell); }

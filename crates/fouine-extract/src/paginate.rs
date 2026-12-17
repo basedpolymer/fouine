@@ -103,6 +103,11 @@ impl<'a> Pager<'a> {
             if page <= self.out.page_count { self.chapter(page, h.level, &h.title); }
         }
     }
+    /// Une page déjà numérotée par un autre lecteur.
+    pub fn page(&mut self, page: u32, text: String) {
+        let text = self.budget.take(text);
+        if !text.trim().is_empty() { self.out.pages.push(PageText { page, text, source: PageSource::Native }); }
+    }
     pub fn chapter(&mut self, page: u32, level: u8, title: &str) { add_chapter(&mut self.out.meta, page, level, title); }
     pub fn finish(mut self) -> Extraction {
         if self.budget.cut { add_note(&mut self.out.meta, &format!("text beyond {} bytes dropped", self.limits.max_text_bytes)); }

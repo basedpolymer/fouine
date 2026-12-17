@@ -48,8 +48,8 @@ pub fn decode(data: &[u8], declared: Option<&str>) -> Option<String> {
         None if looks_binary(data) => utf16_without_bom(data)?,
         None => match std::str::from_utf8(data) {
             Ok(text) => text.into(),
-            // Une coupe au milieu d'un caractère n'est pas un autre encodage.
-            Err(e) if e.error_len().is_none() && e.valid_up_to() > 0 => String::from_utf8_lossy(&data[..e.valid_up_to()]).into(),
+            // Une coupe au milieu d'un caractère n'est pas un autre encodage… si d'autres lettres le disent.
+            Err(e) if e.error_len().is_none() && !data[..e.valid_up_to()].is_ascii() => String::from_utf8_lossy(&data[..e.valid_up_to()]).into(),
             Err(_) => legacy(data, declared)?,
         },
     };
@@ -150,6 +150,11 @@ mod tests {
         let russe = encoding_rs::WINDOWS_1251.encode("Съешь же ещё этих мягких французских булок, да выпей чаю").0;
         assert!(decode(&russe, None).unwrap().contains("французских"));
         assert!(decode(&encoding_rs::SHIFT_JIS.encode("日本語の文章です。これはテストです。").0, Some("shift_jis")).unwrap().contains("文章"));
+    }
+    #[test]
+    fn coupe_ou_autre_encodage() {
+        assert_eq!(decode(b"Ren\xE9", None).unwrap(), "René");
+        assert_eq!(decode(b"\xC3\xA9t\xC3", None).unwrap(), "ét");
     }
     #[test]
     fn utf16_avec_et_sans_bom() {

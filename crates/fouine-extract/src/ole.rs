@@ -48,7 +48,7 @@ impl Ole {
 
         ole.mini_fat = words(&ole.chain(u32_at(&ole.data, 60), u64::MAX)?).collect();
         let directory = ole.chain(u32_at(&ole.data, 48), u64::MAX)?;
-        let Some(root) = directory.chunks_exact(128).find(|e| e[66] == 5) else { return Err(bad("no root entry")) };
+        let Some(root) = directory.as_chunks::<128>().0.iter().find(|e| e[66] == 5) else { return Err(bad("no root entry")) };
         ole.mini = ole.chain(u32_at(root, 116), u64_at(root, 120))?;
         ole.entries = tree(&directory);
         Ok(ole)
@@ -124,7 +124,7 @@ fn words(block: &[u8]) -> impl Iterator<Item = u32> { block.as_chunks::<4>().0.i
 
 /// Les flux, avec leur chemin. Ceux que l'arbre ne relie pas (producteurs négligents) gardent leur nom seul.
 fn tree(directory: &[u8]) -> Vec<Entry> {
-    let items: Vec<&[u8]> = directory.chunks_exact(128).collect();
+    let items: Vec<&[u8]> = directory.as_chunks::<128>().0.iter().map(|e| &e[..]).collect();
     let name = |e: &[u8]| utf16(&e[..usize::from(u16_at(e, 64)).saturating_sub(2).min(64)]).to_lowercase();
     let (mut out, mut seen) = (Vec::new(), vec![false; items.len()]);
     let mut todo: Vec<(u32, String)> = items.iter().filter(|e| e[66] == 5).take(1).map(|e| (u32_at(e, 76), String::new())).collect();
