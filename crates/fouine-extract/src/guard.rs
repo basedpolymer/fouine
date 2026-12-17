@@ -35,6 +35,9 @@ pub fn in_memory(data: &[u8]) -> Result<(fs::File, PathBuf)> {
     Ok((file, path))
 }
 
+/// Les clients de téléchargement réservent la place d'avance : un fichier inachevé commence par des zéros.
+pub fn starts_empty(path: &Path) -> bool { read_up_to(path, 4096).is_ok_and(|(head, _)| head.len() == 4096 && head.iter().all(|b| *b == 0)) }
+
 /// Les `max` premiers octets ; le booléen dit si le fichier en avait davantage.
 pub fn read_up_to(path: &Path, max: usize) -> Result<(Vec<u8>, bool)> {
     let mut data = Vec::new();

@@ -28,6 +28,7 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
         places.entry(file.as_str()).or_insert((placed, marked.anchors));
         if pager.full() { break; }
     }
+    if pager.out.page_count == 0 && a.has("META-INF/encryption.xml") { return Err(FouineError::Skipped("DRM-protected epub".into())); }
     if entries.is_empty() {
         for (page, level, title) in headings { pager.chapter(page, level, &title); }
     }
@@ -189,5 +190,7 @@ mod tests {
         let out = extract("a.epub", &zipped(&[("c10.html", "<h1>Dix</h1>"), ("c2.html", "<h1>Deux</h1>")])).unwrap();
         assert_eq!(out.meta.chapters.iter().map(|c| (c.page, c.title.as_str())).collect::<Vec<_>>(), [(1, "Deux"), (2, "Dix")]);
         assert!(extract("a.epub", &zipped(&[("mimetype", "x")])).is_err());
+        let locked = zipped(&[("META-INF/encryption.xml", "<e/>"), ("c1.html", "\0\u{1}\u{2}\0")]);
+        assert_eq!(extract("a.epub", &locked), Err(fouine_core::FouineError::Skipped("DRM-protected epub".into())));
     }
 }

@@ -109,11 +109,15 @@ pub fn supported_extensions(options: &ExtractOptions) -> BTreeSet<&'static str> 
 pub fn extract(path: &Path, ext: &str, options: &ExtractOptions) -> Result<Extraction> {
     let format = FORMATS.iter().find(|f| f.enabled(options) && f.exts.contains(&ext))
         .ok_or_else(|| FouineError::Unsupported { ext: ext.into() })?;
-    guard::check(path, options.limits.max_file_bytes)?;
-    let mut out = (format.read)(path, ext, options)?;
+    // D'un film on ne lit que les balises : son poids ne compte pas.
+    guard::check(path, if format.when == When::Media { u64::MAX } else { options.limits.max_file_bytes })?;
+    let mut out = (format.read)(path, ext, options).map_err(|e| match e {
+        FouineError::Extraction(_) if guard::starts_empty(path) => FouineError::Skipped("the file starts with empty blocks: unfinished download or copy?".into()),
+        e => e,
+    })?;
     if format.split { paginate::cap_pages(&mut out, options.limits.max_split_pages); }
     for page in &mut out.pages { paginate::fold_typography(&mut page.text); }
-    if !out.pages.is_empty() { out.meta.lang = Some(detect_language(&out.pages)); }
+    out.meta.lang = Some(detect_language(&out.pages));
     if format.cited { cite::identify(&mut out.meta, &out.pages, out.page_count); }
     out.meta.fingerprint = cite::fingerprint(&out.pages);
     Ok(out)
@@ -123,6 +127,18 @@ pub fn extract(path: &Path, ext: &str, options: &ExtractOptions) -> Result<Extra
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn telechargement_inacheve_et_film_trop_gros() {
+        for name in ["a.pdf", "a.docx", "a.txt"] {
+            assert!(matches!(extract(name, &[0; 9000]), Err(FouineError::Skipped(m)) if m.contains("unfinished")), "{name}");
+        }
+        assert!(matches!(extract("a.docx", &[0; 12]), Err(FouineError::Extraction(_))));
+        let mut options = ExtractOptions { media: true, ..Default::default() };
+        options.limits.max_file_bytes = 10;
+        assert!(matches!(extract_with("a.txt", &[b'a'; 11], &options), Err(FouineError::FileTooLarge { bytes: 11 })));
+        assert!(!matches!(extract_with("a.mkv", &[b'a'; 11], &options), Err(FouineError::FileTooLarge { .. })));
+    }
 
     /// Lit des octets comme s'ils étaient un fichier de ce nom.
     pub fn extract(name: &str, data: &[u8]) -> Result<Extraction> { extract_with(name, data, &ExtractOptions::default()) }

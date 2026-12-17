@@ -9,7 +9,7 @@ pub const EXTENSIONS: &[&str] = &[
 ];
 const LABELS: &[(&str, &[&str])] = &[
     ("Title", &["title"]), ("Artist", &["artist", "album_artist"]), ("Album", &["album"]), ("Author", &["author"]), ("Creator", &["composer"]),
-    ("Description", &["description", "synopsis"]), ("Publisher", &["publisher"]), ("Date", &["date", "creation_time"]), ("Comment", &["comment"]),
+    ("Description", &["description", "synopsis"]), ("Publisher", &["publisher"]), ("Date", &["date"]), ("Comment", &["comment"]),
     ("Lyrics", &["lyrics", "unsyncedlyrics"]),
 ];
 
@@ -20,7 +20,7 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let root: Value = serde_json::from_slice(&json).map_err(|_| FouineError::Extraction("unreadable media".into()))?;
     if root["format"].is_null() { return Err(FouineError::Extraction("unreadable media".into())); }
     let (text, meta) = describe(&root);
-    // Une durée seule ne se cherche pas.
+    // Une durée ou l'heure d'une caméra, seules, ne se cherchent pas.
     if text.is_empty() { return Err(FouineError::Skipped("no metadata".into())); }
     Ok(paginate::from_text(text, &[], meta, &o.limits))
 }
@@ -35,7 +35,7 @@ fn describe(root: &Value) -> (String, DocMeta) {
     let seconds = |v: &Value| v.as_str().and_then(|s| s.parse::<f64>().ok());
     let chapters: Vec<String> = root["chapters"].as_array().into_iter().flatten()
         .filter_map(|c| Some(format!("[{}] {}", timestamp(seconds(&c["start_time"])?), c["tags"]["title"].as_str().map(str::trim).filter(|t| !t.is_empty())?))).collect();
-    let meta = DocMeta { title: tag(&["title"]).map(Into::into), author: tag(&["artist", "author", "album_artist"]).map(Into::into), doc_date: tag(&["date", "creation_time"]).and_then(date::parse), ..Default::default() };
+    let meta = DocMeta { title: tag(&["title"]).map(Into::into), author: tag(&["artist", "author", "album_artist"]).map(Into::into), doc_date: ["creation_time", "date"].iter().find_map(|t| date::parse(tag(&[t])?)), ..Default::default() };
     if lines.is_empty() && chapters.is_empty() { return (String::new(), meta); }
     if let Some(d) = seconds(&root["format"]["duration"]).filter(|d| *d > 0.0) { lines.push(format!("Duration: {}", timestamp(d))); }
     if !chapters.is_empty() { lines.push("Chapters:".into()); lines.extend(chapters); }
@@ -52,11 +52,11 @@ mod tests {
     use super::*;
     #[test]
     fn balises_et_chapitres() {
-        let root = serde_json::json!({ "format": { "duration": "3725.9", "tags": { "creation_time": "2024-03-05T10:00:00Z" } },
+        let root = serde_json::json!({ "format": { "duration": "3725.9", "tags": { "creation_time": "2024-03-05T10:00:00Z", "date": "2024" } },
             "streams": [{ "tags": { "TITLE": "Cristallisation", "ARTIST": " M. ", "lyrics-fra": "la la" } }], "chapters": [{ "start_time": "61.0", "tags": { "title": "Début" } }, { "start_time": "90" }] });
         let (text, meta) = describe(&root);
-        assert_eq!(text, "Title: Cristallisation\nArtist: M.\nDate: 2024-03-05T10:00:00Z\nLyrics: la la\nDuration: 1:02:05\nChapters:\n[01:01] Début");
+        assert_eq!(text, "Title: Cristallisation\nArtist: M.\nDate: 2024\nLyrics: la la\nDuration: 1:02:05\nChapters:\n[01:01] Début");
         assert_eq!((meta.author.as_deref(), meta.doc_date), (Some("M."), Some(1_709_640_000.0)));
-        assert_eq!(describe(&serde_json::json!({ "format": { "duration": "3" } })).0, "");
+        assert_eq!(describe(&serde_json::json!({ "format": { "duration": "3", "tags": { "creation_time": "2024-03-05T10:00:00Z" } } })).0, "");
     }
 }
