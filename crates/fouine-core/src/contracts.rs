@@ -49,7 +49,28 @@ pub struct DocMeta {
     pub lang: Option<String>,
     /// Remarque à montrer sans en faire un échec (pages tronquées, pièces jointes écartées…).
     pub note: Option<String>,
+    /// Table des matières du document (signets PDF, navigation EPUB, titres), dans l'ordre.
+    #[serde(default)]
+    pub chapters: Vec<Chapter>,
+    /// Numéros IMPRIMÉS quand ils diffèrent du rang : `(page, "xii")`. Vide = les mêmes.
+    #[serde(default)]
+    pub page_labels: Vec<(u32, String)>,
+    /// Sans préfixe d'adresse, minuscules : `10.1021/ja00001a001`.
+    #[serde(default)]
+    pub doi: Option<String>,
+    /// 13 chiffres, sans tirets, clé vérifiée.
+    #[serde(default)]
+    pub isbn: Option<String>,
+    /// Empreinte du TEXTE normalisé (casse, accents, blancs) : deux copies du même livre
+    /// la partagent même si les fichiers diffèrent. `None` quand il y a trop peu de texte.
+    #[serde(default)]
+    pub fingerprint: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chapter { /// Première page du chapitre, à partir de 1.
+    pub page: u32, /// 1 = le plus haut niveau.
+    pub level: u8, pub title: String }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractLimits {
