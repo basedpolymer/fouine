@@ -26,6 +26,14 @@ pub fn lock(database: &Path) -> PathBuf {
     }
 }
 
+/// Le carnet suit la base : `fouine.db` → `carnet.db`, `copie.db` → `copie.carnet.db`.
+pub fn notebook(database: &Path) -> PathBuf {
+    match database.file_stem().and_then(|s| s.to_str()) {
+        None | Some("" | "fouine") => database.with_file_name("carnet.db"),
+        Some(s) => database.with_file_name(format!("{s}.carnet.db")),
+    }
+}
+
 pub fn log() -> PathBuf {
     if let Some(p) = var("FOUINE_AGENT_LOG") { return p; }
     if cfg!(target_os = "macos") { return home().join("Library/Logs/Fouine/fouine.log"); }

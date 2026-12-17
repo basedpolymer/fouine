@@ -1,7 +1,27 @@
 //! Le carnet : les passages gardés, et leurs citations.
-use super::{Store, now};
-use crate::{FouineError, Result, cite::Reference};
-use rusqlite::{Connection, OptionalExtension};
+//!
+//! Il vit dans un fichier à lui, à côté de l'index : un index se supprime et se refait, pas un
+//! carnet. Un passage désigne donc son document par ce qui survit à une réindexation, le volume et
+//! le chemin, puis l'empreinte du texte. Un `Store` en lecture seule peut y écrire : le service
+//! d'arrière-plan est seul à écrire dans l'index, pas ici.
+use super::{Store, now, restrict};
+use crate::{FouineError, Result, cite::Reference, paths};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use std::fs::OpenOptions;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+const VERSION: i64 = 1;
+const DDL: &str = "
+CREATE TABLE IF NOT EXISTS passages(
+  id INTEGER PRIMARY KEY, vol_uuid TEXT NOT NULL, rel_path TEXT NOT NULL, fingerprint TEXT,
+  page INTEGER NOT NULL, page_label TEXT, chapter TEXT, text TEXT NOT NULL, note TEXT,
+  title TEXT, author TEXT, doi TEXT, isbn TEXT, doc_date REAL, created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_passages_place ON passages(vol_uuid, rel_path);
+CREATE INDEX IF NOT EXISTS idx_passages_fingerprint ON passages(fingerprint) WHERE fingerprint IS NOT NULL;
+PRAGMA user_version = 1;";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Passage {
@@ -20,53 +40,112 @@ pub struct Passage {
 }
 
 impl Store {
+    /// Le fichier du carnet. Il n'existe qu'à partir du premier passage gardé.
+    pub fn notebook_path(&self) -> PathBuf { paths::notebook(&self.path) }
+
+    /// `None` : pas encore de carnet, et on ne demande pas d'en créer un.
+    fn notebook(&self, create: bool) -> Result<Option<Connection>> {
+        let path = self.notebook_path();
+        let fail = |e: String| FouineError::Database(format!("notebook {}: {e}", path.display()));
+        if create {
+            if self.immutable { return Err(super::read_only()) }
+            OpenOptions::new().create(true).append(true).mode(0o600).open(&path).map_err(|e| fail(e.to_string()))?;
+            restrict(&path, 0o600);
+        } else if !path.exists() { return Ok(None) }
+        let c = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .map_err(|e| fail(e.to_string()))?;
+        c.busy_timeout(Duration::from_secs(5))?;
+        let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| fail(e.to_string()))?;
+        if version > VERSION { return Err(fail("written by a newer version of Fouine — update it".into())) }
+        if version == VERSION { return Ok(Some(c)) }
+        if !create { return Ok(None) }
+        c.execute_batch(&format!("BEGIN IMMEDIATE; {DDL} COMMIT;"))?;
+        Ok(Some(c))
+    }
+
     /// Garde un passage, avec de quoi le citer même si le document disparaît.
     pub fn keep_passage(&self, doc_id: i64, page: u32, text: &str, note: Option<&str>) -> Result<i64> {
         let text = text.trim();
         if text.is_empty() { return Err(FouineError::Usage("nothing to keep: the passage is empty".into())) }
-        let note = note.map(str::trim).filter(|n| !n.is_empty());
-        // Comme un réglage : garder une phrase n'attend pas la fin d'une longue passe.
-        self.write_unnamed(|c| {
-            c.query_row("INSERT INTO passages(doc_id, vol_uuid, rel_path, page, page_label, chapter, text, note,
-                                              title, author, doi, isbn, doc_date, created_at)
-                SELECT d.id, d.vol_uuid, d.rel_path, ?2, (SELECT label FROM page_labels WHERE doc_id = d.id AND page = ?2),
-                       (SELECT title FROM chapters WHERE doc_id = d.id AND page <= ?2 ORDER BY page DESC, seq DESC LIMIT 1),
-                       ?3, ?4, i.title, i.author, i.doi, i.isbn, d.doc_date, ?5
-                FROM docs d LEFT JOIN doc_info i ON i.doc_id = d.id WHERE d.id = ?1 RETURNING id",
-                (doc_id, page, text, note, now()), |r| r.get(0))
-                .optional()?.ok_or_else(|| FouineError::Usage(format!("no document {doc_id} in this index")))
-        })
+        let d = self.doc_row(doc_id)?.ok_or_else(|| FouineError::Usage(format!("no document {doc_id} in this index")))?.record;
+        let (i, key) = (self.doc_info(doc_id)?, (doc_id, page));
+        let (label, chapter) = (self.page_labels(&[key])?.remove(&key), self.chapter_titles(&[key])?.remove(&key));
+        let c = self.notebook(true)?.expect("carnet créé");
+        Ok(c.query_row("INSERT INTO passages(vol_uuid, rel_path, fingerprint, page, page_label, chapter, text, note,
+                                             title, author, doi, isbn, doc_date, created_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+            (d.vol_uuid, d.rel_path, i.fingerprint, page, label, chapter, text, note.map(str::trim).filter(|n| !n.is_empty()),
+             i.title, i.author, i.doi, i.isbn, d.doc_date, now()), |r| r.get(0))?)
     }
 
     /// Du plus récent au plus ancien, d'un document ou de tous.
     pub fn passages(&self, doc_id: Option<i64>) -> Result<Vec<Passage>> {
+        let Some(c) = self.notebook(false)? else { return Ok(vec![]) };
+        let mut filter = (None, None, None);
+        if let Some(id) = doc_id {
+            let Some(d) = self.doc_row(id)? else { return Ok(vec![]) };
+            filter = (Some(d.record.vol_uuid), Some(d.record.rel_path), self.doc_info(id)?.fingerprint);
+        }
+        let mut st = c.prepare("SELECT id, fingerprint, vol_uuid, rel_path, page, page_label, chapter, text, note,
+                                       title, author, doi, isbn, doc_date, created_at FROM passages
+            WHERE ?1 IS NULL OR vol_uuid = ?1 AND rel_path = ?2 OR fingerprint = ?3 ORDER BY created_at DESC, id DESC")?;
+        let rows = st.query_map(filter, |r| Ok((r.get::<_, Option<String>>(1)?, Passage {
+            id: r.get(0)?, doc_id: None, vol_uuid: r.get(2)?, rel_path: r.get(3)?, page: r.get(4)?, page_label: r.get(5)?,
+            chapter: r.get(6)?, text: r.get(7)?, note: r.get(8)?, created_at: r.get(14)?,
+            reference: Reference { title: r.get(9)?, author: r.get(10)?, doi: r.get(11)?, isbn: r.get(12)?, doc_date: r.get(13)?,
+                                   file_name: String::new() },
+        })))?;
+        let mut out = vec![];
+        for row in rows {
+            let (fingerprint, mut p) = row?;
+            if let Some((id, vol, rel)) = self.document_of(&p.vol_uuid, &p.rel_path, fingerprint.as_deref())? {
+                (p.doc_id, p.vol_uuid, p.rel_path) = (Some(id), vol, rel);
+            }
+            if doc_id.is_some() && p.doc_id != doc_id { continue }
+            p.reference.file_name = p.rel_path.rsplit('/').next().unwrap_or("").into();
+            out.push(p);
+        }
+        Ok(out)
+    }
+
+    /// Le document d'un passage : au même endroit avec le même texte, sinon le même texte ailleurs,
+    /// sinon ce qui se trouve au même endroit.
+    fn document_of(&self, vol: &str, rel: &str, fingerprint: Option<&str>) -> Result<Option<(i64, String, String)>> {
         self.read(|c| {
-            if !super::extras::present(c)? { return Ok(vec![]) }
-            let mut st = c.prepare_cached("SELECT p.id, p.doc_id, coalesce(d.vol_uuid, p.vol_uuid), coalesce(d.rel_path, p.rel_path),
-                    p.page, p.page_label, p.chapter, p.text, p.note, p.title, p.author, p.doi, p.isbn, p.doc_date, p.created_at
-                FROM passages p LEFT JOIN docs d ON d.id = p.doc_id
-                WHERE ?1 IS NULL OR p.doc_id = ?1 ORDER BY p.created_at DESC, p.id DESC")?;
-            let rows = st.query_map([doc_id], |r| {
-                let rel_path: String = r.get(3)?;
-                Ok(Passage {
-                    id: r.get(0)?, doc_id: r.get(1)?, vol_uuid: r.get(2)?, page: r.get(4)?, page_label: r.get(5)?, chapter: r.get(6)?,
-                    text: r.get(7)?, note: r.get(8)?, created_at: r.get(14)?,
-                    reference: Reference { title: r.get(9)?, author: r.get(10)?, doi: r.get(11)?, isbn: r.get(12)?, doc_date: r.get(13)?,
-                                           file_name: rel_path.rsplit('/').next().unwrap_or("").into() },
-                    rel_path,
-                })
-            })?;
-            Ok(rows.collect::<Result<_, _>>()?)
+            let (join, same, or) = if super::extras::present(c)? {
+                ("LEFT JOIN doc_info i ON i.doc_id = d.id", "i.fingerprint = ?3",
+                 "OR ?3 IS NOT NULL AND d.id IN (SELECT doc_id FROM doc_info WHERE fingerprint = ?3)")
+            } else { ("", "0 AND ?3", "") };
+            Ok(c.prepare_cached(&format!("SELECT d.id, d.vol_uuid, d.rel_path FROM docs d {join}
+                    WHERE d.vol_uuid = ?1 AND d.rel_path = ?2 {or}
+                    ORDER BY coalesce({same}, 0) DESC, d.vol_uuid = ?1 AND d.rel_path = ?2 DESC, d.id LIMIT 1"))?
+                .query_row((vol, rel, fingerprint), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?)
         })
     }
 
     pub fn set_passage_note(&self, id: i64, note: Option<&str>) -> Result<()> {
         let note = note.map(str::trim).filter(|n| !n.is_empty());
-        self.write_unnamed(|c| found(c.execute("UPDATE passages SET note = ? WHERE id = ?", (note, id))?, id))
+        let c = self.notebook(true)?.expect("carnet créé");
+        found(c.execute("UPDATE passages SET note = ? WHERE id = ?", (note, id))?, id)
     }
 
     pub fn remove_passage(&self, id: i64) -> Result<()> {
-        self.write_unnamed(|c| found(c.execute("DELETE FROM passages WHERE id = ?", [id])?, id))
+        let c = self.notebook(true)?.expect("carnet créé");
+        found(c.execute("DELETE FROM passages WHERE id = ?", [id])?, id)
+    }
+
+    /// Les passages suivent un document déplacé. `moves` : volume, ancien chemin, nouveau.
+    pub(super) fn move_passages(&self, moves: &[(String, String, String)]) -> Result<()> {
+        let Some(mut c) = self.notebook(false)? else { return Ok(()) };
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Tous repérés avant d'écrire : deux documents ont pu échanger leurs noms.
+        let mut ids: Vec<(i64, &str)> = vec![];
+        for (vol, from, to) in moves {
+            let mut st = tx.prepare_cached("SELECT id FROM passages WHERE vol_uuid = ? AND rel_path = ?")?;
+            for id in st.query_map((vol, from), |r| r.get(0))? { ids.push((id?, to)); }
+        }
+        for (id, to) in ids { tx.prepare_cached("UPDATE passages SET rel_path = ? WHERE id = ?")?.execute((to, id))?; }
+        Ok(tx.commit()?)
     }
 
     /// De quoi citer ces documents, dans l'ordre demandé.
@@ -90,18 +169,4 @@ impl Store {
 
 fn found(n: usize, id: i64) -> Result<()> {
     if n == 0 { Err(FouineError::Usage(format!("no passage {id} in the notebook"))) } else { Ok(()) }
-}
-
-/// Le document s'en va : ses passages gardent son dernier chemin.
-pub(super) fn detach(c: &Connection, doc_id: i64) -> Result<()> {
-    c.prepare_cached("UPDATE passages SET (vol_uuid, rel_path) = (SELECT vol_uuid, rel_path FROM docs WHERE id = ?1), doc_id = NULL
-                      WHERE doc_id = ?1")?.execute([doc_id])?;
-    Ok(())
-}
-
-/// Un document revient au même endroit (racine retirée puis remise) : il retrouve ses passages.
-pub(super) fn attach(c: &Connection, doc_id: i64, vol_uuid: &str, rel_path: &str) -> Result<()> {
-    c.prepare_cached("UPDATE passages SET doc_id = ? WHERE doc_id IS NULL AND vol_uuid = ? AND rel_path = ?")?
-        .execute((doc_id, vol_uuid, rel_path))?;
-    Ok(())
 }

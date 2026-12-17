@@ -1,6 +1,6 @@
 //! Entretien, contrôle et sauvegarde de l'index.
 use super::{LockRole, Store, now, restrict, with_suffix};
-use crate::{FouineError, OcrState, PageSource, Result, disk, schema};
+use crate::{FouineError, OcrState, PageSource, Result, disk, paths, schema};
 use rusqlite::{Connection, OptionalExtension, backup::Backup};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 pub struct Step { pub name: String, pub elapsed_ms: u64 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct BackupReport { pub destination: PathBuf, pub bytes: u64, pub elapsed_ms: u64, pub quick_check: String, pub fts_integrity: String }
+pub struct BackupReport { pub destination: PathBuf, pub bytes: u64, pub elapsed_ms: u64, pub quick_check: String, pub fts_integrity: String,
+    /// Le carnet de passages, copié à côté.
+    #[serde(skip_serializing_if = "Option::is_none")] pub notebook: Option<PathBuf> }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct DocNameCheck { pub docs: i64, pub names: i64, pub consistent: bool }
@@ -77,8 +79,9 @@ impl Store {
             return Err(fail(format!("destination cannot be inside the database directory: {}", destination.display())));
         }
         if target.is_dir() { return Err(fail(format!("destination is a folder: {}", destination.display()))) }
-        if target.exists() && !force {
-            return Err(fail(format!("destination file already exists: {} (use --force to overwrite)", destination.display())));
+        let notebook = Some((self.notebook_path(), paths::notebook(&target))).filter(|n| n.0.exists());
+        if let Some(there) = [Some(&target), notebook.as_ref().map(|n| &n.1)].into_iter().flatten().find(|p| p.exists() && !force) {
+            return Err(fail(format!("destination file already exists: {} (use --force to overwrite)", there.display())));
         }
         let size = self.database_bytes();
         let required = size.max(4096) * 6 / 5;
@@ -104,8 +107,22 @@ impl Store {
         });
         clean();
         done?;
+        if let Some((from, to)) = &notebook {
+            let partial = with_suffix(to, &format!(".partial-{}", std::process::id()));
+            let copy = || -> Result<()> {
+                let mut c = Connection::open(&partial)?;
+                restrict(&partial, 0o600);
+                let from = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+                Backup::new(&from, &mut c)?.run_to_completion(1024, Duration::ZERO, None)?;
+                c.close().map_err(|e| e.1.into())
+            };
+            let copied = copy().and_then(|()| std::fs::rename(&partial, to).map_err(io));
+            let _ = std::fs::remove_file(&partial);
+            copied?;
+        }
         let bytes = std::fs::metadata(&target).map_or(size, |m| m.len());
-        Ok(BackupReport { destination: target, bytes, elapsed_ms: ms(start), quick_check: "ok".into(), fts_integrity: "ok".into() })
+        Ok(BackupReport { destination: target, bytes, elapsed_ms: ms(start), quick_check: "ok".into(), fts_integrity: "ok".into(),
+                          notebook: notebook.map(|n| n.1) })
     }
 
     /// Une ligne de `docs_fts` par document ?

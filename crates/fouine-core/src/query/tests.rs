@@ -203,10 +203,43 @@ fn le_carnet_survit_au_document() {
 }
 
 #[test]
+fn le_carnet_survit_a_l_index() {
+    let mut db = db();
+    let path = db.path().to_owned();
+    let fill = |db: &TempDb, rel: &str, print: &str| {
+        let id = db.upsert_doc(&record(rel)).unwrap();
+        let meta = DocMeta { fingerprint: Some(print.into()), ..Default::default() };
+        db.store_extraction(id, &Extraction { pages: vec![page(1, "le benzene")], page_count: 1, meta, ..Default::default() }, 1).unwrap();
+        id
+    };
+    let (a, b) = (fill(&db, "a.pdf", "AA"), fill(&db, "b.pdf", "BB"));
+    for d in [a, b] { db.keep_passage(d, 1, "le benzene", None).unwrap(); }
+    // Échangés : chacun garde le sien.
+    let to = |id, rel: &str| DocRelocation { id, rel_path: rel.into(), top_folder: "Livres".into(), ext: "pdf".into(), inode: 0 };
+    db.relocate_docs(&[to(a, "b.pdf"), to(b, "a.pdf")]).unwrap();
+    assert_eq!((db.passages(Some(a)).unwrap()[0].id, db.passages(Some(b)).unwrap()[0].id), (1, 2));
+    // Index supprimé puis refait, l'un des deux déplacé entre-temps.
+    db.store = Store::open(&db.dir.path().join("autre.db")).unwrap();
+    for s in ["", "-wal", "-shm"] { let _ = std::fs::remove_file(format!("{}{s}", path.display())); }
+    db.store = Store::open(&path).unwrap();
+    assert_eq!(db.passages(None).unwrap().iter().filter(|p| p.doc_id.is_none()).count(), 2);
+    let (b, a) = (fill(&db, "a.pdf", "BB"), fill(&db, "rangé/b.pdf", "AA"));
+    let kept = db.passages(Some(a)).unwrap();
+    assert_eq!((kept.len(), kept[0].id, kept[0].rel_path.as_str()), (1, 1, "rangé/b.pdf"));
+    assert_eq!(db.passages(Some(b)).unwrap()[0].id, 2);
+    let ro = Store::open_read_only(&path).unwrap();
+    ro.keep_passage(b, 1, "gardé par un lecteur", None).unwrap();
+    assert_eq!(db.passages(None).unwrap().len(), 3);
+    let copy = tempfile::tempdir().unwrap();
+    assert!(db.backup(&copy.path().join("copie.db"), false).unwrap().notebook.unwrap().ends_with("copie.carnet.db"));
+    assert_eq!(Store::open_read_only(&copy.path().join("copie.db")).unwrap().passages(None).unwrap().len(), 3);
+}
+
+#[test]
 fn un_index_sans_les_tables_ajoutees_se_lit() {
     let db = db();
     let a = db.doc("a.pdf", &["azote"]);
-    db.write(|c| Ok(c.execute_batch("DROP TABLE doc_info; DROP TABLE chapters; DROP TABLE page_labels; DROP TABLE passages")?)).unwrap();
+    db.write(|c| Ok(c.execute_batch("DROP TABLE doc_info; DROP TABLE chapters; DROP TABLE page_labels")?)).unwrap();
     let ro = Store::open_read_only(db.path()).unwrap();
     assert_eq!(ro.digest(&query("azote").unwrap(), &[], Default::default()).unwrap().hits.len(), 1);
     assert!(ro.read_page(a, 1, 10, 0, 1).is_ok() && ro.passages(None).unwrap().is_empty() && ro.duplicate_groups().unwrap().is_empty());
