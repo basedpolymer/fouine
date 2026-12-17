@@ -97,3 +97,37 @@ fn echeance() {
         .with_timeout(std::time::Duration::from_millis(300));
     assert_eq!(pool.extract(&doc, "txt", &|| false), Err(FouineError::Extraction("reading gave up after 0 s".into())));
 }
+
+/// Un PDF de deux pages en chiffres romains, dont le plan tourne en rond.
+fn pdf() -> Vec<u8> {
+    let words = "Un texte assez long pour ne pas partir a la reconnaissance, avec des mots ordinaires. ";
+    let show = |extra: &str| { let s = format!("BT /F1 8 Tf 20 700 Td ({words}) Tj 0 -12 Td ({words}) Tj 0 -12 Td ({extra}) Tj ET"); format!("<</Length {}>>stream\n{s}\nendstream", s.len()) };
+    let page = |content| format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {content} 0 R/Resources<</Font<</F1 7 0 R>>>>>>");
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R/Outlines 8 0 R/PageLabels<</Nums[0<</S/r/St 3>>]>>>>".into(), "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>".into(), page(5), page(6),
+        show("https://doi.org/10.1021/JA00001A001"), show("ISBN 978-0-306-40615-7"), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".into(), "<</First 9 0 R/Last 10 0 R/Count 2>>".into(),
+        "<</Title(Premier)/Parent 8 0 R/Next 10 0 R/Dest[3 0 R/Fit]>>".into(), "<</Title(Second)/Parent 8 0 R/Next 9 0 R/First 11 0 R/A<</S/GoTo/D[4 0 R/Fit]>>>>".into(), "<</Title(Dedans)/Parent 10 0 R/Dest[4 0 R/Fit]>>".into(),
+        "<</Title(Essai)/CreationDate(D:20240305101112)>>".to_string(),
+    ];
+    let (mut out, mut offsets) = (String::from("%PDF-1.4\n"), Vec::new());
+    for (i, o) in objects.iter().enumerate() { offsets.push(out.len()); out.push_str(&format!("{} 0 obj{o}endobj\n", i + 1)); }
+    let start = out.len();
+    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    for o in offsets { out.push_str(&format!("{o:010} 00000 n \n")); }
+    out.push_str(&format!("trailer<</Size {}/Root 1 0 R/Info 12 0 R>>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1));
+    out.into_bytes()
+}
+
+#[test]
+fn pdf_plan_etiquettes_et_identifiants() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    std::fs::write(&path, pdf()).unwrap();
+    let pool = WorkerPool::new(&reader(), 1, ExtractOptions::default()).unwrap();
+    let meta = pool.extract(&path, "pdf", &|| false).unwrap().meta;
+    let chapters: Vec<_> = meta.chapters.iter().map(|c| (c.page, c.level, c.title.as_str())).collect();
+    assert_eq!(chapters, [(1, 1, "Premier"), (2, 1, "Second"), (2, 2, "Dedans")]);
+    assert_eq!(meta.page_labels, [(1, "iii".into()), (2, "iv".into())]);
+    assert_eq!((meta.doi.as_deref(), meta.isbn.as_deref(), meta.title.as_deref()), (Some("10.1021/ja00001a001"), Some("9780306406157"), Some("Essai")));
+    assert_eq!(meta.doc_date, Some(1_709_640_000.0));
+}

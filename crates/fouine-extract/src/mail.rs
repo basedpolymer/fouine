@@ -1,6 +1,6 @@
 //! Courriels : eml, emlx, olk15MsgSource, mbox, msg. Les pièces jointes d'un message isolé deviennent des
 //! pages du même document, après son texte.
-use crate::{ExtractOptions, archive::{extension, natural}, date, decode, guard, html, ole::{Ole, filetime, u32_at, u64_at, utf16}, paginate::{self, Pager}};
+use crate::{ExtractOptions, archive::{extension, natural}, date, decode, guard, html, ole::{Ole, SIGNATURE, filetime, u32_at, u64_at, utf16}, paginate::{self, Pager}};
 use encoding_rs::Encoding;
 use fouine_core::{DocMeta, Extraction, FouineError, PageSource, PageText, Result};
 use std::{borrow::Cow, fs::File, io::{BufRead, BufReader}, path::Path};
@@ -373,6 +373,8 @@ fn looks_like_message(line: &[u8]) -> bool {
 
 /// Outlook : un conteneur OLE, une propriété par flux.
 pub fn read_msg(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
+    // (Les catalogues de traduction portent la même extension.)
+    if !guard::read_up_to(path, 8)?.0.starts_with(SIGNATURE) { return Err(FouineError::Skipped("not an Outlook message".into())); }
     let ole = Ole::open(path)?;
     let data = |at: &str, tag: &str| { let name = format!("{at}__substg1.0_{tag}"); ole.paths().any(|p| p.eq_ignore_ascii_case(&name)).then(|| ole.stream(&name)).flatten() };
     let text = |at: &str, tag: &str| data(at, &format!("{tag}001F")).map(|d| utf16(&d)).or_else(|| data(at, &format!("{tag}001E")).map(|d| text_of(&d, None)))
