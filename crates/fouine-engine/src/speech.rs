@@ -1,5 +1,5 @@
 //! Écouter un enregistrement : `fouine-speech`, et la mise en paragraphes horodatés.
-use crate::{link::{Link, program}, models::{self, Model}};
+use crate::{Answered, link::{Link, program}, models::{self, Model}};
 use fouine_core::Result;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -33,7 +33,7 @@ impl Speech {
     /// Ce qui s'écrit dans `page_src.engine_rev` : le modèle préféré, pas forcément celui d'un repli.
     pub fn revision(&self) -> &'static str { self.model.pieces[0].name.trim_end_matches(".gguf") }
 
-    pub fn hear(&mut self, pcm: &[u8], languages: &[String], stop: &(dyn Fn() -> bool + Sync)) -> Result<Heard> {
+    pub fn hear(&mut self, pcm: &[u8], languages: &[String], stop: &(dyn Fn() -> bool + Sync)) -> Answered<Heard> {
         let seconds = (pcm.len() / 64_000) as u64;
         // Le pire mesuré, sur le processeur, suit à peu près la durée de l'enregistrement.
         let forced = std::env::var("FOUINE_SPEECH_TIMEOUT").ok().and_then(|v| v.parse().ok()).filter(|s| *s > 0);

@@ -20,11 +20,20 @@ const LABELS: &[(&str, &[&str])] = &[
 pub struct Media { /// Durée en secondes, 0 si le fichier ne la dit pas.
     pub seconds: f64, pub audio: bool }
 
-pub fn probe(path: &Path) -> Result<Media> {
-    let root = ffprobe(path)?;
+/// Un morceau d'enregistrement, en secondes : une « page » de l'index.
+pub const WINDOW: u32 = 600;
+/// Un reste plus court rejoint le morceau précédent.
+const CRUMB: f64 = 30.0;
+
+/// En combien de morceaux s'écoute un enregistrement.
+pub fn windows(seconds: f64) -> u32 { ((seconds - CRUMB) / f64::from(WINDOW)).ceil().max(1.0) as u32 }
+
+pub fn probe(path: &Path) -> Result<Media> { ffprobe(path).map(|root| media(&root)) }
+
+fn media(root: &Value) -> Media {
     // La pochette d'un album est une piste vidéo : seul le son compte.
     let audio = root["streams"].as_array().into_iter().flatten().any(|s| s["codec_type"] == "audio");
-    Ok(Media { seconds: seconds(&root["format"]["duration"]).filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0), audio })
+    Media { seconds: seconds(&root["format"]["duration"]).filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0), audio }
 }
 
 /// Mono, 16 kHz, f32 petit-boutistes : ce qu'attend la reconnaissance de la parole.
@@ -51,10 +60,28 @@ fn ffprobe(path: &Path) -> Result<Value> {
 
 pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let root = ffprobe(path)?;
-    let (text, meta) = describe(&root);
+    let (text, mut meta) = describe(&root);
+    let to_hear = if o.transcribe_minutes > 0 { to_hear(media(&root), o.transcribe_minutes) } else { Err(String::new()) };
     // Une durée ou l'heure d'une caméra, seules, ne se cherchent pas.
-    if text.is_empty() { return Err(FouineError::Skipped("no metadata".into())); }
-    Ok(paginate::from_text(text, &[], meta, &o.limits))
+    if let (true, Err(why)) = (text.is_empty(), &to_hear) {
+        return Err(FouineError::Skipped(if why.is_empty() { "no metadata".into() } else { format!("no metadata ({why})") }));
+    }
+    if let Err(why) = &to_hear && !why.is_empty() { paginate::add_note(&mut meta, &format!("not transcribed: {why}")); }
+    let mut out = if text.is_empty() { Extraction { meta, ..Default::default() } } else { paginate::from_text(text, &[], meta, &o.limits) };
+    // La parole vient APRÈS les balises : des pages à écouter, comme d'autres sont à reconnaître.
+    let first = out.page_count + 1;
+    out.page_count += to_hear.unwrap_or(0);
+    out.ocr_candidates = (first..=out.page_count).collect();
+    Ok(out)
+}
+
+/// Le nombre de morceaux à écouter, ou pourquoi aucun.
+fn to_hear(m: Media, max_minutes: u32) -> std::result::Result<u32, String> {
+    if !m.audio { return Err("no audio track".into()) }
+    if m.seconds <= 0.0 { return Err("unknown duration".into()) }
+    if m.seconds > f64::from(max_minutes) * 60.0 { return Err(format!("longer than {max_minutes} min")) }
+    if m.seconds < 1.0 { return Err("no speech".into()) }
+    Ok(windows(m.seconds))
 }
 
 fn describe(root: &Value) -> (String, DocMeta) {
@@ -82,6 +109,14 @@ pub fn timestamp(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ce_qui_s_ecoute() {
+        let m = |seconds, audio| to_hear(Media { seconds, audio }, 60);
+        assert_eq!([5.0, 600.0, 629.0, 640.0, 1230.0, 3600.0].map(|s| m(s, true).unwrap()), [1, 1, 1, 2, 2, 6]);
+        for (s, audio, why) in [(60.0, false, "no audio"), (0.0, true, "unknown"), (3601.0, true, "longer than 60 min"), (0.4, true, "no speech")] {
+            assert!(m(s, audio).unwrap_err().starts_with(why));
+        }
+    }
     #[test]
     fn balises_et_chapitres() {
         let root = serde_json::json!({ "format": { "duration": "3725.9", "tags": { "creation_time": "2024-03-05T10:00:00Z", "date": "2024" } },

@@ -1,12 +1,13 @@
 //! `fouine-ocr <gpu|cpu> <fils> <dossier des modèles>` : reçoit des images, rend leurs lignes.
 //! Se parle par `fouine_engine::Ocr`, jamais à la main.
-use fouine_engine::{PageRequest, ReadLine, models};
+use fouine_core::{OcrLine, WordBox};
+use fouine_engine::{PageRequest, models};
 use fouine_extract::process::{background, serve};
 use image::RgbImage;
 use oar_ocr::core::config::{OrtExecutionProvider as Provider, OrtSessionConfig};
+use oar_ocr::domain::tasks::TextDetectionConfig;
 use oar_ocr::prelude::*;
 use oar_ocr::processors::BoundingBox;
-use fouine_engine::{OcrLine, WordBox};
 use std::path::Path;
 
 /// Lignes lues ensemble : au-delà, la mémoire de la carte grimpe sans gain.
@@ -31,7 +32,7 @@ fn main() {
 /// Le chargement rend un nom, une page ses lignes.
 #[derive(serde::Serialize)]
 #[serde(untagged)]
-enum Answer { Ready(String), Lines(Vec<ReadLine>) }
+enum Answer { Ready(String), Lines(Vec<OcrLine>) }
 
 fn build(gpu: bool, threads: usize, dir: &Path) -> Result<(OAROCR, String), String> {
     let [detect, recognize, letters] = models::OCR.pieces else { unreachable!() };
@@ -40,31 +41,34 @@ fn build(gpu: bool, threads: usize, dir: &Path) -> Result<(OAROCR, String), Stri
     let session = if gpu { session.with_execution_providers(vec![Provider::WebGPU]) } else {
         session.with_execution_providers(vec![Provider::CPU]).with_intra_threads(threads)
     };
+    // Les réglages publiés avec PP-OCRv6 : sans eux, ce sont ceux des modèles précédents.
+    let detection = TextDetectionConfig { score_threshold: 0.2, box_threshold: 0.45, unclip_ratio: 1.4, max_candidates: 3000, ..Default::default() };
     let engine = OAROCRBuilder::new(path(detect), path(recognize), path(letters))
         .ort_session(session).region_batch_size(TOGETHER).image_batch_size(1)
-        .return_word_box(true)
+        .text_detection_config(detection).return_word_box(true)
         .build().map_err(|e| e.to_string())?;
     Ok((engine, if gpu { "graphics card".into() } else { format!("processor ({threads} threads)") }))
 }
 
-fn read(engine: &OAROCR, page: PageRequest, pixels: Vec<u8>) -> Result<Vec<ReadLine>, String> {
+fn read(engine: &OAROCR, page: PageRequest, pixels: Vec<u8>) -> Result<Vec<OcrLine>, String> {
     // Moins qu'une lettre : le détecteur refuserait.
     if page.width < 16 || page.height < 16 { return Ok(vec![]) }
     let (width, height) = (f64::from(page.width), f64::from(page.height));
     let image = RgbImage::from_raw(page.width, page.height, pixels).ok_or("pixels missing")?;
-    let read = engine.predict_with_rows(vec![image]).map_err(|e| e.to_string())?.pop().ok_or("no answer")?;
+    let read = engine.predict(vec![image]).map_err(|e| e.to_string())?.pop().ok_or("no answer")?;
     let place = |b: &BoundingBox| {
         let (x0, x1) = (f64::from(b.x_min()).clamp(0.0, width), f64::from(b.x_max()).clamp(0.0, width));
         let (y0, y1) = (f64::from(b.y_min()).clamp(0.0, height), f64::from(b.y_max()).clamp(0.0, height));
         // L'image compte depuis le haut, l'index depuis le bas.
         WordBox { x: x0 / width, y: 1.0 - y1 / height, w: (x1 - x0) / width, h: (y1 - y0) / height }
     };
-    Ok(read.page.text_regions.iter().zip(read.row_ids).filter_map(|(region, row)| {
-        let text = region.text.as_ref()?.to_string();
+    Ok(read.text_regions.iter().filter_map(|region| {
+        let text = region.text.as_ref().filter(|t| !t.trim().is_empty())?.to_string();
         let b = place(&region.bounding_box);
-        let letters: Vec<WordBox> = region.word_boxes.iter().flatten().map(place).collect();
-        Some(ReadLine { row, line: OcrLine { words: words(&text, &letters), text, x: b.x, y: b.y, w: b.w, h: b.h,
-                                             confidence: f64::from(region.confidence.unwrap_or(0.0)) } })
+        // Les lettres se placent de gauche à droite : dans une ligne debout, elles seraient fausses.
+        let upright = b.h * height > 1.5 * b.w * width && text.chars().count() > 1;
+        let letters: Vec<WordBox> = if upright { vec![] } else { region.word_boxes.iter().flatten().map(place).collect() };
+        Some(OcrLine { words: words(&text, &letters), text, x: b.x, y: b.y, w: b.w, h: b.h, confidence: f64::from(region.confidence.unwrap_or(0.0)) })
     }).collect())
 }
 

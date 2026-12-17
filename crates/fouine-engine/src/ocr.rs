@@ -1,5 +1,5 @@
 //! Lire une image : `fouine-ocr`, et ce qu'on garde de sa réponse.
-use crate::{link::{Link, program}, models};
+use crate::{Answered, link::{Link, program}, models};
 use fouine_core::{OcrEngineId, OcrLine, OcrPage, Result};
 use fouine_extract::{Raster, fold_typography, rejoin};
 use serde::{Deserialize, Serialize};
@@ -8,10 +8,6 @@ use std::time::Duration;
 /// Les octets joints sont les pixels, rouge vert bleu.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PageRequest { pub width: u32, pub height: u32 }
-
-/// `row` : des lignes du même rang se suivent sur une seule ligne de la page.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ReadLine { pub line: OcrLine, pub row: usize }
 
 const REVISION: &str = "ppocrv6-small-1";
 /// En dessous, une ligne reste dans `ocr_layout` mais n'entre pas dans l'index.
@@ -32,9 +28,9 @@ impl Ocr {
         Ok(Self { link: Link::new(program("fouine-ocr")?, Some(args("gpu")), args("cpu")), limit: forced.map_or(PAGE, Duration::from_secs) })
     }
 
-    pub fn read(&mut self, image: &Raster, stop: &(dyn Fn() -> bool + Sync)) -> Result<OcrPage> {
+    pub fn read(&mut self, image: &Raster, stop: &(dyn Fn() -> bool + Sync)) -> Answered<OcrPage> {
         let lines = self.link.ask(&PageRequest { width: image.width, height: image.height }, &image.pixels, self.limit, stop)?;
-        Ok(assemble(lines))
+        Ok(lines.map(assemble))
     }
 
     /// Charge le modèle maintenant plutôt qu'à la première page.
@@ -45,29 +41,24 @@ impl Ocr {
     pub fn notices(&mut self) -> Vec<String> { self.link.notices() }
 }
 
-pub fn assemble(read: Vec<ReadLine>) -> OcrPage {
-    let (mut text, mut last, mut sum, mut kept) = (String::new(), None, 0.0, 0);
-    for ReadLine { line, row } in read.iter().filter(|r| r.line.confidence >= MIN_CONFIDENCE && !r.line.text.trim().is_empty()) {
-        if let Some(last) = last { text.push(if last == *row { ' ' } else { '\n' }); }
-        text.push_str(line.text.trim());
-        last = Some(*row);
-        sum += line.confidence;
-        kept += 1;
-    }
-    let mut text = rejoin(&text);
+/// Une ligne lue, une ligne de texte. Un mot coupé en fin de ligne s'y écrit aussi entier, comme
+/// dans un PDF qui a son texte.
+pub fn assemble(lines: Vec<OcrLine>) -> OcrPage {
+    let kept: Vec<_> = lines.iter().filter(|l| l.confidence >= MIN_CONFIDENCE && !l.text.trim().is_empty()).collect();
+    let mut text = rejoin(&kept.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join("\n"));
     fold_typography(&mut text);
-    OcrPage { text, lines: read.into_iter().map(|r| r.line).collect(), engine: OcrEngineId::PaddleOcr, engine_rev: REVISION.into(),
-              mean_confidence: if kept > 0 { sum / f64::from(kept) } else { 0.0 } }
+    let mean_confidence = kept.iter().map(|l| l.confidence).sum::<f64>() / kept.len().max(1) as f64;
+    OcrPage { text, mean_confidence, engine: OcrEngineId::PaddleOcr, engine_rev: REVISION.into(), lines }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn rangs_cesures_et_lignes_ecartees() {
-        let line = |text: &str, row, confidence| ReadLine { row, line: OcrLine { text: text.into(), x: 0.0, y: 0.0, w: 1.0, h: 0.1, confidence, words: vec![] } };
-        let p = assemble(vec![line("La dispen-", 0, 0.9), line("ser du H₂O", 1, 0.8), line("12", 1, 0.7), line("@#", 2, 0.1), line(" ", 3, 0.9)]);
-        assert_eq!((p.text.as_str(), p.lines.len()), ("La dispen-\nser dispenser du H2O 12", 5));
+    fn cesures_et_lignes_ecartees() {
+        let line = |text: &str, confidence| OcrLine { text: text.into(), x: 0.0, y: 0.0, w: 1.0, h: 0.1, confidence, words: vec![] };
+        let p = assemble(vec![line("La dispen-", 0.9), line("ser du H₂O", 0.7), line("@#", 0.1), line(" ", 0.9)]);
+        assert_eq!((p.text.as_str(), p.lines.len()), ("La dispen-\nser dispenser du H2O", 4));
         assert!((p.mean_confidence - 0.8).abs() < 1e-9);
         assert_eq!((assemble(vec![]).text.as_str(), assemble(vec![]).mean_confidence), ("", 0.0));
     }

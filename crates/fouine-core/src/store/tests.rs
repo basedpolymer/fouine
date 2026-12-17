@@ -162,11 +162,55 @@ fn trois_echecs_et_abandon() {
     let db = db();
     let id = db.upsert_doc(&record("e.pdf")).unwrap();
     db.enqueue_ocr(id, &[5], 1).unwrap();
-    for _ in 0..2 { db.fail_ocr(id, 5).unwrap(); }
+    for _ in 0..2 { db.fail_ocr(id, 5, "why").unwrap(); }
     assert_eq!(db.ints("SELECT attempts FROM ocr_queue"), [2]);
-    db.fail_ocr(id, 5).unwrap();
+    db.fail_ocr(id, 5, "why").unwrap();
     assert_eq!(db.ints("SELECT count(*) FROM ocr_queue"), [0]);
     assert_eq!(db.doc_row(id).unwrap().unwrap().record.ocr_state, OcrState::Failed);
+}
+
+#[test]
+fn un_enregistrement_se_range_par_morceaux() {
+    let db = db();
+    let queue = |name: &str, pages: Vec<PageText>, waiting: &[u32]| {
+        let id = db.upsert_doc(&record(name)).unwrap();
+        let meta = DocMeta { lang: Some("en".into()), ..Default::default() };
+        db.store_extraction(id, &Extraction { pages, page_count: 3, ocr_candidates: waiting.to_vec(), meta, ..Default::default() }, 4).unwrap();
+        id
+    };
+    let state = |id| { let d = db.doc_row(id).unwrap().unwrap().record; (d.state, d.ocr_state, d.lang) };
+    let a = queue("a.mp3", vec![page(1, "Title: x")], &[2, 3]);
+    db.complete_transcript(a, 2, "[00:01] Bon jour", &[1.234, 600.5], "m").unwrap();
+    assert_eq!(state(a), (DocState::Extracted, OcrState::Partial, Some("en".into())));
+    db.complete_transcript(a, 3, "", &[], "m").unwrap();
+    assert_eq!(state(a), (DocState::Extracted, OcrState::Done, None));
+    assert_eq!((db.word_times(a, 2).unwrap(), db.word_times(a, 1).unwrap(), db.ocr_layout(a, 2).unwrap()), (Some(vec![1.23, 600.5]), None, None));
+    let silent = queue("b.mp3", vec![], &[1]);
+    db.complete_transcript(silent, 1, "", &[], "m").unwrap();
+    assert_eq!(state(silent).0, DocState::Skipped);
+
+    // Le réglage change : seuls bougent ceux qu'on n'a jamais écoutés.
+    let (waiting, unheard) = (queue("c.mp3", vec![], &[1]), queue("d.mp3", vec![page(1, "Title: y")], &[]));
+    let scan = queue("e.pdf", vec![], &[1]);
+    assert_eq!(db.refresh_transcription(&["mp3"], true).unwrap(), 1);
+    assert_eq!((state(unheard).0, state(waiting).0, state(silent).0), (DocState::Discovered, DocState::Extracted, DocState::Skipped));
+    assert_eq!(db.refresh_transcription(&["mp3"], false).unwrap(), 1);
+    assert_eq!((state(waiting).1, state(scan).1), (OcrState::NotNeeded, OcrState::Queued));
+}
+
+#[test]
+fn filtrer_la_file() {
+    let db = db();
+    let ids: Vec<_> = ["a.pdf", "b.mp3", "c.png"].iter().map(|n| db.upsert_doc(&record(n)).unwrap()).collect();
+    for id in &ids { db.enqueue_ocr(*id, &[1], 1).unwrap(); }
+    let found = |f: OcrFilter| { let mut v: Vec<_> = db.pending_ocr_pages(&f, 9).unwrap().into_iter().map(|p| p.ext).collect(); v.sort(); v.join(" ") };
+    let mp3 = || vec!["mp3".to_owned()];
+    assert_eq!(found(OcrFilter::default()), "mp3 pdf png");
+    assert_eq!(found(OcrFilter { only_ext: mp3(), ..Default::default() }), "mp3");
+    assert_eq!(found(OcrFilter { not_ext: mp3(), folder: Some("Livres".into()), ..Default::default() }), "pdf png");
+    assert_eq!(found(OcrFilter { document: Some(ids[0]), ..Default::default() }), "pdf");
+    assert_eq!(found(OcrFilter { not_volumes: vec!["TEST-VOL".into()], ..Default::default() }), "");
+    assert_eq!(found(OcrFilter { folder: Some("Autre".into()), ..Default::default() }), "");
 }
 
 #[test]
@@ -176,8 +220,8 @@ fn file_ocr_priorite_puis_document_le_plus_court() {
     db.enqueue_ocr(ids[0], &[1, 2, 3], 2).unwrap();
     db.enqueue_ocr(ids[1], &[1, 2], 2).unwrap();
     db.enqueue_ocr(ids[2], &[1, 2, 3, 4], 0).unwrap();
-    db.fail_ocr(ids[1], 1).unwrap();
-    let order: Vec<_> = db.pending_ocr_pages(100).unwrap().iter().map(|p| (p.doc_id, p.page)).collect();
+    db.fail_ocr(ids[1], 1, "why").unwrap();
+    let order: Vec<_> = db.pending_ocr_pages(&Default::default(), 100).unwrap().iter().map(|p| (p.doc_id, p.page)).collect();
     let (l, c, u) = (ids[0], ids[1], ids[2]);
     assert_eq!(order, [(u, 1), (u, 2), (u, 3), (u, 4), (c, 2), (l, 1), (l, 2), (l, 3), (c, 1)]);
 }
@@ -279,7 +323,7 @@ fn remettre_en_file() {
     assert_eq!((r.requeued, r.already_queued), (0, 1));
     assert!(db.requeue_ocr_page(id, 9).is_err());
     assert_eq!(db.set_ocr_priorities(&[(id, 0)]).unwrap(), 1);
-    assert_eq!((db.pending_ocr_pages(9).unwrap()[0].priority, db.ocr_queue_length().unwrap()), (0, 1));
+    assert_eq!((db.pending_ocr_pages(&Default::default(), 9).unwrap()[0].priority, db.ocr_queue_length().unwrap()), (0, 1));
 }
 
 #[test]

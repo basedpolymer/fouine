@@ -18,6 +18,10 @@ pub fn program(name: &str) -> Result<PathBuf> {
         .ok_or_else(|| FouineError::Ocr(format!("the {name} program is missing from this installation of Fouine")))
 }
 
+/// Une erreur au dehors : le moteur ne sert plus à rien, ou l'on a demandé l'arrêt. Au dedans : cette
+/// demande-là n'a pas de réponse, les suivantes en auront peut-être une.
+pub type Answered<T> = Result<std::result::Result<T, String>>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Device { Gpu, Cpu }
 
@@ -60,26 +64,26 @@ impl Link {
         Ok(self.running.as_mut().expect("lancé"))
     }
 
-    /// Deux essais sur la carte, chacun dans un processus neuf s'il le faut, puis un sur le processeur :
-    /// une panne du pilote ne coûte ni la demande ni la passe.
-    pub fn ask<A: DeserializeOwned>(&mut self, request: &impl Serialize, bytes: &[u8], limit: Duration, stop: &(dyn Fn() -> bool + Sync)) -> Result<A> {
+    /// Deux essais sur la carte, chacun dans un processus neuf, puis un sur le processeur : une panne
+    /// du pilote ne coûte ni la demande ni la passe. Une carte qui ne répond pas n'a qu'un essai.
+    pub fn ask<A: DeserializeOwned>(&mut self, request: &impl Serialize, bytes: &[u8], limit: Duration, stop: &(dyn Fn() -> bool + Sync)) -> Answered<A> {
         let mut tries = 0;
         loop {
             let process = self.loaded(stop)?;
             let why = match process.ask::<Result<A, String>>(request, bytes, limit, stop) {
                 Ok((Ok(answer), _)) => {
                     if self.device == Device::Cpu && tries >= 2 { self.back_to_gpu(); }
-                    return Ok(answer)
+                    return Ok(Ok(answer))
                 }
                 Ok((Err(why), _)) => why,
                 Err(Failure::Cancelled) => { self.running = None; return Err(FouineError::Cancelled) }
-                Err(e) => told(&e),
+                Err(e) => { if matches!(e, Failure::Late(_)) { tries = 1; } told(&e) }
             };
             self.running = None;
             tries += 1;
             if self.device == Device::Cpu {
                 if tries > 2 { self.back_to_gpu(); }
-                return Err(FouineError::Ocr(why))
+                return Ok(Err(why))
             }
             if tries == 2 { self.device = Device::Cpu; }
         }
@@ -115,19 +119,19 @@ fn no_gpu() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     const NOW: Duration = Duration::from_secs(10);
 
     /// Un faux moteur : répond au chargement, puis suit `body` (en Python) à chaque demande.
     fn fake(dir: &std::path::Path, body: &str) -> Link {
         let path = dir.join("moteur");
-        std::fs::write(&path, format!("#!/usr/bin/python3\nimport sys,struct,json,os\non=sys.argv[1]\ni,o=sys.stdin.buffer,sys.stdout.buffer\n\
+        std::fs::write(&path, format!("import sys,struct,json,os\non=sys.argv[1]\ni,o=sys.stdin.buffer,sys.stdout.buffer\n\
             def get():\n a,b=struct.unpack('<QQ',i.read(16)); q=json.loads(i.read(a)); i.read(b); return q\n\
             def put(v):\n d=json.dumps(v).encode(); o.write(struct.pack('<QQ',len(d),0)+d); o.flush()\n\
             {body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut link = Link::new(path, Some(vec!["gpu".into()]), vec!["cpu".into()]);
+        // Par l'interpréteur : lancer un fichier à peine écrit échoue quand un autre essai bifurque.
+        let args = |on: &str| vec![path.to_string_lossy().into_owned(), on.to_owned()];
+        let mut link = Link::new("/usr/bin/python3".into(), Some(args("gpu")), args("cpu"));
         link.device = Device::Gpu;
         link
     }
@@ -136,7 +140,7 @@ mod tests {
     fn la_carte_refuse_le_processeur_prend_le_relais() {
         let d = tempfile::tempdir().unwrap();
         let mut link = fake(d.path(), "get(); put({'Err':'no adapter'} if on=='gpu' else {'Ok':on})\nwhile True: put({'Ok':get()+1})");
-        assert_eq!(link.ask::<u32>(&4, &[0; 100_000], NOW, &|| false), Ok(5));
+        assert_eq!(link.ask::<u32>(&4, &[0; 100_000], NOW, &|| false), Ok(Ok(5)));
         assert_eq!(link.name(), Some("cpu"));
         assert!(link.notices()[0].contains("no adapter") && link.notices().is_empty());
     }
@@ -147,7 +151,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         // La demande 0 tue le processus de la carte ; les autres passent.
         let mut link = fake(d.path(), "get(); put({'Ok':on})\nwhile True:\n q=get()\n if q==0 and on=='gpu': os.abort()\n put({'Ok':on})");
-        let mut ask = |n: u32| link.ask::<String>(&n, &[], NOW, &|| false).unwrap();
+        let mut ask = |n: u32| link.ask::<String>(&n, &[], NOW, &|| false).unwrap().unwrap();
         assert_eq!([ask(1), ask(0), ask(1), ask(0), ask(1), ask(0), ask(1)], ["gpu", "cpu", "gpu", "cpu", "gpu", "cpu", "cpu"]);
         assert_eq!(link.notices().len(), 1);
     }
@@ -161,6 +165,6 @@ mod tests {
         let stopping = |n: &std::sync::atomic::AtomicU32| n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 2;
         let n = Default::default();
         assert_eq!(link.ask::<u32>(&1, &[], NOW, &|| stopping(&n)), Err(FouineError::Cancelled));
-        assert!(matches!(link.ask::<u32>(&1, &[], Duration::from_millis(200), &|| false), Err(FouineError::Ocr(m)) if m.contains("did not answer")));
+        assert!(matches!(link.ask::<u32>(&1, &[], Duration::from_millis(200), &|| false), Ok(Err(m)) if m.contains("did not answer")));
     }
 }

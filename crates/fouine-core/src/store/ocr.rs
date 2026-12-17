@@ -1,7 +1,7 @@
 //! File d'OCR, pages reconnues et boîtes de lignes.
 use super::docs::check_page;
 use super::{DOUBTFUL_CONFIDENCE, MIN_INDEXED_CHARS, Store, now};
-use crate::{FouineError, OcrEngineId, OcrLine, OcrPage, OcrState, PageSource, Result, WordBox, schema, text};
+use crate::{DocState, FouineError, OcrEngineId, OcrLine, OcrPage, OcrState, PageSource, Result, WordBox, schema, text};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -13,9 +13,22 @@ pub struct PendingOcr {
     pub page: u32,
     pub vol_uuid: String,
     pub rel_path: String,
+    pub ext: String,
     pub priority: i64,
     /// Confiance de la reconnaissance déjà faite, pour une page à revoir.
     pub conf: Option<f64>,
+}
+
+/// Quelles pages de la file. Vide : toutes.
+#[derive(Debug, Clone, Default)]
+pub struct OcrFilter {
+    pub document: Option<i64>,
+    /// `docs.top_folder` : l'étiquette d'une racine.
+    pub folder: Option<String>,
+    pub only_ext: Vec<String>,
+    pub not_ext: Vec<String>,
+    /// Volumes débranchés : leurs pages attendent leur retour.
+    pub not_volumes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,14 +73,19 @@ impl Store {
     }
 
     /// Les plus urgentes d'abord, puis le document le plus près d'être fini.
-    pub fn pending_ocr_pages(&self, limit: usize) -> Result<Vec<PendingOcr>> {
+    pub fn pending_ocr_pages(&self, filter: &OcrFilter, limit: usize) -> Result<Vec<PendingOcr>> {
+        let list = |v: &[String]| serde_json::to_string(v).expect("des mots");
         self.read(|c| {
             let mut st = c.prepare_cached(
-                "SELECT q.doc_id, q.page, d.vol_uuid, d.rel_path, q.prio, NULL,
+                "SELECT q.doc_id, q.page, d.vol_uuid, d.rel_path, d.ext, q.prio, NULL,
                         (SELECT count(*) FROM ocr_queue q2 WHERE q2.doc_id = q.doc_id) AS remaining
                  FROM ocr_queue q JOIN docs d ON d.id = q.doc_id
-                 ORDER BY q.prio, q.attempts, remaining ASC, q.doc_id DESC, q.page LIMIT ?")?;
-            let rows = st.query_map([limit as i64], pending)?;
+                 WHERE (?1 IS NULL OR q.doc_id = ?1) AND (?2 IS NULL OR d.top_folder = ?2)
+                   AND (?3 = '[]' OR d.ext IN (SELECT value FROM json_each(?3)))
+                   AND d.ext NOT IN (SELECT value FROM json_each(?4)) AND d.vol_uuid NOT IN (SELECT value FROM json_each(?5))
+                 ORDER BY q.prio, q.attempts, remaining ASC, q.doc_id DESC, q.page LIMIT ?6")?;
+            let rows = st.query_map((filter.document, &filter.folder, list(&filter.only_ext), list(&filter.not_ext), list(&filter.not_volumes),
+                                     limit as i64), pending)?;
             Ok(rows.collect::<Result<_, _>>()?)
         })
     }
@@ -75,7 +93,7 @@ impl Store {
     pub fn ocr_pages_to_revisit(&self, which: OcrPopulation, below: Option<f64>, limit: usize) -> Result<Vec<PendingOcr>> {
         self.read(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT s.doc_id, s.page, d.vol_uuid, d.rel_path, 0, s.conf
+                "SELECT s.doc_id, s.page, d.vol_uuid, d.rel_path, d.ext, 0, s.conf
                  FROM page_src s JOIN docs d ON d.id = s.doc_id
                  WHERE {} ORDER BY s.conf, s.doc_id, s.page LIMIT ?2", which.clause()))?;
             let rows = st.query_map((below.unwrap_or(DOUBTFUL_CONFIDENCE), limit as i64), pending)?;
@@ -87,32 +105,34 @@ impl Store {
     pub fn complete_ocr(&self, doc_id: i64, page: u32, result: &OcrPage) -> Result<()> {
         check_page(doc_id, page)?;
         let layout = encode_layout(&result.lines)?;
-        let n = text::char_count(&result.text);
-        let indexed = n >= MIN_INDEXED_CHARS;
+        let indexed = text::char_count(&result.text) >= MIN_INDEXED_CHARS;
+        self.write(|c| complete(c, doc_id, page, &Recognized {
+            text: if indexed { &result.text } else { "" }, source: PageSource::Ocr, engine: result.engine, revision: &result.engine_rev,
+            confidence: Some(result.mean_confidence), layout,
+        }))
+    }
+
+    /// Range un morceau d'enregistrement, une « page » de l'index. `times` : l'instant de chaque mot de
+    /// `text`, en secondes depuis le début de l'enregistrement, repères `[mm:ss]` exclus.
+    pub fn complete_transcript(&self, doc_id: i64, page: u32, text: &str, times: &[f64], revision: &str) -> Result<()> {
+        check_page(doc_id, page)?;
+        let layout = encode_times(times)?;
         self.write(|c| {
-            let rowid = schema::rowid(doc_id, page);
-            c.prepare_cached("DELETE FROM page_fts WHERE rowid = ?")?.execute([rowid])?;
-            if indexed {
-                c.prepare_cached("INSERT INTO page_fts(rowid, body, doc_id, page) VALUES (?,?,?,?)")?
-                    .execute((rowid, &result.text, doc_id, page))?;
-                // Un scan sans langue en a peut-être une maintenant qu'il a du texte.
-                c.prepare_cached("UPDATE docs SET lang = NULL WHERE id = ? AND lang IN ('und', '')")?.execute([doc_id])?;
-            }
-            c.prepare_cached("INSERT OR REPLACE INTO page_src(doc_id, page, src, nchars, engine, engine_rev, conf)
-                              VALUES (?,?,?,?,?,?,?)")?
-                .execute(params![doc_id, page, PageSource::Ocr.code(), if indexed { n as i64 } else { 0 },
-                                 result.engine.code(), result.engine_rev, result.mean_confidence])?;
-            c.prepare_cached("INSERT OR REPLACE INTO ocr_layout(rowid, blob) VALUES (?,?)")?.execute((rowid, layout))?;
-            c.prepare_cached("DELETE FROM ocr_queue WHERE doc_id = ? AND page = ?")?.execute((doc_id, page))?;
-            let state = if remaining(c, doc_id)? == 0 { OcrState::Done } else { OcrState::Partial };
-            c.prepare_cached("UPDATE docs SET ocr_state = ?, indexed_at = ? WHERE id = ?")?
-                .execute((state.code(), now(), doc_id))?;
+            complete(c, doc_id, page, &Recognized { text, source: PageSource::Transcript, engine: OcrEngineId::None, revision, confidence: None, layout })?;
+            if remaining(c, doc_id)? > 0 { return Ok(()) }
+            // La langue se lisait dans les seules balises : elle se relit dans la parole.
+            c.prepare_cached("UPDATE docs SET lang = NULL WHERE id = ?")?.execute([doc_id])?;
+            // Ni balise ni parole : rien à chercher, comme un enregistrement sans piste son.
+            let (lo, hi) = schema::rowid_range(doc_id);
+            c.prepare_cached("UPDATE docs SET state = ?1, err = ?2 WHERE id = ?3 AND err IS NULL
+                              AND NOT EXISTS (SELECT 1 FROM page_fts_docsize WHERE id BETWEEN ?4 AND ?5)")?
+                .execute((DocState::Skipped.code(), "no metadata (no speech)", doc_id, lo, hi))?;
             Ok(())
         })
     }
 
-    /// Trois échecs, et la page quitte la file.
-    pub fn fail_ocr(&self, doc_id: i64, page: u32) -> Result<()> {
+    /// Trois échecs, et la page quitte la file. `why` : ce qui n'a pas marché.
+    pub fn fail_ocr(&self, doc_id: i64, page: u32, why: &str) -> Result<()> {
         self.write(|c| {
             let attempts: i64 = c.query_row(
                 "UPDATE ocr_queue SET attempts = attempts + 1 WHERE doc_id = ? AND page = ? RETURNING attempts",
@@ -120,7 +140,7 @@ impl Store {
             if attempts >= 3 {
                 c.execute("DELETE FROM ocr_queue WHERE doc_id = ? AND page = ?", (doc_id, page))?;
                 c.execute("UPDATE docs SET err = ? WHERE id = ?",
-                          (format!("OCR gave up after 3 attempts (page {page})"), doc_id))?;
+                          (format!("OCR gave up after 3 attempts (page {page}): {why}"), doc_id))?;
             }
             if remaining(c, doc_id)? == 0 {
                 // `err` porte aussi les remarques d'extraction, qui ne sont pas des échecs.
@@ -128,6 +148,22 @@ impl Store {
                           (OcrState::Failed.code(), doc_id))?;
             }
             Ok(())
+        })
+    }
+
+    /// Le réglage de la transcription a changé. Allumée, les enregistrements jamais écoutés se relisent
+    /// pour entrer dans la file ; éteinte, ceux qui attendaient en sortent. Ce qui est déjà écrit reste.
+    pub fn refresh_transcription(&self, media: &[&str], on: bool) -> Result<usize> {
+        let media = serde_json::to_string(media).expect("des mots");
+        self.write(|c| {
+            let waiting = "id IN (SELECT doc_id FROM ocr_queue)";
+            if on {
+                return Ok(c.execute(&format!("UPDATE docs SET state = 0, err = NULL WHERE ext IN (SELECT value FROM json_each(?1))
+                    AND (state = 1 OR state = 3 AND err LIKE 'no metadata%') AND NOT {waiting}
+                    AND NOT EXISTS (SELECT 1 FROM page_src s WHERE s.doc_id = docs.id AND s.src = 3)"), [media])?)
+            }
+            c.execute(&format!("UPDATE docs SET ocr_state = 0 WHERE ext IN (SELECT value FROM json_each(?1)) AND {waiting}"), [&media])?;
+            Ok(c.execute("DELETE FROM ocr_queue WHERE doc_id IN (SELECT id FROM docs WHERE ext IN (SELECT value FROM json_each(?1)))", [&media])?)
         })
     }
 
@@ -181,16 +217,50 @@ impl Store {
 
     /// Les lignes d'une page reconnue, y compris rejetées, pour surligner sur l'image.
     pub fn ocr_layout(&self, doc_id: i64, page: u32) -> Result<Option<Vec<OcrLine>>> {
-        let blob: Option<Vec<u8>> = self.read(|c| Ok(c
-            .prepare_cached("SELECT blob FROM ocr_layout WHERE rowid = ?")?
-            .query_row([schema::rowid(doc_id, page)], |r| r.get(0)).optional()?))?;
-        blob.map(|b| decode_layout(&b)).transpose()
+        self.layout(doc_id, page, false)?.map(|b| decode_layout(&b)).transpose()
+    }
+
+    /// L'instant de chaque mot d'une page transcrite, en secondes, dans l'ordre du texte : les mots y
+    /// sont séparés par des blancs, et les repères `[mm:ss]` ne comptent pas.
+    pub fn word_times(&self, doc_id: i64, page: u32) -> Result<Option<Vec<f64>>> {
+        self.layout(doc_id, page, true)?.map(|b| decode_times(&b)).transpose()
+    }
+
+    /// La même table range la place des mots sur l'image et leur place dans le temps.
+    fn layout(&self, doc_id: i64, page: u32, heard: bool) -> Result<Option<Vec<u8>>> {
+        self.read(|c| Ok(c
+            .prepare_cached("SELECT blob FROM ocr_layout l WHERE rowid = ?1 AND ?2 = EXISTS
+                             (SELECT 1 FROM page_src WHERE doc_id = ?3 AND page = ?4 AND src = 3)")?
+            .query_row((schema::rowid(doc_id, page), heard, doc_id, page), |r| r.get(0)).optional()?))
     }
 
     /// Provenance de pages, par rowid structuré.
     pub fn page_meta(&self, keys: &[(i64, u32)]) -> Result<HashMap<i64, PageMeta>> {
         self.read(|c| page_meta(c, keys))
     }
+}
+
+/// Une page lue ou entendue ; `text` vide : rien à indexer.
+struct Recognized<'a> { text: &'a str, source: PageSource, engine: OcrEngineId, revision: &'a str, confidence: Option<f64>, layout: Vec<u8> }
+
+fn complete(c: &Connection, doc_id: i64, page: u32, r: &Recognized) -> Result<()> {
+    let rowid = schema::rowid(doc_id, page);
+    c.prepare_cached("DELETE FROM page_fts WHERE rowid = ?")?.execute([rowid])?;
+    if !r.text.is_empty() {
+        c.prepare_cached("INSERT INTO page_fts(rowid, body, doc_id, page) VALUES (?,?,?,?)")?
+            .execute((rowid, r.text, doc_id, page))?;
+        // Un scan sans langue en a peut-être une maintenant qu'il a du texte.
+        c.prepare_cached("UPDATE docs SET lang = NULL WHERE id = ? AND lang IN ('und', '')")?.execute([doc_id])?;
+    }
+    c.prepare_cached("INSERT OR REPLACE INTO page_src(doc_id, page, src, nchars, engine, engine_rev, conf)
+                      VALUES (?,?,?,?,?,?,?)")?
+        .execute(params![doc_id, page, r.source.code(), text::char_count(r.text) as i64, r.engine.code(), r.revision, r.confidence])?;
+    c.prepare_cached("INSERT OR REPLACE INTO ocr_layout(rowid, blob) VALUES (?,?)")?.execute((rowid, &r.layout))?;
+    c.prepare_cached("DELETE FROM ocr_queue WHERE doc_id = ? AND page = ?")?.execute((doc_id, page))?;
+    let state = if remaining(c, doc_id)? == 0 { OcrState::Done } else { OcrState::Partial };
+    c.prepare_cached("UPDATE docs SET ocr_state = ?, indexed_at = ? WHERE id = ?")?
+        .execute((state.code(), now(), doc_id))?;
+    Ok(())
 }
 
 pub(crate) fn page_meta(c: &Connection, keys: &[(i64, u32)]) -> Result<HashMap<i64, PageMeta>> {
@@ -207,8 +277,8 @@ pub(crate) fn page_meta(c: &Connection, keys: &[(i64, u32)]) -> Result<HashMap<i
 }
 
 fn pending(r: &rusqlite::Row) -> rusqlite::Result<PendingOcr> {
-    Ok(PendingOcr { doc_id: r.get(0)?, page: r.get(1)?, vol_uuid: r.get(2)?, rel_path: r.get(3)?,
-                    priority: r.get(4)?, conf: r.get(5)? })
+    Ok(PendingOcr { doc_id: r.get(0)?, page: r.get(1)?, vol_uuid: r.get(2)?, rel_path: r.get(3)?, ext: r.get(4)?,
+                    priority: r.get(5)?, conf: r.get(6)? })
 }
 
 pub(super) fn enqueue(c: &Connection, doc_id: i64, pages: &[u32], priority: i64) -> Result<()> {
@@ -255,15 +325,34 @@ pub fn encode_layout(lines: &[OcrLine]) -> Result<Vec<u8>> {
     let packed: Vec<_> = lines.iter().map(|l| Packed {
         t: l.text.clone(), x: r(l.x), y: r(l.y), w: r(l.w), h: r(l.h), c: r(l.confidence), m: pack_words(l),
     }).collect();
-    let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-    serde_json::to_vec(&packed).map_err(std::io::Error::from).and_then(|j| z.write_all(&j)).and_then(|()| z.finish())
-        .map_err(|e| FouineError::Database(format!("ocr_layout: {e}")))
+    pack(&packed)
 }
 
 pub fn decode_layout(blob: &[u8]) -> Result<Vec<OcrLine>> {
-    let fail = |e: std::io::Error| FouineError::Database(format!("ocr_layout: {e}"));
-    let mut json = Vec::new();
-    flate2::read::DeflateDecoder::new(blob).read_to_end(&mut json).map_err(fail)?;
-    let packed: Vec<Packed> = serde_json::from_slice(&json).map_err(|e| fail(e.into()))?;
+    let packed: Vec<Packed> = unpack(blob)?;
     Ok(packed.into_iter().map(|p| OcrLine { words: unpack_words(&p), text: p.t, x: p.x, y: p.y, w: p.w, h: p.h, confidence: p.c }).collect())
+}
+
+/// Des centièmes de seconde, chacun compté depuis le précédent : petits, donc bien compressés.
+fn encode_times(times: &[f64]) -> Result<Vec<u8>> {
+    let mut last = 0;
+    pack(&times.iter().map(|t| { let t = (t * 100.0).round() as i64; t - std::mem::replace(&mut last, t) }).collect::<Vec<_>>())
+}
+
+fn decode_times(blob: &[u8]) -> Result<Vec<f64>> {
+    let steps: Vec<i64> = unpack(blob)?;
+    Ok(steps.iter().scan(0, |t, step| { *t += step; Some(*t as f64 / 100.0) }).collect())
+}
+
+fn broken(e: impl std::fmt::Display) -> FouineError { FouineError::Database(format!("ocr_layout: {e}")) }
+
+fn pack(value: &impl Serialize) -> Result<Vec<u8>> {
+    let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(&serde_json::to_vec(value).map_err(broken)?).and_then(|()| z.finish()).map_err(broken)
+}
+
+fn unpack<T: serde::de::DeserializeOwned>(blob: &[u8]) -> Result<T> {
+    let mut json = Vec::new();
+    flate2::read::DeflateDecoder::new(blob).read_to_end(&mut json).map_err(broken)?;
+    serde_json::from_slice(&json).map_err(broken)
 }

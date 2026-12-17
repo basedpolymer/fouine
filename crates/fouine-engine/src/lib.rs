@@ -6,7 +6,6 @@ pub mod models;
 mod ocr;
 mod speech;
 
-pub use link::program;
-pub use fouine_core::{OcrLine, WordBox};
-pub use ocr::{MIN_CONFIDENCE, Ocr, PageRequest, ReadLine, assemble};
+pub use link::{Answered, program};
+pub use ocr::{MIN_CONFIDENCE, Ocr, PageRequest, assemble};
 pub use speech::{Heard, Speech, SpeechRequest, Word, paragraphs};
