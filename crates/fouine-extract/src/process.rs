@@ -1,5 +1,8 @@
 //! Un programme auxiliaire : des demandes sur son entrée, des réponses sur sa sortie. Une trame :
 //! deux longueurs (u64 petit-boutistes), du JSON, puis des octets bruts (pixels, son).
+//!
+//! L'enfant appelle [`serve`], le parent [`Process::start`] puis [`Process::ask`]. Après un
+//! [`Failure`], la réponse attendue peut encore arriver : ce [`Process`] ne sert plus, on l'abandonne.
 use rustix::{event::{PollFd, PollFlags, poll}, process as sys};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -37,6 +40,9 @@ fn read_frame(input: &mut impl Read) -> io::Result<(Vec<u8>, Vec<u8>)> {
     Ok((body, blob))
 }
 
+/// Laisse la main au reste de la machine : pour une passe, pas pour une page qu'on attend de voir.
+pub fn background() { let _ = sys::nice(10); }
+
 /// La boucle du côté enfant. `max_memory` : mémoire privée permise, en octets.
 pub fn serve<Q: DeserializeOwned, A: Serialize>(max_memory: Option<u64>, mut answer: impl FnMut(Q, Vec<u8>) -> (A, Vec<u8>)) -> io::Result<()> {
     // Une bibliothèque qui écrirait sur la sortie standard casserait le protocole.
@@ -45,7 +51,6 @@ pub fn serve<Q: DeserializeOwned, A: Serialize>(max_memory: Option<u64>, mut ans
     let limit = |n| sys::Rlimit { current: Some(n), maximum: Some(n) };
     if let Some(n) = max_memory { sys::setrlimit(sys::Resource::Data, limit(n))?; }
     sys::setrlimit(sys::Resource::Core, limit(0))?;
-    let _ = sys::nice(10);
 
     // L'entrée fermée veut dire que le parent est mort, même au milieu d'une lecture. (Le
     // signal de mort du parent suit le FIL qui a lancé l'enfant, pas le processus.)
@@ -53,7 +58,9 @@ pub fn serve<Q: DeserializeOwned, A: Serialize>(max_memory: Option<u64>, mut ans
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
         while let Ok(frame) = read_frame(&mut input) { let _ = send.send(frame); }
-        let _ = sys::kill_current_process_group(sys::Signal::KILL);
+        // Lancé à la main, l'enfant est dans le groupe de quelqu'un d'autre.
+        if sys::getpgrp() == sys::getpid() { let _ = sys::kill_current_process_group(sys::Signal::KILL); }
+        std::process::exit(0)
     });
     for (body, bytes) in requests {
         let (value, bytes) = answer(serde_json::from_slice(&body)?, bytes);

@@ -1,7 +1,7 @@
 //! `fouine-ocr <gpu|cpu> <fils> <dossier des modèles>` : reçoit des images, rend leurs lignes.
 //! Se parle par `fouine_engine::Ocr`, jamais à la main.
 use fouine_engine::{PageRequest, ReadLine, models};
-use fouine_extract::process::serve;
+use fouine_extract::process::{background, serve};
 use image::RgbImage;
 use oar_ocr::core::config::{OrtExecutionProvider as Provider, OrtSessionConfig};
 use oar_ocr::prelude::*;
@@ -15,6 +15,7 @@ const TOGETHER: usize = 8;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [device, threads, dir] = &args[..] else { eprintln!("fouine-ocr is started by fouine"); std::process::exit(64) };
+    background();
     let mut engine = None;
     let end = serve(None, |request: Option<PageRequest>, pixels| {
         let answer = match request {

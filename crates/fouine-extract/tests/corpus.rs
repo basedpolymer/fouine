@@ -131,3 +131,22 @@ fn pdf_plan_etiquettes_et_identifiants() {
     assert_eq!((meta.doi.as_deref(), meta.isbn.as_deref(), meta.title.as_deref()), (Some("10.1021/ja00001a001"), Some("9780306406157"), Some("Essai")));
     assert_eq!(meta.doc_date, Some(1_709_640_000.0));
 }
+
+#[test]
+fn l_image_d_une_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    // La seconde page, tournée et vide. Mêmes longueurs : la table des positions reste juste.
+    let turned = String::from_utf8(pdf()).unwrap().replacen("/Contents 6 0 R", "/Rotate 90     ", 1);
+    std::fs::write(&path, turned).unwrap();
+    let pool = WorkerPool::new(&reader(), 1, ExtractOptions::default()).unwrap();
+    let draw = |page| pool.render(&path, "pdf", page, &|| false);
+    let first = draw(1).unwrap();
+    assert_eq!((first.width, first.height, first.pixels.len()), (1275, 1650, 1275 * 1650 * 3));
+    // Des lettres noires sur du blanc, en haut à gauche, là où le texte est posé.
+    let dark = |y0: usize, y1: usize| first.pixels[y0 * 1275 * 3..y1 * 1275 * 3].iter().filter(|p| **p < 100).count();
+    assert!(dark(150, 260) > 500 && dark(300, 1650) == 0 && first.pixels[0] == 255);
+    let second = draw(2).unwrap();
+    assert_eq!((second.width, second.height), (1650, 1275));
+    assert!(matches!(draw(3), Err(FouineError::Ocr(_))) && matches!(draw(0), Err(FouineError::Ocr(_))));
+}

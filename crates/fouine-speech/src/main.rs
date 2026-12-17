@@ -1,7 +1,7 @@
 //! `fouine-speech <gpu|cpu> <fils> <modèle>` : reçoit du son, rend des mots et leurs instants.
 //! Se parle par `fouine_engine::Speech`, jamais à la main.
 use fouine_engine::{Heard, SpeechRequest, Word};
-use fouine_extract::process::serve;
+use fouine_extract::process::{background, serve};
 use std::path::Path;
 use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, Session, SessionOptions, TimestampKind, devices};
 
@@ -12,6 +12,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [device, threads, model] = &args[..] else { eprintln!("fouine-speech is started by fouine"); std::process::exit(64) };
     if std::env::var_os("FOUINE_ENGINE_LOG").is_none() { transcribe_cpp::disable_logging(); }
+    background();
     let mut engine = None;
     let end = serve(None, |request: Option<SpeechRequest>, sound| {
         let answer = match request {

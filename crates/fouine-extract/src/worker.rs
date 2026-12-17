@@ -27,6 +27,7 @@ enum Answer { Text(Box<Extraction>), Image { width: u32, height: u32 }, Media(Me
 /// Boucle du lecteur : demandes sur l'entrée standard, réponses sur la sortie standard.
 pub fn worker_main() -> ! {
     std::panic::set_hook(Box::new(|_| {}));
+    process::background();
     let _ = process::serve(Some(MAX_MEMORY), |request: Request, _| {
         let (path, ext) = (Path::new(&request.path), request.ext.as_str());
         let done = std::panic::catch_unwind(|| match request.task {
