@@ -1,5 +1,5 @@
 //! Ce que l'application sait, et ce que font les gestes.
-use crate::moteur::{Carnet, Contenu, Doc, Filtre, Genre, Moteur, Nouvelle, Ouvre, Reponse, mots_tapes};
+use crate::moteur::{Mise, Carnet, Contenu, Doc, Filtre, Genre, Moteur, Nouvelle, Ouvre, Reponse, mots_tapes};
 use crate::pdf::{File, Rendu};
 use crate::theme::{Choix, Theme};
 use fouine_core::{Passage, cite};
@@ -16,7 +16,9 @@ pub enum Colonne { Resultats, Carnet }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Panneau { Filtres, Citer, Apparence }
 
-pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub marques: Vec<Range<usize>> }
+pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub marques: Vec<Range<usize>>,
+    /// Haut de chaque octet du texte, en points depuis le haut de la page.
+    hauts: Vec<(u32, f32)> }
 
 pub struct Etat {
     pub moteur: Moteur, pub pdf: File,
@@ -24,6 +26,8 @@ pub struct Etat {
     pub colonne: Colonne, pub panneau: Option<Panneau>, pub copies: HashSet<i64>,
     pub doc: Option<Doc>, pub feuilles: HashMap<u32, Feuille>, tour: u64, demandees: Vec<(u32, u32)>,
     pub page: u32, pub zoom: f32, pub haut: f32, pub zone: [f32; 2], pub echelle: Cell<f32>, vise: Option<(u32, f64)>,
+    /// Page dont on attend le texte pour amener son passage à l'écran.
+    attendu: Option<u32>,
     pub passages: Vec<Passage>, pub choisi: String, pub dit: Option<(String, f64)>,
     pub apparence: Choix, pub noctalia: Option<[Theme; 2]>,
 }
@@ -37,7 +41,7 @@ impl Etat {
         Self {
             moteur, pdf, saisie, tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats, panneau: None,
             copies: HashSet::new(), doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], page: 1, zoom: 1., haut: 0., zone: [800., 700.],
-            echelle: Cell::new(1.), vise: None, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::default(), noctalia: crate::theme::noctalia(),
+            echelle: Cell::new(1.), vise: None, attendu: None, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::default(), noctalia: crate::theme::noctalia(),
         }
     }
 
@@ -50,14 +54,22 @@ impl Etat {
     }
     pub fn saisie_changee(&mut self) { if *self.saisie.text != *self.tape { self.relance(); } }
     pub fn remplace(&mut self, texte: &str) { self.saisie = TextEdit::new(texte); self.saisie.focused = true; self.relance(); }
-    pub fn filtre(&mut self, f: Filtre) {
+    pub fn filtre(&mut self, f: Filtre, tx: &mut Tx) {
         let etait = self.filtres.contains(&f);
         self.filtres.retain(|x| x.0 != f.0);
         if !etait { self.filtres.push(f); }
         self.panneau = None;
         self.relance();
+        // La frappe continue là où elle en était.
+        self.saisie.focused = true;
+        tx.focus("q", false);
     }
-    pub fn sans_filtre(&mut self, g: Genre) { self.filtres.retain(|x| x.0 != g); self.relance(); }
+    pub fn sans_filtre(&mut self, g: Genre, tx: &mut Tx) {
+        self.filtres.retain(|x| x.0 != g);
+        self.relance();
+        self.saisie.focused = true;
+        tx.focus("q", false);
+    }
 
     pub fn recoit(&mut self, n: Nouvelle, tx: &mut Tx) {
         tx.instant();
@@ -122,13 +134,15 @@ impl Etat {
             }
             Rendu::Page { tour, page, largeur, hauteur, rgba, texte } if tour == self.tour => {
                 let Some(Doc { contenu: Contenu::Pdf { tailles }, formes, .. }) = &self.doc else { return };
-                let f = self.feuilles.entry(page).or_insert_with(|| Feuille { image: Pixels::new(), texte: None, marques: vec![] });
+                let f = self.feuilles.entry(page).or_insert_with(|| Feuille { image: Pixels::new(), texte: None, marques: vec![], hauts: vec![] });
                 f.image.set(largeur, hauteur, rgba);
                 if let Some((s, boites)) = texte {
                     let t = tailles[page as usize - 1];
                     f.marques = formes.dans(&s);
+                    f.hauts = s.char_indices().zip(&boites).filter(|(_, b)| b[3] > 0.).map(|((i, _), b)| (i as u32, b[1])).collect();
                     f.texte = Some(PositionedText::new(s, boites).view_box(t.0, t.1));
                 }
+                if self.attendu == Some(page) { self.montre_passage(page, tx); }
             }
             Rendu::Echec { tour, motif } if tour == self.tour => {
                 // Le fichier ne s'ouvre pas : son texte est dans l'index.
@@ -166,7 +180,13 @@ impl Etat {
         ici != std::mem::replace(&mut self.page, ici)
     }
 
-    pub fn defile(&mut self, haut: f32) -> bool { if haut == self.haut { return false } self.haut = haut; self.demande() }
+    pub fn defile(&mut self, haut: f32, tx: &mut Tx) -> bool {
+        // Une liste de pages qui vient d'apparaître s'annonce en haut, parfois après le saut demandé.
+        if haut == 0. && self.haut > 0. && self.vise.is_some_and(|v| tx.clock() - v.1 < 0.4) { tx.scroll_to_instant("defile", 0., self.haut); return false }
+        if haut == self.haut { return false }
+        self.haut = haut; self.attendu = None;
+        self.demande()
+    }
 
     pub fn redimensionne(&mut self, zone: [f32; 2], tx: &mut Tx) {
         if zone == self.zone { return }
@@ -183,6 +203,7 @@ impl Etat {
     pub fn va(&mut self, page: u32, tx: &mut Tx) {
         let Some(d) = &self.doc else { return };
         self.page = page.clamp(1, d.n.max(1));
+        self.vise = Some((self.page, tx.clock()));
         match &d.contenu {
             Contenu::Attente => {}
             Contenu::Pdf { .. } => {
@@ -190,12 +211,36 @@ impl Etat {
                 self.haut = (0..i).map(|i| self.taille(i)[1] + ECART).sum();
                 tx.scroll_to_instant("defile", 0., self.haut);
                 self.demande();
+                self.attendu = Some(self.page);
+                self.montre_passage(self.page, tx);
             }
-            Contenu::Texte { .. } => {
-                self.vise = Some((self.page, tx.clock()));
-                tx.scroll_key_to(format!("p{}", self.rang(self.page)), 0.);
+            Contenu::Texte { pages, mise } => {
+                let i = self.rang(self.page);
+                let loin = pages.get(i).is_some_and(|(_, t)| self.hauteur_avant(t, *mise, &d.formes) > self.zone[1] * 0.75);
+                if loin { tx.scroll_key_to(format!("p{i}/m{i}"), (self.zone[1] * 0.3).round()) } else { tx.scroll_key_to(format!("p{i}"), 0.) }
             }
         }
+    }
+    /// Descend jusqu'au premier mot surligné quand le haut de la page ne le montre pas.
+    fn montre_passage(&mut self, page: u32, tx: &mut Tx) {
+        let Some(f) = self.feuilles.get(&page) else { return };
+        let Some(t) = &f.texte else { return };
+        self.attendu = None;
+        let Some(m) = premiere(t.text(), &f.marques) else { return };
+        let Some(points) = f.hauts.iter().find(|(i, _)| *i as usize >= m.start).map(|x| x.1) else { return };
+        let Some(Doc { contenu: Contenu::Pdf { tailles }, .. }) = &self.doc else { return };
+        let y = points * self.largeur() / tailles[page as usize - 1].0.max(1.);
+        if y < self.zone[1] * 0.75 { return }
+        self.haut = ((0..page as usize - 1).map(|i| self.taille(i)[1] + ECART).sum::<f32>() + y - self.zone[1] * 0.3).round();
+        tx.scroll_to_instant("defile", 0., self.haut);
+        self.demande();
+    }
+    /// Estimation : assez pour savoir si un mot est sous le bas de l'écran.
+    fn hauteur_avant(&self, texte: &str, mise: Mise, formes: &crate::surligne::Formes) -> f32 {
+        let Some(m) = formes.dans(texte).into_iter().next() else { return 0. };
+        let (ligne, car) = if mise == Mise::Code { (22., 8.8) } else { (30., 8.6) };
+        let par_ligne = (self.largeur() * 0.8 / (car * self.zoom)).max(10.);
+        texte[..m.start].split('\n').map(|l| (l.chars().count() as f32 / par_ligne).ceil().max(0.4) * ligne * self.zoom).sum()
     }
     /// Une page de texte passe sous la ligne de lecture.
     pub fn lit(&mut self, page: u32, quand: f64) {
@@ -226,11 +271,11 @@ impl Etat {
     /// La phrase du premier mot surligné de la page.
     fn phrase_touchee(&self) -> Option<String> {
         let d = self.doc.as_ref()?;
-        let page: &str = match &d.contenu {
-            Contenu::Texte { pages, .. } => &pages.get(self.rang(self.page))?.1,
-            _ => self.feuilles.get(&self.page)?.texte.as_ref()?.text(),
+        let (page, coupee): (&str, bool) = match &d.contenu {
+            Contenu::Texte { pages, mise } => (&pages.get(self.rang(self.page))?.1, *mise == Mise::Coupee),
+            _ => (self.feuilles.get(&self.page)?.texte.as_ref()?.text(), true),
         };
-        phrase(page, d.formes.dans(page).first()?.clone())
+        phrase(page, premiere(page, &d.formes.dans(page))?, coupee)
     }
     pub fn citation(&self) -> Option<String> {
         let d = self.doc.as_ref()?;
@@ -283,14 +328,42 @@ impl Etat {
     pub fn bascule(&mut self, p: Panneau) { self.panneau = if self.panneau == Some(p) { None } else { Some(p) }; }
 }
 
-/// La phrase qui contient `r`, sur une ligne, 400 caractères au plus.
-fn phrase(page: &str, r: Range<usize>) -> Option<String> {
+/// Où finit l'en-tête courant d'une page imprimée (« 58 CHAPTER 2 »), 0 s'il n'y en a pas.
+fn fin_entete(page: &str) -> usize {
+    let debut = page.len() - page.trim_start().len();
+    let fin = page[debut..].find('\n').map_or(page.len(), |i| debut + i);
+    let l = page[debut..fin].trim();
+    let chiffre = |m: Option<&str>| m.is_some_and(|m| m.chars().all(|c| c.is_ascii_digit() || "ivxlc".contains(c)));
+    let mots = l.split_whitespace().count();
+    let majuscules = l.chars().any(char::is_alphabetic) && !l.chars().any(char::is_lowercase);
+    if mots > 0 && mots < 14 && (majuscules || chiffre(l.split_whitespace().next()) || chiffre(l.split_whitespace().last())) { fin } else { 0 }
+}
+/// Le premier mot touché, celui de l'en-tête courant en dernier recours.
+fn premiere(page: &str, marques: &[Range<usize>]) -> Option<Range<usize>> {
+    let fin = fin_entete(page);
+    marques.iter().find(|m| m.start >= fin).or(marques.first()).cloned()
+}
+
+/// La phrase qui contient `r`, sur une ligne, 400 caractères au plus. `coupee` : les retours à la
+/// ligne tombent au hasard ; sinon chacun finit un paragraphe.
+fn phrase(page: &str, r: Range<usize>, coupee: bool) -> Option<String> {
+    let entete = fin_entete(page);
+    let bord = if coupee && r.start >= entete { entete } else if coupee { 0 } else { page[..r.start].rfind('\n').map_or(0, |i| i + 1) };
+    let arret = if coupee { page.len() } else { page[r.end..].find('\n').map_or(page.len(), |i| r.end + i) };
+    let (page, r) = (&page[bord..arret], r.start - bord..r.end - bord);
     let fin = |c: char| matches!(c, '.' | '!' | '?' | '…');
     let blanc = |s: &str| s.starts_with(char::is_whitespace);
     let debut = page[..r.start].char_indices().rev().find(|(i, c)| fin(*c) && blanc(&page[i + c.len_utf8()..])).map_or(0, |(i, c)| i + c.len_utf8());
     let bout = page[r.end..].char_indices().find(|(i, c)| fin(*c) && (blanc(&page[r.end + i + c.len_utf8()..]) || r.end + i + c.len_utf8() == page.len()))
         .map_or(page.len(), |(i, c)| r.end + i + c.len_utf8());
-    let s: String = page[debut..bout].split_whitespace().collect::<Vec<_>>().join(" ").replace("- ", "-").chars().take(400).collect();
+    // Un mot coupé en fin de ligne se recolle ; « 2-\ndimensional » garde son trait.
+    let mut recolle = String::new();
+    for l in page[debut..bout].split_inclusive('\n') {
+        let coupe = recolle.trim_end().strip_suffix('-').filter(|a| coupee && a.ends_with(char::is_lowercase) && l.trim_start().starts_with(char::is_lowercase)).map(str::len);
+        match coupe { Some(n) => recolle.truncate(n), None if recolle.trim_end().ends_with('-') => recolle.truncate(recolle.trim_end().len()), None => {} }
+        recolle.push_str(if recolle.ends_with('-') || coupe.is_some() { l.trim_start() } else { l });
+    }
+    let s: String = recolle.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
     (!s.is_empty()).then_some(s)
 }
 
@@ -300,6 +373,12 @@ mod tests {
     fn la_phrase_du_mot() {
         let p = "Un début. La valeur 3.14 de la\ndiffusion est connue. La suite";
         let i = p.find("diffusion").unwrap();
-        assert_eq!(super::phrase(p, i..i + 9).unwrap(), "La valeur 3.14 de la diffusion est connue.");
+        let mots = "Des homo-\ntopies en 2-\ndimension ici.";
+        assert_eq!(super::phrase(mots, 0..3, true).unwrap(), "Des homotopies en 2-dimension ici.");
+        let livre = "58 CHAPTER 2. DIFFUSION\nsuite de la diffusion. Fin";
+        let m = super::premiere(livre, &[14..23, 36..45]).unwrap();
+        assert_eq!(super::phrase(livre, m, true).unwrap(), "suite de la diffusion.");
+        assert_eq!(super::phrase(p, i..i + 9, true).unwrap(), "La valeur 3.14 de la diffusion est connue.");
+        assert_eq!(super::phrase(p, i..i + 9, false).unwrap(), "diffusion est connue.");
     }
 }

@@ -37,10 +37,34 @@ impl Theme {
     }
 }
 
-/// La palette choisie dans Noctalia, claire puis sombre. `None` si Noctalia n'est pas là.
-pub fn noctalia() -> Option<[Theme; 2]> {
+/// La palette de Noctalia, claire puis sombre. `None` si Noctalia n'est pas là.
+pub fn noctalia() -> Option<[Theme; 2]> { communautaire().or_else(appliquee) }
+
+/// Les couleurs que Noctalia applique en ce moment aux applications GTK : le seul endroit où se
+/// lisent ses palettes intégrées et celles tirées du fond d'écran. Un seul mode, donc deux fois le même.
+fn appliquee() -> Option<[Theme; 2]> {
+    let dir = std::env::var_os("XDG_CONFIG_HOME").map(Into::into).unwrap_or_else(|| fouine_core::paths::home().join(".config"));
+    let t = depuis_css(&std::fs::read_to_string(dir.join("gtk-4.0/noctalia.css")).ok()?)?;
+    Some([t, t])
+}
+fn depuis_css(css: &str) -> Option<Theme> {
+    let c = |nom: &str| {
+        let v = css.lines().find_map(|l| l.trim().strip_prefix("@define-color ")?.strip_prefix(nom)?.strip_prefix(' '))?;
+        let n = u32::from_str_radix(v.trim().strip_prefix('#')?.get(..6)?, 16).ok()?;
+        Some((hex(n), (n >> 16 & 255) * 3 + (n >> 8 & 255) * 6 + (n & 255)))
+    };
+    let ((fond, clarte), (encre, _), (haut, _), (accent, _), (sur, _)) =
+        (c("window_bg_color")?, c("window_fg_color")?, c("card_bg_color")?, c("accent_bg_color")?, c("accent_fg_color")?);
+    let sombre = clarte < 1280;
+    let loin = if sombre { Color::BLACK } else { Color::WHITE };
+    Some(Theme { bureau: if sombre { fond.mix(loin, 0.3) } else { haut }, panneau: if sombre { fond } else { fond.mix(haut, 0.5) }, papier: if sombre { fond.mix(haut, 0.35) } else { fond },
+        encre, doux: encre.mix(fond, 0.3), trait_: fond.mix(encre, 0.16), choix: if sombre { haut } else { fond }, surligneur: accent, sur, sombre })
+}
+
+fn communautaire() -> Option<[Theme; 2]> {
     let dir = std::env::var_os("XDG_STATE_HOME").map(Into::into).unwrap_or_else(|| fouine_core::paths::home().join(".local/state")).join("noctalia");
     let reglages = std::fs::read_to_string(dir.join("settings.toml")).ok()?;
+    reglages.lines().find_map(|l| l.trim().strip_prefix("source")).filter(|v| v.contains("\"community\""))?;
     let nom = reglages.lines().find_map(|l| l.trim().strip_prefix("community_palette")?.split('"').nth(1))?;
     let fichier = dir.join("community-palettes").join(format!("{}.json", nom.replace(' ', "%20")));
     let v: Value = serde_json::from_slice(&std::fs::read(fichier).ok()?).ok()?;
