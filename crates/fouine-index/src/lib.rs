@@ -78,7 +78,7 @@ pub fn ocr_priority(ext: &str, pages: u32, pinned: bool) -> i64 {
 
 struct Target { id: i64, record: DocRecord, mount: PathBuf, pinned: bool }
 
-enum Message { Reading(usize), Read(usize, Result<Extraction>) }
+enum Message { Reading(usize), Read(usize, Box<Result<Extraction>>) }
 
 impl Pass<'_> {
     /// `Err` : la base, le verrou, ou un volume débranché en cours de lecture. Ce qui ne concerne
@@ -167,7 +167,7 @@ impl Pass<'_> {
                     if options.deadline.is_some_and(|d| Instant::now() >= d) { left.fetch_add(1, Ordering::Relaxed); continue }
                     if send.send(Message::Reading(n)).is_err() { return }
                     let read = self.read(t, stop);
-                    if send.send(Message::Read(n, read)).is_err() { return }
+                    if send.send(Message::Read(n, Box::new(read))).is_err() { return }
                 });
             }
             drop(send);
@@ -176,7 +176,7 @@ impl Pass<'_> {
                 if fatal.is_some() { continue }
                 let (n, read) = match message {
                     Message::Reading(n) => { observe(Event::Reading { rel_path: &targets[n].record.rel_path }); continue }
-                    Message::Read(n, read) => (n, read),
+                    Message::Read(n, read) => (n, *read),
                 };
                 let t = &targets[n];
                 match self.file(t, read) {

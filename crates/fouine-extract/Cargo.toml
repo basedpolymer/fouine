@@ -20,7 +20,11 @@ chardetng = "1"
 whatlang = "0.18"
 quick-xml = "0.42"
 html-escape = "0.2"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+flate2.workspace = true
+unicode-normalization.workspace = true
+
 
 [dev-dependencies]
 tempfile.workspace = true
-unicode-normalization.workspace = true
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }

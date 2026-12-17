@@ -2,6 +2,8 @@
 //!
 //! Chaque lecture tourne dans un processus à part ([`WorkerPool`]) : PDFium n'est pas
 //! réentrant, et un fichier piégé ne doit emporter ni bloquer la passe.
+mod archive;
+mod cite;
 mod date;
 mod decode;
 mod guard;
@@ -10,7 +12,9 @@ mod lang;
 mod paginate;
 mod pdf;
 mod plain;
+mod tool;
 mod worker;
+mod xml;
 
 pub use date::parse as parse_date;
 pub use pdf::check_pdfium;
@@ -37,18 +41,22 @@ struct Format {
     read: Read,
     /// Pages fabriquées par Fouine : soumises à `max_split_pages`.
     split: bool,
+    /// Livres et articles : le DOI ou l'ISBN des premières pages est le leur. Celui d'un courriel
+    /// ou d'une note désigne un autre document.
+    cited: bool,
     when: When,
 }
 
 const fn format(exts: &'static [&'static str], read: Read, split: bool) -> Format {
-    Format { exts, read, split, when: When::Always }
+    Format { exts, read, split, cited: false, when: When::Always }
 }
+const fn cited(format: Format) -> Format { Format { cited: true, ..format } }
 
 const FORMATS: &[Format] = &[
     format(plain::DOCUMENTS, plain::read_document, true),
     format(plain::SOURCES, plain::read_source, true),
     format(&["html", "htm"], html::read, true),
-    format(&["pdf"], pdf::read, false),
+    cited(format(&["pdf"], pdf::read, false)),
 ];
 
 impl Format {
@@ -72,5 +80,7 @@ pub fn extract(path: &Path, ext: &str, options: &ExtractOptions) -> Result<Extra
     if format.split { paginate::cap_pages(&mut out, options.limits.max_split_pages); }
     for page in &mut out.pages { paginate::fold_typography(&mut page.text); }
     if !out.pages.is_empty() { out.meta.lang = Some(detect_language(&out.pages)); }
+    if format.cited { cite::identify(&mut out.meta, &out.pages, out.page_count); }
+    out.meta.fingerprint = cite::fingerprint(&out.pages);
     Ok(out)
 }

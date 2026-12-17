@@ -80,7 +80,7 @@ enum Failure {
     Cancelled,
 }
 
-struct Reader { child: Child, input: ChildStdin, output: ChildStdout, served: usize }
+struct Reader { child: Child, input: ChildStdin, output: ChildStdout, served: usize, reaped: bool }
 
 impl Reader {
     fn start(program: &Path) -> io::Result<Self> {
@@ -88,7 +88,7 @@ impl Reader {
         let mut child = Command::new(program).arg(WORKER_ARG).process_group(0)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let (input, output) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-        Ok(Self { child, input, output, served: 0 })
+        Ok(Self { child, input, output, served: 0, reaped: false })
     }
 
     fn ask(&mut self, request: &Request, limit: Duration, stop: &(dyn Fn() -> bool + Sync)) -> Result<Result<Extraction>, Failure> {
@@ -125,6 +125,8 @@ impl Reader {
 
     fn autopsy(&mut self) -> Failure {
         self.kill();
+        // Une fois ramassé, son numéro peut servir à un autre : ne plus jamais le tuer.
+        self.reaped = true;
         Failure::Died(match self.child.wait() {
             Ok(status) => status.signal().map_or_else(|| status.to_string(), |s| format!("signal {s}")),
             Err(e) => e.to_string(),
@@ -134,6 +136,7 @@ impl Reader {
 
 impl Drop for Reader {
     fn drop(&mut self) {
+        if self.reaped { return; }
         self.kill();
         let _ = self.child.wait();
     }
