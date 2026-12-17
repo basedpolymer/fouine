@@ -25,6 +25,14 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   `pdfium-render`, sa bibliothèque est chargée à l'exécution.
 - PDFium se lit CARACTÈRE PAR CARACTÈRE : `text().all()` coupe des fins de ligne.
 
+- **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
+  étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet
+  de passages, citations BibTeX (DOI, ISBN), doublons regroupés.
+- Ces nouveautés vivent dans des tables AJOUTÉES au schéma 10, sans changer les siennes. Un index
+  venu du Mac ne les a pas : il se lit quand même.
+- Ligatures (ﬁ) et chiffres en indice (H₂SO₄) s'écrivent en caractères simples, dans l'index comme
+  dans la requête.
+
 ## Style
 
 Commentaires en français, courts : le pourquoi, jamais l'historique ni le numéro de lot. Sortie de
