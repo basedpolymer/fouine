@@ -31,7 +31,7 @@ mod worker;
 mod xml;
 
 pub use date::parse as parse_date;
-pub use pdf::check_pdfium;
+pub use pdf::{check_pdfium, pdfium};
 pub use lang::detect_language;
 pub use worker::{WORKER_ARG, WorkerPool, worker_main};
 
