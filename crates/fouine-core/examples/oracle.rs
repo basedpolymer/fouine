@@ -1,0 +1,113 @@
+//! Rejoue les requêtes de la version Swift et compare les réponses, sans rien afficher du
+//! contenu : `cargo run --release --example oracle -- <fouine.db> <oracle/> [série]`.
+//! Sans oracle : `-- <fouine.db> --bench <requêtes.txt>` ne relève que les temps.
+use fouine_core::query::{digest::DigestOptions, explain, parser};
+use fouine_core::{FacetKey, FuzzyMode, FuzzyScope, Store};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let store = Store::open_immutable(Path::new(&args[0])).unwrap();
+    if args[1] == "--bench" { return bench(&store, &args[2]) }
+    let dir = Path::new(&args[1]);
+    let index: Value = serde_json::from_slice(&std::fs::read(dir.join("index.json")).unwrap()).unwrap();
+    let (mut tally, mut times): (BTreeMap<String, Tally>, Vec<(f64, f64)>) = Default::default();
+    for e in index.as_array().unwrap() {
+        let file = e["file"].as_str().unwrap();
+        let series = file.rsplit_once('-').unwrap().0;
+        if args.get(2).is_some_and(|s| s != series) { continue }
+        let options: Vec<&str> = e["options"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
+        let t = tally.entry(series.into()).or_default();
+        t.n += 1;
+        let ours = run(&store, e["query"].as_str().unwrap(), &options);
+        let theirs: Option<Value> = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).ok();
+        match (ours, theirs) {
+            (Ok(a), Some(b)) => {
+                times.push((a["elapsed_ms"].as_f64().unwrap(), b["elapsed_ms"].as_f64().unwrap()));
+                let d = differences(&a, &b);
+                if d.is_empty() { t.same += 1; } else { println!("{file}: {}", d.join(" ; ")); }
+            }
+            (Err(_), None) => t.same += 1,
+            (a, b) => println!("{file}: réponse {} ici, {} là-bas", a.is_ok(), b.is_some()),
+        }
+    }
+    for (s, t) in &tally { println!("{s:24} {}/{} identiques", t.same, t.n); }
+    let sum = |f: fn(&(f64, f64)) -> f64| { let mut v: Vec<f64> = times.iter().map(f).collect(); v.sort_by(f64::total_cmp); v };
+    for (who, v) in [("rust", sum(|t| t.0)), ("swift", sum(|t| t.1))] { if !v.is_empty() { spread(who, &v); } }
+}
+
+#[derive(Default)]
+struct Tally { n: usize, same: usize }
+
+fn spread(who: &str, v: &[f64]) {
+    println!("{who:6} médiane {:.1} ms, 90 % {:.1} ms, pire {:.1} ms", v[v.len() / 2], v[v.len() * 9 / 10], v[v.len() - 1]);
+}
+
+fn run(store: &Store, input: &str, options: &[&str]) -> Result<Value, fouine_core::FouineError> {
+    let mut q = parser::query(input)?;
+    (q.limit, q.snippet_words) = (10, fouine_core::query::AGENT_SNIPPET_WORDS);
+    let mut o = DigestOptions::default();
+    let mut it = options.iter();
+    while let Some(opt) = it.next() {
+        match *opt {
+            "--limit" => q.limit = it.next().unwrap().parse().unwrap(),
+            "--offset" => q.offset = it.next().unwrap().parse().unwrap(),
+            "--facet" => o.facet = FacetKey::from_name(it.next().unwrap()),
+            "--fuzzy" => q.fuzzy = match *it.next().unwrap() { "on" => FuzzyMode::On, "off" => FuzzyMode::Off, _ => FuzzyMode::Auto },
+            "--fuzzy-scope" => q.fuzzy_scope = if *it.next().unwrap() == "all" { FuzzyScope::All } else { FuzzyScope::OcrOnly },
+            "--no-proximity" => q.ranking_boosts = false,
+            "--no-morphology" => q.morphology = false,
+            "--no-diversity" => q.diversify_documents = false,
+            "--no-typed-form" => q.typed_form_boost = false,
+            "--no-quorum" => q.quorum = false,
+            "--no-demote-toc" => q.demote_table_of_contents = false,
+            o => panic!("option inconnue {o}"),
+        }
+    }
+    Ok(store.digest(&q, &explain::words_of(input), o)?.json())
+}
+
+/// Ce qui diffère, nommé mais jamais cité.
+fn differences(a: &Value, b: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for k in ["total_pages", "total_docs", "totals_approximate", "quorum", "fuzzy_fallback", "fuzzy_expanded", "next_offset", "name_matches", "note"] {
+        if a[k] != b[k] { out.push(if a[k].is_string() || b[k].is_string() { k.to_string() } else { format!("{k} {} / {}", a[k], b[k]) }); }
+    }
+    // L'origine « ocr_accurate » s'appelle « ocr », comme dans le filtre.
+    let facets = |v: &Value| serde_json::from_str::<BTreeMap<String, BTreeMap<String, i64>>>(&v["facets"].to_string().replace("ocr_accurate", "ocr")).ok();
+    if facets(a) != facets(b) { out.push("facettes".into()); }
+    let hits = |v: &Value| v["hits"].as_array().unwrap().clone();
+    let (a, b) = (hits(a), hits(b));
+    let key = |h: &Value| (h["doc_id"].as_i64(), h["page"].as_i64());
+    let (ka, kb): (Vec<_>, Vec<_>) = (a.iter().map(key).collect(), b.iter().map(key).collect());
+    if ka != kb {
+        let common = ka.iter().filter(|k| kb.contains(k)).count();
+        let first = ka.iter().zip(&kb).position(|(x, y)| x != y).unwrap_or(ka.len().min(kb.len()));
+        out.push(format!("ordre : {common}/{} pages communes, premier écart au rang {}", kb.len(), first + 1));
+    }
+    for k in ["snippet", "relevance_pct", "why", "source", "slide", "embedded_image", "time_seconds", "fuzzy_distance"] {
+        let n = a.iter().filter(|x| b.iter().any(|y| key(x) == key(y) && x[k] != y[k])).count();
+        if n > 0 { out.push(format!("{k} : {n}")); }
+    }
+    out
+}
+
+fn bench(store: &Store, file: &str) {
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut times = Vec::new();
+    for q in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let mut best = f64::INFINITY;
+        for _ in 0..3 {
+            let t = Instant::now();
+            run(store, q, &["--limit", "50"]).unwrap();
+            best = best.min(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("{best:8.1} ms  {q}");
+        times.push(best);
+    }
+    times.sort_by(f64::total_cmp);
+    spread("rust", &times);
+}
