@@ -1,11 +1,11 @@
 //! `fouine crawl`, `fouine extract`, `fouine index` : la passe, racontée ligne à ligne.
-use crate::{expand, open_writer, out, roots, say, usage};
+use crate::{daemon, expand, open_writer, out, roots, say, usage};
 use clap::Args;
 use fouine_core::settings::{self, Kind};
-use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Settings, Store, paths};
-use fouine_extract::{ExtractOptions, MEDIA_EXTENSIONS, WorkerPool, supported_extensions};
-use fouine_index::{Event, Options, Pass};
-use std::collections::BTreeSet;
+use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Store, paths};
+use fouine_daemon::Request;
+use fouine_extract::WorkerPool;
+use fouine_index::{Event, Options, Pass, Reading};
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::process::exit;
@@ -89,18 +89,10 @@ pub fn document(store: &Store, asked: &str) -> Result<i64> {
     usage(format!("no indexed document matches {asked} — `fouine crawl` discovers new files, `fouine why <path>` says why one is left out"))
 }
 
-/// Ce que les réglages disent de la lecture.
-pub struct Reading { pub options: ExtractOptions, pub extensions: BTreeSet<&'static str>, pub jobs: usize, pub pinned: BTreeSet<i64> }
-
-impl Reading {
-    pub fn load(store: &Store) -> Self {
-        let s = Settings::load(Some(store));
-        for w in &s.warnings { out::warn(w); }
-        let options = ExtractOptions { images: s.bool(&settings::EXTRACT_IMAGES), media: s.bool(&settings::EXTRACT_MEDIA),
-            transcribe_minutes: if s.transcribes() { s.int(&settings::TRANSCRIBE_MAX_MINUTES) as u32 } else { 0 }, ..Default::default() };
-        Self { extensions: supported_extensions(&options), options, jobs: s.int(&settings::EXTRACT_JOBS) as usize,
-               pinned: s.ids(&settings::PINNED_ROOTS) }
-    }
+pub fn reading(store: &Store) -> Reading {
+    let r = Reading::load(store, &settings::EXTRACT_JOBS);
+    for w in &r.warnings { out::warn(w); }
+    r
 }
 
 /// `--jobs` ramené aux bornes du réglage, et dit.
@@ -114,11 +106,11 @@ pub fn jobs(asked: usize, setting: &settings::Spec) -> usize {
 fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnce(&mut Options)) -> Result<()> {
     let deadline = limits.budget_minutes.map(|m| Instant::now() + Duration::from_secs(m.saturating_mul(60).min(1 << 32)));
     if roots.is_empty() { say!("no active root"); return Ok(()) }
-    let reading = Reading::load(store);
+    let reading = reading(store);
     let mut options = Options { crawl: true, extract: true, only: None, jobs: limits.jobs.map_or(reading.jobs, |n| jobs(n, &settings::EXTRACT_JOBS)), deadline, consolidate: true,
                                 pinned_roots: reading.pinned, role: LockRole::Cli };
     adjust(&mut options);
-    if options.extract && options.only.is_none() { store.refresh_transcription(MEDIA_EXTENSIONS, reading.options.transcribe_minutes)?; }
+    if let Some(end) = delegate(store, roots, limits, &options) { return end }
 
     let readers = WorkerPool::new(&this_program()?, options.jobs, reading.options)?;
     let stopped = stop_on_signal();
@@ -150,6 +142,39 @@ fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnc
     if let Some((_, e)) = sum.root_failures.first() { exit(e.exit_code()) }
     if c.left > 0 { return Err(FouineError::BudgetExhausted { remaining: c.left }) }
     Ok(())
+}
+
+/// Quand fouined tourne, lui seul écrit : il fait la passe, la commande la raconte.
+fn delegate(store: &Store, roots: &[RootRecord], limits: &Limits, o: &Options) -> Option<Result<()>> {
+    // Toutes : le démon revoit aussi les noms de la machine.
+    let all = enabled(store).is_ok_and(|all| all.len() == roots.len());
+    let roots = if all { vec![] } else { roots.iter().map(|r| r.id).collect() };
+    let request = Request::Index { roots, crawl: o.crawl, extract: o.extract, only: o.only };
+    let mut progress = Progress::new();
+    let mut told = false;
+    let r = daemon::pass(&request, |s| {
+        if !std::mem::replace(&mut told, true) && (limits.jobs.is_some() || limits.budget_minutes.is_some()) {
+            out::warn("fouined does this pass, with its own settings: --jobs and --budget-minutes are ignored");
+        }
+        progress.show(|| format!("{}/{} documents", s.done, s.total));
+    })?;
+    progress.clear();
+    for root in &r.roots {
+        match &root.error {
+            Some(e) => eprintln!("fouine: [{}] left as it was: {}", root.label, e.message),
+            None => say!("{}", crawled(&root.label, &root.summary())),
+        }
+    }
+    if let Some(e) = r.error { daemon::refused(e) }
+    let d = r.documents;
+    if d.total == 0 && o.extract { say!("no document to extract"); }
+    if d.total > 0 { say!("extracted {} · pages {} · queued for OCR {} · skipped {} · failed {}", d.extracted, d.pages, d.queued, d.skipped, d.failed); }
+    if r.stopped {
+        eprintln!("fouine: stopped — {} document(s) left, run again to resume", d.total - d.done);
+        exit(130);
+    }
+    if let Some(e) = r.roots.iter().find_map(|r| r.error.as_ref()) { exit(e.code) }
+    Some(Ok(()))
 }
 
 fn crawled(label: &str, s: &CrawlSummary) -> String {

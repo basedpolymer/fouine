@@ -12,8 +12,15 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `surligne.rs` | retrouver sur la page les mots que le moteur a marqués |
 | `theme.rs` | couleurs et caractères ; couleurs de Noctalia |
 
-- **Mise à jour de l'index** : un seul point, `dossiers::met_a_jour`. L'application fait une passe au
-  lancement et après chaque changement de dossier. Le démon prendra la place en remplaçant ce corps.
+- **Mise à jour de l'index** : avec `fouined`, l'application ne lit rien elle-même. Dossiers, exclusions,
+  passe et arrêt lui sont confiés, et `dossiers::suit` traduit l'état qu'il publie. Sans lui, elle fait
+  une passe au lancement et après chaque changement (`dossiers::met_a_jour`). S'il arrive pendant cette
+  passe, elle s'arrête et il prend la suite ; s'il disparaît, elle attend que systemd ait pu le
+  relancer (40 s, 10 en mise au point), puis reprend.
+- **Noms d'ailleurs** : six au plus, sous la liste, repliés ; dépliés d'eux-mêmes quand aucune page ne
+  répond, et Entrée ouvre alors le premier. Ils viennent du démon, sinon du fichier de noms qu'il a
+  laissé, sinon rien. Un filtre posé les cache.
+- **Ouvrir** : `fouine_core::open`, partagé avec `fouine open`.
 - **Un programme, trois rôles** : `fouine-app __read` lit un document, `fouine-app __dessin` dessine
   un PDF, sinon c'est la fenêtre. Un dessinateur qui tombe est relancé ; une page qui le fait tomber
   deux fois reste blanche ; un PDF qui ne s'ouvre pas montre le texte de l'index.
@@ -31,7 +38,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
     [{"t": 1, "type": "tap", "key": "citer"}, {"t": 2, "type": "key", "name": "d", "cmd": true}]
 
 `key` est la clé donnée dans la vue (`.key("citer")`). `--tree arbre.json` écrit ce qui est affiché. Le
-presse-papiers est alors en mémoire, et un sélecteur de dossiers se répond par
+presse-papiers est alors en mémoire, « Ouvrir » écrit la commande au lieu de la lancer, et un sélecteur de dossiers se répond par
 `{"type": "file-dialog", "paths": ["/…"]}`. Toujours avec `FOUINE_DB` : la passe du lancement écrit.
 
 Polices sous licence OFL, dans `polices/`.

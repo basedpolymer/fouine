@@ -1,6 +1,6 @@
 //! Ce que l'application sait, et ce que font les gestes.
 use crate::dossiers::{self, Avancement, Dossier, Dossiers, Ordre};
-use crate::moteur::{Mise, Carnet, Contenu, Doc, Filtre, Genre, Moteur, Nouvelle, Ouvre, Reponse, mots_tapes};
+use crate::moteur::{Ailleurs, Dehors, Mise, Carnet, Contenu, Doc, Filtre, Genre, Moteur, Nouvelle, Ouvre, Reponse, mots_tapes};
 use crate::pdf::{File, Rendu, Texte, calque};
 use crate::surligne::Formes;
 use crate::theme::{Choix, Theme};
@@ -31,6 +31,8 @@ impl Feuille {
         self.texte = Some(PositionedText::new(s, boites).view_box(taille.0, taille.1));
     }
 }
+/// Formats dont les pages sont celles de leur application.
+const PAGINES: [&str; 6] = ["pdf", "ai", "djvu", "cbz", "cbr", "cb7"];
 /// Le seuil de caractères sous lequel la lecture envoie une page à la reconnaissance.
 const SCAN: usize = 100;
 
@@ -52,7 +54,9 @@ pub struct Etat {
     sans_image: HashSet<i64>,
     /// `None` tant que l'index n'a pas répondu ; vide : premier lancement.
     pub dossiers: Option<Vec<Dossier>>, pub avancement: Option<Avancement>, ecrit: Dossiers, rafraichi: f64,
-    pub proposes: Vec<(PathBuf, bool)>,
+    pub proposes: Vec<(PathBuf, bool)>, pub demon: bool,
+    /// Les fichiers que leur nom fait trouver hors des documents lus, et s'ils sont dépliés.
+    pub ailleurs: Vec<Ailleurs>, pub ailleurs_deplie: bool,
     /// Le dossier dont on montre les exclusions, celui qu'on s'apprête à retirer.
     pub deplie: Option<i64>, pub a_retirer: Option<i64>, pub regle: TextEdit,
 }
@@ -60,6 +64,7 @@ pub struct Etat {
 impl Etat {
     pub fn new(moteur: Moteur, pdf: File, ecrit: Dossiers, depart: &str) -> Self {
         moteur.cherche(depart, &[], false);
+        moteur.noms(depart);
         moteur.carnet(Carnet::Relis);
         let mut saisie = TextEdit::new(depart);
         saisie.focused = true;
@@ -67,7 +72,7 @@ impl Etat {
             moteur, pdf, saisie, tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats, panneau: None,
             copies: HashSet::new(), doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], page: 1, zoom: 1., haut: 0., zone: [800., 700.],
             echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, passages: vec![], choisi: String::new(), dit: None, apparence: Choix::lu(), noctalia: crate::theme::noctalia(),
-            sans_image: HashSet::new(), dossiers: None, avancement: None, ecrit, rafraichi: 0., proposes: dossiers::proposes(), deplie: None, a_retirer: None, regle: TextEdit::new(""),
+            demon: false, ailleurs: vec![], ailleurs_deplie: false, sans_image: HashSet::new(), dossiers: None, avancement: None, ecrit, rafraichi: 0., proposes: dossiers::proposes(), deplie: None, a_retirer: None, regle: TextEdit::new(""),
         }
     }
 
@@ -77,6 +82,8 @@ impl Etat {
         self.tape = self.saisie.text.to_string();
         self.colonne = Colonne::Resultats;
         self.moteur.cherche(&self.tape, &self.filtres, false);
+        // Les filtres ne disent rien d'un fichier qui n'a pas été lu.
+        self.moteur.noms(if self.filtres.is_empty() { &self.tape } else { "" });
     }
     pub fn saisie_changee(&mut self) { if *self.saisie.text != *self.tape { self.relance(); } }
     pub fn remplace(&mut self, texte: &str) { self.saisie = TextEdit::new(texte); self.saisie.focused = true; self.relance(); }
@@ -103,6 +110,8 @@ impl Etat {
             Nouvelle::Reponse(r) if r.suite => {
                 // Une erreur passagère ne remplace pas une liste qu'on lit.
                 if r.erreur.is_none() { self.reponse = r; }
+                // Ouvert avant d'être lu : son texte est peut-être arrivé.
+                if let Some(Doc { id, contenu: Contenu::Texte { pages, .. }, .. }) = &self.doc && pages.is_empty() { self.ouvre(*id, None); }
                 if self.doc.is_none() && let Some(g) = self.reponse.groupes.first() { let id = g.doc; self.montre(id); }
             }
             Nouvelle::Reponse(r) => {
@@ -126,6 +135,9 @@ impl Etat {
                 self.dossiers = Some(d);
                 if premiers { self.saisie.focused = true; tx.focus("q", false); self.relance(); }
             }
+            Nouvelle::Demon(oui) => self.demon = oui,
+            Nouvelle::Grandi => self.moteur.cherche(&self.tape, &self.filtres, true),
+            Nouvelle::Ailleurs(mots, v) => if mots == self.tape || v.is_empty() { self.ailleurs = v },
             Nouvelle::Avancement(a) => {
                 let fini = a.is_none() && self.avancement.is_some();
                 self.avancement = a;
@@ -152,6 +164,14 @@ impl Etat {
         let ici = self.doc.as_ref().and_then(|d| g.iter().position(|x| x.doc == d.id));
         let n = ici.map_or(0, |i| i.saturating_add_signed(pas).min(g.len().saturating_sub(1)));
         if let Some(x) = g.get(n) { let id = x.doc; tx.scroll_into_view(format!("g{id}")); self.montre(id); }
+    }
+
+    // Les noms d'ailleurs
+
+    /// Rien dans les pages : les noms se montrent d'eux-mêmes.
+    pub fn rien_trouve(&self) -> bool { self.reponse.requete.is_some() && self.reponse.groupes.is_empty() && self.reponse.noms.is_empty() }
+    pub fn ouvre_ailleurs(&self, i: usize, dossier: bool) {
+        if let Some(a) = self.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier }); }
     }
 
     // Les dossiers
@@ -396,7 +416,11 @@ impl Etat {
 
     pub fn ouvre_dehors(&mut self, tx: &mut Tx) {
         match self.doc.as_ref().map(|d| d.chemin.clone()) {
-            Some(Some(c)) => if let Err(e) = tx.open_path(&c) { self.dire(format!("Impossible d’ouvrir : {e}"), tx) },
+            Some(Some(c)) => {
+                // Les pages d'un texte sont les nôtres : son application ne les connaît pas.
+                let pages = c.extension().and_then(|e| e.to_str()).is_some_and(|e| PAGINES.contains(&e.to_lowercase().as_str()));
+                self.moteur.dehors(Dehors { page: pages.then_some(self.page), chemin: c, dossier: false });
+            }
             Some(None) => self.dire("Le fichier n’est pas là : son disque est-il branché ?".into(), tx),
             None => {}
         }
@@ -433,6 +457,7 @@ impl Etat {
             (Key::Command('q' | 'w'), ..) => tx.quit(),
             (Key::Up, false, false) if self.colonne == Colonne::Resultats => self.voisin(-1, tx),
             (Key::Down, false, false) if self.colonne == Colonne::Resultats => self.voisin(1, tx),
+            (Key::Enter, false, _) if tx.focused() == Some("q") && self.rien_trouve() && !self.ailleurs.is_empty() => self.ouvre_ailleurs(0, false),
             (Key::Enter, false, s) if tx.focused() == Some("q") => self.saute(if s { -1 } else { 1 }, tx),
             (Key::PageDown, false, _) => self.va_en_haut(self.page + 1, tx),
             (Key::PageUp, false, _) => self.va_en_haut(self.page.saturating_sub(1), tx),

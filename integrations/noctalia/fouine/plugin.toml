@@ -1,0 +1,25 @@
+id = "basedpolymer/fouine"
+name = "Fouine"
+version = "1.0.0"
+# 24 : `runAsync` prend une liste d'arguments, la requête ne passe donc jamais par un interpréteur.
+plugin_api = 24
+author = "basedpolymer"
+license = "LicenseRef-Fouine-Source-Available"
+icon = "file-search"
+description = "Search the text of your documents, down to the page, and any file by its name"
+tags = ["launcher", "search", "documents"]
+dependencies = ["fouine"]
+
+[[setting]]
+key = "program"
+type = "string"
+label_key = "settings.program.label"
+description_key = "settings.program.description"
+default = "fouine"
+
+[[launcher_provider]]
+id = "search"
+entry = "search.luau"
+prefix = "f"
+glyph = "file-search"
+debounce_ms = 80

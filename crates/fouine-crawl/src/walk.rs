@@ -105,32 +105,20 @@ impl Scan<'_> {
     /// de ce qui arrive ensuite.
     pub(crate) fn walk_from(&self, start: PathBuf, sub: String, enter: &(dyn Fn(&Path) + Sync),
                             stop: &(dyn Fn() -> bool + Sync)) -> Walked {
-        let queue = Queue { state: Mutex::new((vec![(start, sub)], 0)), ready: Condvar::new() };
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(MAX_THREADS);
-        let mut out = Walked::default();
-        std::thread::scope(|s| {
-            let work = || {
-                let mut mine = Walked::default();
-                while let Some((path, sub)) = queue.take() {
-                    let _done = Done(&queue);
-                    if mine.stopped || stop() { mine.stopped = true; continue }
-                    enter(&path);
-                    let children = self.list(&path, &sub, &mut mine);
-                    queue.give(children);
-                }
-                mine
-            };
-            let handles: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
-            for h in handles {
-                let one = h.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
-                out.files.extend(one.files);
-                out.unreadable.extend(one.unreadable);
-                out.dirs += one.dirs;
-                out.entries += one.entries;
-                out.counts.merge(&one.counts);
-                out.stopped |= one.stopped;
-            }
+        let parts = spread(vec![(start, sub)], usize::MAX, |mine: &mut Walked, (path, sub)| {
+            if mine.stopped || stop() { mine.stopped = true; return vec![] }
+            enter(&path);
+            self.list(&path, &sub, mine)
         });
+        let mut out = Walked::default();
+        for one in parts {
+            out.files.extend(one.files);
+            out.unreadable.extend(one.unreadable);
+            out.dirs += one.dirs;
+            out.entries += one.entries;
+            out.counts.merge(&one.counts);
+            out.stopped |= one.stopped;
+        }
         out.files.sort_unstable_by(|a, b| a.sub.cmp(&b.sub));
         // « é » composé et décomposé côte à côte : une seule ligne est possible en base.
         out.files.dedup_by(|b, a| a.sub == b.sub);
@@ -191,13 +179,30 @@ impl Scan<'_> {
     }
 }
 
-type Job = (PathBuf, String);
-/// Dossiers à visiter, et nombre de ceux en cours de visite.
-struct Queue { state: Mutex<(Vec<Job>, usize)>, ready: Condvar }
+/// Visite `start` et tout ce que `visit` en tire, sur plusieurs fils. Chacun remplit son `T`.
+pub fn spread<J: Send, T: Default + Send>(start: Vec<J>, threads: usize, visit: impl Fn(&mut T, J) -> Vec<J> + Sync) -> Vec<T> {
+    let queue = Queue { state: Mutex::new((start, 0)), ready: Condvar::new() };
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(MAX_THREADS).min(threads.max(1));
+    std::thread::scope(|s| {
+        let work = || {
+            let mut mine = T::default();
+            while let Some(job) = queue.take() {
+                let _done = Done(&queue);
+                queue.give(visit(&mut mine, job));
+            }
+            mine
+        };
+        let handles: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+    })
+}
 
-impl Queue {
-    fn lock(&self) -> std::sync::MutexGuard<'_, (Vec<Job>, usize)> { self.state.lock().unwrap_or_else(PoisonError::into_inner) }
-    fn take(&self) -> Option<Job> {
+/// Travaux à faire, et nombre de ceux en cours.
+struct Queue<J> { state: Mutex<(Vec<J>, usize)>, ready: Condvar }
+
+impl<J> Queue<J> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Vec<J>, usize)> { self.state.lock().unwrap_or_else(PoisonError::into_inner) }
+    fn take(&self) -> Option<J> {
         let mut s = self.lock();
         loop {
             if let Some(job) = s.0.pop() { s.1 += 1; return Some(job) }
@@ -205,7 +210,7 @@ impl Queue {
             s = self.ready.wait(s).unwrap_or_else(PoisonError::into_inner);
         }
     }
-    fn give(&self, jobs: Vec<Job>) {
+    fn give(&self, jobs: Vec<J>) {
         if jobs.is_empty() { return }
         let many = jobs.len() > 1;
         self.lock().0.extend(jobs);
@@ -214,8 +219,8 @@ impl Queue {
 }
 
 /// Rendu même si la visite panique : sinon les autres fils attendraient sans fin.
-struct Done<'a>(&'a Queue);
-impl Drop for Done<'_> {
+struct Done<'a, J>(&'a Queue<J>);
+impl<J> Drop for Done<'_, J> {
     fn drop(&mut self) {
         let mut s = self.0.lock();
         s.1 -= 1;

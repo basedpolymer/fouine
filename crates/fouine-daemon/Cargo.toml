@@ -1,0 +1,29 @@
+[package]
+name = "fouine-daemon"
+description = "Le démon fouined : surveille, indexe, répond"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fouine-core.workspace = true
+fouine-crawl.workspace = true
+fouine-extract.workspace = true
+fouine-index.workspace = true
+fouine-names.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rustix = { workspace = true, features = ["fs", "net", "process", "event"] }
+signal-hook = "0.4"
+libc = "0.2"
+
+[[bin]]
+name = "fouined"
+path = "src/main.rs"
+
+[dev-dependencies]
+tempfile.workspace = true

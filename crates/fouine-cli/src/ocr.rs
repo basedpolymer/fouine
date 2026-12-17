@@ -1,5 +1,5 @@
 //! `fouine ocr` : lire les scans, écouter les enregistrements, et les échanges avec un autre moteur.
-use crate::index::{Progress, Reading, document, jobs, stop_on_signal, this_program};
+use crate::index::{Progress, reading, document, jobs, stop_on_signal, this_program};
 use crate::{expand, open_reader, open_writer, out, roots, say, usage};
 use clap::{Args, Subcommand};
 use fouine_core::{FouineError, LockRole, OcrEngineId, OcrFilter, OcrLine, OcrPage, OcrPopulation, Result, Settings, Store, paths, schema,
@@ -71,7 +71,7 @@ pub fn ocr(a: OcrArgs) -> Result<()> {
 }
 
 pub fn run(store: &Store, asked: Option<usize>, budget_minutes: Option<u64>, first: Option<String>, only: Option<i64>) -> Result<()> {
-    let (s, reading) = (Settings::load(Some(store)), Reading::load(store));
+    let (s, reading) = (Settings::load(Some(store)), reading(store));
     let options = RecognitionOptions {
         only, first, jobs: asked.map_or(s.int(&settings::OCR_JOBS) as usize, |n| jobs(n, &settings::OCR_JOBS)),
         // Les cœurs, pas les fils : deux calculs sur un même cœur se gênent.
@@ -151,7 +151,7 @@ fn export(a: ExportArgs) -> Result<()> {
          if a.pending { "OCR queue" } else if a.no_lines { "pages with no recognised line" } else { "doubtful pages" });
     let Some(dir) = a.render_png.as_deref().map(expand) else { return Ok(()) };
     fs::create_dir_all(&dir).map_err(|e| cannot(&dir, e))?;
-    let (readers, mounts) = (WorkerPool::new(&this_program()?, 1, Reading::load(&store).options)?, Mounts::now());
+    let (readers, mounts) = (WorkerPool::new(&this_program()?, 1, reading(&store).options)?, Mounts::now());
     let (stopped, mut written) = (stop_on_signal(), 0);
     let stop = || stopped.load(Ordering::Relaxed);
     for p in &pages {

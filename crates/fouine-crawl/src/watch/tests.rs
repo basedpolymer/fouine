@@ -11,7 +11,7 @@ fn bench() -> Bench {
     store.add_root(&dir.path().join("D"), None).unwrap();
     let root = store.roots().unwrap().remove(0);
     let (send, batches) = channel();
-    let w = Watcher::start(store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&root), Duration::from_millis(40),
+    let w = Watcher::start(store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&root), &[], Duration::from_millis(40),
                            move |b| { let _ = send.send(b); }).unwrap();
     assert!(w.is_complete());
     assert_eq!(w.dirs(), 2, "les dépendances ne coûtent pas de surveillance");
@@ -25,7 +25,11 @@ impl Bench {
         while self.batches.recv_timeout(Duration::from_millis(120)).is_ok() {}
         got
     }
-    fn silent(&self) -> bool { self.batches.recv_timeout(Duration::from_millis(300)).is_err() }
+    /// Aucune racine à revoir ; des noms ont pu passer.
+    fn silent(&self) -> bool {
+        while let Ok(b) = self.batches.recv_timeout(Duration::from_millis(300)) { if !b.roots.is_empty() { return false } }
+        true
+    }
 }
 
 #[test]
@@ -77,4 +81,24 @@ fn une_regle_levee_rouvre_la_surveillance() {
     fs::write(b.d("sante/b.txt"), "x").unwrap();
     assert!(b.heard());
     assert_eq!(b.store.roots().unwrap().len(), 1);
+}
+
+#[test]
+fn hors_racine_seuls_les_noms_parlent() {
+    let b = bench();
+    let home = b.dir.path().canonicalize().unwrap();
+    fs::create_dir_all(home.join("ailleurs/.ssh")).unwrap();
+    let (send, batches) = channel();
+    let _w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&b.root), std::slice::from_ref(&home),
+                            Duration::from_millis(40), move |b| { let _ = send.send(b); }).unwrap();
+    let next = || batches.recv_timeout(Duration::from_secs(2)).unwrap();
+    for f in ["ailleurs/film.mkv", "ailleurs/.cache.txt", "ailleurs/.ssh/cle.txt"] { fs::write(home.join(f), "x").unwrap(); }
+    assert_eq!(next(), Batch { paths: [home.join("ailleurs/film.mkv")].into(), ..Default::default() });
+    fs::create_dir(home.join("ailleurs/neuf")).unwrap();
+    assert_eq!(next().paths, [home.join("ailleurs/neuf")].into());
+    fs::write(home.join("ailleurs/neuf/a.txt"), "x").unwrap();
+    assert_eq!(next().paths, [home.join("ailleurs/neuf/a.txt")].into());
+    fs::write(b.d("note.txt"), "x").unwrap();
+    let got = next();
+    assert!(got.roots.contains(&b.root.id) && got.paths == [home.join("D/note.txt")].into());
 }

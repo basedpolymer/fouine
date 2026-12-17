@@ -5,10 +5,11 @@
 mod recognize;
 pub use recognize::{Recognition, RecognitionCounters, RecognitionEvent, RecognitionOptions, RecognitionSummary};
 
-use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, FouineError, LockRole, Result, RootRecord, Store, relpath,
+use fouine_core::settings::{self, Spec};
+use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, FouineError, LockRole, Result, RootRecord, Settings, Store, relpath,
     volumes};
 use fouine_crawl::{Crawler, exclusions, owner};
-use fouine_extract::WorkerPool;
+use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -80,6 +81,22 @@ pub fn ocr_priority(ext: &str, pages: u32, pinned: bool) -> i64 {
     if pinned { 0 } else if fouine_extract::MEDIA_EXTENSIONS.contains(&ext) { 4 } else if matches!(ext, "cbz" | "cbr" | "cb7") { 3 } else if pages < 100 { 1 } else { 2 }
 }
 
+/// Ce que les réglages disent de la lecture.
+pub struct Reading { pub options: ExtractOptions, pub extensions: BTreeSet<&'static str>, pub jobs: usize, pub pinned: BTreeSet<i64>,
+                     /// Réglages illisibles, en anglais.
+                     pub warnings: Vec<String> }
+
+impl Reading {
+    /// `jobs` : le réglage qui donne le nombre de lecteurs, celui de la commande ou celui du démon.
+    pub fn load(store: &Store, jobs: &Spec) -> Self {
+        let s = Settings::load(Some(store));
+        let options = ExtractOptions { images: s.bool(&settings::EXTRACT_IMAGES), media: s.bool(&settings::EXTRACT_MEDIA),
+            transcribe_minutes: if s.transcribes() { s.int(&settings::TRANSCRIBE_MAX_MINUTES) as u32 } else { 0 }, ..Default::default() };
+        Self { extensions: supported_extensions(&options), options, jobs: s.int(jobs) as usize, pinned: s.ids(&settings::PINNED_ROOTS),
+               warnings: s.warnings }
+    }
+}
+
 struct Target { id: i64, record: DocRecord, mount: PathBuf, pinned: bool }
 
 enum Message { Reading(usize), Read(usize, Box<Result<Extraction>>) }
@@ -107,6 +124,9 @@ impl Pass<'_> {
                     }
                 }
             }
+        }
+        if options.extract && options.only.is_none() {
+            self.store.refresh_transcription(fouine_extract::MEDIA_EXTENSIONS, self.readers.options().transcribe_minutes)?;
         }
         if options.extract {
             let roots: Vec<_> = roots.iter().filter(|r| !failed_roots.contains(&r.id)).collect();

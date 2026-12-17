@@ -912,8 +912,10 @@ version = "2.0.0-dev"
 dependencies = [
  "fouine-core",
  "fouine-crawl",
+ "fouine-daemon",
  "fouine-extract",
  "fouine-index",
+ "fouine-names",
  "pdfium-render",
  "rune",
  "rune-kit-core",
@@ -930,9 +932,11 @@ dependencies = [
  "clap_complete",
  "fouine-core",
  "fouine-crawl",
+ "fouine-daemon",
  "fouine-engine",
  "fouine-extract",
  "fouine-index",
+ "fouine-names",
  "jiff",
  "rustix",
  "serde",
@@ -963,6 +967,23 @@ dependencies = [
  "fouine-core",
  "notify",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "fouine-daemon"
+version = "2.0.0-dev"
+dependencies = [
+ "fouine-core",
+ "fouine-crawl",
+ "fouine-extract",
+ "fouine-index",
+ "fouine-names",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
  "tempfile",
 ]
 
@@ -1013,6 +1034,22 @@ dependencies = [
  "fouine-engine",
  "fouine-extract",
  "rusqlite",
+ "tempfile",
+]
+
+[[package]]
+name = "fouine-names"
+version = "2.0.0-dev"
+dependencies = [
+ "aho-corasick",
+ "bytemuck",
+ "fouine-core",
+ "fouine-crawl",
+ "memchr",
+ "memmap2",
+ "rustix",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -1592,6 +1629,15 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "minimal-lexical"

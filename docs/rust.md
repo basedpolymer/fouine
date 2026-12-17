@@ -12,6 +12,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 | `fouine-index` | la passe |
 | `fouine-engine` | modèles installés, dialogue avec les deux moteurs, texte et instants |
 | `fouine-ocr`, `fouine-speech` | deux programmes à part : lire une image, écouter du son |
+| `fouine-names` | les noms de tous les fichiers de la machine |
+| `fouine-daemon` | le démon `fouined` et sa prise (`docs/demon.md`) |
 | `fouine-cli` | la commande `fouine` (`docs/cli.md` fait foi) |
 
 ## Décisions

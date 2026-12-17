@@ -1,11 +1,12 @@
 //! `fouine status`, `fouine doctor`.
 use crate::roots::{Report, yes};
 use crate::search::state_word;
-use crate::{config, open_reader, open_writer, out, say};
+use crate::{config, daemon, names, open_reader, open_writer, out, say};
 use clap::Args;
 use fouine_engine::models;
-use fouine_core::{AgentPhase, AgentStatus, DOUBTFUL_CONFIDENCE, DocState, DocumentListing, FouineError, LockStatus, Result, Settings, disk, settings,
+use fouine_core::{AgentPhase, AgentStatus, DOUBTFUL_CONFIDENCE, DocState, DocumentListing, FouineError, LockStatus, Result, Settings, Store, disk, settings,
     volumes::Mounts};
+use fouine_daemon::protocol::Phase;
 use serde_json::{Value, json};
 
 #[derive(Args)]
@@ -47,6 +48,17 @@ fn lock_json(s: &LockStatus) -> Value {
     out
 }
 
+/// Le démon lui-même s'il répond ; sinon ce qu'il a laissé en base.
+fn agent(store: &Store) -> Result<Option<AgentStatus>> {
+    let Some(s) = daemon::state() else { return store.agent_status() };
+    let phase = match s.phase {
+        Phase::Idle => AgentPhase::Idle, Phase::Crawl => AgentPhase::Crawl, Phase::Extract | Phase::Optimize => AgentPhase::Extract,
+        Phase::Starting | Phase::Waiting => AgentPhase::Waiting, Phase::Stopped => AgentPhase::Stopped,
+    };
+    Ok(Some(AgentStatus { done: s.done as i64, total: s.total as i64, pid: s.pid as i32, updated_at: Some(jiff::Timestamp::now()),
+                          ..AgentStatus::new(phase, s.detail) }))
+}
+
 fn reason(d: &DocumentListing) -> String {
     d.err.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| match d.state {
         DocState::Skipped => "skipped (no extractor for this format)".into(),
@@ -59,7 +71,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
     let s = store.stats()?;
     let reports = Report::all(&store)?;
     let free = disk::free_bytes(store.path());
-    let (settings, agent, unknown) = (Settings::load(Some(&store)), store.agent_status()?, store.documents_without_language()?);
+    let (settings, agent, unknown) = (Settings::load(Some(&store)), agent(&store)?, store.documents_without_language()?);
     let per_page = if s.pages_indexed > 0 { s.db_bytes / s.pages_indexed } else { 0 };
     let unread = if a.unreadable { store.unreadable_documents(if a.json { usize::MAX >> 1 } else { UNREADABLE_LIMIT })? } else { vec![] };
     let unread_total = s.docs_failed + s.docs_skipped;
@@ -72,6 +84,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
         out["roots"] = reports.iter().map(Report::json).collect();
         out["docs_without_language"] = unknown.into();
         out["agent"] = agent_json(agent.as_ref());
+        out["names"] = names::state().map_or(Value::Null, |(n, day)| json!({"entries": n, "listed_on": day}));
         out["settings"] = config::table(&settings);
         if a.unreadable {
             out["unreadable"] = unread.iter().map(|d| json!({"doc_id": d.id, "path": d.rel_path, "ext": d.ext, "reason": reason(d),
@@ -91,6 +104,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
     say!("database    {} bytes{size} — {}", s.db_bytes, store.path().display());
     if let Some(d) = free.and_then(|f| disk::warning(f, s.db_bytes as u64)) { say!("disk        {d}"); }
     say!("agent       {}", agent_line(agent.as_ref()));
+    say!("names       {}", names::state().map_or("not listed — `fouine names --update`".into(), |(n, day)| format!("{n} · listed on {day}")));
     say!("roots:");
     let pinned = settings.ids(&settings::PINNED_ROOTS);
     for r in &reports {
@@ -136,7 +150,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
     let reports = Report::all(&store)?;
     let (free, lock) = (disk::free_bytes(store.path()), store.lock_status());
     let disk = free.and_then(|f| disk::warning(f, s.db_bytes as u64));
-    let agent = store.agent_status()?;
+    let agent = agent(&store)?;
     let pdfium = fouine_extract::check_pdfium();
     // Une racine désactivée n'est pas une panne à réparer.
     let failing = reports.iter().find(|r| r.root.enabled && r.reason.is_some());

@@ -31,13 +31,7 @@ pub fn fancy() -> bool {
 /// `text` cliquable (OSC 8), ou tel quel.
 pub fn link(path: &Path, text: &str) -> String { if fancy() { hyperlink(path, text) } else { text.to_owned() } }
 
-fn hyperlink(path: &Path, text: &str) -> String {
-    let mut url = String::from("file://");
-    for b in path.as_os_str().as_encoded_bytes() {
-        if b.is_ascii_alphanumeric() || b"/-_.~".contains(b) { url.push(*b as char) } else { url += &format!("%{b:02X}") }
-    }
-    format!("\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\")
-}
+fn hyperlink(path: &Path, text: &str) -> String { format!("\x1b]8;;{}\x1b\\{text}\x1b]8;;\x1b\\", fouine_core::open::file_url(path)) }
 
 /// Un nom de fichier peut porter des séquences de contrôle : elles piloteraient le terminal.
 pub fn plain(text: &str) -> String {

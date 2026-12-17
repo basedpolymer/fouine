@@ -89,7 +89,29 @@ fn gauche(s: &Etat, t: &Theme, l: f32) -> El {
     let corps = if s.colonne == Colonne::Carnet { carnet(s, t) } else { resultats(s, t) };
     col().key("gauche").w(l).h_full().fill(t.panneau).border_sides([0., 1., 0., 0.], t.trait_)
         .child(row().role("tablist").px(18.).pt(12.).gap(18.).child(onglet("o-res", nom, Colonne::Resultats)).child(onglet("o-car", format!("Carnet {}", s.passages.len()), Colonne::Carnet)))
-        .child(corps)
+        .child(corps).children((s.colonne == Colonne::Resultats).then(|| ailleurs(s, t)).flatten())
+}
+
+/// Les fichiers trouvés par leur nom ailleurs sur la machine : une ligne sous la liste, dépliée à la
+/// demande, ou d'elle-même quand aucune page ne répond.
+fn ailleurs(s: &Etat, t: &Theme) -> Option<El> {
+    if s.ailleurs.is_empty() || s.reponse.vide { return None }
+    let ouvert = s.ailleurs_deplie || s.rien_trouve();
+    let n = s.ailleurs.len() as i64;
+    let mut e = col().key("ailleurs").w_full().px(8.).py(6.).border_sides([1., 0., 0., 0.], t.trait_)
+        .child(row().key("ailleurs-titre").role("button").focusable(true).w_full().px(10.).py(5.).gap(8.).justify_between().radius(7.).hover(t.choix.alpha(0.55)).cursor(Cursor::Pointer)
+            .child(mot("Ailleurs, par leur nom", theme::PETIT, t.doux)).child(mot(if ouvert { "⌄".into() } else { n.to_string() }, theme::PETIT, t.doux))
+            .on_press(|s: &mut Etat| s.ailleurs_deplie ^= true));
+    if ouvert {
+        e = e.children(s.ailleurs.iter().enumerate().map(|(i, a)| {
+            let nom = if a.est_dossier { format!("{}/", a.nom) } else { a.nom.clone() };
+            row().key(format!("ailleurs-{i}")).role("button").label(format!("Ouvrir {nom}")).focusable(true).w_full().px(10.).py(6.).gap(10.).items_center().radius(7.)
+                .hover(t.choix.alpha(0.55)).cursor(Cursor::Pointer).on_press(move |s: &mut Etat| s.ouvre_ailleurs(i, false))
+                .child(col().grow(1.).min_w(0.).child(mot(nom, theme::CORPS, t.encre).truncate_middle()).child(mot(a.dossier.clone(), theme::PETIT, t.doux).truncate_middle()))
+                .children((!a.est_dossier).then(|| lien(format!("ailleurs-d{i}"), "Dossier", t).on_press(move |s: &mut Etat| s.ouvre_ailleurs(i, true))))
+        }));
+    }
+    Some(e)
 }
 
 fn milliers(n: i64) -> String {
@@ -194,7 +216,9 @@ fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let fleche = |cle: &str, f: &str, dit: &str, pas: isize| row().key(cle).role("button").label(dit).focusable(true).size(30., 30.).center().radius(6.).hover(t.encre.alpha(0.08))
         .cursor(Cursor::Pointer).keeps_text_selection().child(mot(f, theme::CORPS, t.encre)).on_press(move |s: &mut Etat, tx: &mut Tx| s.saute(pas, tx));
     let mut tete = row().key("tete").w_full().h(50.).px(16.).gap(14.).items_center().child(row().grow(1.).min_w(0.).gap(12.).items_center()
-        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre"))
+        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre")
+            // Un long nom de chapitre cède la place au titre.
+            .min_w((d.titre.chars().count() as f32 * 8.5).min(150.)))
         .children(d.chapitre(s.page).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().key("chapitre").role("group")))
         .children((d.n > 1).then(|| mot(d.lieu(s.page), theme::CORPS, t.doux).key("lieu"))));
     if n > 0 { tete = tete.child(row().gap(4.).items_center().child(fleche("avant", "↑", "Passage précédent", -1)).child(mot(rang, theme::CORPS, t.doux)).child(fleche("apres", "↓", "Passage suivant", 1))); }
@@ -355,6 +379,7 @@ pub fn avancement(s: &Etat, t: &Theme) -> Option<El> {
         Etape::Parcours => "Parcours des dossiers…".into(),
         Etape::Lecture => format!("{} / {} lus", milliers(a.fait as i64), milliers(a.total as i64)),
         Etape::Rangement => "Rangement de l’index…".into(),
+        Etape::Attente => "Un autre programme écrit dans l’index…".into(),
     };
     let part = if a.total == 0 { 0. } else { a.fait as f32 / a.total as f32 };
     Some(row().key("avancement").role("status").gap(10.).items_center().child(mot(dit, theme::PETIT, t.encre))

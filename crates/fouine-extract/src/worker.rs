@@ -57,6 +57,8 @@ impl WorkerPool {
         Ok(Self { program: program.into(), workers: workers.max(1), options, timeout: None, pool: Mutex::default(), freed: Condvar::new() })
     }
 
+    pub fn options(&self) -> &ExtractOptions { &self.options }
+
     /// La même échéance pour tous les documents, au lieu de celle que donne la taille.
     pub fn with_timeout(mut self, limit: Duration) -> Self { self.timeout = Some(limit); self }
 
