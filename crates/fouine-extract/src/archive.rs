@@ -32,7 +32,7 @@ impl Archive {
         if zip.len() > MAX_ENTRIES { return Err(bad(format!("{} entries, limit {MAX_ENTRIES}", zip.len()))); }
         let (mut names, mut index) = (Vec::with_capacity(zip.len()), HashMap::new());
         for i in 0..zip.len() {
-            let Ok(entry) = zip.entry(i) else { continue };
+            let Ok(entry) = zip.by_index_data(i) else { continue };
             // Des outils Windows écrivent des « \ » ; l'UTF-8 n'est pas toujours annoncé.
             let name = match std::str::from_utf8(entry.name_raw()) { Ok(n) => n.to_string(), Err(_) => entry.name().map(|n| n.into_owned()).unwrap_or_default() };
             let name = name.replace('\\', "/").trim_start_matches('/').to_string();
@@ -84,27 +84,27 @@ pub fn extension(name: &str) -> String {
     file.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map(|(_, e)| e.to_lowercase()).unwrap_or_default()
 }
 
-/// Ordre où les nombres comptent pour leur valeur, sans casse.
+/// Ordre où les nombres comptent pour leur valeur, sans casse : c'est l'ordre des pages.
 pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
-    fn key(s: &str) -> Vec<(u8, usize, String)> {
-        let lower = s.to_lowercase();
-        let mut out: Vec<(u8, usize, String)> = Vec::new();
-        let mut digits = false;
-        for c in lower.chars() {
-            let d = c.is_ascii_digit();
-            match out.last_mut() { Some(last) if d == digits => last.2.push(c), _ => out.push((u8::from(!d), 0, c.into())) }
-            digits = d;
-        }
-        for part in &mut out {
-            if part.0 == 0 {
-                let trimmed = part.2.trim_start_matches('0').to_string();
-                part.1 = trimmed.len();
-                part.2 = trimmed;
-            }
-        }
-        out
+    let (x, y): (Vec<char>, Vec<char>) = (a.to_lowercase().chars().collect(), b.to_lowercase().chars().collect());
+    let number = |s: &[char], from: usize| {
+        let end = s[from..].iter().position(|c| !c.is_ascii_digit()).map_or(s.len(), |n| from + n);
+        let digits: String = s[from..end].iter().skip_while(|c| **c == '0').collect();
+        ((digits.len(), digits), end)
+    };
+    let (mut i, mut j) = (0, 0);
+    while let (Some(c), Some(d)) = (x.get(i), y.get(j)) {
+        let order = if c.is_ascii_digit() && d.is_ascii_digit() {
+            let ((m, i_end), (n, j_end)) = (number(&x, i), number(&y, j));
+            (i, j) = (i_end, j_end);
+            m.cmp(&n)
+        } else {
+            (i, j) = (i + 1, j + 1);
+            c.cmp(d)
+        };
+        if order.is_ne() { return order; }
     }
-    key(a).cmp(&key(b)).then_with(|| a.cmp(b))
+    (x.len() - i).cmp(&(y.len() - j)).then_with(|| a.cmp(b))
 }
 
 #[cfg(test)]
@@ -112,8 +112,8 @@ mod tests {
     use super::*;
     #[test]
     fn page_deux_avant_page_dix() {
-        let mut v = ["p10.png", "p2.png", "P1.png", "p02b.png", "a/1.png"];
+        let mut v = ["p10.png", "p2.png", "P1.png", "p.png", "p02b.png", "a/1.png"];
         v.sort_by(|a, b| natural(a, b));
-        assert_eq!(v, ["a/1.png", "P1.png", "p2.png", "p02b.png", "p10.png"]);
+        assert_eq!(v, ["a/1.png", "p.png", "P1.png", "p2.png", "p02b.png", "p10.png"]);
     }
 }

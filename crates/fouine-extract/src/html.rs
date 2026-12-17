@@ -1,7 +1,7 @@
 //! HTML → texte. Rien n'est jamais demandé au réseau : les adresses sont du texte.
-use crate::{ExtractOptions, decode, guard, paginate};
+use crate::{ExtractOptions, cite, decode, guard, paginate::{self, Heading}};
 use fouine_core::{DocMeta, Extraction, Result};
-use std::path::Path;
+use std::{collections::{HashMap, HashSet}, path::Path};
 
 const BLOCKS: &[&str] = &[
     "p", "div", "br", "hr", "li", "ul", "ol", "tr", "td", "th", "table", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -17,8 +17,21 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
 }
 
 pub fn from_source(source: &str, o: &ExtractOptions) -> Extraction {
-    let meta = DocMeta { title: title(source), ..Default::default() };
-    paginate::from_text(to_text(source), meta, &o.limits)
+    let meta = DocMeta { title: title(source), doi: meta_doi(source), ..Default::default() };
+    let marked = to_marked(source, &HashSet::new());
+    paginate::from_text(marked.text, &marked.headings, meta, &o.limits)
+}
+
+/// `<meta name="citation_doi">` : ce que les éditeurs posent dans la page d'un article.
+fn meta_doi(html: &str) -> Option<String> {
+    let mut at = 0;
+    while let Some(tag) = find_ci(html, "<meta", at) {
+        at = tag_end(html.as_bytes(), tag + 5);
+        let body = &html[tag + 5..at];
+        if attribute("name", body).is_some_and(|n| ["citation_doi", "dc.identifier", "prism.doi"].iter().any(|k| n.eq_ignore_ascii_case(k)))
+            && let Some(doi) = attribute("content", body).and_then(cite::doi) { return Some(doi); }
+    }
+    None
 }
 
 /// `<meta charset=…>`, dans le premier kilo-octet comme le veut la norme, un peu plus par prudence.
@@ -41,7 +54,40 @@ pub fn title(html: &str) -> Option<String> {
     Some(squeeze(&unescape(&html[start..end])).replace('\n', " ")).filter(|t| !t.is_empty())
 }
 
-pub fn to_text(html: &str) -> String {
+/// Tient la place d'un repère pendant la mise au propre. Unicode réserve ce code : aucun texte ne le porte.
+const MARK: char = '\u{FDD0}';
+enum Mark { Open(u8), Close, Anchor(String) }
+
+/// Un texte et les endroits où l'on peut vouloir aller.
+#[derive(Default)]
+pub struct Marked { pub text: String, pub headings: Vec<Heading>, pub anchors: HashMap<String, usize> }
+
+pub fn to_text(html: &str) -> String { to_marked(html, &HashSet::new()).text }
+
+/// `ids` : les ancres dont on veut la position (celles d'une table des matières).
+pub fn to_marked(html: &str, ids: &HashSet<String>) -> Marked {
+    if html.contains(MARK) { return to_marked(&html.replace(MARK, ""), ids); }
+    let (raw, marks) = strip(html, ids);
+    let (text, at) = squeeze_marked(&unescape(&raw));
+    let mut out = Marked::default();
+    let mut marks = marks.into_iter().zip(at).peekable();
+    while let Some((mark, offset)) = marks.next() {
+        match mark {
+            Mark::Anchor(id) => { out.anchors.entry(id).or_insert(offset); }
+            Mark::Open(level) => {
+                while let Some((Mark::Anchor(id), at)) = marks.next_if(|m| matches!(m.0, Mark::Anchor(_))) { out.anchors.entry(id).or_insert(at); }
+                let end = marks.peek().map_or(text.len(), |m| m.1);
+                out.headings.push(Heading { offset, level, title: text[offset..end].into() });
+            }
+            Mark::Close => {}
+        }
+    }
+    out.text = text;
+    out
+}
+
+fn strip(html: &str, ids: &HashSet<String>) -> (String, Vec<Mark>) {
+    let mut marks = Vec::new();
     let bytes = html.as_bytes();
     let mut out = String::with_capacity(html.len() / 2);
     let (mut i, mut link) = (0, None::<(String, usize)>);
@@ -76,10 +122,19 @@ pub fn to_text(html: &str) -> String {
             if let Some(pending) = link.take() { close_link(pending, &mut out); }
             if !closing { link = attribute("href", &html[body_at..end]).and_then(searchable).map(|t| (t.to_string(), out.len())); }
         }
+        let level = tag.strip_prefix('h').and_then(|n| n.parse::<u8>().ok()).filter(|n| (1..=6).contains(n));
+        if let Some(level) = level { marks.push(if closing { Mark::Close } else { Mark::Open(level) }); out.push(MARK); }
         if BLOCKS.contains(&tag.as_str()) { out.push('\n'); }
+        if !ids.is_empty() && !closing {
+            let body = &html[body_at..end];
+            for id in ["id", "name"].iter().filter_map(|a| attribute(a, body)).filter(|id| ids.contains(*id)) {
+                marks.push(Mark::Anchor(id.into()));
+                out.push(MARK);
+            }
+        }
     }
     if let Some(pending) = link { close_link(pending, &mut out); }
-    squeeze(&unescape(&out))
+    (out, marks)
 }
 
 /// Le « > » qui ferme la balise, sans se prendre à ceux des valeurs entre guillemets.
@@ -162,11 +217,15 @@ fn entity(name: &str) -> Option<String> {
     };
     let code = match number.strip_prefix(['x', 'X']) { Some(hex) => u32::from_str_radix(hex, 16), None => number.parse() }.ok()?;
     let c = char::from_u32(code)?;
-    Some(if c < ' ' && !"\t\n\r".contains(c) { '\u{FFFD}' } else { c }.into())
+    Some(if c == MARK || c < ' ' && !"\t\n\r".contains(c) { '\u{FFFD}' } else { c }.into())
 }
 
 /// Suites de blancs réduites : une espace, ou deux retours au plus.
-pub fn squeeze(text: &str) -> String {
+pub fn squeeze(text: &str) -> String { squeeze_marked(text).0 }
+
+/// Rend aussi la position de chaque repère : celle du caractère lisible qui le suit.
+fn squeeze_marked(text: &str) -> (String, Vec<usize>) {
+    let (mut marks, mut placed) = (Vec::new(), 0);
     let mut out = String::with_capacity(text.len());
     let (mut newlines, mut space) = (0, false);
     for c in text.chars() {
@@ -174,16 +233,19 @@ pub fn squeeze(text: &str) -> String {
             '\n' | '\r' => { newlines += 1; space = false; }
             ' ' | '\t' | '\u{A0}' => space = true,
             '\u{AD}' => {}
+            MARK => marks.push(0),
             _ => {
                 if !out.is_empty() {
                     if newlines > 0 { out.push_str(&"\n\n"[..newlines.min(2)]); } else if space { out.push(' '); }
                 }
                 (newlines, space) = (0, false);
+                while placed < marks.len() { marks[placed] = out.len(); placed += 1; }
                 out.push(c);
             }
         }
     }
-    out
+    marks[placed..].fill(out.len());
+    (out, marks)
 }
 
 #[cfg(test)]
@@ -200,6 +262,15 @@ mod tests {
             ("<a data-href=\"https://ex.org\">rien</a>", "rien"), ("<a href=\"https://exemple.org/\">exemple.org</a>", "exemple.org"),
             ("<a href=\"https://\">vide</a>", "vide")] { assert_eq!(t(html), same); }
         assert_eq!(t("<p>avant<a href=\"https://ex.org/x\"></a>après</p>"), "avant https://ex.org/x après");
+    }
+    #[test]
+    fn titres_et_ancres() {
+        let ids = ["fin".to_string()].into();
+        let m = super::to_marked("<p>avant\u{FDD0}</p><h1 class=a>Un <i>deux</i></h1>\n<p>corps &#xFDD0;</p><h2><a id=fin></a>Trois</h2> reste<h3>", &ids);
+        assert_eq!(m.text, "avant\n\nUn deux\n\ncorps \u{FFFD}\n\nTrois\nreste");
+        let titles: Vec<_> = m.headings.iter().map(|h| (h.level, h.title.trim(), m.text[h.offset..].starts_with(&h.title))).collect();
+        assert_eq!(titles, [(1, "Un deux", true), (2, "Trois", true), (3, "", true)]);
+        assert!(m.text[m.anchors["fin"]..].starts_with("Trois"));
     }
     #[test]
     fn malformations() {

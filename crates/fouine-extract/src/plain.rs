@@ -1,5 +1,5 @@
 //! Texte brut, Markdown et code source.
-use crate::{ExtractOptions, decode, guard, html, paginate};
+use crate::{ExtractOptions, decode, guard, html, paginate::{self, Heading}};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use std::path::Path;
 
@@ -21,8 +21,8 @@ pub fn load(path: &Path, o: &ExtractOptions) -> Result<(String, bool)> {
     Ok((decode::decode_or_fail(&data, None)?, more))
 }
 
-fn finish(text: String, more: bool, o: &ExtractOptions) -> Extraction {
-    let mut out = paginate::from_text(text, DocMeta::default(), &o.limits);
+fn finish(text: String, headings: &[Heading], more: bool, o: &ExtractOptions) -> Extraction {
+    let mut out = paginate::from_text(text, headings, DocMeta::default(), &o.limits);
     if more && out.meta.note.is_none() { paginate::add_note(&mut out.meta, "end of the file not read (file too long)"); }
     out
 }
@@ -34,8 +34,44 @@ pub fn read_document(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extra
     if run >= MAX_RUN && !(text.len() <= JSON_PROBE && serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok()) {
         return Err(FouineError::Skipped(format!("no readable text: {run}-character run without a space — data dump?")));
     }
-    if matches!(ext, "md" | "markdown" | "mkd" | "mdx") { text = without_data_uris(text); }
-    Ok(finish(text, more, o))
+    let headings = match ext {
+        "md" | "markdown" | "mkd" | "mdx" => { text = without_data_uris(text); markdown_headings(&text, 0) }
+        "tex" => latex_headings(&text),
+        _ => vec![],
+    };
+    Ok(finish(text, &headings, more, o))
+}
+
+/// Les titres « # … », hors des blocs de code. `base` décale les positions.
+pub fn markdown_headings(text: &str, base: usize) -> Vec<Heading> {
+    let (mut out, mut offset, mut fence) = (Vec::new(), base, None::<&str>);
+    for line in text.split_inclusive('\n') {
+        let body = line.trim();
+        let mark = ["```", "~~~"].into_iter().find(|m| body.starts_with(m));
+        let level = body.len() - body.trim_start_matches('#').len();
+        if mark.is_some() && (fence.is_none() || fence == mark) { fence = if fence.is_some() { None } else { mark }; }
+        else if fence.is_none() && (1..=6).contains(&level) && body[level..].starts_with([' ', '\t']) && !line.starts_with("    ") {
+            out.push(Heading { offset, level: level as u8, title: body[level..].trim_end_matches('#').trim().into() });
+        }
+        offset += line.len();
+    }
+    out
+}
+
+fn latex_headings(text: &str) -> Vec<Heading> {
+    let mut out = Vec::new();
+    for (offset, _) in text.match_indices('\\') {
+        let rest = &text[offset + 1..];
+        let Some((level, rest)) = [("part", 1), ("chapter", 1), ("section", 2), ("subsection", 3), ("subsubsection", 4)].iter()
+            .find_map(|(name, level)| Some((*level, rest.strip_prefix(name)?.trim_start_matches('*').strip_prefix('{')?))) else { continue };
+        let mut depth = 1;
+        let end = rest.char_indices().take(500).find(|(_, c)| { depth += i32::from(*c == '{') - i32::from(*c == '}'); depth == 0 });
+        if let Some((end, _)) = end { out.push(Heading { offset, level, title: rest[..end].into() }); }
+    }
+    // Un article commence aux sections : le niveau le plus haut présent vaut 1.
+    let top = out.iter().map(|h| h.level).min().unwrap_or(1);
+    for h in &mut out { h.level -= top - 1; }
+    out
 }
 
 pub fn read_source(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
@@ -44,7 +80,7 @@ pub fn read_source(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extrac
     if name.ends_with(".min.js") || name.ends_with(".min.css") || mean_line(&text) > MAX_MEAN_LINE {
         return Err(FouineError::Skipped("minified source".into()));
     }
-    Ok(finish(text, more, o))
+    Ok(finish(text, &[], more, o))
 }
 
 fn mean_line(text: &str) -> usize {
@@ -89,6 +125,12 @@ mod tests {
         let out = read("a.md", md.as_bytes()).unwrap();
         assert_eq!(out.page_count, 1);
         assert_eq!(out.pages[0].text, "# Compte rendu\n\n![courbe](data:) suite\n");
+    }
+    #[test]
+    fn titres() {
+        let chapters = |name, text: &str| read(name, text.as_bytes()).unwrap().meta.chapters.into_iter().map(|c| (c.level, c.title)).collect::<Vec<_>>();
+        assert_eq!(chapters("a.md", "# Un #\n```sh\n# non\n```\n## Deux ﬁn\n#non\n"), [(1, "Un".into()), (2, "Deux fin".into())]);
+        assert_eq!(chapters("a.tex", "\\section{L'\\emph{eau}}\n\\subsection*{Sel} \\sectionmark{x} \\section{ouvert"), [(1, "L'\\emph{eau}".into()), (2, "Sel".into())]);
     }
     #[test]
     fn source_minifiee() {

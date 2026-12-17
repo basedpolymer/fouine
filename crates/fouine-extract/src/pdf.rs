@@ -29,7 +29,16 @@ fn pdfium() -> Result<&'static Pdfium> {
 pub fn check_pdfium() -> Result<()> { pdfium().map(|_| ()) }
 
 pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
-    let document = pdfium()?.load_pdf_from_file(path, None).map_err(|e| match e {
+    extract(pdfium()?.load_pdf_from_file(path, None), o)
+}
+
+/// Un PDF rangé dans un autre document.
+pub fn read_bytes(data: Vec<u8>, o: &ExtractOptions) -> Result<Extraction> {
+    extract(pdfium()?.load_pdf_from_byte_vec(data, None), o)
+}
+
+fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractOptions) -> Result<Extraction> {
+    let document = document.map_err(|e| match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => FouineError::Skipped("password-protected PDF".into()),
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::SecurityError) => FouineError::Skipped("PDF with an unsupported protection".into()),
         e => FouineError::Extraction(format!("unreadable PDF: {e}")),
@@ -37,16 +46,39 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let count = document.pages().len() as u32;
     if count > MAX_PAGE { return Err(FouineError::Extraction(format!("document too long: {count} pages, limit {MAX_PAGE}"))); }
     let mut out = Extraction { page_count: count, meta: metadata(&document), ..Default::default() };
-    let mut budget = paginate::Budget::new(&o.limits);
+    chapters(&document, &mut out.meta);
+    let (mut budget, mut labels) = (paginate::Budget::new(&o.limits), Vec::new());
     for index in 0..count {
-        let raw = document.pages().get(index as i32).and_then(|p| p.text().map(|t| page_text(&t))).unwrap_or_default();
         let number = index + 1;
+        let page = document.pages().get(index as i32);
+        let label = page.as_ref().ok().and_then(|p| p.label()).map(|l| l.trim().chars().take(MAX_LABEL).collect::<String>());
+        if let Some(label) = label.filter(|l| !l.is_empty() && *l != number.to_string()) { labels.push((number, label)); }
+        let raw = page.and_then(|p| p.text().map(|t| page_text(&t))).unwrap_or_default();
         if raw.trim().chars().count() < o.limits.ocr_threshold_chars { out.ocr_candidates.push(number); continue; }
         let text = budget.take(paginate::rejoin(&raw));
         if !text.trim().is_empty() { out.pages.push(PageText { page: number, text, source: PageSource::Native }); }
         if budget.cut { paginate::add_note(&mut out.meta, &format!("text cut at page {number} of {count}")); break; }
     }
+    out.meta.page_labels = labels;
     Ok(out)
+}
+
+const MAX_LABEL: usize = 20;
+/// Des signets qui se suivent en rond ne doivent pas tourner sans fin.
+const MAX_BOOKMARKS: usize = 5_000;
+
+/// Les signets, dans l'ordre où le lecteur les verrait.
+fn chapters(document: &PdfDocument, meta: &mut DocMeta) {
+    let mut todo: Vec<(PdfBookmark, u8)> = document.bookmarks().root().map(|b| (b, 1)).into_iter().collect();
+    for _ in 0..MAX_BOOKMARKS {
+        let Some((mark, level)) = todo.pop() else { return };
+        // (PDFium suit aussi l'action du signet quand il n'a pas de destination.)
+        if let (Some(title), Some(page)) = (mark.title(), mark.destination().and_then(|d| d.page_index().ok())) {
+            paginate::add_chapter(meta, page as u32 + 1, level, &title);
+        }
+        todo.extend(mark.next_sibling().map(|b| (b, level)));
+        if level < 16 { todo.extend(mark.first_child().map(|b| (b, level + 1))); }
+    }
 }
 
 /// Caractère par caractère : `all()` perd des fins de ligne.
