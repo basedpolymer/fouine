@@ -1,8 +1,37 @@
 # L'application (`crates/fouine-app`)
 
-Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse. `moteur.rs` : les fils qui
-lisent l'index, seule la dernière demande compte. `pdf.rs` : le fil qui dessine. `etat.rs` : les
-gestes. `vue.rs` : l'écran. `surligne.rs` : retrouver sur la page les mots que le moteur a marqués.
+Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 
-Voir sans écran : `fouine-app mots cherchés --realtime --snap a.png --at 3 --size 1600x900`.
+| Fichier | Rôle |
+|---|---|
+| `moteur.rs` | les fils qui lisent l'index ; seule la dernière demande compte |
+| `dossiers.rs` | le seul fil qui écrit : dossiers, exclusions, passe |
+| `pdf.rs` | le dessin, dans un processus à part, et le calque des scans |
+| `etat.rs` | ce que l'application sait, et les gestes |
+| `vue.rs`, `reglages.rs` | l'écran ; l'accueil et les réglages |
+| `surligne.rs` | retrouver sur la page les mots que le moteur a marqués |
+| `theme.rs` | couleurs et caractères ; couleurs de Noctalia |
+
+- **Mise à jour de l'index** : un seul point, `dossiers::met_a_jour`. L'application fait une passe au
+  lancement et après chaque changement de dossier. Le démon prendra la place en remplaçant ce corps.
+- **Un programme, trois rôles** : `fouine-app __read` lit un document, `fouine-app __dessin` dessine
+  un PDF, sinon c'est la fenêtre. Un dessinateur qui tombe est relancé ; une page qui le fait tomber
+  deux fois reste blanche ; un PDF qui ne s'ouvre pas montre le texte de l'index.
+- **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`. La base ne donne
+  que la boîte des lignes ; la place des mots y est estimée, à quelques lettres près.
+- **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`).
+- **Noctalia** : la palette communautaire si c'est elle qui sert, sinon les couleurs que Noctalia
+  écrit pour GTK 4, relues à l'ouverture des réglages.
+
+## Voir sans écran
+
+`fouine-app mots cherchés --realtime --snap a.png --at 3 --size 1600x900 --theme dark`, avec
+`--script gestes.json` pour cliquer et taper :
+
+    [{"t": 1, "type": "tap", "key": "citer"}, {"t": 2, "type": "key", "name": "d", "cmd": true}]
+
+`key` est la clé donnée dans la vue (`.key("citer")`). `--tree arbre.json` écrit ce qui est affiché. Le
+presse-papiers est alors en mémoire, et un sélecteur de dossiers se répond par
+`{"type": "file-dialog", "paths": ["/…"]}`. Toujours avec `FOUINE_DB` : la passe du lancement écrit.
+
 Polices sous licence OFL, dans `polices/`.

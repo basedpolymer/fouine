@@ -29,7 +29,6 @@ impl Formes {
         v.sort_by_key(|m| std::cmp::Reverse(m.len()));
         Self(v)
     }
-    pub fn est_vide(&self) -> bool { self.0.is_empty() }
 
     /// Passages touchés, en octets, dans l'ordre et sans chevauchement.
     pub fn dans(&self, page: &str) -> Vec<Range<usize>> {
