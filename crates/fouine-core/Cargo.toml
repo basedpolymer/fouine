@@ -1,0 +1,22 @@
+[package]
+name = "fouine-core"
+description = "Index SQLite, requêtes, classement, réglages"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+unicode-normalization.workspace = true
+rustix.workspace = true
+jiff.workspace = true
+flate2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

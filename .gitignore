@@ -35,3 +35,6 @@ verif/
 .claude/settings.local.json
 CLAUDE.local.md
 .vscode/
+# Refonte Rust
+/target/
+/vendor-lib/

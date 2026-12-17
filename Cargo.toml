@@ -1,0 +1,37 @@
+# Refonte Rust de Fouine (branche `rust`). L'application Swift vit à côté, inchangée.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "2.0.0-dev"
+edition = "2024"
+rust-version = "1.100"
+license-file = "LICENSE"
+repository = "https://github.com/basedpolymer/fouine"
+publish = false
+
+[workspace.dependencies]
+fouine-core = { path = "crates/fouine-core" }
+fouine-extract = { path = "crates/fouine-extract" }
+fouine-crawl = { path = "crates/fouine-crawl" }
+fouine-index = { path = "crates/fouine-index" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rusqlite = { version = "0.44", features = ["bundled", "functions", "backup", "blob"] }
+unicode-normalization = "0.1"
+rustix = { version = "1", features = ["fs", "process"] }
+jiff = "0.2"
+flate2 = "1"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
