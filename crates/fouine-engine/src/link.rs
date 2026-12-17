@@ -26,18 +26,22 @@ pub type Answered<T> = Result<std::result::Result<T, String>>;
 enum Device { Gpu, Cpu }
 
 /// Les arguments du processus selon l'appareil : (carte graphique, processeur).
-pub(crate) struct Link { program: PathBuf, gpu: Option<Vec<String>>, cpu: Vec<String>, device: Device, lost: u32,
+pub(crate) struct Link { program: PathBuf, gpu: Option<Vec<String>>, cpu: Vec<String>, device: Device, answered: Device, lost: u32,
+                         /// La carte a déjà servi ; le processeur ne la remplace que pour une demande.
+                         worked: bool, rescue: bool,
                          running: Option<Process>, name: Option<String>, notices: Vec<String> }
 
 impl Link {
     /// `gpu` : `None` quand il n'y a pas de quoi s'en servir.
     pub fn new(program: PathBuf, gpu: Option<Vec<String>>, cpu: Vec<String>) -> Self {
         let device = if gpu.is_some() && !no_gpu() { Device::Gpu } else { Device::Cpu };
-        Self { program, gpu, cpu, device, lost: 0, running: None, name: None, notices: vec![] }
+        Self { program, gpu, cpu, device, answered: device, lost: 0, worked: false, rescue: false, running: None, name: None, notices: vec![] }
     }
 
     /// Sur quoi tourne le processus, une fois chargé.
     pub fn name(&self) -> Option<&str> { self.name.as_deref() }
+    /// La dernière réponse vient-elle de la carte ?
+    pub fn on_gpu(&self) -> bool { self.answered == Device::Gpu }
     pub fn pid(&self) -> Option<u32> { self.running.as_ref().map(Process::id) }
     /// Ce qu'il faut dire à l'utilisateur, une fois.
     pub fn notices(&mut self) -> Vec<String> { std::mem::take(&mut self.notices) }
@@ -49,14 +53,19 @@ impl Link {
             let mut process = Process::start(&self.program, args)
                 .map_err(|e| FouineError::Ocr(format!("cannot start {}: {e}", self.program.display())))?;
             let why = match process.ask::<Result<String, String>>(&(), &[], LOAD, stop) {
-                Ok((Ok(name), _)) => { self.name = Some(name); self.running = Some(process); break }
+                Ok((Ok(name), _)) => {
+                    self.worked |= self.device == Device::Gpu;
+                    (self.name, self.running) = (Some(name), Some(process));
+                    break
+                }
                 Ok((Err(why), _)) => why,
                 Err(Failure::Cancelled) => return Err(FouineError::Cancelled),
                 Err(e) => told(&e),
             };
             if self.device == Device::Cpu { return Err(FouineError::Ocr(format!("the recognition engine does not start: {why}"))) }
             self.device = Device::Cpu;
-            self.notices.push(format!("the graphics card cannot be used ({why}): running on the processor, more slowly"));
+            self.rescue = self.worked;
+            if !self.rescue { self.notices.push(format!("the graphics card cannot be used ({why}): running on the processor, more slowly")); }
         }
         Ok(self.running.as_mut().expect("lancé"))
     }
@@ -69,7 +78,8 @@ impl Link {
             let process = self.loaded(stop)?;
             let why = match process.ask::<Result<A, String>>(request, bytes, limit, stop) {
                 Ok((Ok(answer), _)) => {
-                    if self.device == Device::Cpu && tries >= 2 { self.back_to_gpu(); }
+                    self.answered = self.device;
+                    if self.rescue { self.back_to_gpu(); }
                     return Ok(Ok(answer))
                 }
                 Ok((Err(why), _)) => why,
@@ -79,15 +89,15 @@ impl Link {
             self.running = None;
             tries += 1;
             if self.device == Device::Cpu {
-                if tries > 2 { self.back_to_gpu(); }
+                if self.rescue { self.back_to_gpu(); }
                 return Ok(Err(why))
             }
-            if tries == 2 { self.device = Device::Cpu; }
+            if tries == 2 { (self.device, self.rescue) = (Device::Cpu, true); }
         }
     }
 
     fn back_to_gpu(&mut self) {
-        if self.gpu.is_none() || no_gpu() { return }
+        self.rescue = false;
         self.lost += 1;
         if self.lost >= MAX_LOST {
             self.notices.push(format!("the graphics card failed on {MAX_LOST} items: running on the processor for the rest of this pass"));
@@ -107,7 +117,7 @@ fn told(e: &Failure) -> String {
 
 /// `FOUINE_GPU=0`, ou aucune carte : sans nœud de rendu, seul un émulateur répondrait, bien plus
 /// lent que le processeur employé directement.
-fn no_gpu() -> bool {
+pub(crate) fn no_gpu() -> bool {
     std::env::var("FOUINE_GPU").is_ok_and(|v| fouine_core::settings::parse_bool(&v) == Some(false))
         || cfg!(target_os = "linux") && !std::fs::read_dir("/dev/dri").into_iter().flatten().flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with("renderD"))
@@ -144,13 +154,24 @@ mod tests {
 
     #[test]
     fn une_panne_du_pilote_ne_coute_que_du_temps() {
-        if no_gpu() { eprintln!("sauté : pas de carte graphique"); return }
         let d = tempfile::tempdir().unwrap();
         // La demande 0 tue le processus de la carte ; les autres passent.
         let mut link = fake(d.path(), "get(); put({'Ok':on})\nwhile True:\n q=get()\n if q==0 and on=='gpu': os.abort()\n put({'Ok':on})");
         let mut ask = |n: u32| link.ask::<String>(&n, &[], NOW, &|| false).unwrap().unwrap();
         assert_eq!([ask(1), ask(0), ask(1), ask(0), ask(1), ask(0), ask(1)], ["gpu", "cpu", "gpu", "cpu", "gpu", "cpu", "cpu"]);
         assert_eq!(link.notices().len(), 1);
+    }
+
+    #[test]
+    fn une_carte_qui_a_servi_a_droit_a_un_autre_essai() {
+        let d = tempfile::tempdir().unwrap();
+        // Le deuxième lancement sur la carte échoue, les autres réussissent.
+        let count = d.path().join("lancements");
+        let mut link = fake(d.path(), &format!("get(); n=os.path.exists({count:?}) and len(open({count:?}).read())\nif on=='gpu': open({count:?},'a').write('x')\n\
+            put({{'Err':'busy'}} if on=='gpu' and n==1 else {{'Ok':on}})\nwhile True:\n if get()==0 and n==0: os.abort()\n put({{'Ok':on}})"));
+        let mut ask = |n: u32| link.ask::<String>(&n, &[], NOW, &|| false).unwrap().unwrap();
+        assert_eq!([ask(1), ask(0), ask(1)], ["gpu", "cpu", "gpu"]);
+        assert!(link.notices().is_empty() && link.on_gpu());
     }
 
     #[test]

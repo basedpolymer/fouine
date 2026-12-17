@@ -1,5 +1,5 @@
 //! Écouter un enregistrement : `fouine-speech`, et la mise en paragraphes horodatés.
-use crate::{Answered, link::{Link, program}, models::{self, Model}};
+use crate::{Answered, link::{Link, no_gpu, program}, models::{self, Model}};
 use fouine_core::Result;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -17,21 +17,24 @@ pub struct Heard { pub words: Vec<Word>, /// Code ISO 639-1, si le modèle l'a d
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Word { pub start: f64, pub text: String }
 
-pub struct Speech { link: Link, model: &'static Model }
+pub struct Speech { link: Link, /// Sur la carte, et sur le processeur.
+    models: [&'static Model; 2] }
 
 impl Speech {
     /// `threads` : sur le processeur seulement. `Err` : aucun modèle installé, ou abîmé.
     pub fn new(threads: usize) -> Result<Self> {
         let dir = models::dir();
         let (fast, light) = (models::speech(&dir, true), models::speech(&dir, false));
-        let (Some(fast), Some(light)) = (fast, light) else { return Err(models::SPEECH.missing()) };
+        let (Some(fast), Some(light)) = (fast, light) else {
+            return Err(if no_gpu() { &models::SPEECH_SMALL } else { &models::SPEECH }.missing())
+        };
         for m in if fast == light { vec![fast] } else { vec![fast, light] } { m.verify(&dir)?; }
         let args = |device: &str, m: &Model| vec![device.to_owned(), threads.max(1).to_string(), dir.join(m.pieces[0].name).to_string_lossy().into_owned()];
-        Ok(Self { link: Link::new(program("fouine-speech")?, Some(args("gpu", fast)), args("cpu", light)), model: fast })
+        Ok(Self { link: Link::new(program("fouine-speech")?, Some(args("gpu", fast)), args("cpu", light)), models: [fast, light] })
     }
 
-    /// Ce qui s'écrit dans `page_src.engine_rev` : le modèle préféré, pas forcément celui d'un repli.
-    pub fn revision(&self) -> &'static str { self.model.pieces[0].name.trim_end_matches(".gguf") }
+    /// Ce qui s'écrit dans `page_src.engine_rev` : le modèle qui sert en ce moment.
+    pub fn revision(&self) -> &'static str { self.models[usize::from(!self.link.on_gpu())].pieces[0].name.trim_end_matches(".gguf") }
 
     pub fn hear(&mut self, pcm: &[u8], languages: &[String], stop: &(dyn Fn() -> bool + Sync)) -> Answered<Heard> {
         let seconds = (pcm.len() / 64_000) as u64;
