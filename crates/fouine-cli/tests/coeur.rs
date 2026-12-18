@@ -164,6 +164,9 @@ fn reglages() {
     assert_eq!(b.refused(&["config", "get", "nimporte.quoi"]).0, 64);
     assert_eq!(b.refused(&["config", "set", "agent.requireAC", "peut-être"]).0, 64);
     assert_eq!(b.ok(&["config", "set", "agent.requireAC", "non"]), "agent.requireAC = false\n");
+    let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,zz-ZZ"]);
+    assert!(code == 64 && why.contains("unknown: zz-ZZ") && why.contains("nothing was written"), "{why}");
+    assert_eq!(b.ok(&["config", "set", "ocr.languages", "fr-fr, en_us"]), "ocr.languages = fr-FR,en-US\n");
 }
 
 #[test]

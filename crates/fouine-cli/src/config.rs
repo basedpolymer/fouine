@@ -62,6 +62,11 @@ pub fn config(a: ConfigArgs) -> Result<()> {
         ConfigCommand::Set { key, value } => {
             let spec = settings::spec(&key)?;
             let normal = spec.normalize(&value)?;
+            // Une langue qu'aucun moteur ne lit est refusée tout de suite, et la forme canonique est retenue.
+            let value = if spec == &settings::OCR_LANGUAGES {
+                settings::canonical_languages(&normal).or_else(|unknown| usage(format!(
+                    "OCR language(s) unknown: {} — write BCP-47 codes such as fr-FR, en-US, de (nothing was written)", unknown.join(", "))))?
+            } else { value };
             let store = open_writer()?;
             if spec.kind == Kind::Ids { refuse_unknown_roots(&store, &normal)?; }
             let written = store.set_setting(&key, &value)?;

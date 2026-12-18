@@ -79,6 +79,34 @@ impl Spec {
     }
 }
 
+/// Les codes ISO 639-1 : une langue qui n'y est pas ne sera reconnue par aucun moteur.
+const ISO_639_1: &str = "aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee \
+    el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj \
+    kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om \
+    or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw \
+    ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu";
+
+/// `ocr.languages` sous sa forme canonique (`fr-fr` → `fr-FR`), ou les codes qu'aucun moteur ne
+/// lirait. Vérifié à l'écriture, pas des jours plus tard à la passe suivante.
+pub fn canonical_languages(value: &str) -> std::result::Result<String, Vec<String>> {
+    let (mut kept, mut unknown) = (Vec::new(), Vec::new());
+    for token in tokens(value) {
+        let parts: Vec<&str> = token.split(['-', '_']).collect();
+        let lang = parts[0].to_lowercase();
+        let rest: Option<Vec<String>> = parts[1..].iter().map(|p| match p.len() {
+            2 if p.chars().all(|c| c.is_ascii_alphabetic()) => Some(p.to_uppercase()),
+            3 if p.chars().all(|c| c.is_ascii_digit()) => Some(p.to_string()),
+            4 if p.chars().all(|c| c.is_ascii_alphabetic()) => Some(p[..1].to_uppercase() + &p[1..].to_lowercase()),
+            _ => None,
+        }).collect();
+        match rest.filter(|r| r.len() <= 2 && ISO_639_1.split_whitespace().any(|c| c == lang)) {
+            Some(r) => kept.push(std::iter::once(lang).chain(r).collect::<Vec<_>>().join("-")),
+            None => unknown.push(token.to_owned()),
+        }
+    }
+    if unknown.is_empty() { Ok(kept.join(",")) } else { Err(unknown) }
+}
+
 pub fn spec(key: &str) -> Result<&'static Spec> {
     ALL.iter().copied().find(|s| s.key == key).ok_or_else(|| FouineError::Usage(format!(
         "unknown setting: “{key}”. Valid keys: {}", ALL.iter().map(|s| s.key).collect::<Vec<_>>().join(", "))))
@@ -163,6 +191,12 @@ mod tests {
         assert_eq!(PINNED_ROOTS.normalize("3, 1,3").unwrap(), "1,3");
         for (s, v) in [(&OCR_JOBS, "x"), (&EXTRACT_MEDIA, "peut-être"), (&PINNED_ROOTS, "0")] { assert_eq!(s.normalize(v).unwrap_err().exit_code(), 64); }
         assert!(spec("rien").unwrap_err().to_string().contains("ocr.languages"));
+    }
+    #[test]
+    fn langues() {
+        assert_eq!(canonical_languages(" fr-fr, EN_us ,zh-hant-tw,de").unwrap(), "fr-FR,en-US,zh-Hant-TW,de");
+        assert_eq!(canonical_languages("zz-ZZ,fr,en-USA,x").unwrap_err(), ["zz-ZZ", "en-USA", "x"]);
+        assert_eq!(canonical_languages(OCR_LANGUAGES.default).unwrap(), OCR_LANGUAGES.default);
     }
     #[test]
     fn environnement_puis_base_puis_defaut() {
