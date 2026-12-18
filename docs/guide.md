@@ -17,14 +17,23 @@ each passage is; the page itself opens on the right, with the words highlighted.
 | Key | What it does |
 |---|---|
 | ↑ ↓ | previous or next document |
-| Return | next passage in the page |
-| Ctrl D | keep the page in the notebook |
+| Return | next passage (Shift Return: the previous one) |
+| Page Up, Page Down | previous or next page |
+| Ctrl G | next highlighted word in the page (Shift Ctrl G: the previous one) |
+| Ctrl D | keep the selected sentence, or the passage, in the notebook |
 | Ctrl B | show the notebook |
-| Esc | clear the search |
+| Ctrl I | the reference of the page, to cite |
+| Ctrl O | open the document at this page in its application |
+| Ctrl E | export the results |
+| Ctrl F | back to the search field |
+| Ctrl + , Ctrl - , Ctrl 0 | zoom in, out, back to normal |
+| Esc | clear the search; on an empty field, remove the filters |
 | Ctrl , | settings |
 | Ctrl W | close the window |
 | Ctrl Q | quit Fouine |
 | F1 | this guide |
+
+Fouine searches as you type; in General, it can wait for Return instead.
 
 Drop a folder that Fouine already reads on the window: the search narrows to it. Drop a folder it
 does not read: Fouine asks before reading it.

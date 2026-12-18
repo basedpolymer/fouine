@@ -9,7 +9,7 @@ use crate::theme::{self, Theme};
 use crate::textes::{nombre, texte};
 use crate::vue::{bouton, defilant, lien, marques, message, mot};
 use fouine_core::{FuzzyMode, PageSource, cite};
-use rune::{Align, Cursor, El, IntersectionSpec, Side, Tx, col, el, row, text_input};
+use rune::{Align, Cursor, El, GrowthSpec, IntersectionSpec, Side, Tx, col, el, row, text_input};
 
 /// Une étiquette posée dans le champ ; la croix la retire.
 fn puce(cle: String, nom: String, t: &Theme) -> El {
@@ -136,7 +136,12 @@ fn resultats(s: &Etat, t: &Theme) -> El {
         rangs = rangs.child(note("tri", t!("Sorted by {order} over the first {loaded} results, out of {total} pages found.", order = rech.tri.court(), loaded = nombre(r.bruts as i64), total = nombre(r.pages)), t));
     }
     let th = *t;
-    rangs = rangs.children(r.groupes.iter().map(|g| groupe(s, g, &th)));
+    // Seules les lignes à l'écran se construisent : des centaines de documents trouvés coûtaient
+    // des centaines de textes à mettre en forme, d'un coup, à chaque frappe.
+    let n = r.groupes.len();
+    rangs = rangs.child(col().key("groupes").role("list").label(t!("Documents found")).w_full().growth(GrowthSpec::default())
+        .virtual_rows(n, 110., |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(|| format!("x{i}"), |g| format!("g{}", g.doc)).into(),
+            move |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(el, |g| groupe(s, g, &th).position_in_set(i + 1, n))));
     if r.plus() {
         let auto = r.auto;
         let suite = IntersectionSpec::new().root("liste").root_margin([0., 0., 300., 0.]);
@@ -229,6 +234,8 @@ fn groupe(s: &Etat, g: &Groupe, t: &Theme) -> El {
         e = e.child(mot(p, theme::PETIT, t.doux).key("pourquoi").wrap().w_full().pt(2.));
     }
     if g.copies.is_empty() { return e }
+    // La ligne de la liste porte la clé `g…` ; le document, lui, garde un nom à lui.
+    let e = e.key(format!("g{id}-doc"));
     let n = g.copies.len();
     let mut c = col().w_full().px(10.).pb(8.).child(lien(format!("c{id}"), tn!(n, "{n} identical copy", "{n} identical copies"), t)
         .self_start().on_press(move |s: &mut Etat| if !s.rech.copies.remove(&id) { s.rech.copies.insert(id); }));

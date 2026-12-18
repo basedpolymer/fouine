@@ -89,8 +89,12 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
         .on_layout_tx(|s: &mut Etat, r, tx| s.redimensionne([r[2], r[3]], tx))
         .on_scroll_offset(move |p| if let Some(h) = &poignee { let y = p.offset[1]; h.update_if(move |s, tx| { tx.instant(); s.defile(y, tx) }); })
         .child(rangs);
+    // Le fichier n'est pas là (un disque débranché) : ce qu'on lit est le texte gardé par l'index, et on le dit.
+    let absent = d.chemin.is_none().then(|| mot(t!("The file is not there (is its disk plugged in?): here is the text Fouine kept."), theme::PETIT, t.doux)
+        .key("absent").role("status").wrap().w_full().px(16.).py(6.).fill(t.panneau).border_sides([0., 0., 1., 0.], t.trait_));
     col().key("pages").grow(1.).min_w(0.).h_full().selection_group(true)
         .on_selection_change(|s: &mut Etat, c, tx| { if c.dragging { tx.live_only(); } s.lect.choisi = c.selection().map_or_else(String::new, |x| x.text().to_owned()); })
+        .children(absent)
         .child(barre(defile, t).w_full().grow(1.).min_h(0.))
 }
 

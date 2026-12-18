@@ -82,7 +82,7 @@ impl Etat {
         let dernier = r.tape.rsplit(' ').next().unwrap_or("");
         r.suggestions = self.moteur.suggestions(dernier).into_iter().filter(|m| !r.tape.split_whitespace().any(|t| t == m)).collect();
     }
-    pub fn saisie_changee(&mut self) { if *self.rech.saisie.text != *self.rech.tape { self.relance(); } }
+    pub fn saisie_changee(&mut self) { if self.reg.prefs.frappe && *self.rech.saisie.text != *self.rech.tape { self.relance(); } }
     pub fn remplace(&mut self, texte: &str) { self.rech.saisie = TextEdit::new(texte); self.rech.saisie.focused = true; self.relance(); }
 
     // Les filtres
@@ -349,6 +349,8 @@ impl Etat {
             (Key::Up, false, false) if r.colonne == Colonne::Resultats => self.voisin(-1, tx),
             (Key::Down, false, false) if r.colonne == Colonne::Resultats => self.voisin(1, tx),
             (Key::Enter, false, _) if tx.focused() == Some("q") && self.rien_trouve() && !r.ailleurs.is_empty() => self.ouvre_ailleurs(0, false),
+            // Sans recherche pendant la frappe, Entrée cherche ce qui est tapé ; ensuite, va au passage suivant.
+            (Key::Enter, false, _) if tx.focused() == Some("q") && *r.saisie.text != *r.tape => self.relance(),
             (Key::Enter, false, s) if tx.focused() == Some("q") => { self.valide(); self.saute(if s { -1 } else { 1 }, tx) }
             (Key::PageDown, false, _) => self.va_en_haut(l.page + 1, tx),
             (Key::PageUp, false, _) => self.va_en_haut(l.page.saturating_sub(1), tx),

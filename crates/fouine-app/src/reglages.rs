@@ -24,11 +24,13 @@ pub struct Preferences {
     pub zone: bool,
     /// Surligner de l'accent de Noctalia plutôt qu'en jaune, quelles que soient les couleurs.
     pub accent: bool,
+    /// Chercher pendant la frappe ; sinon, Entrée cherche. Absent : allumé, comme le Swift.
+    pub frappe: bool,
 }
 
 impl Default for Preferences {
     /// Sans service, la fenêtre met l'index à jour à son ouverture ; avec lui, c'est déjà fait.
-    fn default() -> Self { Self { apparence: Choix::Systeme, au_lancement: true, zone: true, accent: false } }
+    fn default() -> Self { Self { apparence: Choix::Systeme, au_lancement: true, zone: true, accent: false, frappe: true } }
 }
 
 impl Preferences {
@@ -40,9 +42,10 @@ impl Preferences {
         Self {
             apparence: Choix::TOUS.into_iter().find(|c| v["apparence"] == format!("{:?}", c.0)).map_or(d.apparence, |c| c.0),
             au_lancement: oui("au_lancement", d.au_lancement), zone: oui("zone", d.zone), accent: oui("accent", d.accent),
+            frappe: oui("frappe", d.frappe),
         }
     }
-    fn json(&self) -> Value { json!({ "apparence": format!("{:?}", self.apparence), "au_lancement": self.au_lancement, "zone": self.zone, "accent": self.accent }) }
+    fn json(&self) -> Value { json!({ "apparence": format!("{:?}", self.apparence), "au_lancement": self.au_lancement, "zone": self.zone, "accent": self.accent, "frappe": self.frappe }) }
     pub fn garde(&self) -> std::io::Result<()> { std::fs::write(Self::fichier(), self.json().to_string()) }
 }
 
@@ -178,8 +181,13 @@ impl Etat {
         self.reg.noctalia = theme::noctalia();
         self.rech.saisie.focused = false;
         self.reg.reponse_service = None;
-        self.reg.a_la_connexion = systeme::a_la_connexion();
-        self.reg.notifications.relis();
+        // Le bureau répond en quelques dizaines de ms : la fenêtre s'ouvre sans l'attendre.
+        if let Some(h) = crate::poignee() {
+            std::thread::spawn(move || {
+                let (connexion, serveur) = (systeme::a_la_connexion(), systeme::Notifications::serveur());
+                h.update(move |s: &mut Etat, _| { s.reg.a_la_connexion = connexion; s.reg.notifications.serveur = serveur; });
+            });
+        }
         self.ordonne(Ordre::Recompte);
     }
     /// Ouvre les réglages sur un onglet.
@@ -273,6 +281,9 @@ fn general(s: &Etat, t: &Theme) -> El {
         c = c.child(case("accent", t!("Highlight with the Noctalia accent instead of yellow"), p.accent, true, t)
             .on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.accent ^= true, tx)));
     }
+    c = c.child(trait_(t)).child(titre(t!("Search"), t))
+        .child(case("frappe", t!("Search as I type"), p.frappe, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.frappe ^= true, tx)))
+        .child(aide(t!("Off, the search starts when you press Return."), t));
     c = c.child(trait_(t)).child(titre(t!("Fouine on this computer"), t))
         .child(case("zone", t!("Keep Fouine in the system tray"), p.zone, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.zone ^= true, tx)))
         .child(aide(t!("The small icon lets you search your documents and open Fouine. It also shows what the index is doing. While it is there, closing the window no longer quits Fouine."), t))
@@ -286,4 +297,19 @@ fn general(s: &Etat, t: &Theme) -> El {
         .child(trait_(t)).child(systeme::reglage_notifications(s, t))
         .child(trait_(t)).child(systeme::reglage_raccourci(t));
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Preferences;
+
+    #[test]
+    fn une_preference_jamais_ecrite_garde_sa_valeur_d_office() {
+        // Une installation neuve cherche pendant la frappe ; une mise à jour n'éteint rien.
+        let p = Preferences::de(&serde_json::json!({ "zone": false }));
+        assert!(p.frappe && p.au_lancement && !p.zone && !p.accent);
+        let p = Preferences::de(&serde_json::json!({ "frappe": false }));
+        assert!(!p.frappe);
+        assert!(!Preferences::de(&p.json()).frappe, "le choix survit à la fermeture");
+    }
 }

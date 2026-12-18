@@ -52,7 +52,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`) : apparence,
   zone de notification, mise à jour à l'ouverture (allumée d'office, sans effet quand `fouined`
   tourne), surligneur (jaune d'office, l'accent de Noctalia sur demande, quelles que soient les
-  couleurs). Les réglages de lecture vont dans l'index (`fouine config`) ; une variable
+  couleurs), recherche pendant la frappe (allumée d'office ; éteinte, Entrée cherche). Les réglages de lecture vont dans l'index (`fouine config`) ; une variable
   d'environnement qui en impose un le grise.
 - **Mise à jour automatique** : la case de l'onglet Index lance `fouine daemon install` ou `uninstall`.
   Sans elle, l'index est mis à jour à l'ouverture de la fenêtre et à la demande.
@@ -102,3 +102,12 @@ presse-papiers est alors en mémoire, « Ouvrir » écrit la commande au lieu de
 `{"type": "file-dialog", "paths": ["/…"]}`. Toujours avec `FOUINE_DB` : la passe du lancement écrit.
 
 Polices sous licence OFL, dans `polices/`.
+
+## Mesurer
+
+`cargo build --release -p fouine-app --features fouine-app/mesure`, puis `FOUINE_IMAGES=images.txt` :
+une ligne par image dessinée (heure en ms, construction et envoi en ms) ; `RUNE_FRAME_LOG=détail.jsonl`
+ajoute le détail de Rune (mise en page, formes des textes, envoi à la carte graphique). Ce qui doit
+rester vrai : la liste ne construit que ses lignes à l'écran, les pages d'un PDF se dessinent hors du
+fil de la fenêtre (un processus à part) et reprennent l'image d'une page partie, une recherche dépassée
+par la frappe n'est pas montrée.

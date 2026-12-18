@@ -215,6 +215,8 @@ impl Etat {
     /// Entrée dans la petite fenêtre : la grande prend le relais, sur tous les résultats.
     fn tout_voir(&mut self, doc: Option<i64>) {
         self.ferme_rapide();
+        // Sans recherche pendant la frappe, c'est ici qu'elle part.
+        if *self.rech.saisie.text != *self.rech.faite() { self.relance(); }
         if let Some(d) = doc { self.montre(d); }
         if let Some(h) = crate::poignee() { h.open(); h.focus(); }
     }
@@ -281,9 +283,11 @@ fn gdbus(args: &[&str]) -> Option<String> {
 }
 
 impl Notifications {
-    pub fn relis(&mut self) {
-        self.serveur = gdbus(&["--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.freedesktop.Notifications"])
-            .map(|s| s.contains("true"));
+    pub fn relis(&mut self) { self.serveur = Self::serveur(); }
+    /// Un service de notifications répond-il ? `gdbus` met quelques dizaines de ms : hors du fil de la fenêtre.
+    pub fn serveur() -> Option<bool> {
+        gdbus(&["--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.freedesktop.Notifications"])
+            .map(|s| s.contains("true"))
     }
 }
 
