@@ -73,5 +73,24 @@ fn main() {
         Etat::new(moteur, file, dossiers, &depart)
     }).on_key_capture(Etat::touche);
     let app = systeme::branche(app, &demande, ecran);
+    #[cfg(feature = "mesure")]
+    let app = mesure(app);
     app.run();
+}
+
+/// `FOUINE_IMAGES=fichier` : une ligne par image dessinée (l'heure en ms depuis 1970, la durée de
+/// la construction et de l'encodage en ms), pour mesurer le défilement. Pas dans le paquet.
+#[cfg(feature = "mesure")]
+fn mesure(app: App<Etat>) -> App<Etat> {
+    use std::io::Write;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+    let Some(chemin) = std::env::var_os("FOUINE_IMAGES") else { return app };
+    let Ok(f) = std::fs::File::create(chemin) else { return app };
+    let mut f = std::io::LineWriter::new(f);
+    app.on_frame_encoded(move |e| {
+        if e.outcome() != rune::FrameOutcome::Drawn { return }
+        let heure = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().saturating_sub(Instant::now().saturating_duration_since(e.at()));
+        let ms = |d: Option<f64>| d.unwrap_or(0.);
+        let _ = writeln!(f, "{:.3} {:.3} {:.3}", heure.as_secs_f64() * 1000., ms(e.update_ms()), ms(e.encode_ms()));
+    })
 }

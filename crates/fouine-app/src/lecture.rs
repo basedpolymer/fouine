@@ -56,12 +56,30 @@ pub struct Lecture {
     pub sans_image: HashSet<i64>,
     /// L'occurrence où mène Ctrl G : sa page, et son rang dans l'ordre de lecture.
     pub occurrence: Option<(u32, usize)>,
+    /// Les images des pages sorties de l'écran, à reprendre.
+    reserve: Vec<Pixels>,
+}
+
+/// Au plus autant d'images de côté : la page suivante de même taille reprend la place de l'une sur la
+/// carte graphique au lieu d'en demander une neuve.
+const RESERVE: usize = 8;
+
+impl Lecture {
+    fn oublie(&mut self, garde: impl Fn(u32) -> bool) {
+        let parties: Vec<u32> = self.feuilles.keys().copied().filter(|p| !garde(*p)).collect();
+        for p in parties {
+            if let Some(f) = self.feuilles.remove(&p) && self.reserve.len() < RESERVE { self.reserve.push(f.image); }
+        }
+    }
+    fn image(&mut self, l: u32, h: u32) -> Pixels {
+        match self.reserve.iter().position(|p| p.size() == (l, h)) { Some(i) => self.reserve.swap_remove(i), None => self.reserve.pop().unwrap_or_default() }
+    }
 }
 
 impl Default for Lecture {
     fn default() -> Self {
         Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], page: 1, zoom: 1., haut: 0., zone: [800., 700.],
-               echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None }
+               echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None, reserve: vec![] }
     }
 }
 
@@ -78,7 +96,7 @@ impl Etat {
             self.lect.doc = Some(Doc { contenu, ..d });
         } else {
             self.lect.tour += 1;
-            self.lect.feuilles.clear();
+            self.lect.oublie(|_| false);
             self.lect.demandees.clear();
             match (&d.contenu, &d.chemin) { (Contenu::Attente, Some(c)) => self.pdf.ouvre(c.clone(), self.lect.tour), _ => self.pdf.ferme(self.lect.tour) }
             self.lect.doc = Some(d);
@@ -90,7 +108,7 @@ impl Etat {
     pub fn ferme_doc(&mut self) {
         if self.lect.doc.take().is_none() { return }
         self.lect.tour += 1;
-        self.lect.feuilles.clear();
+        self.lect.oublie(|_| false);
         self.lect.demandees.clear();
         self.pdf.ferme(self.lect.tour);
         self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);
@@ -115,8 +133,12 @@ impl Etat {
                 self.va(self.lect.page, tx);
             }
             Rendu::Page { tour, page, largeur, hauteur, rgba, texte } if tour == self.lect.tour => {
-                let Some(Doc { contenu: Contenu::Pdf { tailles }, formes, .. }) = &self.lect.doc else { return };
-                let f = self.lect.feuilles.entry(page).or_insert_with(|| Feuille { image: Pixels::new(), texte: None, marques: vec![], boites: vec![] });
+                if !matches!(self.lect.doc.as_ref().map(|d| &d.contenu), Some(Contenu::Pdf { .. })) { return }
+                if !self.lect.feuilles.contains_key(&page) {
+                    let image = self.lect.image(largeur, hauteur);
+                    self.lect.feuilles.insert(page, Feuille { image, texte: None, marques: vec![], boites: vec![] });
+                }
+                let (Some(Doc { contenu: Contenu::Pdf { tailles }, formes, .. }), Some(f)) = (&self.lect.doc, self.lect.feuilles.get_mut(&page)) else { return };
                 f.image.set(largeur, hauteur, rgba);
                 if let Some(t) = texte {
                     // Presque rien d'écrit : c'est sans doute un scan, dont l'index garde les lignes.
@@ -159,7 +181,7 @@ impl Etat {
             y += h + ECART;
         }
         v.sort_by_key(|p| p.0.abs_diff(ici));
-        self.lect.feuilles.retain(|p, _| v.iter().any(|(q, _)| q == p));
+        self.lect.oublie(|p| v.iter().any(|(q, _)| *q == p));
         if v != self.lect.demandees { self.lect.demandees = v.clone(); self.pdf.pages(v); }
         ici != std::mem::replace(&mut self.lect.page, ici)
     }
@@ -401,5 +423,25 @@ mod tests {
         assert_eq!(super::phrase(livre, m, true).unwrap(), "suite de la diffusion.");
         assert_eq!(super::phrase(p, i..i + 9, true).unwrap(), "La valeur 3.14 de la diffusion est connue.");
         assert_eq!(super::phrase(p, i..i + 9, false).unwrap(), "diffusion est connue.");
+    }
+
+    #[test]
+    fn une_page_qui_arrive_reprend_l_image_d_une_page_partie() {
+        use super::{Feuille, Lecture, RESERVE};
+        let mut l = Lecture::default();
+        for (p, taille) in [(1, (10, 20)), (2, (30, 40)), (3, (30, 40))] {
+            let image = rune::Pixels::new();
+            image.set(taille.0, taille.1, vec![255; (taille.0 * taille.1 * 4) as usize]);
+            l.feuilles.insert(p, Feuille { image, texte: None, marques: vec![], boites: vec![] });
+        }
+        l.oublie(|p| p == 3);
+        assert_eq!((l.feuilles.len(), l.reserve.len()), (1, 2));
+        // La même taille d'abord : sa place sur la carte graphique sert telle quelle.
+        assert_eq!(l.image(30, 40).size(), (30, 40));
+        assert_eq!(l.image(30, 40).size(), (10, 20));
+        assert_eq!(l.image(30, 40).size(), (0, 0));
+        for p in 0..RESERVE as u32 * 2 { l.feuilles.insert(p, Feuille { image: rune::Pixels::new(), texte: None, marques: vec![], boites: vec![] }); }
+        l.oublie(|_| false);
+        assert_eq!(l.reserve.len(), RESERVE);
     }
 }
