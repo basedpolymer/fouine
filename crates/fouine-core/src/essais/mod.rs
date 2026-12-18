@@ -9,6 +9,7 @@ mod lang_date_filter;
 mod morphology;
 mod name_channel_filter;
 mod name_prefix_search;
+mod p8_real_vocabulary;
 mod path_filter;
 mod query_parser;
 mod source_filter;
@@ -17,6 +18,7 @@ mod ranking_boost;
 mod typed_form_boost;
 mod search;
 mod snippet_marker;
+mod store;
 
 use crate::store::testing;
 pub(crate) use testing::{TempDb, db, ocr_page};
