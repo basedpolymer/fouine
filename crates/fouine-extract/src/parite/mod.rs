@@ -12,6 +12,7 @@ pub use pdf::{filler, pdf};
 mod archives;
 mod cesures;
 mod corpus;
+mod dessin;
 mod echeances;
 
 pub fn tmp() -> tempfile::TempDir { tempfile::tempdir().unwrap() }

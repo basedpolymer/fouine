@@ -146,6 +146,7 @@ fn cuts(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 }
 
 /// Le nombre de mots coupés en fin de ligne (`Dehyphenation.count`).
+#[cfg(test)]
 pub fn hyphenations(text: &str) -> usize { cuts(text).count() }
 
 /// Ajoute la forme entière d'un mot coupé en fin de ligne, APRÈS la forme coupée : rien à
