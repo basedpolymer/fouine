@@ -1,6 +1,7 @@
 //! Les essais Swift de `Tests/FouineCoreTests`, portés un fichier par module, avec les mêmes
 //! données et les mêmes attentes : la parité se prouve ici. Un nom de test reprend celui du Swift.
 mod diversity_morphology;
+mod document_date_store;
 mod filter_values;
 mod fix_regression;
 mod fuzzy;
