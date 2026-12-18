@@ -13,6 +13,7 @@ pub mod schema;
 pub mod settings;
 pub mod store;
 pub mod text;
+pub mod tool;
 pub mod volumes;
 
 pub use contracts::*;

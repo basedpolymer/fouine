@@ -142,7 +142,7 @@ impl Page {
         parts.extend(self.label.as_ref().map(|l| format!("printed \"{l}\"")));
         parts.extend(self.place.phrase());
         if self.source == PageSource::Ocr {
-            parts.push(self.ocr_confidence.map_or("ocr".into(), |c| format!("ocr {:.0}%", c * 100.0)));
+            parts.push(self.ocr_confidence.map_or("ocr".into(), |c| format!("ocr {}%", (c * 100.0).round() as i64)));
         }
         if !self.chapters.is_empty() { parts.push(self.chapters.join(" › ")); }
         parts.join(" · ")

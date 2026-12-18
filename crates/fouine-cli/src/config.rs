@@ -73,7 +73,8 @@ pub fn config(a: ConfigArgs) -> Result<()> {
             };
             say!("{key} = {}{clamped}", shown(&written));
             if let Some(v) = std::env::var(spec.env).ok().filter(|v| !v.is_empty()) {
-                out::warn(&format!("the {} variable = “{v}” still takes PRIORITY over this setting in this terminal", spec.env));
+                out::warn(&format!("the {} variable = “{v}” still takes PRIORITY over this setting in this terminal; unset it \
+                                    to see the effect of the value you just wrote", spec.env));
             }
             if spec == &settings::PINNED_ROOTS { reprioritize(&store)?; }
         }

@@ -1,0 +1,56 @@
+//! Les outils externes qui ne sont pas toujours là (`bsdtar`, `ffmpeg`, `ffprobe`), et le motif de
+//! saut qu'on écrit quand l'un manque. Un seul endroit : la lecture refuse sans l'outil, le parcours
+//! doit revenir sur ce refus dès qu'il apparaît, et `doctor` le dit.
+use std::path::{Path, PathBuf};
+
+/// Les dossiers du système, jamais le `PATH` hérité : sous systemd il n'est pas celui du terminal.
+pub const SEARCH_PATHS: [&str; 3] = ["/usr/bin", "/usr/local/bin", "/bin"];
+
+/// Ceux dont l'absence fait sauter des documents sans que rien d'autre ne le dise.
+pub const OPTIONAL: [(&str, &str); 3] = [
+    ("bsdtar", "archives other than ZIP (cbr, cb7)"),
+    ("ffprobe", "audio and video files"),
+    ("ffmpeg", "the speech of recordings, and pictures in HEIC, AVIF or PSD"),
+];
+
+/// `FOUINE_<OUTIL>` : chemin complet, pour une installation hors des dossiers du système.
+pub fn override_variable(name: &str) -> String { format!("FOUINE_{}", name.to_uppercase()) }
+
+/// Les dossiers du système d'abord : une variable ne détourne jamais un outil bien installé.
+pub fn find(name: &str) -> Option<PathBuf> {
+    let forced = std::env::var_os(override_variable(name)).filter(|v| !v.is_empty()).map(PathBuf::from);
+    SEARCH_PATHS.iter().map(|d| Path::new(d).join(name)).chain(forced).find(|p| runnable(p))
+}
+
+pub fn is_installed(name: &str) -> bool { find(name).is_some() }
+
+fn runnable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+pub const MISSING_PREFIX: &str = "missing-tool:";
+
+/// La phrase de `docs.err` : « ffmpeg is missing (missing-tool:ffmpeg) ».
+pub fn missing(name: &str) -> String { format!("{name} is missing ({MISSING_PREFIX}{name})") }
+
+/// L'outil réclamé par un motif de saut.
+pub fn missing_in(reason: &str) -> Option<&str> {
+    let rest = &reason[reason.find(MISSING_PREFIX)? + MISSING_PREFIX.len()..];
+    let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_')).unwrap_or(rest.len());
+    Some(&rest[..end]).filter(|n| !n.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn motifs_et_recherche() {
+        assert_eq!(missing_in(&format!("djvu: {}", missing("djvused"))), Some("djvused"));
+        assert_eq!(missing_in("missing-tool:"), None);
+        assert_eq!(missing_in("encrypted PDF"), None);
+        assert_eq!(override_variable("ffmpeg"), "FOUINE_FFMPEG");
+        assert!(find("sh").is_some() && find("aucun-outil-de-ce-nom").is_none());
+        assert!(!runnable(Path::new("/etc/hostname")) && !runnable(Path::new("/usr/bin")));
+    }
+}

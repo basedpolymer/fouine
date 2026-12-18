@@ -20,7 +20,7 @@ pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder
 pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
 pub(crate) use ocr::page_meta;
 pub use passages::Passage;
-pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step};
+pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step, deep_check_seconds, megabytes};
 pub use ocr::{OcrFilter, OcrPopulation, OcrRequeue, PageMeta, PendingOcr, decode_layout, encode_layout};
 
 use crate::{FouineError, Result, paths, schema, text};

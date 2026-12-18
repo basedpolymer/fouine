@@ -1,0 +1,266 @@
+//! Le cœur vu de la commande : chercher, parcourir, lire, l'état, le diagnostic, l'entretien, les
+//! réglages. Le vrai binaire, sur une base et un dossier personnel jetables.
+use serde_json::Value;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+struct Bench { dir: tempfile::TempDir }
+
+impl Bench {
+    fn new() -> Self {
+        let b = Self { dir: tempfile::tempdir().unwrap() };
+        fs::create_dir(b.home()).unwrap();
+        b
+    }
+    fn home(&self) -> PathBuf { self.dir.path().canonicalize().unwrap().join("home") }
+    fn db(&self) -> PathBuf { self.dir.path().join("base/fouine.db") }
+    fn put(&self, rel: &str, text: &str) {
+        let p = self.home().join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+    fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_fouine"));
+        c.args(args).env("FOUINE_DB", self.db()).env("HOME", self.home()).current_dir(self.dir.path())
+            .env("XDG_RUNTIME_DIR", self.dir.path()).env("XDG_CONFIG_HOME", self.dir.path().join("config"))
+            .env_remove("FOUINE_OCR_JOBS").env_remove("FOUINE_PINNED_ROOTS");
+        for (k, v) in env { c.env(k, v); }
+        c.output().unwrap()
+    }
+    fn run(&self, args: &[&str]) -> Output { self.run_with(args, &[]) }
+    fn ok(&self, args: &[&str]) -> String {
+        let o = self.run(args);
+        assert!(o.status.success(), "{args:?}: {o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    }
+    fn json(&self, args: &[&str]) -> Value { serde_json::from_str(&self.ok(args)).unwrap() }
+    /// Code de sortie, et ce que l'erreur dit.
+    fn refused(&self, args: &[&str]) -> (i32, String) {
+        let o = self.run(args);
+        (o.status.code().unwrap(), String::from_utf8(o.stderr).unwrap())
+    }
+    /// Un petit fonds de textes, indexé.
+    fn indexed() -> Self {
+        let b = Self::new();
+        b.put("Cours/chimie.txt", "La distillation de l'azote liquide demande une colonne et de la patience, en commun.");
+        b.put("Cours/physique.md", "# Thermodynamique\n\nL'enthalpie libre et l'entropie du gaz parfait, en commun.\n");
+        b.put("Cours/rapport-azote.txt", "Rapport sur les engrais, en commun.");
+        b.put("Cours/casse.doc", "ni OLE, ni RTF, ni OOXML");
+        b.put("Cours/photo.png", "trop petite pour être lue");
+        b.ok(&["root", "add", b.home().join("Cours").to_str().unwrap()]);
+        b.ok(&["index"]);
+        b
+    }
+}
+
+#[test]
+fn etat_et_documents_non_lus() {
+    let b = Bench::indexed();
+    let text = b.ok(&["status"]);
+    assert!(text.contains("enabled=true mounted=true readable=true"), "{text}");
+    assert!(text.contains("agent       no report published yet — run `fouine doctor`"), "{text}");
+    let v = b.json(&["status", "--json"]);
+    for k in ["docs_total", "pages_indexed", "db_bytes", "bytes_per_page", "db_path", "docs_without_language", "ocr_queue_len"] {
+        assert!(v[k].is_number() || v[k].is_string(), "{k}");
+    }
+    assert_eq!((v["write_lock"]["status"].as_str(), v["agent"]["known"].as_bool()), (Some("free"), Some(false)));
+    assert!(v["disk_space"]["level"].is_string() && v["settings"].as_array().unwrap().len() >= 15);
+    assert!(v.get("unreadable").is_none(), "seulement avec --unreadable");
+    let v = b.json(&["status", "--json", "--unreadable"]);
+    let list = v["unreadable"].as_array().unwrap();
+    assert_eq!(v["unreadable_total"], list.len());
+    assert_eq!(list.len(), 2);
+    let png = list.iter().find(|d| d["ext"] == "png").expect("l'image trop petite est dite");
+    assert!(png["path"].as_str().unwrap().ends_with("Cours/photo.png") && png["status"] == "skipped" && png["doc_id"].is_number());
+    assert!(list.iter().any(|d| d["ext"] == "doc" && d["status"] == "failed" && d["reason"].as_str().unwrap().contains("format")));
+    let text = b.ok(&["status", "--unreadable"]);
+    assert!(text.contains("documents not read (2):") && text.contains("photo.png · png · image file below"), "{text}");
+}
+
+#[test]
+fn diagnostic_et_controle_complet() {
+    let b = Bench::indexed();
+    let text = b.ok(&["doctor"]);
+    for line in ["context tested : CLI", "write lock     : free", "background agent : not installed", "effective read of a file: OK"] {
+        assert!(text.contains(line), "{line}: {text}");
+    }
+    let v = b.json(&["doctor", "--json"]);
+    assert_eq!((v["ok"].as_bool(), v["background_agent"]["status"].as_str()), (Some(true), Some("not_registered")));
+    assert!(v["background_agent"]["log_last_line"].is_null() && v["external_tools"].is_object() && v["context"].is_string());
+    let v = b.json(&["doctor", "--deep", "--json"]);
+    let steps: Vec<_> = v["database"]["steps"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(steps, ["quick_check", "docs_fts", "fts5_integrity"]);
+    assert!(v["database"]["elapsed_ms"].is_u64() && v["database"]["doc_names"]["consistent"] == true);
+    let text = b.ok(&["doctor", "--deep"]);
+    assert!(text.starts_with("deep check: reading 1 MB, this can take ~3 s") && text.contains("step fts5_integrity:"), "{text}");
+
+    // Un dossier disparu : 5, sans parler de permissions ; désactivé, ce n'est plus une panne.
+    fs::rename(b.home().join("Cours"), b.home().join("Ailleurs")).unwrap();
+    let (code, why) = b.refused(&["doctor"]);
+    assert_eq!(code, 5, "{why}");
+    assert!(why.contains("folder not found") && !b.ok_lossy(&["doctor"]).contains("what to do"), "{why}");
+    b.ok(&["root", "remove", "1"]);
+    b.ok(&["doctor"]);
+}
+
+impl Bench {
+    fn ok_lossy(&self, args: &[&str]) -> String { String::from_utf8(self.run(args).stdout).unwrap() }
+}
+
+#[test]
+fn sauvegarde_et_entretien() {
+    let b = Bench::indexed();
+    let copy = b.dir.path().join("ailleurs/copie.db");
+    let v = b.json(&["backup", copy.to_str().unwrap(), "--json"]);
+    for k in ["destination", "bytes", "elapsed_ms", "quick_check", "fts_integrity"] { assert!(!v[k].is_null(), "{k}"); }
+    assert!(v["elapsed_ms"].is_u64() && v["quick_check"] == "ok");
+    assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+    // Les refus de la sauvegarde sont des échecs ordinaires (1), pas des pannes de l'index (3).
+    let (code, why) = b.refused(&["backup", copy.to_str().unwrap()]);
+    assert!(code == 1 && why.contains("already exists") && why.contains("--force"), "{code} {why}");
+    let inside = b.db().with_file_name("dedans.db");
+    assert_eq!(b.refused(&["backup", inside.to_str().unwrap()]).0, 1);
+    let text = b.ok(&["backup", copy.to_str().unwrap(), "--force"]);
+    assert!(text.contains("duration      : ") && text.contains(" ms\n"), "{text}");
+    // La copie se cherche comme l'original.
+    let o = Command::new(env!("CARGO_BIN_EXE_fouine")).args(["search", "distillation", "--json"]).env("FOUINE_DB", &copy)
+        .env("HOME", b.home()).env("XDG_RUNTIME_DIR", b.dir.path()).output().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&o.stdout).unwrap()["total_pages"], 1);
+
+    let v = b.json(&["maintain", "--json"]);
+    let steps: Vec<_> = v["steps"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(steps, ["page_fts optimize", "vocab_tri optimize", "PRAGMA optimize", "wal_checkpoint(TRUNCATE)"]);
+    assert!(v["total_elapsed_ms"].is_u64() && v.get("ocr_failures_cleared").is_none(), "{v}");
+    let text = b.ok(&["maintain", "--vacuum"]);
+    assert!(text.contains("VACUUM skipped (use --force to run anyway)"), "{text}");
+    let text = b.ok(&["maintain", "--vacuum", "--force"]);
+    assert!(text.contains("running VACUUM: estimated gain ") && text.contains("this can take ~1 s...") && text.contains("reclaimed"), "{text}");
+    b.ok(&["maintain", "--force"]);
+    let v = b.json(&["maintain", "--repair", "--detect-languages", "--json"]);
+    assert_eq!(v["ocr_failures_cleared"], 0);
+    for k in ["scanned", "determined", "remaining", "languages", "elapsed_ms"] { assert!(!v["language_backfill"][k].is_null(), "{k}"); }
+    let text = b.ok(&["maintain", "--redetect-languages"]);
+    assert!(text.lines().next().unwrap().contains(" undetermined, "), "{text}");
+}
+
+#[test]
+fn reglages() {
+    let b = Bench::indexed();
+    assert_eq!(b.ok(&["config", "set", "ocr.jobs", "99"]), "ocr.jobs = 4 (99 is outside 1–4)\n");
+    assert_eq!(b.ok(&["config", "get", "ocr.jobs"]), "4\n");
+    let o = b.run_with(&["config", "set", "ocr.jobs", "2"], &[("FOUINE_OCR_JOBS", "1")]);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("unset it to see the effect"), "{o:?}");
+    let o = b.run_with(&["config", "get", "ocr.jobs"], &[("FOUINE_OCR_JOBS", "1")]);
+    assert_eq!((String::from_utf8_lossy(&o.stdout).as_ref(), String::from_utf8_lossy(&o.stderr).trim()), ("1\n", "(environment)"));
+    let list = b.json(&["config", "list", "--json"]);
+    let jobs = list["settings"].as_array().unwrap().iter().find(|s| s["key"] == "ocr.jobs").unwrap().clone();
+    assert_eq!((jobs["source"].as_str(), jobs["value"].as_str(), jobs["min"].as_i64()), (Some("database"), Some("2"), Some(1)));
+    assert!(b.ok(&["config", "reset", "ocr.jobs"]).starts_with("ocr.jobs erased — effective value: 4 [default]"));
+    let (code, why) = b.refused(&["config", "set", "roots.pinned", "1,99"]);
+    assert!(code == 64 && why.contains("no root with id 99") && why.contains("nothing was written"), "{why}");
+    assert_eq!(b.ok(&["config", "get", "roots.pinned"]), "\n");
+    assert_eq!(b.refused(&["config", "get", "nimporte.quoi"]).0, 64);
+    assert_eq!(b.refused(&["config", "set", "agent.requireAC", "peut-être"]).0, 64);
+    assert_eq!(b.ok(&["config", "set", "agent.requireAC", "non"]), "agent.requireAC = false\n");
+}
+
+#[test]
+fn lire_une_page() {
+    let b = Bench::indexed();
+    let found = b.json(&["search", "distillation", "--json"]);
+    let id = found["hits"][0]["doc_id"].as_i64().unwrap().to_string();
+    let (code, why) = b.refused(&["read", "999", "1"]);
+    assert!(code == 64 && why.contains("no document 999 in this index — `fouine list` shows what is indexed"), "{why}");
+    let (code, why) = b.refused(&["read", &id, "9"]);
+    assert!(code == 64 && why.contains("(it has 1 pages)"), "{why}");
+    assert_eq!(b.refused(&["read", &id, "1", "--max-chars", "100"]).0, 64);
+    let text = b.ok(&["read", &id, "1", "--max-chars", "200"]);
+    assert!(text.starts_with(&format!("[{id}] chimie.txt · p.1/1\nLa distillation")), "{text}");
+    let v = b.json(&["read", &id, "1", "--offset", "10", "--json"]);
+    assert_eq!((v["doc_id"].as_i64(), v["page"].as_i64(), v["page_count"].as_i64()), (id.parse().ok(), Some(1), Some(1)));
+    assert!(v["text"].as_str().unwrap().starts_with("ation de") && v.get("next_offset").is_none() && v.get("source").is_none(), "{v}");
+}
+
+#[test]
+fn parcourir() {
+    let b = Bench::indexed();
+    let v = b.json(&["list", "--json"]);
+    assert_eq!(v["total"], 5);
+    let skipped = b.json(&["list", "--state", "skipped", "--json"]);
+    assert_eq!(skipped["documents"][0]["state"], "skipped");
+    let text = b.ok(&["list", "--limit", "1", "--order", "path"]);
+    assert!(text.contains("casse.doc") && text.ends_with("1 of 5 documents — more: --offset 1\n"), "{text}");
+    // `%` et `_` ne sont pas des jokers.
+    assert_eq!(b.json(&["list", "--path-contains", "%", "--json"])["total"], 0);
+    assert_eq!(b.json(&["list", "--path-contains", "rapport-", "--json"])["total"], 1);
+    assert_eq!(b.refused(&["list", "--limit", "501"]).0, 64);
+    let (code, why) = b.refused(&["list", "--folder", "Cour"]);
+    assert!(code == 64 && why.contains("unknown folder “Cour” — folders in this index: Cours"), "{why}");
+}
+
+#[test]
+fn chercher_et_ses_options() {
+    let b = Bench::indexed();
+    let v = b.json(&["search", "azote", "--json"]);
+    assert_eq!((v["total_pages"].as_i64(), v["total_docs"].as_i64()), (Some(1), Some(1)));
+    let id = v["hits"][0]["doc_id"].to_string();
+    assert!(v["documents"][&id]["path"].as_str().unwrap().ends_with("Cours/chimie.txt") && v["documents"][&id]["pages"] == 1);
+    assert!(v["elapsed_ms"].is_number() && v.get("next_offset").is_none());
+    // Le nom du fichier répond aussi, sur sa propre ligne.
+    assert_eq!(v["name_matches"].as_array().map(Vec::len), Some(1), "{v}");
+    let text = b.ok(&["search", "azote"]);
+    assert!(text.starts_with("1 page in 1 document (") && text.contains("file names that match:\n") && text.contains("\npages:\n"), "{text}");
+    assert!(b.json(&["search", "texte:azote", "--json"]).get("name_matches").is_none(), "texte: éteint les noms");
+    // Les marques et la longueur de l'extrait.
+    let v = b.json(&["search", "distillation", "--mark", "brackets", "--snippet-words", "8", "--json"]);
+    let snippet = v["hits"][0]["snippet"].as_str().unwrap();
+    assert!(snippet.contains("[distillation]") && snippet.split_whitespace().count() <= 9, "{snippet}");
+    assert!(!b.json(&["search", "distillation", "--mark", "none", "--json"])["hits"][0]["snippet"].as_str().unwrap().contains('«'));
+    // Tranches, facettes, filtres.
+    let v = b.json(&["search", "commun", "--limit", "1", "--json"]);
+    assert_eq!(v["next_offset"], 1);
+    let v = b.json(&["search", "commun", "--facet", "ext", "--json"]);
+    assert!(v["facets"]["ext"]["txt"].is_number(), "{v}");
+    assert!(b.ok(&["search", "commun", "--facet", "year"]).contains("facet modified_year:"));
+    assert_eq!(b.json(&["search", "commun", "--in", &id, "--json"])["total_docs"], 1);
+    assert_eq!(b.json(&["search", "commun", "--source", "ocr", "--json"])["total_pages"], 0);
+    assert_eq!(b.json(&["search", "commun", "--since", "2999-01-01", "--json"])["total_pages"], 0);
+    assert_eq!(b.json(&["search", "commun", "--lang", "und", "--json"])["total_pages"].as_i64().map(|n| n >= 0), Some(true));
+    // `nom:` et `chemin:` seuls : les documents eux-mêmes.
+    let v = b.json(&["search", "nom:rapport", "--json"]);
+    assert_eq!(v["total_docs"], 1, "{v}");
+    assert_eq!(b.json(&["search", "chemin:cours -ext:md", "--json"])["total_docs"], 4);
+    // Repli sur les orthographes proches, dit.
+    let v = b.json(&["search", "distilation", "--json"]);
+    assert!(v["fuzzy_fallback"] == true && v["note"].as_str().unwrap().contains("close spellings"), "{v}");
+    assert_eq!(b.json(&["search", "distilation", "--fuzzy", "off", "--json"])["total_pages"], 0);
+}
+
+#[test]
+fn ce_que_la_recherche_refuse() {
+    let b = Bench::indexed();
+    for (args, needle) in [(&["search", "type:pdf azote"][..], "is not a filter"), (&["search", "azote OR gaz"], "search operator"),
+                           (&["search", "abc*"], "prefix too short"), (&["search", "--", "-azote"], "exclusion alone"),
+                           (&["search", "folder:Cour azote"], "unknown folder “Cour” — yours are: Cours"),
+                           (&["search", "azote", "--lang", "xx"], "unknown language “xx”"),
+                           (&["search", "azote", "--in", "4242"], "unknown document id 4242"),
+                           (&["search", "azote", "--since", "2026-13-01"], "YYYY-MM-DD"),
+                           (&["search", "azote", "--snippet-words", "4"], "4"), (&["search", "azote", "--facet", "rien"], "rien")] {
+        let (code, why) = b.refused(args);
+        assert!(code == 64 && why.contains(needle), "{args:?}: {code} {why}");
+    }
+    let (code, why) = b.refused(&["search", "-type:pdf", "réacteur"]);
+    assert!(code == 64 && why.contains("fouine search -- '-type:pdf réacteur'"), "{why}");
+    // FTS5 brut : sa syntaxe est l'affaire de SQLite.
+    assert_eq!(b.refused(&["search", "\"azote", "--raw-fts"]).0, 3);
+}
+
+#[test]
+fn les_licences_sans_index() {
+    let b = Bench::new();
+    let text = b.ok(&["licenses"]);
+    assert!(text.contains("Fouine Source-Available Licence") && text.contains("Third-party components"), "{text}");
+    assert!(!b.db().exists());
+}

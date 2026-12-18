@@ -6,11 +6,15 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Step { pub name: String, pub elapsed_ms: u64 }
+/// Les durées s'affichent au dixième, et s'écrivent en JSON en millisecondes entières.
+fn whole_ms<S: serde::Serializer>(ms: &f64, s: S) -> std::result::Result<S::Ok, S::Error> { s.serialize_i64(ms.round() as i64) }
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Step { pub name: String, #[serde(serialize_with = "whole_ms")] pub elapsed_ms: f64 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct BackupReport { pub destination: PathBuf, pub bytes: u64, pub elapsed_ms: u64, pub quick_check: String, pub fts_integrity: String,
+pub struct BackupReport { pub destination: PathBuf, pub bytes: u64, #[serde(serialize_with = "whole_ms")] pub elapsed_ms: f64,
+    pub quick_check: String, pub fts_integrity: String,
     /// Le carnet de passages, copié à côté.
     #[serde(skip_serializing_if = "Option::is_none")] pub notebook: Option<PathBuf> }
 
@@ -33,8 +37,19 @@ pub struct DeepCheckReport {
     pub journal_mode: String,
     pub doc_names: DocNameCheck,
     pub steps: Vec<Step>,
-    pub elapsed_ms: u64,
+    #[serde(serialize_with = "whole_ms")]
+    pub elapsed_ms: f64,
 }
+
+impl DeepCheckReport {
+    pub fn sound(&self) -> bool { self.quick_check.eq_ignore_ascii_case("ok") && self.fts_integrity == "ok" }
+}
+
+/// Ce que dure un contrôle complet : environ 0,12 s par mégaoctet, mesuré sur un index de 1,8 Go.
+pub fn deep_check_seconds(db_bytes: u64) -> u64 { (megabytes(db_bytes) as f64 * 0.12).round().max(3.0) as u64 }
+
+/// En mégaoctets binaires arrondis, jamais zéro.
+pub fn megabytes(bytes: u64) -> u64 { ((bytes as f64 / f64::from(1 << 20)).round() as u64).max(1) }
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MaintainOptions { pub vacuum: bool, /// `VACUUM` même s'il n'y a rien à rendre.
@@ -51,13 +66,13 @@ pub struct MaintainReport {
     pub vacuum_executed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ocr_failures_cleared: Option<usize>,
-    #[serde(rename = "total_elapsed_ms")]
-    pub elapsed_ms: u64,
+    #[serde(rename = "total_elapsed_ms", serialize_with = "whole_ms")]
+    pub elapsed_ms: f64,
     pub steps: Vec<Step>,
 }
 
-fn ms(t: Instant) -> u64 { t.elapsed().as_millis() as u64 }
-fn fail(m: String) -> FouineError { FouineError::Database(m) }
+fn ms(t: Instant) -> f64 { t.elapsed().as_secs_f64() * 1000.0 }
+fn fail(m: String) -> FouineError { FouineError::Failed(m) }
 fn pragma<T: rusqlite::types::FromSql>(c: &Connection, name: &str) -> Result<T> { Ok(c.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?) }
 const CHECKS: [(&str, &str); 2] = [("page_fts", "INSERT INTO page_fts(page_fts) VALUES('integrity-check')"),
                                    ("vocab_tri", "INSERT INTO vocab_tri(vocab_tri) VALUES('integrity-check')")];
@@ -84,7 +99,7 @@ impl Store {
             return Err(fail(format!("destination file already exists: {} (use --force to overwrite)", there.display())));
         }
         let size = self.database_bytes();
-        let required = size.max(4096) * 6 / 5;
+        let required = (size.max(4096) * 6).div_ceil(5);
         if let Some(free) = disk::free_bytes(&parent).filter(|f| *f < required) {
             return Err(fail(format!("insufficient disk space at destination: {free} bytes available, {required} bytes required \
                                      (1.2x database size of {size} bytes)")));
@@ -93,13 +108,16 @@ impl Store {
         let clean = || for s in ["", "-wal", "-shm", "-journal"] { let _ = std::fs::remove_file(with_suffix(&partial, s)); };
         clean();
         let copy = || -> Result<()> {
-            let mut to = Connection::open(&partial)?;
+            let failed = |e: rusqlite::Error| fail(format!("backup failed: {e}"));
+            let mut to = Connection::open(&partial).map_err(failed)?;
             restrict(&partial, 0o600);
-            self.read(|from| Ok(Backup::new(from, &mut to)?.run_to_completion(4096, Duration::ZERO, None)?))?;
-            let check: String = pragma(&to, "quick_check")?;
-            if check != "ok" { return Err(fail(format!("backup integrity verification failed: PRAGMA quick_check returned '{check}'"))) }
+            self.read(|from| Backup::new(from, &mut to).and_then(|b| b.run_to_completion(4096, Duration::ZERO, None)).map_err(failed))?;
+            let check: String = pragma(&to, "quick_check").map_err(|e| fail(format!("backup failed: {e}")))?;
+            if !check.eq_ignore_ascii_case("ok") {
+                return Err(fail(format!("backup integrity verification failed: PRAGMA quick_check returned '{check}'")))
+            }
             for (_, sql) in CHECKS { to.execute_batch(sql).map_err(|e| fail(format!("backup FTS5 integrity-check failed: {e}")))?; }
-            to.close().map_err(|e| e.1.into())
+            to.close().map_err(|e| failed(e.1))
         };
         let done = copy().and_then(|()| {
             for s in ["-wal", "-shm"] { let _ = std::fs::remove_file(with_suffix(&target, s)); }
@@ -109,14 +127,14 @@ impl Store {
         done?;
         if let Some((from, to)) = &notebook {
             let partial = with_suffix(to, &format!(".partial-{}", std::process::id()));
-            let copy = || -> Result<()> {
+            let copy = || -> rusqlite::Result<()> {
                 let mut c = Connection::open(&partial)?;
                 restrict(&partial, 0o600);
                 let from = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
                 Backup::new(&from, &mut c)?.run_to_completion(1024, Duration::ZERO, None)?;
-                c.close().map_err(|e| e.1.into())
+                c.close().map_err(|e| e.1)
             };
-            let copied = copy().and_then(|()| std::fs::rename(&partial, to).map_err(io));
+            let copied = copy().map_err(|e| fail(format!("backup of the notebook failed: {e}"))).and_then(|()| std::fs::rename(&partial, to).map_err(io));
             let _ = std::fs::remove_file(&partial);
             copied?;
         }
@@ -219,7 +237,9 @@ impl Store {
             if freelist_before == 0 && !o.force {
                 say("freelist is 0 pages (0 bytes), VACUUM skipped (use --force to run anyway)");
             } else {
-                say(&format!("running VACUUM: estimated gain {} bytes, rewriting {} MB...", freelist_before * page_size, bytes_before.div_ceil(1 << 20)));
+                let mb = megabytes(bytes_before);
+                say(&format!("running VACUUM: estimated gain {} bytes, reading {mb} MB, this can take ~{} s...", freelist_before * page_size,
+                             mb.div_ceil(800)));
                 let t = Instant::now();
                 run("VACUUM")?;
                 done("VACUUM", t);

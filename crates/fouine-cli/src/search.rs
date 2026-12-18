@@ -242,7 +242,11 @@ pub struct ReadArgs {
 }
 
 pub fn read(a: ReadArgs) -> Result<()> {
-    let page = open_reader()?.read_page(a.doc_id, a.page, a.max_chars as usize, a.offset, a.context)?;
+    let store = open_reader()?;
+    if store.doc_row(a.doc_id)?.is_none() {
+        return usage(format!("no document {} in this index — `fouine list` shows what is indexed", a.doc_id));
+    }
+    let page = store.read_page(a.doc_id, a.page, a.max_chars as usize, a.offset, a.context)?;
     if a.json { out::json(&page.json()); } else { say!("{}", out::plain(&page.text())); }
     Ok(())
 }

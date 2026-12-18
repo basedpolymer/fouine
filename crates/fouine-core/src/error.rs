@@ -20,6 +20,8 @@ pub enum FouineError {
     Ocr(String),
     /// Arrêt demandé pendant la lecture : le document reste `discovered`.
     Cancelled,
+    /// Une opération refusée ou manquée qui n'est ni l'index, ni l'usage : sauvegarde, entretien.
+    Failed(String),
 }
 
 impl FouineError {
@@ -46,7 +48,7 @@ impl fmt::Display for FouineError {
             Self::RootUnreadable { path, reason } => write!(f, "cannot read {path}: {reason}"),
             Self::Database(m) => write!(f, "database: {m}"),
             Self::BudgetExhausted { remaining } => write!(f, "budget exhausted, {remaining} left; run again to resume"),
-            Self::Usage(m) | Self::Skipped(m) | Self::Extraction(m) | Self::Ocr(m) => f.write_str(m),
+            Self::Usage(m) | Self::Skipped(m) | Self::Extraction(m) | Self::Ocr(m) | Self::Failed(m) => f.write_str(m),
             Self::Unsupported { ext } => write!(f, "unsupported format: {ext}"),
             Self::FileTooLarge { bytes } => write!(f, "file too large: {bytes} bytes"),
             Self::Cancelled => f.write_str("cancelled"),
