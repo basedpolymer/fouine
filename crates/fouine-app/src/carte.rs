@@ -1,0 +1,159 @@
+//! L'onglet « Index » des réglages et la ligne du bas : ce que fait l'index, en une phrase et au plus
+//! un geste, puis la mise à jour automatique, la santé, ce que l'index contient et sa place.
+use crate::dossiers::Ordre;
+use crate::etat::Etat;
+use crate::reglages::{Onglet, aide, case, maintenant, plein, titre, trait_};
+use crate::sante::{self, Automatique, Entree, Geste, Gravite, Place, Sante, Service, Statut};
+use crate::textes::nombre;
+use crate::theme::{self, Theme};
+use crate::vue::{bouton, lien, mot};
+use fouine_core::LockStatus;
+use rune::{Cursor, El, Tx, col, el, row};
+
+impl Etat {
+    /// La santé et l'état de l'index, depuis ce que l'application sait déjà.
+    pub fn statut(&self) -> (Automatique, Sante, Statut) {
+        let r = &self.reg;
+        let c = r.comptes.as_deref();
+        let dossiers: Vec<_> = r.dossiers.iter().flatten().map(|d| (d.nom.clone(), d.souci)).collect();
+        let auto = sante::automatique(c.map_or(Service::Inconnu, |c| c.service), r.demon, r.allumee_a.map(|a| maintenant() - a));
+        let sante = sante::sante(auto, c.map_or(&LockStatus::Free, |c| &c.verrou), &dossiers, std::process::id() as i32);
+        let stats = c.and_then(|c| c.stats);
+        let statut = sante::statut(&Entree {
+            lu: r.dossiers.is_some() && c.is_some(), dossiers: &dossiers, erreur_dossiers: false,
+            // Avec le démon, l'avancement est le sien : il se lit dans son état.
+            passe: if r.demon { None } else { r.avancement.map(|a| (a, r.arret)) },
+            sante: &sante, auto: matches!(auto, Automatique::Marche | Automatique::Demarre), demon: r.etat_demon.as_deref(),
+            scans: stats.map_or(0, |s| s.ocr_queue_len), derniere: c.and_then(|c| c.derniere),
+        });
+        (auto, sante, statut)
+    }
+
+    pub fn geste(&mut self, g: Geste, tx: &mut Tx) {
+        match g {
+            Geste::MettreAJour => self.ordonne(Ordre::Passe),
+            Geste::Arreter => self.ordonne(Ordre::Arret),
+            Geste::AjouterDossier => self.choisit_dossier(tx),
+            Geste::Relancer => { self.reg.service_en_cours = true; self.ordonne(Ordre::Relance) }
+            Geste::Reverifier => self.ordonne(Ordre::Recompte),
+        }
+    }
+    fn automatique(&mut self, oui: bool) {
+        (self.reg.service_en_cours, self.reg.reponse_service) = (true, None);
+        if !oui { self.reg.allumee_a = None; }
+        self.ordonne(Ordre::Automatique(oui));
+    }
+}
+
+/// La barre d'un travail : pleine d'une part quand le total est connu.
+fn barre_de(part: Option<f32>, large: f32, t: &Theme) -> El {
+    let fond = el().w(large).h(4.).radius(2.).fill(t.trait_);
+    match part {
+        Some(p) => fond.child(el().absolute(0., 0.).w(large * p).h(4.).radius(2.).fill(t.encre)),
+        // Sans total, une barre à moitié dit « ça avance », ce qui est tout ce qu'on sait.
+        None => fond.child(el().absolute(large * 0.35, 0.).w(large * 0.3).h(4.).radius(2.).fill(t.doux)),
+    }
+}
+
+fn bouton_geste(g: Geste, arret_demande: bool, t: &Theme) -> El {
+    let b = plein(&format!("geste-{g:?}"), sante::libelle(g), t).h(32.);
+    // L'arrêt demandé : le bouton reste, mais ne répond plus.
+    if arret_demande && g == Geste::Arreter { return b.fill(t.doux) }
+    b.on_press(move |s: &mut Etat, tx: &mut Tx| s.geste(g, tx))
+}
+
+/// La ligne du bas : seulement quand l'index travaille ou attend un geste. Un clic mène à l'onglet.
+pub fn ligne(s: &Etat, t: &Theme) -> Option<El> {
+    let (_, _, statut) = s.statut();
+    let attention = matches!(statut, Statut::Attention(_));
+    if !statut.travaille() && !attention { return None }
+    let dit = match &statut {
+        Statut::Travail { progres: Some(p), .. } => t!("{done} / {total} read", done = nombre(p.fait as i64), total = nombre(p.total as i64)),
+        _ => sante::titre(&statut),
+    };
+    let mut r = row().key("avancement").role("status").gap(10.).items_center()
+        .child(row().key("etat-index").role("button").focusable(true).gap(10.).items_center().radius(4.).cursor(Cursor::Pointer).hover(t.encre.alpha(0.06))
+            .child(mot(dit, if attention { theme::PETIT_FORT } else { theme::PETIT }, t.encre))
+            .children(match &statut { Statut::Travail { progres, .. } => Some(barre_de(progres.map(|p| p.part()), 96., t)), _ => None })
+            .on_press(|s: &mut Etat| s.reglages_sur(Onglet::Index)));
+    if let Some(g) = statut.geste().filter(|_| !s.reg.arret) {
+        r = r.child(lien(format!("bas-{g:?}"), sante::libelle(g), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.geste(g, tx)));
+    }
+    Some(r)
+}
+
+pub fn onglet(s: &Etat, t: &Theme) -> El {
+    let (auto, sante, statut) = s.statut();
+    let mut c = col().w_full().gap(10.).child(titre(t!("What Fouine is doing"), t))
+        .child(mot(sante::titre(&statut), theme::FORT, t.encre).wrap().w_full().key("etat"));
+    if let Some(d) = sante::detail(&statut, maintenant()) {
+        let d = if s.reg.arret && statut.travaille() { t!("Stopping: the document being read finishes first.").into() } else { d };
+        c = c.child(mot(d, theme::CORPS, t.doux).wrap().w_full().key("detail"));
+    }
+    if let Statut::Travail { progres, .. } = &statut {
+        c = c.child(barre_de(progres.map(|p| p.part()), 320., t));
+        if let Some(p) = progres { c = c.child(mot(t!("{done} / {total} documents", done = nombre(p.fait as i64), total = nombre(p.total as i64)), theme::PETIT, t.doux)); }
+    }
+    if let Some(g) = statut.geste() { c = c.child(row().pt(2.).child(bouton_geste(g, s.reg.arret, t))); }
+    c.child(trait_(t)).child(automatique(s, auto, t)).children(sante_vue(&sante, t)).child(trait_(t)).child(contenu(s, t))
+}
+
+/// L'interrupteur, ce qu'il fait, et ce qu'a répondu le dernier geste.
+fn automatique(s: &Etat, auto: Automatique, t: &Theme) -> El {
+    let r = &s.reg;
+    let service = r.comptes.as_ref().map_or(Service::Inconnu, |c| c.service);
+    let allume = matches!(auto, Automatique::Marche | Automatique::Demarre | Automatique::Muette);
+    let vide = r.dossiers.as_ref().is_none_or(Vec::is_empty);
+    // Sans systemd, ou sans dossier : rien à allumer.
+    let possible = !r.service_en_cours && !vide && service != Service::Inconnu;
+    let mut c = col().w_full().gap(6.).child(titre(t!("Automatic index updates"), t));
+    let mut k = case("automatique", t!("Keep the index up to date automatically"), allume, possible, t);
+    if possible { k = k.on_press(move |s: &mut Etat| s.automatique(!allume)); }
+    c = c.child(k).child(aide(match (service, vide) {
+        (_, true) => t!("Add a folder first: there would be nothing to keep up to date."),
+        (Service::Inconnu, _) if !s.reg.demon => t!("This session has no systemd: run “fouined” yourself to keep the index up to date."),
+        _ => t!("The index follows your files, even when Fouine is closed. The work runs at the lowest priority and gives way to everything else."),
+    }, t));
+    let reponse = match &r.reponse_service {
+        _ if r.service_en_cours => Some(t!("One moment…").into()),
+        Some(Ok(true)) => Some(t!("Automatic index updates are on.").into()),
+        Some(Ok(false)) => Some(t!("Automatic index updates are off. You can still update the index whenever you like.").into()),
+        Some(Err(e)) => Some(t!("Fouine could not change this: {error}", error = e)),
+        None => None,
+    };
+    c.children(reponse.map(|m| mot(m, theme::PETIT_FORT, t.encre).wrap().w_full().key("reponse-service")))
+}
+
+/// Les lignes de santé qui ont quelque chose à dire : rien quand tout va bien.
+fn sante_vue(s: &Sante, t: &Theme) -> Option<El> {
+    if s.tout_va_bien() || s.pire() == Gravite::Vert { return None }
+    Some(col().key("sante").w_full().gap(6.).pt(4.).children(s.a_montrer().into_iter().map(|l| {
+        let marque = if l.gravite == Gravite::Vert { "·" } else { "!" };
+        row().w_full().gap(8.).items_center().child(mot(marque, theme::FORT, t.encre)).child(mot(sante::phrase(&l.message), theme::PETIT, t.encre).wrap().grow(1.).min_w(0.))
+            .children(l.geste.map(|g| lien(format!("sante-{g:?}"), sante::libelle(g), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.geste(g, tx))))
+    })))
+}
+
+/// Ce que l'index contient, et la place qu'il prend quand elle vient à manquer.
+fn contenu(s: &Etat, t: &Theme) -> El {
+    let mut c = col().w_full().gap(6.).child(titre(t!("What the index holds"), t));
+    let Some(k) = s.reg.comptes.as_deref() else { return c.child(aide(t!("Statistics unavailable"), t)) };
+    let Some(st) = k.stats else { return c.child(aide(t!("Statistics unavailable"), t)) };
+    c = c.child(mot(format!("{}, {}", tn!(st.docs_total, "{n} document", "{n} documents"), tn!(st.pages_indexed, "{n} page", "{n} pages")), theme::CORPS, t.encre).key("comptes"));
+    let illisibles = st.docs_failed + st.docs_skipped;
+    if illisibles > 0 {
+        c = c.child(mot(tn!(illisibles, "{n} unreadable document", "{n} unreadable documents"), theme::CORPS, t.encre))
+            .child(aide(t!("These files are in your folders, but Fouine could not read them. Your files are untouched."), t));
+    }
+    if st.pages_ocr_no_lines > 0 {
+        c = c.child(mot(tn!(st.pages_ocr_no_lines, "{n} scanned page with no text Fouine could recognise", "{n} scanned pages with no text Fouine could recognise"), theme::CORPS, t.encre))
+            .child(aide(t!("Usually blank pages, pictures or drawings."), t));
+    }
+    if st.pages_ocr_low_conf > 0 {
+        c = c.child(mot(tn!(st.pages_ocr_low_conf, "{n} scanned page read with uncertain letters", "{n} scanned pages read with uncertain letters"), theme::CORPS, t.encre))
+            .child(aide(t!("Faint or skewed scans, handwriting, unusual fonts: a search may miss some of their words."), t));
+    }
+    c = c.children(Place::de(k.libre, st.db_bytes.max(0) as u64).phrase().map(|p| mot(p, theme::CORPS, t.encre).wrap().w_full().key("place")));
+    c.child(aide(t!("It takes {size} on disk. Your documents are not copied there: Fouine only keeps their text.", size = crate::textes::octets(st.db_bytes.max(0) as u64)), t))
+        .child(row().gap(8.).pt(4.).child(bouton("montrer-index", t!("Show in the file manager"), t).on_press(|s: &mut Etat| s.montre_index())))
+}

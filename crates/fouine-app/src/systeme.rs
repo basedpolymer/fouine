@@ -1,0 +1,374 @@
+//! Ce qui relie Fouine au bureau : une seule fenêtre de Fouine à la fois, les liens `fouine://`, la
+//! zone de notification et la recherche rapide, l'ouverture avec la session, les notifications.
+use crate::dossiers::Ordre;
+use crate::etat::Etat;
+use crate::reglages::{aide, case, titre};
+use crate::sante::{self, Famille, Statut};
+use crate::theme::{self, Theme};
+use crate::vue::mot;
+use fouine_core::deeplink::{DeepLink, Target};
+use fouine_daemon::protocol::Status;
+use rune::{Cursor, Cx, El, LaunchArgs, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, col, row, text_input};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+// Une seule instance
+
+/// L'identifiant de l'instance : un essai, qui a son propre index, ne parle pas à la Fouine de tous les jours.
+pub fn identifiant() -> String {
+    match std::env::var_os("FOUINE_DB").filter(|v| !v.is_empty()) {
+        None => "fouine".into(),
+        Some(db) => {
+            let h = db.as_encoded_bytes().iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3));
+            format!("fouine-{h:016x}")
+        }
+    }
+}
+
+/// Ce qu'une ligne de commande demande : une recherche, la recherche rapide, rien à montrer.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Demande { pub requete: String, pub rapide: bool, pub cachee: bool }
+pub fn demande<'a>(args: impl IntoIterator<Item = &'a str>) -> Demande {
+    let mut d = Demande::default();
+    let mut mots = vec![];
+    for a in args {
+        match a {
+            "--quick" => d.rapide = true,
+            "--background" => d.cachee = true,
+            a if a.starts_with('-') || DeepLink::parse(a).is_some() => {}
+            a => mots.push(a),
+        }
+    }
+    d.requete = mots.join(" ");
+    d
+}
+
+impl Etat {
+    /// Une autre `fouine-app` a été lancée : c'est cette fenêtre qui répond.
+    pub fn relance_par(&mut self, l: LaunchArgs, tx: &mut Tx) {
+        let args: Vec<String> = l.args().iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        let d = demande(args.iter().map(String::as_str));
+        if d.rapide { return self.rapide(tx) }
+        if !d.requete.is_empty() { self.remplace(&d.requete); }
+        if let Some(h) = crate::poignee() { h.open(); h.focus(); }
+    }
+}
+
+/// Les crochets de l'application : liens, seconde instance, fenêtre fermée, départ caché.
+pub fn branche(app: rune::App<Etat>, d: &Demande, ecran: bool) -> rune::App<Etat> {
+    let mut app = app.on_open_url(|s, url, tx| s.lien(url, tx)).on_open_args(|s, l, tx| s.relance_par(l, tx));
+    if !ecran { return app }
+    let zone = crate::reglages::Preferences::lues().zone;
+    // L'icône tient Fouine ouverte quand la fenêtre se ferme ; sans elle, fermer c'est quitter.
+    app = app.keep_running().on_close(|s, tx| if s.reg.zone.is_none() { tx.quit() });
+    // Lancé avec la session : rien à l'écran, l'icône suffit. La recherche rapide : sa petite fenêtre seule.
+    if d.rapide || d.cachee && zone { app = app.windowless(); }
+    let rapide = d.rapide;
+    if let Some(h) = crate::poignee() { h.update(move |s, tx| { s.zone_change(tx); if rapide { s.rapide(tx) } }); }
+    app
+}
+
+// Les liens fouine://
+
+/// Ce qu'un lien demande, une fois le document cherché dans l'index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Page { doc: i64, page: u32, /// La page demandée n'existe pas : la première à la place.
+        manquante: Option<u32> },
+    Document(i64), Cherche(String),
+    /// Pas dans l'index. `ouvrable` : un document, dans un dossier lu, qui peut s'ouvrir tel quel.
+    Inconnu { chemin: String, ouvrable: bool },
+    Invalide,
+}
+
+/// Comme `DeepLinkRouter` : `trouve` cherche le document, `pages` en donne le nombre.
+pub fn action(lien: &str, trouve: &dyn Fn(&Target) -> Option<i64>, pages: &dyn Fn(i64) -> Option<u32>, racines: &[PathBuf]) -> Action {
+    let Some(l) = DeepLink::parse(lien) else { return Action::Invalide };
+    match l {
+        DeepLink::Search { query } => Action::Cherche(query),
+        DeepLink::Open { target, page, .. } => {
+            let Some(doc) = trouve(&target) else {
+                let Target::Path(p) = target else { return Action::Inconnu { chemin: String::new(), ouvrable: false } };
+                let ouvrable = Path::new(&p).is_file() && racines.iter().any(|r| Path::new(&p).starts_with(r));
+                return Action::Inconnu { chemin: p, ouvrable }
+            };
+            match page {
+                None => Action::Document(doc),
+                Some(p) if pages(doc).is_some_and(|n| n > 0 && p > n) => Action::Page { doc, page: 1, manquante: Some(p) },
+                Some(page) => Action::Page { doc, page, manquante: None },
+            }
+        }
+    }
+}
+
+impl Etat {
+    /// Un lien `fouine://` reçu : le fil des dossiers cherche le document, puis `suit_lien` agit.
+    pub fn lien(&mut self, url: &str, _tx: &mut Tx) {
+        if let Some(h) = crate::poignee() { h.open(); h.focus(); }
+        let requete = match DeepLink::parse(url) { Some(DeepLink::Open { query, .. }) => query, _ => None };
+        if let Some(q) = requete { self.remplace(&q); }
+        self.ordonne(Ordre::Lien(url.to_owned()));
+    }
+    pub fn suit_lien(&mut self, a: Action, tx: &mut Tx) {
+        match a {
+            Action::Cherche(q) => self.remplace(&q),
+            Action::Document(d) => self.ouvre(d, None),
+            Action::Page { doc, page, manquante } => {
+                self.ouvre(doc, Some(page));
+                if let Some(p) = manquante { self.dire(t!("This document has no page {page}: here is its first page.", page = p), tx); }
+            }
+            Action::Inconnu { chemin, ouvrable: true } => {
+                let _ = fouine_core::open::launch(&fouine_core::open::command(Path::new(&chemin), None, None));
+                self.dire(t!("This document is not in the index yet: it opens in its usual application.").into(), tx);
+            }
+            Action::Inconnu { .. } => self.dire(t!("This document is not in the index.").into(), tx),
+            Action::Invalide => self.dire(t!("This link does not lead anywhere in Fouine.").into(), tx),
+        }
+    }
+}
+
+// La zone de notification et la recherche rapide
+
+/// L'icône, par famille d'état : trois symboles, pas un de plus.
+fn icone(f: Famille) -> &'static str {
+    match f { Famille::Calme => "system-search-symbolic", Famille::Travail => "view-refresh-symbolic", Famille::Attention => "dialog-warning-symbolic" }
+}
+
+/// Une loupe dessinée, pour les barres qui ne connaissent pas les icônes du thème.
+fn loupe() -> TrayIcon {
+    let n = 22u32;
+    let mut px = vec![0u8; (n * n * 4) as usize];
+    for y in 0..n {
+        for x in 0..n {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = ((fx - 9.).powi(2) + (fy - 9.).powi(2)).sqrt();
+            let manche = fx > 13. && fy > 13. && (fx - fy).abs() < 2.2 && fx < 20.5;
+            if (5.5..=7.6).contains(&d) || manche {
+                let i = ((y * n + x) * 4) as usize;
+                px[i..i + 4].copy_from_slice(&[0xe0, 0xe0, 0xe0, 0xff]);
+            }
+        }
+    }
+    TrayIcon::rgba(n, n, px)
+}
+
+fn menu(statut: &Statut) -> Vec<TrayItem> {
+    vec![TrayItem::action("etat", sante::titre(statut)).enabled(false), TrayItem::Separator,
+         TrayItem::action("chercher", t!("Search…")), TrayItem::action("ouvrir", t!("Open Fouine")),
+         TrayItem::Separator, TrayItem::action("quitter", t!("Quit Fouine"))]
+}
+
+/// L'icône posée, et ce qu'elle montre : on ne la touche que si cela change.
+pub struct Zone { tray: Tray, vu: (Famille, String) }
+
+impl Etat {
+    /// Pose ou retire l'icône selon la préférence.
+    pub fn zone_change(&mut self, _tx: &mut Tx) {
+        if !self.reg.prefs.zone { self.reg.zone = None; return }
+        if self.reg.zone.is_some() || !self.reg.bureau { return }
+        let Some(h) = crate::poignee() else { return };
+        let (_, _, statut) = self.statut();
+        let spec = TraySpec::new(identifiant(), "Fouine", loupe()).icon_name(icone(statut.famille())).tooltip(sante::titre(&statut)).menu(menu(&statut));
+        let r = Tray::new(spec, move |e| {
+            let h = h.clone();
+            match e {
+                TrayEvent::Activate { .. } => { h.open(); h.focus(); }
+                TrayEvent::Menu(m) if m == "ouvrir" => { h.open(); h.focus(); }
+                TrayEvent::Menu(m) if m == "chercher" => h.update(|s, tx| s.rapide(tx)),
+                TrayEvent::Menu(m) if m == "quitter" => h.quit(),
+                _ => {}
+            }
+        });
+        self.reg.zone = r.ok().map(|tray| Zone { tray, vu: (statut.famille(), sante::titre(&statut)) });
+    }
+    /// L'icône suit l'état de l'index.
+    pub fn zone_suit(&mut self) {
+        let Some(z) = &self.reg.zone else { return };
+        let (_, _, statut) = self.statut();
+        let vu = (statut.famille(), sante::titre(&statut));
+        if vu == z.vu { return }
+        z.tray.set_icon_name(icone(vu.0));
+        z.tray.set_tooltip(vu.1.clone());
+        z.tray.set_menu(menu(&statut));
+        if let Some(z) = &mut self.reg.zone { z.vu = vu; }
+    }
+    /// Ctrl W : sans icône, c'est quitter ; avec, la fenêtre se cache et Fouine reste là.
+    pub fn ferme_fenetre(&mut self, tx: &mut Tx) {
+        if self.reg.zone.is_some() { if let Some(h) = crate::poignee() { h.hide(); } } else { tx.quit(); }
+    }
+    /// La petite fenêtre de recherche : la même recherche que la grande, en plus court.
+    pub fn rapide(&mut self, _tx: &mut Tx) {
+        let Some(h) = crate::poignee() else { return };
+        self.rech.saisie.focused = true;
+        let spec = rune::SharedWindowSpec::new("rapide", "Fouine", (560., 380.), vue_rapide);
+        self.reg.fenetre_rapide = Some(h.open_shared_window(spec));
+    }
+    fn ferme_rapide(&mut self) { if let Some(w) = self.reg.fenetre_rapide.take() { w.close(); } }
+    /// Entrée dans la petite fenêtre : la grande prend le relais, sur tous les résultats.
+    fn tout_voir(&mut self, doc: Option<i64>) {
+        self.ferme_rapide();
+        if let Some(d) = doc { self.montre(d); }
+        if let Some(h) = crate::poignee() { h.open(); h.focus(); }
+    }
+}
+
+fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
+    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref());
+    let r = &s.rech.reponse;
+    let lignes = r.groupes.iter().take(6).map(|g| {
+        let doc = g.doc;
+        col().key(format!("r{doc}")).role("button").focusable(true).w_full().px(10.).py(7.).radius(6.).hover(t.choix.alpha(0.6)).cursor(Cursor::Pointer)
+            .child(mot(g.titre.clone(), theme::FORT, t.encre).truncate()).child(mot(g.lieu.clone(), theme::PETIT, t.doux).truncate())
+            .on_press(move |s: &mut Etat| s.tout_voir(Some(doc)))
+    });
+    col().w_full().h_full().fill(t.panneau).padding(12.).gap(8.)
+        .child(row().w_full().h(42.).px(12.).items_center().radius(8.).fill(t.papier).border(1., t.trait_)
+            .child(text_input(&s.rech.saisie, theme::SAISIE).key("q-rapide").label(t!("Search your documents")).grow(1.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+                .placeholder(t!("Search your documents"), t.doux)
+                .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee())
+                .on_submit(|s: &mut Etat, _| s.tout_voir(None))))
+        .child(col().w_full().grow(1.).min_h(0.).children(lignes))
+        .child(aide(t!("Type a few words. Return opens Fouine on all the results."), &t))
+}
+
+// L'ouverture avec la session
+
+fn connexion() -> rune::LoginItemOptions { rune::LoginItemOptions::new().app_id("fouine").display_name("Fouine").arg("--background") }
+/// `None` : le système ne sait pas le faire (sandbox, plateforme).
+pub fn a_la_connexion() -> Option<bool> {
+    let s = rune::login_item::status_with(&connexion());
+    s.is_supported().then(|| s.is_enabled())
+}
+impl Etat {
+    pub fn ouvre_a_la_connexion(&mut self, tx: &mut Tx) {
+        let voulu = !self.reg.a_la_connexion.unwrap_or(false);
+        match rune::login_item::set_enabled_with(voulu, &connexion()) {
+            Ok(s) => self.reg.a_la_connexion = Some(s.is_enabled()),
+            Err(e) => self.dire(t!("Fouine could not change this setting: {error}", error = format!("{e:?}")), tx),
+        }
+    }
+}
+
+// Les notifications
+
+/// Le serveur de notifications du bureau : sans lui, la case ne peut pas rester cochée.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Notifications { pub serveur: Option<bool>, file_vue: Option<i64> }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Avis { Indisponible }
+
+/// Comme `NotificationConsent` : la case suit ce que le bureau permet, pas le réglage seul.
+pub fn consentement(voulu: bool, serveur: Option<bool>) -> (bool, Option<Avis>) {
+    match (voulu, serveur) {
+        (false, _) => (false, None),
+        (true, Some(true)) => (true, None),
+        (true, _) => (false, Some(Avis::Indisponible)),
+    }
+}
+
+fn gdbus(args: &[&str]) -> Option<String> {
+    let o = Command::new("gdbus").args(["call", "--session"]).args(args).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+impl Notifications {
+    pub fn relis(&mut self) {
+        self.serveur = gdbus(&["--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.freedesktop.Notifications"])
+            .map(|s| s.contains("true"));
+    }
+}
+
+/// Une notification du bureau, sans attendre sa réponse.
+pub fn notifie(titre: String, corps: String) {
+    std::thread::spawn(move || gdbus(&["--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications",
+        "--method", "org.freedesktop.Notifications.Notify", "Fouine", "0", "system-search", &titre, &corps, "[]", "{}", "-1"]));
+}
+
+impl Etat {
+    /// La dernière page scannée vient d'être lue : on le dit, si on l'a demandé.
+    pub fn notifie_si_fini(&mut self, s: &Status) {
+        let avant = self.reg.notifications.file_vue.replace(s.ocr_queue);
+        let voulu = self.reg.base.as_ref().is_some_and(|b| b.bool(&fouine_core::settings::NOTIFY_QUEUE_DRAINED));
+        if avant.is_some_and(|a| a > 0) && s.ocr_queue == 0 && voulu {
+            notifie(t!("Fouine — text recognition finished").into(), t!("Every scanned page has been read: all your scanned documents are searchable now.").into());
+        }
+    }
+}
+
+pub fn reglage_notifications(s: &Etat, t: &Theme) -> El {
+    let spec = &fouine_core::settings::NOTIFY_QUEUE_DRAINED;
+    let voulu = s.reg.base.as_ref().is_some_and(|b| b.bool(spec));
+    let (coche, avis) = consentement(voulu, s.reg.notifications.serveur);
+    let libre = !crate::reglages::impose(s, spec);
+    let mut k = case("notifier", t!("Notify when every scanned page is read"), coche, libre, t);
+    if libre { k = k.on_press(move |s: &mut Etat| { s.reg.notifications.relis(); s.regle_base(spec, (!voulu).to_string()) }); }
+    col().w_full().gap(6.).child(titre(t!("Notifications"), t)).child(k)
+        .children(avis.map(|Avis::Indisponible| mot(t!("No notification service answers in this session."), theme::PETIT_FORT, t.encre).wrap().w_full()))
+        .child(aide(t!("The message comes from Fouine itself: if Fouine is closed when the last page is read, there is none."), t))
+}
+
+/// Le raccourci global : le portail du bureau n'est pas sollicité d'office, il ouvre un dialogue.
+pub fn reglage_raccourci(t: &Theme) -> El {
+    col().w_full().gap(6.).child(titre(t!("Keyboard shortcut"), t))
+        .child(aide(t!("To search from anywhere, bind a key of your desktop to this command:"), t))
+        .child(row().px(9.).py(4.).radius(5.).fill(t.bureau).child(mot("fouine-app --quick", theme::PETIT_CODE, t.encre).selectable(true)))
+        .child(aide(t!("It opens the small search window of the Fouine already running, or starts Fouine with it."), t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_ligne_de_commande() {
+        assert_eq!(demande(["cours", "de", "chimie"]), Demande { requete: "cours de chimie".into(), rapide: false, cachee: false });
+        assert_eq!(demande(["--quick"]), Demande { requete: String::new(), rapide: true, cachee: false });
+        // Un lien n'est pas une recherche : il a son propre chemin.
+        assert_eq!(demande(["fouine://search?q=x", "--background"]).requete, "");
+        assert!(demande(["--background"]).cachee);
+    }
+
+    #[test]
+    fn un_essai_a_sa_propre_instance() {
+        // L'identifiant dépend de FOUINE_DB, posé pour tous les essais de cette caisse ou non.
+        let id = identifiant();
+        assert!(id == "fouine" || id.starts_with("fouine-") && id.len() == 23, "{id}");
+    }
+
+    fn trouve(t: &Target) -> Option<i64> { match t { Target::Doc(d) if *d < 100 => Some(*d), Target::Path(p) if p == "/a/connu.pdf" => Some(7), _ => None } }
+    fn pages(_: i64) -> Option<u32> { Some(12) }
+
+    #[test]
+    fn les_liens() {
+        let r: Vec<PathBuf> = vec![std::env::temp_dir()];
+        assert_eq!(action("fouine://search?q=chimie%20organique", &trouve, &pages, &r), Action::Cherche("chimie organique".into()));
+        assert_eq!(action("fouine://open?doc=3&page=4", &trouve, &pages, &r), Action::Page { doc: 3, page: 4, manquante: None });
+        // Une page au-delà de la dernière : la première, et on le dit.
+        assert_eq!(action("fouine://open?doc=3&page=40", &trouve, &pages, &r), Action::Page { doc: 3, page: 1, manquante: Some(40) });
+        assert_eq!(action("fouine://open?path=/a/connu.pdf", &trouve, &pages, &r), Action::Document(7));
+        assert_eq!(action("fouine://open?doc=300", &trouve, &pages, &r), Action::Inconnu { chemin: String::new(), ouvrable: false });
+        assert_eq!(action("http://ailleurs", &trouve, &pages, &r), Action::Invalide);
+        assert_eq!(action("fouine://search?q=", &trouve, &pages, &r), Action::Invalide);
+    }
+
+    #[test]
+    fn un_fichier_hors_index_s_ouvre_s_il_est_dans_un_dossier_lu() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("neuf.txt");
+        std::fs::write(&f, "x").unwrap();
+        let lien = DeepLink::Open { target: Target::Path(f.to_string_lossy().into()), page: None, query: None, time: None }.to_string();
+        assert_eq!(action(&lien, &trouve, &pages, &[d.path().into()]), Action::Inconnu { chemin: f.to_string_lossy().into(), ouvrable: true });
+        // Hors des dossiers lus, ou un dossier : on ne l'ouvre pas.
+        assert_eq!(action(&lien, &trouve, &pages, &[PathBuf::from("/ailleurs")]), Action::Inconnu { chemin: f.to_string_lossy().into(), ouvrable: false });
+    }
+
+    #[test]
+    fn la_case_suit_ce_que_le_bureau_permet() {
+        assert_eq!(consentement(false, Some(true)), (false, None));
+        assert_eq!(consentement(true, Some(true)), (true, None));
+        // Pas de serveur, ou on ne sait pas : la case revient, et on dit pourquoi.
+        assert_eq!(consentement(true, Some(false)), (false, Some(Avis::Indisponible)));
+        assert_eq!(consentement(true, None), (false, Some(Avis::Indisponible)));
+    }
+}

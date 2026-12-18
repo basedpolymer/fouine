@@ -19,13 +19,6 @@ pub enum Choix { #[default] Systeme, Clair, Sombre, Noctalia }
 impl Choix {
     /// Les noms sont des clés du catalogue.
     pub const TOUS: [(Self, &'static str); 4] = [(Self::Systeme, cle!("System")), (Self::Clair, cle!("Light")), (Self::Sombre, cle!("Dark")), (Self::Noctalia, cle!("Noctalia colours"))];
-    /// À côté de l'index : les essais, qui ont le leur, ne touchent pas au choix de Mathis.
-    fn fichier() -> std::path::PathBuf { fouine_core::paths::database().with_extension("app.json") }
-    pub fn lu() -> Self {
-        let v: Option<Value> = std::fs::read(Self::fichier()).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        v.and_then(|v| Self::TOUS.into_iter().find(|c| v["apparence"] == format!("{:?}", c.0)).map(|c| c.0)).unwrap_or_default()
-    }
-    pub fn garde(self) -> std::io::Result<()> { std::fs::write(Self::fichier(), serde_json::json!({ "apparence": format!("{self:?}") }).to_string()) }
 }
 
 fn hex(c: u32) -> Color { Color::srgb(c) }

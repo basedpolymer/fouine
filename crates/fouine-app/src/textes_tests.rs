@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 const PO: &str = include_str!("../textes/fr.po");
 
 /// Fichiers dont les textes ne passent pas encore par le catalogue : à vider au fil de leur traduction.
+/// Ce qui s'affiche tel quel dans toutes les langues.
+const SANS_LANGUE: &[&str] = &["Fouine", "fouine-app --quick", "Copyright © 2026 Mathis Demory"];
 const PAS_ENCORE: &[&str] = &["vue.rs", "etat.rs", "moteur.rs", "pdf.rs", "surligne.rs", "lecture.rs", "liste.rs", "page.rs", "recherche.rs"];
 
 fn sources() -> Vec<(PathBuf, String)> {
@@ -19,8 +21,8 @@ fn sources() -> Vec<(PathBuf, String)> {
     }
     let mut out = vec![];
     parcourt(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
-    // Le mécanisme et ses essais parlent de clés qui n'en sont pas.
-    out.retain(|(p, _)| !p.ends_with("textes.rs") && !p.ends_with("textes_tests.rs"));
+    // Les essais du mécanisme parlent de clés qui n'en sont pas.
+    out.retain(|(p, _)| !p.ends_with("textes_tests.rs"));
     out
 }
 
@@ -117,7 +119,9 @@ fn les_textes_visibles_passent_par_le_catalogue() {
             for m in puits {
                 for (i, _) in l.match_indices(m) {
                     let Some((s, _)) = litteral(&l[i + m.len() - 1..]) else { continue };
-                    // Un symbole (« × », « ✓ ») ou un nom de fichier (« .fouineignore ») n'a pas de langue.
+                    // Un symbole (« × », « ✓ »), un nom de fichier (« .fouineignore »), un nom propre ou une
+                    // commande n'ont pas de langue.
+                    if SANS_LANGUE.contains(&s.as_str()) { continue }
                     if s.chars().any(char::is_alphabetic) && !(s.starts_with('.') && !s.contains(' ')) { nus.push(format!("{nom}:{} « {s} »", n + 1)); }
                 }
             }

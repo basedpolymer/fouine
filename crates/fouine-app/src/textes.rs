@@ -135,7 +135,7 @@ fn groupe(n: i64, c: Chiffres) -> String {
     let s = n.unsigned_abs().to_string();
     let mut out = String::from(if n < 0 { "-" } else { "" });
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 { out.push(c.milliers); }
+        if i > 0 && (s.len() - i).is_multiple_of(3) { out.push(c.milliers); }
         out.push(ch);
     }
     out
@@ -150,12 +150,22 @@ pub fn decimal(x: f64, decimales: usize) -> String {
     if !frac.is_empty() { out.push(c.decimale); out.push_str(frac); }
     out
 }
+/// « 3,2 Go », « 50 Mo », « 12 ko » : les unités de la langue, la virgule de la région.
+pub fn octets(n: u64) -> String {
+    let v = n as f64;
+    let (x, unite) = if v < 1e6 { (v / 1e3, t!("kB")) } else if v < 1e9 { (v / 1e6, t!("MB")) } else { (v / 1e9, t!("GB")) };
+    let mut s = decimal(x, usize::from(x < 100. && v >= 1e6));
+    // « 2 Go » plutôt que « 2,0 Go ».
+    if let Some(r) = s.strip_suffix('0').and_then(|r| r.strip_suffix(chiffres().decimale)) { s = r.to_owned(); }
+    format!("{s}\u{a0}{unite}")
+}
 /// « 45 % » ou « 45% » selon la région : le signe n'a rien à faire dans une clé.
 pub fn pour_cent(part: f64) -> String { format!("{}{}%", nombre((part * 100.).round() as i64), chiffres().avant_pour_cent) }
 
 // Le catalogue
 
-pub(crate) struct Entree { pub cle: String, pub pluriel: Option<String>, pub formes: Vec<String>, pub floue: bool, pub ligne: usize }
+pub(crate) struct Entree { pub cle: String, pub pluriel: Option<String>, pub formes: Vec<String>, pub floue: bool,
+    #[cfg_attr(not(test), allow(dead_code))] pub ligne: usize }
 
 /// Lit un `.po` : `msgid`, `msgid_plural`, `msgstr`, `msgstr[i]`, lignes de suite, commentaires.
 /// L'en-tête (clé vide) est laissé de côté.

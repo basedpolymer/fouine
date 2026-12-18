@@ -49,18 +49,6 @@ msgstr "Réglages"
 msgid "Close"
 msgstr "Fermer"
 
-msgid "Automatic updates are on: the index follows your files, even when Fouine is closed."
-msgstr "La mise à jour automatique est en marche : l’index suit tes fichiers, même Fouine fermée."
-
-msgid "Automatic updates are off: the index is updated when Fouine starts. To have it follow your files at all times:"
-msgstr "La mise à jour automatique est arrêtée : l’index se met à jour au lancement de Fouine. Pour qu’il suive tes fichiers en continu :"
-
-msgid "Copy"
-msgstr "Copier"
-
-msgid "Command copied."
-msgstr "Commande copiée."
-
 msgid "{n} document"
 msgid_plural "{n} documents"
 msgstr[0] "{n} document"
@@ -76,9 +64,6 @@ msgid_plural "{n} without readable text"
 msgstr[0] "{n} sans texte lisible"
 msgstr[1] "{n} sans texte lisible"
 
-msgid "Exclusions"
-msgstr "Exclusions"
-
 msgid "{n} exclusion"
 msgid_plural "{n} exclusions"
 msgstr[0] "{n} exclusion"
@@ -86,9 +71,6 @@ msgstr[1] "{n} exclusions"
 
 msgid "Remove"
 msgstr "Retirer"
-
-msgid "Fouine forgets this folder; your files stay where they are."
-msgstr "Fouine oublie ce dossier ; tes fichiers restent en place."
 
 msgid "Keep"
 msgstr "Garder"
@@ -132,31 +114,61 @@ msgstr "Choisir"
 msgid "The folder chooser does not open: {error}"
 msgstr "Le sélecteur de dossiers ne s’ouvre pas : {error}"
 
-msgid "“{rule}” names neither a folder, nor a file, nor an ending."
-msgstr "« {rule} » ne désigne ni un dossier, ni un fichier, ni une terminaison."
-
 msgid "Choice not saved: {error}"
 msgstr "Choix non enregistré : {error}"
-
-msgid "Looking through the folders…"
-msgstr "Parcours des dossiers…"
 
 msgid "{done} / {total} read"
 msgstr "{done} / {total} lus"
 
-msgid "Tidying up the index…"
-msgstr "Rangement de l’index…"
+msgid "About"
+msgstr "À propos"
 
-msgid "Another program is writing to the index…"
-msgstr "Un autre programme écrit dans l’index…"
+msgid "Assistant"
+msgstr "Assistant"
+
+msgid "Folders"
+msgstr "Dossiers"
+
+msgid "Fouine on this computer"
+msgstr "Fouine sur cet ordinateur"
+
+msgid "Fouine starts with your session and stays in the system tray, without opening a window."
+msgstr "Fouine démarre avec ta session et reste dans la zone de notification, sans ouvrir de fenêtre."
+
+msgid "General"
+msgstr "Général"
+
+msgid "Highlight with the Noctalia accent instead of yellow"
+msgstr "Surligner avec l’accent de Noctalia plutôt qu’en jaune"
+
+msgid "Index"
+msgstr "Index"
+
+msgid "Keep Fouine in the system tray"
+msgstr "Garder Fouine dans la zone de notification"
+
+msgid "Only while automatic index updates are off: otherwise the index is always up to date."
+msgstr "Seulement quand la mise à jour automatique est éteinte : sinon l’index est toujours à jour."
+
+msgid "Open Fouine at login"
+msgstr "Ouvrir Fouine à la connexion"
+
+msgid "Reading"
+msgstr "Lecture"
+
+msgid "Set by {variable}: remove the variable to change it here."
+msgstr "Imposé par {variable} : retire la variable pour le changer ici."
+
+msgid "The small icon lets you search your documents and open Fouine. It also shows what the index is doing. While it is there, closing the window no longer quits Fouine."
+msgstr "La petite icône permet de chercher dans tes documents et d’ouvrir Fouine. Elle montre aussi ce que fait l’index. Tant qu’elle est là, fermer la fenêtre ne quitte plus Fouine."
+
+msgid "Update the index each time Fouine opens"
+msgstr "Mettre l’index à jour à chaque ouverture de Fouine"
 
 # dossiers.rs : les dossiers lus
 
 msgid "Its disk is not plugged in. What was read from it can still be searched."
 msgstr "Son disque n’est pas branché. Ce qui en a été lu se cherche quand même."
-
-msgid "This folder is gone or cannot be read."
-msgstr "Ce dossier a disparu ou ne se laisse pas lire."
 
 msgid "{name} cannot be found."
 msgstr "{name} est introuvable."
@@ -169,3 +181,605 @@ msgstr "{name} ne se laisse pas lire."
 
 msgid "{name} is a system folder, with no documents in it."
 msgstr "{name} est un dossier du système, sans documents."
+
+msgid "Fouine already skips this."
+msgstr "Fouine saute déjà cela."
+
+msgid "No document in the index is affected. Your files are not touched."
+msgstr "Aucun document de l’index n’est concerné. Tes fichiers ne sont pas touchés."
+
+msgid "Some documents may leave the index at the next update. Your files are not touched."
+msgstr "Des documents peuvent quitter l’index à la prochaine mise à jour. Tes fichiers ne sont pas touchés."
+
+msgid "The .fouineignore file in this folder already skips this."
+msgstr "Le fichier .fouineignore de ce dossier saute déjà cela."
+
+msgid "What you no longer skip comes back at the next update."
+msgstr "Ce que tu ne sautes plus revient à la prochaine mise à jour."
+
+msgid "About {n} document will leave the index at the next update. Your files are not touched."
+msgid_plural "About {n} documents will leave the index at the next update. Your files are not touched."
+msgstr[0] "Environ {n} document quittera l’index à la prochaine mise à jour. Tes fichiers ne sont pas touchés."
+msgstr[1] "Environ {n} documents quitteront l’index à la prochaine mise à jour. Tes fichiers ne sont pas touchés."
+
+# sante.rs : l'état de l'index
+
+msgid "Checking…"
+msgstr "Vérification…"
+
+msgid "No folder to index"
+msgstr "Aucun dossier à indexer"
+
+msgid "The disk holding “{folder}” is not plugged in"
+msgstr "Le disque qui porte « {folder} » n’est pas branché"
+
+msgid "Fouine cannot find “{folder}”"
+msgstr "Fouine ne trouve pas « {folder} »"
+
+msgid "Fouine cannot open the files in “{folder}”"
+msgstr "Fouine ne peut pas ouvrir les fichiers de « {folder} »"
+
+msgid "Automatic index updates are not starting"
+msgstr "La mise à jour automatique de l’index ne démarre pas"
+
+msgid "Updating the index"
+msgstr "Mise à jour de l’index"
+
+msgid "The index is being updated"
+msgstr "L’index est en cours de mise à jour"
+
+msgid "Up to date"
+msgstr "À jour"
+
+msgid "Up to date — {n} scanned page to read"
+msgid_plural "Up to date — {n} scanned pages to read"
+msgstr[0] "À jour — {n} page scannée à lire"
+msgstr[1] "À jour — {n} pages scannées à lire"
+
+msgid "Manual updates"
+msgstr "Mise à jour manuelle"
+
+msgid "Manual updates — {n} scanned page to read"
+msgid_plural "Manual updates — {n} scanned pages to read"
+msgstr[0] "Mise à jour manuelle — {n} page scannée à lire"
+msgstr[1] "Mise à jour manuelle — {n} pages scannées à lire"
+
+msgid "Its documents stay searchable. Plug the disk in to keep them up to date."
+msgstr "Ses documents restent consultables. Branche le disque pour les garder à jour."
+
+msgid "Its documents stay searchable. If you moved or renamed it, remove it from your folders and add it again from its new place."
+msgstr "Ses documents restent consultables. Si tu l’as déplacé ou renommé, retire-le de tes dossiers puis ajoute-le de nouveau depuis son nouvel emplacement."
+
+msgid "Its documents stay searchable. Check that the folder still holds your documents and that its disk works, then check again."
+msgstr "Ses documents restent consultables. Vérifie que le dossier contient toujours tes documents et que son disque fonctionne, puis revérifie."
+
+msgid "Restarting them usually fixes it. If not, “journalctl --user -u fouined” says why."
+msgstr "La relancer suffit d’ordinaire. Sinon, « journalctl --user -u fouined » dit pourquoi."
+
+msgid "Another program is writing to the index; searching still works."
+msgstr "Un autre programme écrit dans l’index ; la recherche fonctionne toujours."
+
+msgid "Fouine only updates the index when you ask."
+msgstr "Fouine ne met l’index à jour que lorsque tu le demandes."
+
+msgid "They are read automatically while the computer is idle."
+msgstr "Elles sont lues d’elles-mêmes quand l’ordinateur est au repos."
+
+msgid "Updated {age} ago"
+msgstr "Mis à jour il y a {age}"
+
+msgid "Stop"
+msgstr "Arrêter"
+
+msgid "Restart index updates"
+msgstr "Relancer la mise à jour"
+
+msgid "Check again"
+msgstr "Revérifier"
+
+msgid "a moment"
+msgstr "un instant"
+
+msgid "{min} min"
+msgstr "{min} min"
+
+msgid "{h} h"
+msgstr "{h} h"
+
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} jour"
+msgstr[1] "{n} jours"
+
+msgid "Automatic index updates are on: the index follows your files, even when Fouine is closed."
+msgstr "La mise à jour automatique est en marche : l’index suit tes fichiers, même Fouine fermée."
+
+msgid "Automatic index updates are starting…"
+msgstr "La mise à jour automatique démarre…"
+
+msgid "Automatic index updates are off: the index is updated when you ask."
+msgstr "La mise à jour automatique est arrêtée : l’index se met à jour quand tu le demandes."
+
+msgid "Fouine cannot tell whether automatic index updates are on."
+msgstr "Fouine ne sait pas dire si la mise à jour automatique est en marche."
+
+msgid "The index is available."
+msgstr "L’index est disponible."
+
+msgid "Fouine is updating the index…"
+msgstr "Fouine met l’index à jour…"
+
+msgid "The index is updating itself…"
+msgstr "L’index se met à jour de lui-même…"
+
+msgid "Every folder can be read."
+msgstr "Tous les dossiers se lisent."
+
+msgid "Your disk has {free} left; your index uses {index}."
+msgstr "Il reste {free} sur ton disque ; ton index occupe {index}."
+
+msgid "Your disk has only {free} left and your index uses {index}: Fouine may run out of room to finish it. Free up some space, or remove a folder you no longer need."
+msgstr "Il ne reste que {free} sur ton disque et ton index occupe {index} : Fouine risque de manquer de place pour le terminer. Libère de la place, ou retire un dossier dont tu n’as plus besoin."
+
+# textes.rs : les unités
+
+msgid "kB"
+msgstr "ko"
+
+msgid "MB"
+msgstr "Mo"
+
+msgid "GB"
+msgstr "Go"
+
+# racines.rs : les dossiers, le dépôt, les exclusions
+
+msgid "A name to skip cannot start with “!” or “#”."
+msgstr "Un nom à sauter ne peut pas commencer par «  ! » ou « # »."
+
+msgid "Choose a folder inside “{folder}”."
+msgstr "Choisis un dossier à l’intérieur de « {folder} »."
+
+msgid "Every .{ext} file"
+msgstr "Tous les fichiers .{ext}"
+
+msgid "Files named “{name}”"
+msgstr "Les fichiers nommés « {name} »"
+
+msgid "Folder to skip"
+msgstr "Dossier à sauter"
+
+msgid "Fouine forgets this folder and what it read there; your files stay where they are."
+msgstr "Fouine oublie ce dossier et ce qu’il y a lu ; tes fichiers restent où ils sont."
+
+msgid "Fouine reads these folders without ever modifying them."
+msgstr "Fouine lit ces dossiers sans jamais les modifier."
+
+msgid "Names like “{pattern}”"
+msgstr "Les noms comme « {pattern} »"
+
+msgid "Read its scanned pages first"
+msgstr "Lire d’abord ses pages scannées"
+
+msgid "Show"
+msgstr "Montrer"
+
+msgid "Skip"
+msgstr "Sauter"
+
+msgid "Skip a folder inside it…"
+msgstr "Sauter un dossier à l’intérieur…"
+
+msgid "Stop skipping"
+msgstr "Ne plus sauter"
+
+msgid "That is the whole folder. To stop reading it, remove it from the list."
+msgstr "C’est le dossier entier. Pour ne plus le lire, retire-le de la liste."
+
+msgid "The file manager does not open."
+msgstr "Le gestionnaire de fichiers ne s’ouvre pas."
+
+msgid "The folder “{name}”"
+msgstr "Le dossier « {name} »"
+
+msgid "This folder cannot be read. What was read from it can still be searched."
+msgstr "Ce dossier ne peut pas être lu. Ce qui en a été lu se cherche toujours."
+
+msgid "This folder is gone. What was read from it can still be searched."
+msgstr "Ce dossier a disparu. Ce qui en a été lu se cherche toujours."
+
+msgid "Type one file name, a kind of file (*.log) or a folder (Archives/)."
+msgstr "Tape un nom de fichier, un genre de fichier (*.log) ou un dossier (Archives/)."
+
+msgid "What Fouine skips…"
+msgstr "Ce que Fouine saute…"
+
+msgid "“{path}” in this folder"
+msgstr "« {path} » dans ce dossier"
+
+msgid "…or drop folders on the window."
+msgstr "…ou dépose des dossiers sur la fenêtre."
+
+msgid "…or drop folders on this window."
+msgstr "…ou dépose des dossiers sur cette fenêtre."
+
+# carte.rs : l'onglet Index et la ligne du bas
+
+msgid "Add a folder first: there would be nothing to keep up to date."
+msgstr "Ajoute d’abord un dossier : il n’y aurait rien à tenir à jour."
+
+msgid "Automatic index updates"
+msgstr "Mise à jour automatique de l’index"
+
+msgid "Automatic index updates are off. You can still update the index whenever you like."
+msgstr "La mise à jour automatique est éteinte. Tu peux toujours mettre l’index à jour quand tu veux."
+
+msgid "Automatic index updates are on."
+msgstr "La mise à jour automatique est allumée."
+
+msgid "Faint or skewed scans, handwriting, unusual fonts: a search may miss some of their words."
+msgstr "Scans pâles ou de travers, écriture à la main, polices inhabituelles : une recherche peut manquer certains de leurs mots."
+
+msgid "Fouine could not change this: {error}"
+msgstr "Fouine n’a pas pu changer cela : {error}"
+
+msgid "It takes {size} on disk. Your documents are not copied there: Fouine only keeps their text."
+msgstr "Il occupe {size} sur le disque. Tes documents n’y sont pas copiés : Fouine n’en garde que le texte."
+
+msgid "Keep the index up to date automatically"
+msgstr "Tenir l’index à jour tout seul"
+
+msgid "One moment…"
+msgstr "Un instant…"
+
+msgid "Show in the file manager"
+msgstr "Montrer dans le gestionnaire de fichiers"
+
+msgid "Statistics unavailable"
+msgstr "Chiffres indisponibles"
+
+msgid "Stopping: the document being read finishes first."
+msgstr "Arrêt en cours : le document en lecture se termine d’abord."
+
+msgid "The index follows your files, even when Fouine is closed. The work runs at the lowest priority and gives way to everything else."
+msgstr "L’index suit tes fichiers, même quand Fouine est fermé. Le travail passe en dernière priorité et laisse la place à tout le reste."
+
+msgid "These files are in your folders, but Fouine could not read them. Your files are untouched."
+msgstr "Ces fichiers sont dans tes dossiers, mais Fouine n’a pas pu les lire. Tes fichiers ne sont pas touchés."
+
+msgid "This session has no systemd: run “fouined” yourself to keep the index up to date."
+msgstr "Cette session n’a pas systemd : lance « fouined » toi-même pour tenir l’index à jour."
+
+msgid "Usually blank pages, pictures or drawings."
+msgstr "Le plus souvent des pages blanches, des images ou des dessins."
+
+msgid "What Fouine is doing"
+msgstr "Ce que fait Fouine"
+
+msgid "What the index holds"
+msgstr "Ce que contient l’index"
+
+msgid "{done} / {total} documents"
+msgstr "{done} / {total} documents"
+
+msgid "{n} page"
+msgid_plural "{n} pages"
+msgstr[0] "{n} page"
+msgstr[1] "{n} pages"
+
+msgid "{n} unreadable document"
+msgid_plural "{n} unreadable documents"
+msgstr[0] "{n} document illisible"
+msgstr[1] "{n} documents illisibles"
+
+msgid "{n} scanned page with no text Fouine could recognise"
+msgid_plural "{n} scanned pages with no text Fouine could recognise"
+msgstr[0] "{n} page scannée sans texte que Fouine ait pu reconnaître"
+msgstr[1] "{n} pages scannées sans texte que Fouine ait pu reconnaître"
+
+msgid "{n} scanned page read with uncertain letters"
+msgid_plural "{n} scanned pages read with uncertain letters"
+msgstr[0] "{n} page scannée lue avec des lettres incertaines"
+msgstr[1] "{n} pages scannées lues avec des lettres incertaines"
+
+# contenus.rs : l'onglet Lecture
+
+msgid "Also write down what is said in them"
+msgstr "Écrire aussi ce qui s’y dit"
+
+msgid "Arabic"
+msgstr "Arabe"
+
+msgid "Belgium"
+msgstr "Belgique"
+
+msgid "Brazil"
+msgstr "Brésil"
+
+msgid "Canada"
+msgstr "Canada"
+
+msgid "Chinese"
+msgstr "Chinois"
+
+msgid "Documents read at once by automatic updates"
+msgstr "Documents lus à la fois par la mise à jour automatique"
+
+msgid "Documents read at once by this window and the command"
+msgstr "Documents lus à la fois par cette fenêtre et la commande"
+
+msgid "Dutch"
+msgstr "Néerlandais"
+
+msgid "English"
+msgstr "Anglais"
+
+msgid "Every image has to be read one by one: on a large folder of photos, this can keep Fouine busy for hours."
+msgstr "Chaque image doit être lue une à une : sur un gros dossier de photos, Fouine peut y passer des heures."
+
+msgid "Fouine listens on this computer and writes down the words. Nothing is sent anywhere. Count roughly the length of the recording."
+msgstr "Fouine écoute sur cet ordinateur et écrit les mots. Rien n’est envoyé nulle part. Compte à peu près la durée de l’enregistrement."
+
+msgid "Fouine reads the text of photographed documents; shop signs, labels and decorative lettering often escape it."
+msgstr "Fouine lit le texte des documents photographiés ; enseignes, étiquettes et lettres décoratives lui échappent souvent."
+
+msgid "France"
+msgstr "France"
+
+msgid "French"
+msgstr "Français"
+
+msgid "German"
+msgstr "Allemand"
+
+msgid "Germany"
+msgstr "Allemagne"
+
+msgid "How much Fouine does at once"
+msgstr "Ce que Fouine fait à la fois"
+
+msgid "Images"
+msgstr "Images"
+
+msgid "Index audio and video files (titles, artists, chapters…)"
+msgstr "Indexer les fichiers audio et vidéo (titres, artistes, chapitres…)"
+
+msgid "Index images (photos, scans, camera RAW files)"
+msgstr "Indexer les images (photos, scans, fichiers RAW d’appareil photo)"
+
+msgid "Install"
+msgstr "Installer"
+
+msgid "Installed"
+msgstr "Installé"
+
+msgid "Installed. Fouine will use it at the next update."
+msgstr "Installé. Fouine s’en servira à la prochaine mise à jour."
+
+msgid "Italian"
+msgstr "Italien"
+
+msgid "Italy"
+msgstr "Italie"
+
+msgid "Japan"
+msgstr "Japon"
+
+msgid "Japanese"
+msgstr "Japonais"
+
+msgid "Keep at least one language."
+msgstr "Garde au moins une langue."
+
+msgid "Korean"
+msgstr "Coréen"
+
+msgid "Languages spoken in your recordings"
+msgstr "Langues parlées dans tes enregistrements"
+
+msgid "Longest recording to write down (minutes)"
+msgstr "Plus long enregistrement à écrire (minutes)"
+
+msgid "Netherlands"
+msgstr "Pays-Bas"
+
+msgid "Poland"
+msgstr "Pologne"
+
+msgid "Polish"
+msgstr "Polonais"
+
+msgid "Portugal"
+msgstr "Portugal"
+
+msgid "Portuguese"
+msgstr "Portugais"
+
+msgid "Reading documents takes a lot of memory: beyond four at once, the computer slows down more than Fouine speeds up."
+msgstr "Lire des documents prend beaucoup de mémoire : au-delà de quatre à la fois, l’ordinateur ralentit plus que Fouine n’accélère."
+
+msgid "Reading scanned pages"
+msgstr "Lire les pages scannées"
+
+msgid "Reading scans and writing down speech need a model. Installing one downloads it once from its publisher; its fingerprint is checked before use."
+msgstr "Lire les scans et écrire la parole demandent un modèle. L’installer le télécharge une fois chez son éditeur ; son empreinte est vérifiée avant usage."
+
+msgid "Recognition models"
+msgstr "Modèles de reconnaissance"
+
+msgid "Russia"
+msgstr "Russie"
+
+msgid "Russian"
+msgstr "Russe"
+
+msgid "Saudi Arabia"
+msgstr "Arabie saoudite"
+
+msgid "Scanned pages are read in every language at once. These languages guide the writing down of what is said; ticking several makes it slower."
+msgstr "Les pages scannées se lisent dans toutes les langues à la fois. Ces langues guident l’écriture de ce qui se dit ; en cocher plusieurs la ralentit."
+
+msgid "Simplified"
+msgstr "simplifié"
+
+msgid "Sound and video files"
+msgstr "Fichiers son et vidéo"
+
+msgid "South Korea"
+msgstr "Corée du Sud"
+
+msgid "Spain"
+msgstr "Espagne"
+
+msgid "Spanish"
+msgstr "Espagnol"
+
+msgid "Switzerland"
+msgstr "Suisse"
+
+msgid "The installation stopped: {error}"
+msgstr "L’installation s’est arrêtée : {error}"
+
+msgid "Traditional"
+msgstr "traditionnel"
+
+msgid "United Kingdom"
+msgstr "Royaume-Uni"
+
+msgid "United States"
+msgstr "États-Unis"
+
+msgid "Vietnamese"
+msgstr "Vietnamien"
+
+msgid "Writing down speech, with a graphics card"
+msgstr "Écrire la parole, avec une carte graphique"
+
+msgid "Writing down speech, without a graphics card"
+msgstr "Écrire la parole, sans carte graphique"
+
+msgid "{size} freed."
+msgstr "{size} libérés."
+
+# systeme.rs : liens, zone de notification, recherche rapide, notifications
+
+msgid "Every scanned page has been read: all your scanned documents are searchable now."
+msgstr "Toutes les pages scannées sont lues : tous tes documents scannés se cherchent maintenant."
+
+msgid "Fouine could not change this setting: {error}"
+msgstr "Fouine n’a pas pu changer ce réglage : {error}"
+
+msgid "Fouine — text recognition finished"
+msgstr "Fouine — lecture des scans terminée"
+
+msgid "It opens the small search window of the Fouine already running, or starts Fouine with it."
+msgstr "Elle ouvre la petite fenêtre de recherche du Fouine déjà lancé, ou démarre Fouine avec elle."
+
+msgid "Keyboard shortcut"
+msgstr "Raccourci clavier"
+
+msgid "No notification service answers in this session."
+msgstr "Aucun service de notifications ne répond dans cette session."
+
+msgid "Notifications"
+msgstr "Notifications"
+
+msgid "Notify when every scanned page is read"
+msgstr "Prévenir quand toutes les pages scannées sont lues"
+
+msgid "Open Fouine"
+msgstr "Ouvrir Fouine"
+
+msgid "Quit Fouine"
+msgstr "Quitter Fouine"
+
+msgid "Search your documents"
+msgstr "Chercher dans tes documents"
+
+msgid "Search…"
+msgstr "Chercher…"
+
+msgid "The message comes from Fouine itself: if Fouine is closed when the last page is read, there is none."
+msgstr "Le message vient de Fouine lui-même : si Fouine est fermé quand la dernière page est lue, il n’y en a pas."
+
+msgid "This document has no page {page}: here is its first page."
+msgstr "Ce document n’a pas de page {page} : voici sa première page."
+
+msgid "This document is not in the index yet: it opens in its usual application."
+msgstr "Ce document n’est pas encore dans l’index : il s’ouvre dans son application habituelle."
+
+msgid "This document is not in the index."
+msgstr "Ce document n’est pas dans l’index."
+
+msgid "This link does not lead anywhere in Fouine."
+msgstr "Ce lien ne mène nulle part dans Fouine."
+
+msgid "To search from anywhere, bind a key of your desktop to this command:"
+msgstr "Pour chercher de n’importe où, lie une touche de ton bureau à cette commande :"
+
+msgid "Type a few words. Return opens Fouine on all the results."
+msgstr "Tape quelques mots. Entrée ouvre Fouine sur tous les résultats."
+
+# apropos.rs : assistant, à propos, auto-diagnostic
+
+msgid "Address copied."
+msgstr "Adresse copiée."
+
+msgid "Checking the installation"
+msgstr "Vérifier l’installation"
+
+msgid "Copy the request"
+msgstr "Copier la demande"
+
+msgid "Fouine reads your documents on this computer and nothing leaves it."
+msgstr "Fouine lit tes documents sur cet ordinateur et rien n’en sort."
+
+msgid "Hide the licence"
+msgstr "Masquer la licence"
+
+msgid "On Linux, Fouine is updated with the rest of your system, by the package that installed it. It never checks anything on the network by itself."
+msgstr "Sous Linux, Fouine se met à jour avec le reste de ton système, par le paquet qui l’a installé. Il ne va jamais rien vérifier sur le réseau de lui-même."
+
+msgid "Please install the Fouine MCP server so you can search my documents. Run this command (it needs no administrator password):\n\n{command}\n\nIt configures Claude Desktop, Claude Code, Cursor, Codex and Antigravity in one go and skips the clients that are not installed; other servers and settings are kept. Add `--client <name>` to configure a single client (claude-desktop, claude-code, cursor, codex, antigravity), `--dry-run` to preview what would be written, and `--folders <labels>` to serve only some of my folders. If your client is not in that list, `--print` gives the server entry to add to its configuration by hand. Add `--help` for the details.\n\nThe server is read-only: it never changes the index and never hands over my files. Once configured, restart the client so it picks up the server. The full guide, written for assistants: {guide}"
+msgstr "Installe le serveur MCP de Fouine, s’il te plaît, pour pouvoir chercher dans mes documents. Lance cette commande (elle ne demande aucun mot de passe d’administrateur) :\n\n{command}\n\nElle configure Claude Desktop, Claude Code, Cursor, Codex et Antigravity d’un coup et saute les clients qui ne sont pas installés ; les autres serveurs et réglages sont conservés. Ajoute `--client <nom>` pour n’en configurer qu’un (claude-desktop, claude-code, cursor, codex, antigravity), `--dry-run` pour voir ce qui serait écrit sans rien écrire, et `--folders <étiquettes>` pour ne servir que certains de mes dossiers. Si ton client n’est pas dans cette liste, `--print` donne l’entrée du serveur à ajouter à sa configuration à la main. Ajoute `--help` pour le détail.\n\nLe serveur est en lecture seule : il ne modifie jamais l’index et ne livre jamais mes fichiers. Une fois configuré, relance le client pour qu’il voie le serveur. Le guide complet, écrit pour les assistants : {guide}"
+
+msgid "Read the licence"
+msgstr "Lire la licence"
+
+msgid "Request copied."
+msgstr "Demande copiée."
+
+msgid "Source code"
+msgstr "Code source"
+
+msgid "Source-available licence: you may read, build and modify Fouine for your own use, or to propose a contribution. You may not redistribute it."
+msgstr "Licence à source disponible : tu peux lire, compiler et modifier Fouine pour ton propre usage, ou pour proposer une contribution. Tu ne peux pas le redistribuer."
+
+msgid "The assistant only reads: it never changes the index, and never receives your files."
+msgstr "L’assistant ne fait que lire : il ne modifie jamais l’index et ne reçoit jamais tes fichiers."
+
+msgid "The command “fouine licenses --full” prints every text."
+msgstr "La commande « fouine licenses --full » en affiche tous les textes."
+
+msgid "Third-party components"
+msgstr "Composants tiers"
+
+msgid "To use Fouine with your AI assistant (Claude, Codex, Antigravity…), copy this request and paste it to the assistant."
+msgstr "Pour te servir de Fouine avec ton assistant d’IA (Claude, Codex, Antigravity…), copie cette demande et colle-la à l’assistant."
+
+msgid "Updates"
+msgstr "Mises à jour"
+
+msgid "Version {version}"
+msgstr "Version {version}"
+
+msgid "Your AI assistant"
+msgstr "Ton assistant d’IA"
+
+msgid "“fouine-app --self-test” checks, from a terminal, that the index opens, that a search answers and that every program Fouine needs is in place."
+msgstr "« fouine-app --self-test » vérifie, depuis un terminal, que l’index s’ouvre, qu’une recherche répond et que chaque programme dont Fouine a besoin est en place."
+
+# service.rs : la mise à jour automatique
+
+msgid "The fouine command is missing next to Fouine: {path}"
+msgstr "La commande fouine manque à côté de Fouine : {path}"
