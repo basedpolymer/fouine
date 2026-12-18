@@ -111,9 +111,10 @@ fn budget_epuise_puis_reprise() {
 fn arret_propre_en_cours_de_lecture() {
     let b = bench();
     for n in 0..40 { b.put(&format!("a{n}.txt"), TEXT); }
-    let done = AtomicUsize::new(0);
-    let s = b.run_with(&options(), &|| done.load(Ordering::Relaxed) >= 5, &mut |e| {
-        if let Event::Document { counters, .. } = e { done.store(counters.done, Ordering::Relaxed); }
+    // Les lectures se rangent par lots : l'arrêt se donne au cinquième document commencé.
+    let begun = AtomicUsize::new(0);
+    let s = b.run_with(&options(), &|| begun.load(Ordering::Relaxed) >= 5, &mut |e| {
+        if let Event::Reading { .. } = e { begun.fetch_add(1, Ordering::Relaxed); }
     }).unwrap();
     assert!(s.cancelled && s.counters.done < 40);
     let left = b.docs().iter().filter(|d| d.record.state == DocState::Discovered).count();
@@ -221,7 +222,8 @@ fn un_verrou_abandonne_est_repris_et_dit() {
     assert!(said.iter().any(|m| m.contains("took over the stale lock of the agent (pid 999999999)")), "{said:?}");
 }
 
-/// La base qui casse en pleine passe l'arrête : ce qui n'est pas rangé reste à faire, le verrou est rendu.
+/// La base qui casse en pleine passe l'arrête : le lot en cours est annulé et reste à faire, le
+/// verrou est rendu.
 #[test]
 fn une_base_qui_casse_arrete_la_passe_et_rend_le_verrou() {
     let b = bench();
@@ -229,15 +231,16 @@ fn une_base_qui_casse_arrete_la_passe_et_rend_le_verrou() {
     let db = rusqlite::Connection::open(b.store.path()).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
     let mut broke = false;
-    let e = b.run_with(&Options { jobs: 1, ..options() }, &|| false, &mut |e| if let Event::Document { .. } = e && !broke {
+    let e = b.run_with(&Options { jobs: 1, ..options() }, &|| false, &mut |e| if let Event::Reading { .. } = e && !broke {
         broke = true;
         db.execute_batch("DROP TABLE page_src").unwrap();
     }).unwrap_err();
     assert!(matches!(e, FouineError::Database(_)) && e.exit_code() == 3, "{e}");
     assert_eq!(b.store.lock_status(), fouine_core::LockStatus::Free);
     let states: Vec<i64> = db.prepare("SELECT state FROM docs ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
-    assert_eq!(states.iter().filter(|s| **s == DocState::Extracted.code()).count(), 1, "{states:?}");
-    assert!(states.iter().all(|s| *s == DocState::Extracted.code() || *s == DocState::Discovered.code()), "ni échec ni saut : {states:?}");
+    assert!(states.iter().all(|s| *s == DocState::Discovered.code()), "ni lu à moitié, ni échec, ni saut : {states:?}");
+    let pages: i64 = db.query_row("SELECT count(*) FROM page_fts", [], |r| r.get(0)).unwrap();
+    assert_eq!(pages, 0);
 }
 
 /// Trois cents documents au plus par passe ; la suivante reprend et s'arrête quand tout est fait ;
@@ -330,4 +333,37 @@ fn la_transcription_suit_son_reglage() {
     let s = pass(120);
     assert_eq!(s.counters.left, 2, "rallumée : les deux sont à relire");
     assert_eq!((state(waiting), state(unheard)), (DocState::Discovered, DocState::Discovered));
+}
+
+/// Un document annoncé se trouve déjà : son lot est validé avant qu'on le dise.
+#[test]
+fn un_document_annonce_se_trouve_deja() {
+    let b = bench();
+    for n in 0..300 { b.put(&format!("a{n}.txt"), &format!("{TEXT} mot{n}x")); }
+    let db = rusqlite::Connection::open(b.store.path()).unwrap();
+    let mut said = 0;
+    b.run_with(&options(), &|| false, &mut |e| if let Event::Document { id, rel_path, .. } = e {
+        said += 1;
+        let state: i64 = db.query_row("SELECT state FROM docs WHERE id = ?", [id], |r| r.get(0)).unwrap();
+        assert_eq!(state, DocState::Extracted.code());
+        let word = format!("mot{}x", rel_path.rsplit_once("/a").unwrap().1.trim_end_matches(".txt"));
+        let hits: i64 = db.query_row("SELECT count(*) FROM page_fts WHERE page_fts MATCH ?", [word], |r| r.get(0)).unwrap();
+        assert_eq!(hits, 1);
+    }).unwrap();
+    assert_eq!(said, 300);
+}
+
+/// Quelques documents ne font pas réécrire tout l'index ; une passe qui ne fait que fusionner, si.
+#[test]
+fn la_fusion_attend_quelques_centaines_de_documents() {
+    let b = bench();
+    for n in 0..3 { b.put(&format!("a{n}.txt"), TEXT); }
+    let pending = || b.store.settings_rows().unwrap().get("index.consolidation_pending").cloned();
+    assert_eq!(b.run(&options()).counters.extracted, 3);
+    assert_eq!(pending().as_deref(), Some("3"));
+    b.put("b.txt", TEXT);
+    b.run(&options());
+    assert_eq!(pending().as_deref(), Some("4"));
+    b.run(&Options { crawl: false, extract: false, ..options() });
+    assert_eq!(pending(), None);
 }
