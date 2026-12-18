@@ -84,6 +84,8 @@ pub struct Reglages {
     /// L'icône de la zone de notification, la petite fenêtre de recherche. `bureau` faux : sans
     /// écran (`--snap`), rien ne se pose chez l'utilisateur.
     pub zone: Option<systeme::Zone>, pub fenetre_rapide: Option<rune::WindowHandle>, pub fenetre_guide: Option<rune::WindowHandle>, pub bureau: bool,
+    /// Le temps qui reste à la passe en cours.
+    pub estime: crate::sante::Estimateur,
     /// Le texte de la licence est déplié.
     pub licence: bool,
 }
@@ -95,7 +97,7 @@ impl Reglages {
                proposes: dossiers::proposes(), demon: false, etat_demon: None, comptes: None, base: None, onglet: Onglet::General,
                deplie: None, a_retirer: None, regle: TextEdit::new(""), deposes: vec![], renomme: None, nom: TextEdit::new(""), arret: false, allumee_a: None, reponse_service: None, service_en_cours: false,
                a_la_connexion: None, notifications: systeme::Notifications::default(), modele: contenus::Installation::default(),
-               zone: None, fenetre_rapide: None, fenetre_guide: None, licence: false, bureau: !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script")) }
+               zone: None, fenetre_rapide: None, fenetre_guide: None, licence: false, estime: Default::default(), bureau: !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script")) }
     }
 }
 
@@ -113,6 +115,10 @@ impl Etat {
             }
             Annonce::Demon(s) => {
                 self.reg.demon = s.is_some();
+                match &s {
+                    Some(s) if s.total > 0 => self.reg.estime.observe(&format!("{:?}{:?}", s.phase, s.pass), s.done, s.total, maintenant()),
+                    _ => if self.reg.avancement.is_none() { self.reg.estime.oublie() },
+                }
                 if let Some(s) = &s { self.notifie_si_fini(s); }
                 self.reg.etat_demon = s;
             }
@@ -120,6 +126,10 @@ impl Etat {
             Annonce::Avancement(a) => {
                 let fini = a.is_none() && self.reg.avancement.is_some();
                 if a.is_none() { self.reg.arret = false; }
+                match a {
+                    Some(a) if a.total > 0 => self.reg.estime.observe(&format!("{:?}", a.etape), a.fait, a.total, maintenant()),
+                    _ => if !self.reg.demon { self.reg.estime.oublie() },
+                }
                 self.reg.avancement = a;
                 self.index_grandit(fini, tx);
             }

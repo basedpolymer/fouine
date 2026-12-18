@@ -119,6 +119,11 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
     for spec in [&settings::EXTRACT_IMAGES, &settings::EXTRACT_MEDIA, &settings::EXTRACT_TRANSCRIBE] {
         if impose(s, spec) { c = c.child(note_imposee(spec, t)); }
     }
+    // Les paquets d'Anki, recopiés à côté de l'index pour être cherchés (le Swift : les sources).
+    let anki = oui(&settings::SOURCES_ANKI);
+    c = c.child(trait_(t)).child(titre(t!("Notes from other applications"), t))
+        .child(case("anki", t!("Search my Anki decks"), anki, true, t).on_press(move |s: &mut Etat| s.ordonne(crate::dossiers::Ordre::Anki(!anki))))
+        .child(aide(t!("Fouine copies each deck as text next to its index, one page per card, and never writes into Anki. Turned off, the copies are deleted."), t));
     c.child(trait_(t)).child(langues(s, t)).child(trait_(t)).child(modeles(s, t)).child(trait_(t))
         .child(titre(t!("How much Fouine does at once"), t))
         .child(pas_a_pas(s, "lecteurs", t!("Documents read at once by this window and the command"), &settings::EXTRACT_JOBS, 1, true, t))
@@ -198,6 +203,18 @@ fn modeles(s: &Etat, t: &Theme) -> El {
 mod tests {
     use super::*;
     use crate::textes::Langue;
+
+    /// Le Swift : MediaSettings. La parole mise par écrit a ses mots, ni « transcription » ni
+    /// « reconnaissance vocale », et n'est pas un scan ; les réglages des médias sont allumés
+    /// d'office, la durée bornée, et chacun a sa case.
+    #[test]
+    fn la_parole_a_ses_mots_et_les_medias_leurs_cases() {
+        let dite = crate::resultats::origine("transcript");
+        assert_ne!(dite, crate::resultats::origine("ocr"));
+        for jargon in ["transcri", "reconnaissance", "speech", "ocr"] { assert!(!dite.to_lowercase().contains(jargon), "{dite}"); }
+        for spec in [&settings::EXTRACT_IMAGES, &settings::EXTRACT_MEDIA, &settings::EXTRACT_TRANSCRIBE] { assert_eq!(spec.default, "true", "{}", spec.key); }
+        assert!(matches!(settings::TRANSCRIBE_MAX_MINUTES.kind, settings::Kind::Int { min: 1.., max } if max <= 600));
+    }
 
     #[test]
     fn les_noms_des_langues() {

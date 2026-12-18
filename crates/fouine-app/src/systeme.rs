@@ -18,6 +18,27 @@ pub const ID: &str = "io.github.basedpolymer.fouine";
 // Une seule instance
 
 /// L'identifiant de l'instance : un essai, qui a son propre index, ne parle pas à la Fouine de tous les jours.
+/// Anki installé : sa commande, ou celle de son paquet Flatpak.
+pub fn anki() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let donnees = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map_or_else(|| fouine_core::paths::home().join(".local/share"), PathBuf::from);
+    let chemin = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&chemin).map(|d| d.join("anki"))
+        .chain([PathBuf::from("/var/lib/flatpak/exports/bin/net.ankiweb.Anki"), donnees.join("flatpak/exports/bin/net.ankiweb.Anki")])
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+/// « Ouvrir dans Anki » : l'emplacement décide, pas l'en-tête du fichier. Seul un document du
+/// dossier des copies d'Anki l'a, et seulement si Anki est installé. Anki n'a pas de lien vers un
+/// paquet : c'est l'application qui s'ouvre. Notion n'a pas d'application sous Linux : pas de bouton.
+pub fn ouvre_anki(chemin: &Path, copies: &Path, anki: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    let dossier = copies.join(fouine_index::sources::Source::Anki.label());
+    let dedans = |d: &Path| chemin.starts_with(d) && chemin != d;
+    let canonique = dossier.canonicalize().ok();
+    if !dedans(&dossier) && !canonique.as_deref().is_some_and(dedans) { return None }
+    anki()
+}
+
 pub fn identifiant() -> String {
     match std::env::var_os("FOUINE_DB").filter(|v| !v.is_empty()) {
         None => "fouine".into(),
@@ -224,7 +245,7 @@ impl Etat {
         let Some(h) = crate::poignee() else { return };
         // Une recherche neuve : le champ est celui de la grande fenêtre, qui la reprendra.
         self.remplace("");
-        let spec = rune::SharedWindowSpec::new("rapide", "Fouine", (560., 380.), vue_rapide);
+        let spec = rune::SharedWindowSpec::new("rapide", "Fouine", TAILLE_RAPIDE, vue_rapide);
         self.reg.fenetre_rapide = Some(h.open_shared_window(spec));
     }
     fn ferme_rapide(&mut self) { if let Some(w) = self.reg.fenetre_rapide.take() { w.close(); } }
@@ -238,22 +259,36 @@ impl Etat {
     }
 }
 
-fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
+/// Les lignes de la petite fenêtre : jamais plus, elle ne descend pas sous l'écran.
+const RAPIDES: usize = 8;
+pub(crate) const TAILLE_RAPIDE: (f32, f32) = (560., 520.);
+
+pub(crate) fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
     let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);
     let r = &s.rech.reponse;
-    let lignes = r.groupes.iter().take(6).map(|g| {
+    // Le Swift : MenuBarSearchModel. Huit lignes au plus, l'extrait sur une ligne ; une erreur, ou
+    // rien de trouvé, se disent au lieu d'une liste muette.
+    let lignes = r.groupes.iter().take(RAPIDES).map(|g| {
         let doc = g.doc;
-        col().key(format!("r{doc}")).role("button").focusable(true).w_full().px(10.).py(7.).radius(6.).hover(t.choix.alpha(0.6)).cursor(Cursor::Pointer)
-            .child(mot(g.titre.clone(), theme::FORT, t.encre).truncate()).child(mot(g.lieu.clone(), theme::PETIT, t.doux).truncate())
+        let extrait = g.extrait.split_whitespace().collect::<Vec<_>>().join(" ");
+        col().key(format!("r{doc}")).role("button").label(crate::aide::ligne_dite(&g.titre, &g.lieu, None, g.distance)).focusable(true).w_full().px(10.).py(6.).radius(6.)
+            .hover(t.choix.alpha(0.6)).cursor(Cursor::Pointer)
+            .child(row().w_full().gap(8.).child(mot(g.titre.clone(), theme::FORT, t.encre).truncate().grow(1.).min_w(0.)).child(mot(g.lieu.clone(), theme::PETIT, t.doux).truncate().max_w(180.).min_w(0.)))
+            .children((!extrait.is_empty()).then(|| mot(extrait, theme::PETIT, t.doux).truncate()))
             .on_press(move |s: &mut Etat| s.tout_voir(Some(doc)))
     });
+    let etat = if let Some(e) = &r.erreur { Some(t!("The search failed: {error}", error = e)) }
+        else if r.requete.is_some() && r.groupes.is_empty() { Some(t!("No result for “{query}”", query = s.rech.faite().trim())) }
+        else if r.requete.is_some() { Some(format!("{}, {}", tn!(r.pages, "{n} page", "{n} pages"), tn!(r.docs, "{n} document", "{n} documents"))) }
+        else { None };
     col().w_full().h_full().fill(t.panneau).padding(12.).gap(8.)
         .child(row().w_full().h(42.).px(12.).items_center().radius(8.).fill(t.papier).border(1., t.trait_)
-            .child(text_input(&s.rech.saisie, theme::SAISIE).key("q-rapide").label(t!("Search your documents")).grow(1.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+            .child(text_input(&s.rech.saisie, theme::SAISIE).single_line().key("q-rapide").label(t!("Search your documents")).grow(1.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
                 .placeholder(t!("Search your documents"), t.doux)
                 .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee())
                 .on_submit(|s: &mut Etat, _| s.tout_voir(None))))
         .child(col().w_full().grow(1.).min_h(0.).children(lignes))
+        .children(etat.map(|e| mot(e, theme::PETIT, t.doux).key("etat-rapide").role("status").wrap().w_full().px(10.)))
         .child(aide(t!("Type a few words. Return opens Fouine on all the results."), &t))
 }
 
@@ -442,6 +477,21 @@ mod tests {
         assert!(!super::ouvrable(&lien, &r));
         // Sans dossier lu, rien ne s'ouvre.
         assert!(!super::ouvrable(&note, &[]));
+    }
+
+    #[test]
+    fn un_paquet_anki_recopie_ouvre_anki_installe() {
+        let copies = Path::new("/donnees/fouine/sources");
+        let app = || Some(PathBuf::from("/usr/bin/anki"));
+        let paquet = copies.join("Anki/Chimie/Organique.md");
+        assert_eq!(ouvre_anki(&paquet, copies, app), Some(PathBuf::from("/usr/bin/anki")));
+        // Anki absent : pas de bouton, et pas de repli vers le gestionnaire de fichiers.
+        assert_eq!(ouvre_anki(&paquet, copies, || None), None);
+        // L'emplacement décide : un fichier d'une racine ordinaire, ou une note d'une autre source,
+        // n'a pas de bouton, quoi que dise son en-tête ; ni un dossier voisin au nom trompeur.
+        for p in ["/home/x/Anki/Organique.md", "/donnees/fouine/sources/Bear/n.md", "/donnees/fouine/sources/Anki2/x.md", "/donnees/fouine/sources/Anki"] {
+            assert_eq!(ouvre_anki(Path::new(p), copies, app), None, "{p}");
+        }
     }
 
     #[test]

@@ -101,7 +101,11 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
     }
     if let Statut::Travail { progres, .. } = &statut {
         c = c.child(barre_de(progres.map(|p| p.part()), 320., t));
-        if let Some(p) = progres { c = c.child(mot(t!("{done} / {total} documents", done = nombre(p.fait as i64), total = nombre(p.total as i64)), theme::PETIT, t.doux)); }
+        if let Some(p) = progres {
+            let mut l = t!("{done} / {total} documents", done = nombre(p.fait as i64), total = nombre(p.total as i64));
+            if let Some(r) = s.reg.estime.reste() { l = format!("{l} · {}", sante::reste(r)); }
+            c = c.child(mot(l, theme::PETIT, t.doux).key("progres"));
+        }
     }
     if let Some(g) = statut.geste() { c = c.child(row().pt(2.).child(bouton_geste(g, s.reg.arret, t))); }
     c.child(trait_(t)).child(automatique(s, auto, t)).children(sante_vue(&sante, statut.geste(), t)).child(trait_(t)).child(contenu(s, t))
