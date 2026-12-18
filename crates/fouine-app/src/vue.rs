@@ -98,3 +98,6 @@ fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
         Panneau::Actions => liste::actions(s, t, boite(col())),
     }
 }
+#[cfg(test)]
+#[path = "vue_tests.rs"]
+mod tests;

@@ -29,7 +29,7 @@ pub struct Dossier {
     pub regles: Vec<(String, bool)>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Etape { Parcours, Lecture, Rangement, /// Un autre programme écrit dans l'index.
     Attente }
 #[derive(Clone, Copy, PartialEq)]
@@ -55,7 +55,8 @@ pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le 
     Recompte, /// Un réglage de l'index.
     Reglage(&'static Spec, String), /// Chercher le document d'un lien `fouine://`.
     Lien(String), /// Une nouvelle étiquette pour un dossier lu (celle du filtre `dossier:`).
-    Renomme(i64, String) }
+    Renomme(i64, String), /// Recopier les paquets d'Anki pour les chercher, ou les oublier.
+    Anki(bool) }
 
 #[derive(Clone)]
 pub struct Dossiers { ordres: Sender<Ordre>, attente: Arc<AtomicUsize> }
@@ -131,6 +132,7 @@ impl Fil {
             let (encore, discret) = (!matches!(ordre, Ordre::Arret), matches!(ordre, Ordre::Veille));
             // Une exclusion déjà couverte ne s'ajoute pas ; sinon on dit ce qu'elle retire.
             if let Ordre::Exclus(id, r) = &ordre && let Some(deja) = deja_exclu(s, *id, r) { (self.envoie)(Annonce::Erreur(deja)); continue }
+            if let Ordre::Anki(true) = ordre && let Some(non) = anki_absent() { (self.envoie)(Annonce::Erreur(non)); continue }
             let suite = match &ordre {
                 Ordre::Exclus(id, r) => Some(consequence(s, *id, r)),
                 Ordre::Inclus(..) => Some(t!("What you no longer skip comes back at the next update.").into()),
@@ -274,7 +276,33 @@ fn confie(c: &mut Client, s: &Store, o: &Ordre) -> std::result::Result<(), Failu
         Ordre::Retire(id) => c.ask::<serde_json::Value>(&Request::RemoveRoot { id: *id, purge: true }).map(drop),
         Ordre::Exclus(id, r) => regle(c, *id, &|g| g.add(r).map_err(FouineError::Usage)),
         Ordre::Inclus(id, r) => regle(c, *id, &|g| Ok(g.remove(r))),
+        // Comme `fouine sources` : le réglage et les copies ici, puis le démon relit et recopie.
+        Ordre::Anki(oui) => {
+            anki(s, *oui)?;
+            c.ask::<serde_json::Value>(&Request::Reload)?;
+            if *oui { c.ask::<serde_json::Value>(&Request::Index { roots: vec![], crawl: true, extract: true, only: None })?; }
+            Ok(())
+        }
     }
+}
+
+/// Anki absent, ou ses cartes illisibles : pourquoi la case ne s'allume pas.
+fn anki_absent() -> Option<String> {
+    use fouine_index::sources::{Presence, Source};
+    match Source::Anki.place().map(|p| p.presence()) {
+        Some(Presence::Ready) => None,
+        Some(Presence::Denied) => Some(t!("Fouine cannot read Anki’s cards (permission denied).").into()),
+        _ => Some(t!("Anki is not installed on this computer: there are no cards to read.").into()),
+    }
+}
+
+/// Le réglage, et sans Anki, la racine des copies retirée et les copies effacées.
+fn anki(s: &Store, oui: bool) -> Result<()> {
+    use fouine_index::sources::{self, Place, Source};
+    s.set_setting(fouine_core::settings::SOURCES_ANKI.key, if oui { "true" } else { "false" })?;
+    if oui { return Ok(()) }
+    let place = Source::Anki.place().unwrap_or(Place { source: Source::Anki, store: Default::default(), scratch: std::env::temp_dir() });
+    match sources::disable(s, &place, &sources::directory(), &mut |_| {}).error { Some(e) => Err(FouineError::Usage(e)), None => Ok(()) }
 }
 
 fn execute(s: &Store, o: Ordre) -> Result<()> {
@@ -286,6 +314,7 @@ fn execute(s: &Store, o: Ordre) -> Result<()> {
         Ordre::Renomme(id, nom) => s.set_root_label(id, &nom).map(drop),
         Ordre::Exclus(id, r) => regles(s, id, |g| g.add(&r).map_err(FouineError::Usage)),
         Ordre::Inclus(id, r) => regles(s, id, |g| Ok(g.remove(&r))),
+        Ordre::Anki(oui) => anki(s, oui),
     }
 }
 fn regles(s: &Store, id: i64, f: impl FnOnce(&mut StoredRules) -> Result<bool>) -> Result<()> {
@@ -419,7 +448,18 @@ mod tests {
         let s = Store::open(&d.path().join("fouine.db")).unwrap();
         execute(&s, Ordre::Ajoute(vec![cours])).unwrap();
         let id = liste(&s).unwrap()[0].id;
+        // Avant la règle, ce qu'elle retirera ; après, qu'elle est déjà là (ou dans le fichier du dossier).
+        let r = s.roots().unwrap()[0].clone();
+        for (i, nom) in ["a.log", "b.log", "c.txt"].iter().enumerate() {
+            s.upsert_doc(&fouine_core::DocRecord { vol_uuid: r.vol_uuid.clone(), rel_path: format!("{}/{nom}", r.rel_path), ext: nom[2..].into(), top_folder: "Cours".into(),
+                size: 1, mtime: i as f64, n_pages: 1, state: fouine_core::DocState::Extracted, ocr_state: fouine_core::OcrState::NotNeeded, lang: None, err: None, inode: 0, doc_date: None }).unwrap();
+        }
+        assert_eq!(consequence(&s, id, "*.log"), tn!(2, "About {n} document will leave the index at the next update. Your files are not touched.", "About {n} documents will leave the index at the next update. Your files are not touched."));
+        assert_eq!(consequence(&s, id, "*.zzz"), t!("No document in the index is affected. Your files are not touched."));
+        assert_eq!(deja_exclu(&s, id, "*.log"), None);
         execute(&s, Ordre::Exclus(id, "*.log".into())).unwrap();
+        assert_eq!(deja_exclu(&s, id, "*.log").as_deref(), Some(t!("Fouine already skips this.")));
+        assert_eq!(deja_exclu(&s, id, "vieux/").as_deref(), Some(t!("The .fouineignore file in this folder already skips this.")));
         assert!(execute(&s, Ordre::Exclus(id, "!x".into())).is_err());
         assert_eq!(liste(&s).unwrap()[0].regles, [("vieux/".into(), false), ("*.log".into(), true)]);
         execute(&s, Ordre::Inclus(id, "*.log".into())).unwrap();

@@ -185,6 +185,17 @@ fn souci(x: Souci) -> &'static str {
     }
 }
 
+/// Ce que dit un lecteur d'écran d'un dossier lu : son nom, et s'il se lit en ce moment.
+pub fn dossier_dit(d: &Dossier) -> String {
+    let etat = match d.souci {
+        None => t!("read"),
+        Some(Souci::Debranche) => t!("disk not plugged in"),
+        Some(Souci::Introuvable) => t!("folder gone"),
+        Some(Souci::Illisible) => t!("reading refused"),
+    };
+    crate::aide::a_voix_haute(&format!("{}, {etat}, {}", t!("Folder {name}", name = d.nom), tn!(d.docs, "{n} document", "{n} documents")))
+}
+
 fn dossier(s: &Etat, d: &Dossier, t: &Theme) -> El {
     let id = d.id;
     let mut etat = vec![tn!(d.docs, "{n} document", "{n} documents")];
@@ -199,10 +210,10 @@ fn dossier(s: &Etat, d: &Dossier, t: &Theme) -> El {
     let (en_cours, ancien) = (s.reg.renomme == Some(id), d.nom.clone());
     let nom = if en_cours {
         row().h(30.).px(8.).items_center().radius(5.).fill(t.papier).border(1., t.trait_)
-            .child(text_input(&s.reg.nom, theme::FORT).key("nouveau-nom").label(t!("New name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+            .child(text_input(&s.reg.nom, theme::FORT).single_line().key("nouveau-nom").label(t!("New name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
                 .on_edit(|s: &mut Etat| &mut s.reg.nom).on_submit(|s: &mut Etat, tx| s.renomme_dossier(tx)))
     } else { mot(d.nom.clone(), theme::FORT, t.encre).truncate() };
-    let mut e = col().key(format!("dossier{id}")).w_full().px(14.).py(12.).gap(6.).radius(7.).border(1., t.trait_)
+    let mut e = col().key(format!("dossier{id}")).role("group").label(dossier_dit(d)).w_full().px(14.).py(12.).gap(6.).radius(7.).border(1., t.trait_)
         .child(row().w_full().gap(14.).items_center()
             .child(col().grow(1.).min_w(0.).child(nom).child(mot(d.chemin.clone(), theme::PETIT, t.doux).truncate_middle()))
             .child(if en_cours { lien(format!("garde-nom{id}"), t!("Cancel"), t).on_press(|s: &mut Etat| s.reg.renomme = None) }
@@ -238,7 +249,7 @@ fn exclusions_de(s: &Etat, d: &Dossier, t: &Theme) -> El {
         .children(regles)
         .child(row().key("nouvelle").w_full().gap(8.)
             .child(row().grow(1.).min_w(0.).h(32.).px(10.).items_center().radius(6.).fill(t.papier).border(1., t.trait_)
-                .child(text_input(&s.reg.regle, theme::CORPS).key("regle").label(t!("New exclusion")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+                .child(text_input(&s.reg.regle, theme::CORPS).single_line().key("regle").label(t!("New exclusion")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
                     .placeholder(t!("Archives/   *.log   draft.txt"), t.doux).on_edit(|s: &mut Etat| &mut s.reg.regle).on_submit(|s: &mut Etat, tx| s.exclut(tx))))
             .child(bouton("exclure", t!("Exclude"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.exclut(tx))))
         .child(row().gap(10.).child(lien(format!("exclut-dossier{id}"), t!("Skip a folder inside it…"), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.exclut_dossier(id, tx))))
@@ -296,6 +307,17 @@ mod tests {
         assert_eq!(regle_de_nom("*.log"), Ok("*.log".into()));
         assert_eq!(regle_de_nom("!garde"), Err(Refus::PremierCaractere));
         assert_eq!(regle_de_nom("#note"), Err(Refus::PremierCaractere));
+    }
+
+    #[test]
+    fn un_dossier_se_dit_avec_son_etat() {
+        let d = |souci| Dossier { id: 1, nom: "Thèse".into(), chemin: "~/Thèse".into(), reel: "/home/x/Thèse".into(), docs: 1_203, attente: 0, refuses: 0, souci, regles: vec![] };
+        let dossier = t!("Folder {name}", name = "Thèse");
+        assert_eq!(dossier_dit(&d(None)), format!("{dossier}, {}, {}", t!("read"), crate::aide::a_voix_haute(&tn!(1_203, "{n} document", "{n} documents"))));
+        assert!(!dossier_dit(&d(None)).contains('\u{202f}'));
+        for (souci, dit) in [(Souci::Debranche, t!("disk not plugged in")), (Souci::Introuvable, t!("folder gone")), (Souci::Illisible, t!("reading refused"))] {
+            assert!(dossier_dit(&d(Some(souci))).starts_with(&format!("{dossier}, {dit},")));
+        }
     }
 
     #[test]

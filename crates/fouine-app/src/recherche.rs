@@ -19,7 +19,7 @@ pub struct Recherche {
     /// Dernière recherche relancée parce que l'index grandissait.
     rafraichi: f64,
     /// Numéro de la recherche en cours : la réponse d'une recherche dépassée ne remplace rien.
-    generation: u64,
+    pub(crate) generation: u64,
     pub tri: Tri, pub portee: Portee, pub fautes: FuzzyMode, pub memoire: Memoire,
     /// Le nom sous lequel enregistrer la recherche, tant que la case est ouverte.
     pub nom: Option<TextEdit>,
@@ -126,7 +126,12 @@ impl Etat {
 
     // La portée
 
-    pub fn dans_document(&mut self, id: i64, nom: String) { self.rech.portee = Portee::Document(id, nom); self.relance(); }
+    /// Déjà limitée à ce document, la recherche ne repart pas.
+    pub fn dans_document(&mut self, id: i64, nom: String) {
+        if matches!(&self.rech.portee, Portee::Document(d, _) if *d == id) { return }
+        self.rech.portee = Portee::Document(id, nom);
+        self.relance();
+    }
     pub fn dans_resultats(&mut self, tx: &mut Tx) {
         let ids: Vec<i64> = self.rech.reponse.groupes.iter().map(|g| g.doc).collect();
         if ids.is_empty() { return }
@@ -184,6 +189,8 @@ impl Etat {
                 let r = &self.rech.reponse;
                 if r.erreur.is_none() && !r.vide && r.groupes.is_empty() { self.ferme_doc(); }
                 let garde = self.rech.reponse.erreur.is_some() || self.rech.reponse.vide && self.lect.doc.is_some();
+                // Le champ vidé : la page reste, sans les mots d'une recherche qui n'est plus.
+                if self.rech.reponse.vide { self.sans_mots(); }
                 match self.rech.reprise.take() {
                     Some((doc, page)) if self.rech.reponse.groupes.iter().any(|g| g.doc == doc) => self.ouvre(doc, Some(page)),
                     _ => if !garde && let Some(g) = self.rech.reponse.groupes.first() { let id = g.doc; self.montre(id); },
@@ -343,7 +350,7 @@ impl Etat {
     /// Rien dans les pages : les noms se montrent d'eux-mêmes.
     pub fn rien_trouve(&self) -> bool { let r = &self.rech.reponse; r.requete.is_some() && r.groupes.is_empty() && r.noms.is_empty() }
     pub fn ouvre_ailleurs(&self, i: usize, dossier: bool) {
-        if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier, temps: None }); }
+        if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier, programme: false, temps: None }); }
     }
 
     // Le clavier

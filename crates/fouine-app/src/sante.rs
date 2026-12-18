@@ -267,6 +267,45 @@ pub fn libelle(g: Geste) -> &'static str {
     }
 }
 
+/// Le temps qui reste, d'après le débit des dix dernières minutes (le Swift : IndexRateEstimator).
+/// Un changement d'étape ou de total, ou un compte qui recule, repart de zéro.
+#[derive(Debug, Default, Clone)]
+pub struct Estimateur { points: Vec<(f64, usize)>, cle: Option<(String, usize)> }
+
+impl Estimateur {
+    const FENETRE: f64 = 600.;
+    /// Moins d'un document à l'heure ne projette rien d'utile : des semaines.
+    const DEBIT_MIN: f64 = 1. / 3_600.;
+
+    pub fn observe(&mut self, etape: &str, fait: usize, total: usize, quand: f64) {
+        if self.cle.as_ref().is_none_or(|c| c.0 != etape || c.1 != total) || self.points.last().is_some_and(|p| fait < p.1) {
+            self.points.clear();
+            self.cle = Some((etape.to_owned(), total));
+        }
+        if self.points.last().is_some_and(|p| p.0 == quand) { return }
+        self.points.push((quand, fait));
+        // Deux points au moins : le débit se mesure entre eux.
+        while self.points.len() > 2 && self.points[0].0 < quand - Self::FENETRE { self.points.remove(0); }
+    }
+    pub fn oublie(&mut self) { *self = Self::default(); }
+    /// Secondes restantes, ou `None` tant qu'on ne sait pas.
+    pub fn reste(&self) -> Option<f64> {
+        let (Some(&(t0, f0)), Some(&(t1, f1)), Some((_, total))) = (self.points.first(), self.points.last(), &self.cle) else { return None };
+        if *total == 0 || t1 <= t0 || f1 <= f0 { return None }
+        let debit = (f1 - f0) as f64 / (t1 - t0);
+        (debit >= Self::DEBIT_MIN).then(|| total.saturating_sub(f1) as f64 / debit)
+    }
+}
+
+/// « moins de deux minutes », « environ 25 min », « environ 2 h », « environ 3 jours » : en chiffres ronds.
+pub fn reste(secondes: f64) -> String {
+    let s = secondes.max(0.);
+    if s < 120. { t!("less than two minutes left").into() }
+    else if s < 5_400. { t!("about {min} min left", min = (s / 60.).round() as i64) }
+    else if s < 172_800. { t!("about {h} h left", h = (s / 3_600.).round() as i64) }
+    else { tn!((s / 86_400.).round() as i64, "about {n} day left", "about {n} days left") }
+}
+
 /// « un instant », « 10 min », « 2 h », « 3 jours » : jamais de secondes.
 pub fn age(secondes: f64) -> String {
     let s = secondes.max(0.);

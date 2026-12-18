@@ -19,6 +19,55 @@ fn bloc(sorte: Sorte, source: &str) -> Bloc {
 }
 
 /// Les blocs d'une page, dans l'ordre.
+/// Un extrait de Markdown sans son balisage : titres, citations, puces, gras, italique, code,
+/// liens et tableaux ne gardent que leur texte. Les marques des mots trouvés (`\u{1}`, `\u{2}`)
+/// passent telles quelles : elles ne font jamais partie d'une balise.
+pub fn en_clair(brut: &str) -> String {
+    let mut lignes = vec![];
+    for ligne in brut.split('\n') {
+        let mut l = ligne.trim_start();
+        // Une règle de tableau ou une clôture de code ne dit rien.
+        if l.starts_with("```") || l.starts_with("~~~") || (!l.is_empty() && l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))) { continue }
+        loop {
+            let avant = l;
+            let dieses = l.len() - l.trim_start_matches('#').len();
+            if (1..=6).contains(&dieses) && l[dieses..].starts_with(' ') { l = l[dieses..].trim_start(); }
+            for m in ["> ", "- ", "* ", "+ ", "[ ] ", "[x] "] { if let Some(r) = l.strip_prefix(m) { l = r.trim_start(); } }
+            if l == avant { break }
+        }
+        lignes.push(en_ligne_clair(l));
+    }
+    lignes.join("\n")
+}
+
+/// Le balisage d'une ligne : `**`, `__`, `~~`, `` ` ``, l'italique à `*` ou `_` en bord de mot,
+/// `[texte](lien)` et `![image](lien)` qui gardent leur texte, les barres d'un tableau.
+fn en_ligne_clair(l: &str) -> String {
+    let c: Vec<char> = l.chars().collect();
+    let mot = |i: usize| c.get(i).is_some_and(|x| x.is_alphanumeric() || matches!(x, '\u{1}' | '\u{2}'));
+    let (mut s, mut i) = (String::with_capacity(l.len()), 0);
+    while i < c.len() {
+        let deux = c.get(i + 1) == Some(&c[i]);
+        match c[i] {
+            '*' | '_' | '~' if deux => { i += 2; continue }
+            '`' => { i += 1; continue }
+            // `_` au milieu d'un mot (snake_case) reste ; en bord de mot, c'est de l'italique.
+            '*' | '_' if !(i > 0 && mot(i - 1) && mot(i + 1)) && (mot(i + 1) || i > 0 && mot(i - 1)) => { i += 1; continue }
+            '|' => { s.push(' '); i += 1; continue }
+            '!' if c.get(i + 1) == Some(&'[') => { i += 1; continue }
+            '[' => if let Some(f) = (i + 1..c.len()).find(|&k| c[k] == ']') && c.get(f + 1) == Some(&'(') && let Some(g) = (f + 2..c.len()).find(|&k| c[k] == ')') {
+                s.extend(&c[i + 1..f]);
+                i = g + 1;
+                continue
+            },
+            _ => {}
+        }
+        s.push(c[i]);
+        i += 1;
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn blocs(source: &str) -> Vec<Bloc> {
     let lignes: Vec<&str> = source.lines().collect();
     let (mut out, mut para, mut i) = (vec![], Vec::<String>::new(), 0);
@@ -167,6 +216,17 @@ pub fn en_ligne(s: &str) -> (String, Vec<(Range<usize>, Style)>) {
 mod tests {
     use super::*;
     fn sortes(s: &str) -> Vec<(Sorte, String)> { blocs(s).into_iter().map(|b| (b.sorte, b.texte)).collect() }
+
+    #[test]
+    fn un_extrait_sans_balisage() {
+        let (o, f) = ('\u{1}', '\u{2}');
+        assert_eq!(en_clair(&format!("# {o}Protocole{f} de relevé des berges\nUn relevé par **{o}quadrat{f}** d'un mètre")),
+            format!("{o}Protocole{f} de relevé des berges\nUn relevé par {o}quadrat{f} d'un mètre"));
+        assert_eq!(en_clair("> - une *fiche* par `quadrat`, voir [le tableau](#fiche) et ![photo](p.png)"), "une fiche par quadrat, voir le tableau et photo");
+        assert_eq!(en_clair("| Q1 | Carex | 60 % |\n|---|---|---|\n```python\nrecouvrement_moyen(x)"), "Q1 Carex 60 %\nrecouvrement_moyen(x)");
+        // Ce qui n'est pas du balisage reste : un dièse sans espace, une étoile entre deux espaces.
+        assert_eq!(en_clair("#hashtag 3 * 4 et C# __init__"), "#hashtag 3 * 4 et C# init");
+    }
 
     #[test]
     fn titres_paragraphes_listes() {

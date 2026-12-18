@@ -43,7 +43,9 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let fleche = |cle: &str, f: &str, dit: &str, pas: isize| row().key(cle).role("button").label(dit).focusable(true).size(30., 30.).center().radius(6.).hover(t.encre.alpha(0.08))
         .cursor(Cursor::Pointer).keeps_text_selection().child(mot(f, theme::CORPS, t.encre)).on_press(move |s: &mut Etat, tx: &mut Tx| s.saute(pas, tx));
     let mut tete = row().key("tete").w_full().h(50.).px(16.).gap(14.).items_center().child(row().grow(1.).min_w(0.).gap(12.).items_center()
-        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre").help(sous_titre(&d.dossier, d.date))
+        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre")
+            // L'info-bulle à la souris, la même phrase au lecteur d'écran.
+            .help(sous_titre(&d.dossier, d.date)).description(sous_titre(&d.dossier, d.date))
             // Un long nom de chapitre cède la place au titre ; étroite, la barre le tronque plus tôt (la
             // liste le montre en entier), pour que les compteurs et le lieu gardent leur place.
             .min_w((d.titre.chars().count() as f32 * 8.5).min(if l >= 1100. { 150. } else { 64. })))
@@ -72,7 +74,11 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     tete = tete.child(bouton("garder", if large { t!("Keep this passage") } else { t!("Keep") }, t).shortcut_hint("Ctrl+D").help(t!("Keeps the selected sentence, or the passage, in the notebook (Ctrl D)"))
             .keeps_text_selection().on_press(|s: &mut Etat, tx: &mut Tx| s.garde(tx)))
         .child(bouton("citer", t!("Cite"), t).shortcut_hint("Ctrl+I").help(t!("The reference of this page, to copy (Ctrl I)")).on_press(|s: &mut Etat| s.bascule(Panneau::Citer)))
-        .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(t!("Opens the document at this page in its application (Ctrl O)")).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
+        // Un paquet Anki recopié : l'application d'où il vient, si elle est là (le Swift : SourceLink).
+        .children(d.anki.clone().map(|a| bouton("anki", t!("Open in Anki"), t).help(t!("Opens Anki, where this deck comes from"))
+            .on_press(move |s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: a.clone(), page: None, dossier: false, programme: true, temps: None }))))
+        // « À cette page » seulement pour un document que son application sait ouvrir à une page.
+        .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(if crate::lecture::pagine(&d.ext) { t!("Opens the document at this page in its application (Ctrl O)") } else { t!("Opens the document in its application (Ctrl O)") }).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
     let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)

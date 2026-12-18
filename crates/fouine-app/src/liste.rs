@@ -13,8 +13,9 @@ use rune::{Align, Cursor, El, GrowthSpec, IntersectionSpec, Side, Tx, col, el, r
 
 /// Une étiquette posée dans le champ ; la croix la retire.
 fn puce(cle: String, nom: String, t: &Theme) -> El {
-    row().key(cle).role("button").label(t!("Remove the filter {name}", name = nom)).focusable(true).h(28.).px(9.).gap(7.).center().radius(5.)
-        .fill(t.encre).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.papier)).child(mot("×", theme::PETIT, t.papier.alpha(0.65)))
+    // Un nom sans fin se tronque : quatre étiquettes tiennent sur deux rangs, le champ reste à portée.
+    row().key(cle).role("button").label(t!("Remove the filter {name}", name = nom)).focusable(true).h(28.).max_w(260.).min_w(0.).px(9.).gap(7.).center().radius(5.)
+        .fill(t.encre).cursor(Cursor::Pointer).help(nom.clone()).child(mot(nom, theme::PETIT, t.papier).truncate().min_w(0.)).child(mot("×", theme::PETIT, t.papier.alpha(0.65)))
 }
 /// Un mot cliquable discret, dans le champ.
 fn dans_champ(cle: &str, nom: &str, t: &Theme) -> El {
@@ -30,7 +31,7 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
     });
     let champ = row().key("champ").w_full().min_h(42.).pl(12.).pr(6.).py(5.).gap(6.).items_center().flex_wrap().radius(8.).fill(t.papier).border(1., t.trait_)
         .children(portee).children(puces)
-        .child(text_input(&r.saisie, theme::SAISIE).key("q").label(t!("Search")).shortcut_hint("Ctrl+F").grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+        .child(text_input(&r.saisie, theme::SAISIE).single_line().key("q").label(t!("Search")).shortcut_hint("Ctrl+F").grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
             .placeholder(t!("A word, a phrase in quotes, a file name"), t.doux)
             .help(t!("Quotes for an exact phrase, an asterisk for the start of a word, a hyphen before a word to leave it out."))
             .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee()))
@@ -44,7 +45,7 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
         c = c.child(row().key("nommer").w_full().px(4.).gap(8.).items_center().flex_wrap()
             .child(mot(t!("Search name"), theme::PETIT, t.doux))
             .child(row().grow(1.).min_w(160.).h(32.).px(10.).items_center().radius(6.).fill(t.papier).border(1., t.trait_)
-                .child(text_input(nom, theme::CORPS).key("nom").label(t!("Search name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+                .child(text_input(nom, theme::CORPS).single_line().key("nom").label(t!("Search name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
                     .on_edit(|s: &mut Etat| s.rech.nom.get_or_insert_with(Default::default)).on_submit(|s: &mut Etat, tx| s.enregistre(tx))))
             .child(bouton("enregistrer", t!("Save"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.enregistre(tx)))
             .child(lien("annuler-nom".into(), t!("Cancel"), t).on_press(|s: &mut Etat| s.rech.nom = None)));
@@ -130,6 +131,7 @@ fn resultats(s: &Etat, t: &Theme) -> El {
     if r.flou { rangs = rangs.child(note("flou", t!("No exact match: here are the close spellings, in all the documents.").into(), t)); }
     if r.quorum { rangs = rangs.child(note("quorum", t!("Few pages hold all your words: here are also those that hold most of them.").into(), t)); }
     if s.trie_en_cours() { rangs = rangs.child(note("tri", t!("Loading all the results before sorting them…").into(), t)); }
+    else if r.tri_partiel(rech.tri) { rangs = rangs.child(note("tri", t!("Sorted among the first {n} pages found; the others are not sorted.", n = nombre(r.bruts as i64)), t)); }
     else if rech.tri != Tri::Pertinence && r.plus() {
         rangs = rangs.child(note("tri", t!("Sorted by {order} over the first {loaded} results, out of {total} pages found.", order = rech.tri.court(), loaded = nombre(r.bruts as i64), total = nombre(r.pages)), t));
     }
@@ -217,7 +219,9 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
         if c.est_geste() {
             long = true;
             let titre = g.titre.clone();
-            lien(format!("tout{id}"), nom, t).focusable(arret).help(c.aide()).on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
+            // Le lecteur d'écran entend le geste et le document, pas deux nombres.
+            lien(format!("tout{id}"), nom, t).label(t!("See all the pages of {name}", name = titre)).focusable(arret).help(c.aide())
+                .on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
         } else { mot(nom, theme::PETIT, t.doux).help(c.aide()) }
     };
     // La page d'abord, le chapitre ensuite : c'est lui que la troncature mange, pas le numéro.
@@ -234,8 +238,11 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
     }
     let origine = (!s.rech.reponse.vide).then(|| crate::resultats::origine(fouine_core::query::place::source_label(g.source)));
     // Le nom dit d'un coup la ligne entière ; Rune n'a pas de « valeur » où mettre l'extrait.
-    let dit = if g.extrait.is_empty() { crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance) }
-        else { format!("{}, {}", crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance), crate::aide::extrait_dit(&g.extrait)) };
+    let pourquoi = s.lect.doc.as_ref().filter(|_| ici).and_then(|d| d.pourquoi.clone()).filter(|p| p.0 == s.lect.page).map(|p| p.1);
+    let mut dit = crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance);
+    if !g.extrait.is_empty() { dit = format!("{dit}, {}", crate::aide::extrait_dit(&g.extrait)); }
+    // Le lecteur d'écran entend pourquoi la page est là, avec son extrait.
+    if let Some(p) = &pourquoi { dit = format!("{dit}. {p}"); }
     let mut e = rang(format!("g{id}"), ici, t).label(if s.rech.reponse.vide { crate::aide::a_voix_haute(&format!("{}, {}", g.titre, g.lieu)) } else { dit })
         .on_press(move |s: &mut Etat| s.choisit(id, Some(page))).focusable(arret)
         .child(mot(g.titre.clone(), theme::FORT, t.encre).max_lines(2).w_full())
@@ -244,7 +251,7 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
     if !g.extrait.is_empty() {
         e = e.child(mot(g.extrait.clone(), theme::EXTRAIT, t.encre).max_lines(2).w_full().pt(2.).text_highlights(marques(&g.marques, t.surligneur, Some(t.sur))));
     }
-    if ici && let Some(p) = s.lect.doc.as_ref().and_then(|d| d.pourquoi.clone()) {
+    if let Some(p) = pourquoi {
         e = e.child(mot(p, theme::PETIT, t.doux).key("pourquoi").wrap().w_full().pt(2.));
     }
     if g.copies.is_empty() { return e }
@@ -293,7 +300,8 @@ pub fn filtres(s: &Etat, t: &Theme, boite: El) -> El {
     let r = &s.rech;
     let a = |g: Genre, v: &str| r.filtres.iter().any(|f| f.0 == g && f.1 == v);
     let rapide = |cle: &str, nom: &str, f: (Genre, String)| {
-        let ici = a(f.0, &f.1);
+        // « PDF seulement » ne l'est plus quand un autre type est coché aussi.
+        let ici = a(f.0, &f.1) && (f.0 != Genre::Type || r.filtres.iter().filter(|x| x.0 == Genre::Type).count() == 1);
         row().key(format!("vite-{cle}")).role("checkbox").label(nom).checked(ici).focusable(true).h(28.).px(9.).center().radius(5.).cursor(Cursor::Pointer)
             .fill(if ici { t.encre } else { t.papier }).border(1., if ici { t.encre } else { t.trait_ })
             .child(mot(nom, theme::PETIT, if ici { t.papier } else { t.encre })).on_press(move |s: &mut Etat, tx: &mut Tx| s.filtre(f.clone(), tx))
