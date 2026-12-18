@@ -42,14 +42,14 @@ impl Store {
     /// passer [`SearchResults::widened`] pour compter ce qui est affiché.
     pub fn facets(&self, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
         if q.fts.trim().is_empty() && !q.searches_names_only() { return Ok(vec![]) }
-        self.read(|c| facets(c, q, key))
+        self.read(|c| facets(self, c, q, key))
     }
 
     /// Pages touchées par document, sur tout le résultat et pas seulement la tranche rendue.
     pub fn matched_page_counts(&self, q: &SearchQuery) -> Result<HashMap<i64, i64>> {
         if q.fts.trim().is_empty() { return Ok(HashMap::new()) }
         self.read(|c| {
-            let (prelude, args) = grouping_prelude(c, q, None)?;
+            let (prelude, args) = grouping_prelude(self, c, q, None)?;
             let mut st = c.prepare(&format!("{prelude} SELECT doc_id, count(*)
                 FROM (SELECT doc_id, page FROM u GROUP BY doc_id, page) GROUP BY doc_id"))?;
             Ok(st.query_map(params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
@@ -60,7 +60,7 @@ impl Store {
     pub fn matched_pages(&self, q: &SearchQuery, doc_id: i64) -> Result<Vec<u32>> {
         if q.fts.trim().is_empty() { return Ok(vec![]) }
         self.read(|c| {
-            let (prelude, args) = grouping_prelude(c, q, Some(doc_id))?;
+            let (prelude, args) = grouping_prelude(self, c, q, Some(doc_id))?;
             let mut st = c.prepare(&format!("{prelude} SELECT DISTINCT page FROM u WHERE doc_id = {doc_id} ORDER BY page"))?;
             Ok(st.query_map(params_from_iter(args), |r| r.get(0))?.collect::<Result<_, _>>()?)
         })
@@ -251,7 +251,7 @@ fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery)
     let mut rows = exact.rows(c)?;
     // Les mêmes pages, dans le même ordre, qu'un comptage arrêté au seuil.
     let mut totals = Totals::of(&rows, q.approximate_threshold);
-    let plan = fuzzy_plan(c, q, &fts, &filter, totals.pages)?;
+    let plan = fuzzy_plan(db, c, q, &fts, &filter, totals.pages)?;
     let probes = probes(typed, totals.pages);
     let diversity = q.diversify_documents && totals.pages < q.approximate_threshold && q.in_doc_ids.len() != 1;
     let widest = match plan {
@@ -519,8 +519,8 @@ impl FuzzyPlan {
 }
 
 /// `None` quand il n'y a aucune orthographe proche à ajouter.
-fn fuzzy_plan(c: &Connection, q: &SearchQuery, exact: &str, filter: &Filter, matched: i64) -> Result<Option<FuzzyPlan>> {
-    let variants = fuzzy_variants(c, q, matched)?;
+fn fuzzy_plan(db: &Store, c: &Connection, q: &SearchQuery, exact: &str, filter: &Filter, matched: i64) -> Result<Option<FuzzyPlan>> {
+    let variants = fuzzy_variants(db, c, q, matched)?;
     if variants.is_empty() { return Ok(None) }
     let (mut branches, mut widest) = (Vec::new(), exact.to_owned());
     let f = page_filter(q, "f.rowid");
@@ -550,7 +550,7 @@ fn fuzzy_plan(c: &Connection, q: &SearchQuery, exact: &str, filter: &Filter, mat
 /// Pour chaque terme tapé, ses voisins et leur distance.
 type Variants = Vec<(String, Vec<(usize, String)>)>;
 
-fn fuzzy_variants(c: &Connection, q: &SearchQuery, matched: i64) -> Result<Variants> {
+fn fuzzy_variants(db: &Store, c: &Connection, q: &SearchQuery, matched: i64) -> Result<Variants> {
     let mut out = Variants::new();
     if q.fuzzy == FuzzyMode::Off || (q.fuzzy == FuzzyMode::Auto && matched >= AUTO_FUZZY_THRESHOLD) || q.terms.is_empty() {
         return Ok(out)
@@ -558,10 +558,19 @@ fn fuzzy_variants(c: &Connection, q: &SearchQuery, matched: i64) -> Result<Varia
     // `> 0` et pas `!= 0` : l'index répond en un saut.
     if q.fuzzy_scope == FuzzyScope::OcrOnly
         && !c.query_row("SELECT EXISTS(SELECT 1 FROM page_src WHERE src > 0)", [], |r| r.get(0))? { return Ok(out) }
+    let mut terms: Vec<&String> = Vec::new();
     for t in &q.terms {
-        if out.iter().any(|o| o.0 == *t) || text::char_count(&text::fold(t)) < fuzzy::MIN_LENGTH
-            || !morphology::is_substitutable(t, &q.fts) { continue }
-        let mut near = fuzzy::expand(c, t, FUZZY_VARIANT_CAP, fuzzy::max_distance(t, q.fuzzy_scope))?;
+        if terms.contains(&t) || text::char_count(&text::fold(t)) < fuzzy::MIN_LENGTH || !morphology::is_substitutable(t, &q.fts) { continue }
+        terms.push(t);
+    }
+    // Un mot par lecteur : les voisins d'une queue courte coûtent des dizaines de millisecondes.
+    let expand = |c: &Connection, t: &str| fuzzy::expand(c, t, FUZZY_VARIANT_CAP, fuzzy::max_distance(t, q.fuzzy_scope));
+    let found = std::thread::scope(|s| {
+        let others: Vec<_> = terms.iter().skip(1).map(|t| s.spawn(move || db.read(|c| expand(c, t)))).collect();
+        let first = terms.first().map(|t| expand(c, t)).into_iter();
+        first.chain(others.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))).collect::<Result<Vec<_>>>()
+    })?;
+    for (t, mut near) in terms.into_iter().zip(found) {
         near.retain(|n| n.0 > 0);
         if !near.is_empty() { out.push((t.clone(), near)); }
     }
@@ -666,7 +675,7 @@ fn by_name(c: &Connection, q: &SearchQuery) -> Result<SearchResults> {
 
 /// `WITH u AS (doc_id, page)` : les pages du résultat, sans score. `only` restreint à un
 /// document SANS changer la décision de tolérance, prise sur tout le résultat.
-fn grouping_prelude(c: &Connection, q: &SearchQuery, only: Option<i64>) -> Result<(String, Args)> {
+fn grouping_prelude(db: &Store, c: &Connection, q: &SearchQuery, only: Option<i64>) -> Result<(String, Args)> {
     if q.searches_names_only() {
         let (from, args) = name_candidates(q);
         let kept = if q.keeps_all_sources() { "" } else { " WHERE rid IS NOT NULL" };
@@ -678,14 +687,14 @@ fn grouping_prelude(c: &Connection, q: &SearchQuery, only: Option<i64>) -> Resul
     let matched = count(c, &fts, &filter, AUTO_FUZZY_THRESHOLD)?.pages;
     let narrowed = only.map(|id| SearchQuery { in_doc_ids: vec![id], ..q.clone() });
     if let Some(n) = &narrowed { filter = page_filter(n, "page_fts.rowid"); }
-    if let Some(p) = fuzzy_plan(c, narrowed.as_ref().unwrap_or(q), &fts, &filter, matched)? { return Ok(p.prelude()) }
+    if let Some(p) = fuzzy_plan(db, c, narrowed.as_ref().unwrap_or(q), &fts, &filter, matched)? { return Ok(p.prelude()) }
     let mut args: Args = vec![fts.into()];
     args.extend(filter.args);
     Ok((format!("WITH u AS (SELECT page_fts.rowid / {PER_DOC} AS doc_id, page_fts.rowid % {PER_DOC} AS page
         FROM page_fts{} WHERE page_fts MATCH ?{})", filter.join, filter.sql), args))
 }
 
-fn facets(c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
+fn facets(db: &Store, c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
     let lang = language_sql("d.lang");
     let (value, join) = match key {
         FacetKey::Folder => ("d.top_folder", ""),
@@ -696,7 +705,7 @@ fn facets(c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String,
         FacetKey::DocYear => ("coalesce(strftime('%Y', d.doc_date, 'unixepoch'), '')", ""),
         FacetKey::Source => ("coalesce(s.src, 0)", "LEFT JOIN page_src s ON s.doc_id = x.doc_id AND s.page = x.page"),
     };
-    let (prelude, args) = grouping_prelude(c, q, None)?;
+    let (prelude, args) = grouping_prelude(db, c, q, None)?;
     let mut st = c.prepare(&format!("{prelude} SELECT {value} AS k, count(*) AS n
         FROM (SELECT doc_id, page FROM u GROUP BY doc_id, page) AS x JOIN docs d ON d.id = x.doc_id {join}
         GROUP BY k ORDER BY n DESC, k"))?;
