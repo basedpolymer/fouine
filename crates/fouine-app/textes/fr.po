@@ -1828,3 +1828,25 @@ msgid "about {n} day left"
 msgid_plural "about {n} days left"
 msgstr[0] "encore environ {n} jour"
 msgstr[1] "encore environ {n} jours"
+
+# contenus.rs, dossiers.rs : les paquets d'Anki
+
+msgid "Notes from other applications"
+msgstr "Notes d’autres applications"
+
+msgid "Search my Anki decks"
+msgstr "Chercher dans mes paquets Anki"
+
+msgid "Fouine copies each deck as text next to its index, one page per card, and never writes into Anki. Turned off, the copies are deleted."
+msgstr "Fouine recopie chaque paquet en texte à côté de son index, une page par carte, et n’écrit jamais dans Anki. Décochée, les copies sont effacées."
+
+msgid "Fouine cannot read Anki’s cards (permission denied)."
+msgstr "Fouine ne peut pas lire les cartes d’Anki (accès refusé)."
+
+msgid "Anki is not installed on this computer: there are no cards to read."
+msgstr "Anki n’est pas installé sur cet ordinateur : il n’y a pas de cartes à lire."
+
+# liste.rs : un tri arrêté au plafond
+
+msgid "Sorted among the first {n} pages found; the others are not sorted."
+msgstr "Trié parmi les {n} premières pages trouvées ; les autres ne le sont pas."

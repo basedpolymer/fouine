@@ -55,7 +55,8 @@ pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le 
     Recompte, /// Un réglage de l'index.
     Reglage(&'static Spec, String), /// Chercher le document d'un lien `fouine://`.
     Lien(String), /// Une nouvelle étiquette pour un dossier lu (celle du filtre `dossier:`).
-    Renomme(i64, String) }
+    Renomme(i64, String), /// Recopier les paquets d'Anki pour les chercher, ou les oublier.
+    Anki(bool) }
 
 #[derive(Clone)]
 pub struct Dossiers { ordres: Sender<Ordre>, attente: Arc<AtomicUsize> }
@@ -131,6 +132,7 @@ impl Fil {
             let (encore, discret) = (!matches!(ordre, Ordre::Arret), matches!(ordre, Ordre::Veille));
             // Une exclusion déjà couverte ne s'ajoute pas ; sinon on dit ce qu'elle retire.
             if let Ordre::Exclus(id, r) = &ordre && let Some(deja) = deja_exclu(s, *id, r) { (self.envoie)(Annonce::Erreur(deja)); continue }
+            if let Ordre::Anki(true) = ordre && let Some(non) = anki_absent() { (self.envoie)(Annonce::Erreur(non)); continue }
             let suite = match &ordre {
                 Ordre::Exclus(id, r) => Some(consequence(s, *id, r)),
                 Ordre::Inclus(..) => Some(t!("What you no longer skip comes back at the next update.").into()),
@@ -274,7 +276,33 @@ fn confie(c: &mut Client, s: &Store, o: &Ordre) -> std::result::Result<(), Failu
         Ordre::Retire(id) => c.ask::<serde_json::Value>(&Request::RemoveRoot { id: *id, purge: true }).map(drop),
         Ordre::Exclus(id, r) => regle(c, *id, &|g| g.add(r).map_err(FouineError::Usage)),
         Ordre::Inclus(id, r) => regle(c, *id, &|g| Ok(g.remove(r))),
+        // Comme `fouine sources` : le réglage et les copies ici, puis le démon relit et recopie.
+        Ordre::Anki(oui) => {
+            anki(s, *oui)?;
+            c.ask::<serde_json::Value>(&Request::Reload)?;
+            if *oui { c.ask::<serde_json::Value>(&Request::Index { roots: vec![], crawl: true, extract: true, only: None })?; }
+            Ok(())
+        }
     }
+}
+
+/// Anki absent, ou ses cartes illisibles : pourquoi la case ne s'allume pas.
+fn anki_absent() -> Option<String> {
+    use fouine_index::sources::{Presence, Source};
+    match Source::Anki.place().map(|p| p.presence()) {
+        Some(Presence::Ready) => None,
+        Some(Presence::Denied) => Some(t!("Fouine cannot read Anki’s cards (permission denied).").into()),
+        _ => Some(t!("Anki is not installed on this computer: there are no cards to read.").into()),
+    }
+}
+
+/// Le réglage, et sans Anki, la racine des copies retirée et les copies effacées.
+fn anki(s: &Store, oui: bool) -> Result<()> {
+    use fouine_index::sources::{self, Place, Source};
+    s.set_setting(fouine_core::settings::SOURCES_ANKI.key, if oui { "true" } else { "false" })?;
+    if oui { return Ok(()) }
+    let place = Source::Anki.place().unwrap_or(Place { source: Source::Anki, store: Default::default(), scratch: std::env::temp_dir() });
+    match sources::disable(s, &place, &sources::directory(), &mut |_| {}).error { Some(e) => Err(FouineError::Usage(e)), None => Ok(()) }
 }
 
 fn execute(s: &Store, o: Ordre) -> Result<()> {
@@ -286,6 +314,7 @@ fn execute(s: &Store, o: Ordre) -> Result<()> {
         Ordre::Renomme(id, nom) => s.set_root_label(id, &nom).map(drop),
         Ordre::Exclus(id, r) => regles(s, id, |g| g.add(&r).map_err(FouineError::Usage)),
         Ordre::Inclus(id, r) => regles(s, id, |g| Ok(g.remove(&r))),
+        Ordre::Anki(oui) => anki(s, oui),
     }
 }
 fn regles(s: &Store, id: i64, f: impl FnOnce(&mut StoredRules) -> Result<bool>) -> Result<()> {

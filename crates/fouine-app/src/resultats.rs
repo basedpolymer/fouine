@@ -210,6 +210,8 @@ impl Reponse {
                quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne, occupe: t.occupe, illisibles: t.illisibles,
                facettes, ..Default::default() }
     }
+    /// Le tri autre que par pertinence s'est arrêté au plafond : il ne range qu'une partie des pages.
+    pub fn tri_partiel(&self, tri: Tri) -> bool { tri != Tri::Pertinence && !self.en_route && self.bruts >= PLAFOND_TRI && self.plus() }
     /// La tranche suivante s'ajoute ; une copie déjà repliée sous un document reste repliée.
     pub fn ajoute(&mut self, t: Tranche) {
         self.en_route = false;
@@ -484,6 +486,10 @@ mod tests {
         assert!(r.groupes.iter().all(|g| g.chargees == 2));
         r.regroupe(&[], Tri::Recents);
         assert_eq!(r.groupes[0].doc, ids[2]);
+        // Tout est là : le tri n'est pas partiel ; au plafond avec une suite, il l'est, et on le dit.
+        assert!(!r.tri_partiel(Tri::Recents));
+        let plafond = Reponse { bruts: PLAFOND_TRI, pages: 5_000, requete: Some(Arc::new(fouine_core::query("x").unwrap())), ..Default::default() };
+        assert!(plafond.tri_partiel(Tri::Recents) && !plafond.tri_partiel(Tri::Pertinence));
         // L'année du fichier ne garde que ce qui est chargé.
         r.regroupe(&[(Genre::Annee, annee_locale(4e7))], Tri::Pertinence);
         assert_eq!(r.groupes.iter().map(|g| g.doc).collect::<Vec<_>>(), [ids[1]]);
@@ -498,6 +504,43 @@ mod tests {
         let un = cherche(s, &Demande { portee: vec![ids[0]], ..demande("alpha") }, &|| false).unwrap().unwrap();
         assert!(un.touches.iter().all(|h| h.doc == ids[0]));
         assert_eq!(cherche(s, &demande("alpha -encore"), &|| false).unwrap().unwrap().exclus, ["encore"]);
+    }
+
+    /// Le Swift : SearchModelExclusion et SearchModelDocYear. Un mot exclu écarte le document
+    /// entier, dans chaque tranche et dans les comptes des filtres ; l'année que porte le document
+    /// se filtre et se compte sans valeur vide.
+    #[test]
+    fn exclusions_et_annee_du_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = &Store::open(&dir.path().join("fouine.db")).unwrap();
+        for (i, (nom, texte, date)) in [("a.txt", "alpha beta", Some(1.5617e9)), ("b.txt", "alpha gamma", Some(1.6249e9)), ("c.txt", "alpha delta", None)].into_iter().enumerate() {
+            let r = DocRecord { vol_uuid: "ESSAI".into(), rel_path: format!("Notes/{nom}"), ext: "txt".into(), top_folder: "Notes".into(), size: 10,
+                                mtime: 1e6 * (i as f64 + 1.), n_pages: 1, state: DocState::Extracted, ocr_state: OcrState::NotNeeded, lang: None, err: None, inode: 0, doc_date: date };
+            let id = s.upsert_doc(&r).unwrap();
+            let meta = fouine_core::DocMeta { doc_date: date, ..Default::default() };
+            s.store_extraction(id, &fouine_core::Extraction { pages: vec![PageText { page: 1, text: texte.into(), source: PageSource::Native }], page_count: 1, ocr_candidates: vec![], meta }, 0).unwrap();
+        }
+        let noms = |t: &Tranche| { let mut v: Vec<String> = t.touches.iter().map(|h| t.infos[&h.doc].rel.clone()).collect(); v.sort(); v };
+        let t = cherche(s, &demande("alpha -beta"), &|| false).unwrap().unwrap();
+        assert_eq!((noms(&t), t.exclus.clone(), t.docs), (vec!["Notes/b.txt".to_owned(), "Notes/c.txt".to_owned()], vec!["beta".to_owned()], 2));
+        // Le mot exclu ne se surligne pas.
+        assert_eq!(crate::moteur::mots_tapes("alpha -beta"), ["alpha"]);
+        // Tranche par tranche, l'exclusion tient.
+        let d = Demande { limite: 1, ..demande("alpha -beta") };
+        let mut r = Reponse::de(cherche(s, &d, &|| false).unwrap().unwrap());
+        while r.plus() { r.ajoute(cherche(s, &Demande { depart: r.bruts, ..d.clone() }, &|| false).unwrap().unwrap()); }
+        assert!(r.infos.values().all(|i| i.rel != "Notes/a.txt") && r.touches.len() == 2);
+        // Les filtres se comptent sans le document exclu.
+        let c = comptes(s, &d, r.requete.as_deref().unwrap(), &|| false).unwrap().unwrap();
+        assert!(c.facettes.iter().any(|(g, v)| *g == Genre::Type && v == &[("txt".to_owned(), 2)]), "{:?}", c.facettes);
+        // L'année du document : la valeur vide (un document sans date) n'est pas un choix.
+        let d = demande("alpha");
+        let mut r = Reponse::de(cherche(s, &d, &|| false).unwrap().unwrap());
+        let c = comptes(s, &d, r.requete.as_deref().unwrap(), &|| false).unwrap().unwrap();
+        let annees = &c.facettes.iter().find(|(g, _)| *g == Genre::Datee).expect("le filtre des années").1;
+        assert!(!annees.is_empty() && annees.iter().all(|(v, _)| !v.is_empty()), "{annees:?}");
+        r.regroupe(&[(Genre::Datee, "2019".into())], Tri::Pertinence);
+        assert_eq!(r.groupes.iter().map(|g| r.infos[&g.doc].rel.as_str()).collect::<Vec<_>>(), ["Notes/a.txt"]);
     }
 
     #[test]

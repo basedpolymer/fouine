@@ -196,6 +196,14 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   sa cible réelle comprise : ni exécutable ni lanceur `.desktop` (le Swift refusait les `.app`).
 - La liste demande d'abord 40 pages, puis le reste aussitôt ; une recherche que la frappe dépasse
   s'interrompt dans SQLite.
+- Le Markdown est mis en page par Rune, sans HTML : une formule se lit dans sa source LaTeX, en
+  chasse fixe (pas de KaTeX) ; une carte d'Anki se lit recto puis verso, la réponse à trou en place.
+- Notes d'autres applications : « Ouvrir dans Anki » lance Anki installé (Anki n'a pas de lien vers
+  un paquet) ; pas d'« Ouvrir dans Notion » (pas d'application sous Linux), ni Notes ni Bear. Un
+  paquet se compte en pages, pas en cartes.
+- Une règle d'exclusion s'applique aussitôt, dite avec ce qu'elle retire : pas de brouillon à
+  enregistrer. Pas de feuille d'indexation : la passe tourne derrière la fenêtre, la carte de
+  l'onglet Index et la ligne du bas la montrent.
 - Rune, au lancement : la pose de l'accessibilité suit la première image et tient le fil de la
   fenêtre 8 à 11 ms ; les premiers résultats, prêts avant, l'attendent (51 ms au lieu d'environ 42).
   La poser au premier repos, ou hors du fil, les montrerait une image plus tôt.

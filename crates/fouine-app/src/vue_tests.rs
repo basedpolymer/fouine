@@ -135,7 +135,8 @@ fn rien_ne_deborde_de_la_plus_petite_fenetre() {
         assert!(corps[3] >= 150., "{taille:?} : la liste et la page n'ont plus que {} pt\n{haut:#?}", corps[3]);
         let bas = rect(&rt, "bas");
         assert!(bas[1] + bas[3] <= taille.1 + 0.5, "{bas:?}");
-        for cle in ["quorum", "flou", "titre", "rang", "ouvrir"] { rect(&rt, cle); }
+        // Le fichier absent (disque débranché) se dit au-dessus du texte gardé.
+        for cle in ["quorum", "flou", "titre", "rang", "ouvrir", "absent"] { rect(&rt, cle); }
     }
 }
 

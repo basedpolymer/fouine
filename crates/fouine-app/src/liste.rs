@@ -131,6 +131,7 @@ fn resultats(s: &Etat, t: &Theme) -> El {
     if r.flou { rangs = rangs.child(note("flou", t!("No exact match: here are the close spellings, in all the documents.").into(), t)); }
     if r.quorum { rangs = rangs.child(note("quorum", t!("Few pages hold all your words: here are also those that hold most of them.").into(), t)); }
     if s.trie_en_cours() { rangs = rangs.child(note("tri", t!("Loading all the results before sorting them…").into(), t)); }
+    else if r.tri_partiel(rech.tri) { rangs = rangs.child(note("tri", t!("Sorted among the first {n} pages found; the others are not sorted.", n = nombre(r.bruts as i64)), t)); }
     else if rech.tri != Tri::Pertinence && r.plus() {
         rangs = rangs.child(note("tri", t!("Sorted by {order} over the first {loaded} results, out of {total} pages found.", order = rech.tri.court(), loaded = nombre(r.bruts as i64), total = nombre(r.pages)), t));
     }
@@ -299,7 +300,8 @@ pub fn filtres(s: &Etat, t: &Theme, boite: El) -> El {
     let r = &s.rech;
     let a = |g: Genre, v: &str| r.filtres.iter().any(|f| f.0 == g && f.1 == v);
     let rapide = |cle: &str, nom: &str, f: (Genre, String)| {
-        let ici = a(f.0, &f.1);
+        // « PDF seulement » ne l'est plus quand un autre type est coché aussi.
+        let ici = a(f.0, &f.1) && (f.0 != Genre::Type || r.filtres.iter().filter(|x| x.0 == Genre::Type).count() == 1);
         row().key(format!("vite-{cle}")).role("checkbox").label(nom).checked(ici).focusable(true).h(28.).px(9.).center().radius(5.).cursor(Cursor::Pointer)
             .fill(if ici { t.encre } else { t.papier }).border(1., if ici { t.encre } else { t.trait_ })
             .child(mot(nom, theme::PETIT, if ici { t.papier } else { t.encre })).on_press(move |s: &mut Etat, tx: &mut Tx| s.filtre(f.clone(), tx))
