@@ -1,7 +1,7 @@
-//! Schéma v10 et constantes du classement. Aucune migration : une base d'une autre version
-//! est refusée.
+//! Schéma v11 et constantes du classement. Aucune migration : une base d'une autre version est
+//! refusée, sauf une v10 dont seules les tables dérivées changent (voir `store::upgrade_v10`).
 
-pub const VERSION: i64 = 10;
+pub const VERSION: i64 = 11;
 /// `rowid = doc_id * 100000 + page` : supprimer un document est une plage, pas un balayage.
 pub const PAGES_PER_DOC: i64 = 100_000;
 pub const MAX_PAGE: u32 = PAGES_PER_DOC as u32 - 1;
@@ -45,17 +45,17 @@ pub fn strip_extension(name: &str) -> &str {
 /// `page_fts` ne s'appelle pas « pages » (MATCH ambigu en jointure) et n'a pas de `prefix=` :
 /// +30 % d'index pour n'accélérer que les préfixes de 2-3 lettres, refusés à l'analyse.
 /// `ocr_layout` garde son rowid : `WITHOUT ROWID` ferait déborder chaque boîte (38 % perdus).
-/// `vocab_tri` garde le détail complet : un MATCH trigramme est une requête de phrase.
+/// `vocab_tri` garde le détail complet : un MATCH trigramme est une requête de phrase. Son rowid
+/// porte la longueur du mot : `rang * 64 + min(longueur, 63)` (voir [`VOCAB_LENGTH_SLOTS`]).
 pub const DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS volumes(
-  uuid       TEXT PRIMARY KEY,
-  label      TEXT NOT NULL,
-  last_seen  REAL,
-  fsevent_id INTEGER NOT NULL DEFAULT 0
+  uuid      TEXT PRIMARY KEY,
+  label     TEXT NOT NULL,
+  last_seen REAL
 );
 CREATE TABLE IF NOT EXISTS roots(
   id       INTEGER PRIMARY KEY,
@@ -140,11 +140,16 @@ CREATE TABLE IF NOT EXISTS agent_status(
 );
 "#;
 
-pub const VOCAB_REFILL: &str = "INSERT INTO vocab_tri(term)
-  SELECT term FROM vocab
-  WHERE term NOT IN (SELECT term FROM vocab_seen);
-INSERT OR IGNORE INTO vocab_seen(term)
-  SELECT term FROM vocab;";
+/// Les mots du vocabulaire trigramme se lisent longueur comprise sans quitter l'index : une
+/// queue de trois lettres y trouve des centaines de milliers de mots, dont seule une bande de
+/// longueurs sert.
+pub const VOCAB_LENGTH_SLOTS: i64 = 64;
+/// `?1` : le rang du dernier mot (`next_vocab_rank`).
+pub const VOCAB_REFILL_TRI: &str = "INSERT INTO vocab_tri(rowid, term)
+  SELECT (?1 + row_number() OVER ()) * 64 + min(length(term), 63), term FROM vocab
+  WHERE term NOT IN (SELECT term FROM vocab_seen)";
+pub const VOCAB_REFILL_SEEN: &str = "INSERT OR IGNORE INTO vocab_seen(term) SELECT term FROM vocab";
+pub const VOCAB_LAST_RANK: &str = "SELECT coalesce(max(id), 0) / 64 FROM vocab_tri_content";
 
 /// Vocabulaire des seules pages qu'on vient de reconnaître, sans relire tout l'index.
 pub const HARVEST_DDL: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS temp.ocr_harvest USING fts5(
@@ -154,8 +159,8 @@ pub const HARVEST_DDL: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS temp.ocr_harve
 CREATE VIRTUAL TABLE IF NOT EXISTS temp.ocr_harvest_vocab
   USING fts5vocab(ocr_harvest, 'row');
 DELETE FROM temp.ocr_harvest;";
-pub const HARVEST_TRI: &str = "INSERT INTO vocab_tri(term)
-  SELECT v.term FROM temp.ocr_harvest_vocab v
+pub const HARVEST_TRI: &str = "INSERT INTO vocab_tri(rowid, term)
+  SELECT (?1 + row_number() OVER ()) * 64 + min(length(v.term), 63), v.term FROM temp.ocr_harvest_vocab v
   WHERE NOT EXISTS (SELECT 1 FROM vocab_seen s WHERE s.term = v.term)";
 pub const HARVEST_SEEN: &str = "INSERT OR IGNORE INTO vocab_seen(term)
   SELECT term FROM temp.ocr_harvest_vocab";

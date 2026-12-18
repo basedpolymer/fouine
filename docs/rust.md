@@ -6,7 +6,7 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 
 | Caisse | Rôle |
 |---|---|
-| `fouine-core` | contrats, index SQLite (schéma v10), requêtes, classement, réglages, volumes |
+| `fouine-core` | contrats, index SQLite (schéma v11), requêtes, classement, réglages, volumes |
 | `fouine-extract` | documents → pages de texte, dans des processus lecteurs |
 | `fouine-crawl` | parcours, exclusions, secrets, déplacements, surveillance |
 | `fouine-index` | la passe |
@@ -42,6 +42,13 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   du document : une page en colonnes dessinée ligne à ligne en travers se relit colonne par colonne
   d'après la place des lettres (les « segments » de PDFium ne la donnent pas). Des colonnes étroites
   ou à moitié vides restent lues ligne à ligne : c'est un tableau.
+- Articles LaTeX (tectonic, 24 articles inventés à une et deux colonnes, notes, tableaux, formules) :
+  un appel de note collé à son mot s'en détache (« rule³ » → « rule 3 », le mot se trouve) ; une
+  ligne coupée par PDFium à chaque exposant garde son ordre ; dans une page à colonnes, les notes du
+  bas et le numéro de page passent après les colonnes, et le mot coupé d'une colonne à l'autre se
+  rejoint. Paires de mots voisins retrouvées : 99,06 → 99,67 % (deux colonnes 98,40 → 99,68 %,
+  notes 97,13 → 100 %), formules 94 → 100 %, mots coupés non rejoints 21 → 4 sur 314 (les 4 : fin de
+  page). Livre LaTeX de 462 pages : 46 appels de note détachés, rien d'autre ne change ; débit égal.
 
 - **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet
@@ -116,7 +123,16 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   que des pixels ou des échantillons. Un seul tourne à la fois ; le quitter rend la mémoire de la carte.
   Carte absente, pleine ou en panne : le processeur prend le relais, et c'est dit.
 - Les deux programmes, et `libwebgpu_dawn.so`, se rangent à côté de `fouine` ou dans `../lib/fouine`.
-- `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié.
+- `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié. Les balises
+  et la durée des WAV, FLAC, Ogg (Vorbis, Opus), MP3 et MP4 se lisent sans eux (`probe.rs`, même JSON
+  que ffprobe 9) : 60 ms par fichier avant, moins d'une milliseconde après ; 600 sons inventés en 41 s
+  puis 0,9 s avec un lecteur, mêmes réponses de bout en bout (balises, musique, morceaux à écouter).
+  Chapitres, débit variable sans en-tête Xing, MP4 fragmenté, flux chaînés, autres codecs : ffprobe.
+- Écarts voulus avec ffprobe : les chaînes RIFF (`INFO`, `bext`) qui ne sont pas de l'UTF-8 se lisent en
+  Windows-1252 (« Café », pas « Caf� ») ; la pochette n'ajoute plus « Comment: Cover (front) » ni son
+  titre ; un commentaire ID3 marqué d'une langue (`comment-fra`, ffmpeg 9) se lit comme `comment`.
+- La durée d'une piste MP4 vient de sa liste d'éditions et de son `mdhd`, à la microseconde comme
+  ffprobe ; un décalage d'édition (piste qui commence plus tard) renvoie à ffprobe.
 - Modèles : `fouine models install <ocr|speech|speech-small>`, seule commande qui va sur le réseau (par
   `curl`). L'empreinte est vérifiée à l'arrivée, puis avant chaque chargement.
 - Langues : le lecteur de scans les connaît toutes à la fois ; `ocr.languages` ne sert qu'à la parole.
@@ -166,6 +182,15 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   taille, extraction), sauf `Ocr`, sans le préfixe « OCR: » : la variante porte aussi les modèles
   et les moteurs. Le verrou occupé est déjà la phrase, sans jeton `fouine-lock-busy` : le
   détenteur se relit par la sonde du verrou.
+- Schéma v11 : le rowid du vocabulaire trigramme porte la longueur du mot (`rang × 64 +
+  longueur`), si bien que la recherche tolérante écarte un voisin sans lire son texte ; les tables
+  du titre, des chapitres et des numéros imprimés et `roots.ignore_rules` sont toujours là, la
+  colonne FSEvents de `volumes` n'y est plus. Une v10 (de Linux ou du Mac) se met à jour à la
+  première ouverture en écriture (`fouine maintain`, `fouined`), sans relire un document : 45 s
+  pour 6,6 millions de mots ; un lecteur la refuse en le disant. Toute autre version se refait.
+- Le score est `fouine_bm25`, une fonction FTS5 écrite en Rust (`store/bm25.rs`, le seul `unsafe`
+  du cœur) : la formule de bm25 au bit près, sans la requête SQL par page qui lisait sa longueur.
+  Les facettes se comptent en Rust ; `Store::counts` en sert plusieurs d'une seule lecture.
 - Un `.db` recopié seul, sans `-wal` ni `-shm`, se lit sans rien créer à côté (le Swift le
   refusait avec le code 3) : il est ouvert immuable tant qu'aucun `-wal` n'apparaît, puis relu
   normalement dès qu'un programme y écrit. La phrase « made without its -wal and -shm » reste pour
@@ -201,6 +226,17 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   sa cible réelle comprise : ni exécutable ni lanceur `.desktop` (le Swift refusait les `.app`).
 - La liste demande d'abord 40 pages, puis le reste aussitôt ; une recherche que la frappe dépasse
   s'interrompt dans SQLite.
+- Le Markdown est mis en page par Rune, sans HTML : une formule se lit dans sa source LaTeX, en
+  chasse fixe (pas de KaTeX) ; une carte d'Anki se lit recto puis verso, la réponse à trou en place.
+- Notes d'autres applications : « Ouvrir dans Anki » lance Anki installé (Anki n'a pas de lien vers
+  un paquet) ; pas d'« Ouvrir dans Notion » (pas d'application sous Linux), ni Notes ni Bear. Un
+  paquet se compte en pages, pas en cartes.
+- Une règle d'exclusion s'applique aussitôt, dite avec ce qu'elle retire : pas de brouillon à
+  enregistrer. Pas de feuille d'indexation : la passe tourne derrière la fenêtre, la carte de
+  l'onglet Index et la ligne du bas la montrent.
+- Rune, au lancement : la pose de l'accessibilité suit la première image et tient le fil de la
+  fenêtre 8 à 11 ms ; les premiers résultats, prêts avant, l'attendent (51 ms au lieu d'environ 42).
+  La poser au premier repos, ou hors du fil, les montrerait une image plus tôt.
 
 ## Style
 

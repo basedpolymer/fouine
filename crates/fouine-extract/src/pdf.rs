@@ -134,16 +134,24 @@ const GUTTER: f32 = 8.0;
 const MIN_COLUMN: f32 = 120.0;
 
 /// Un morceau de ligne : ses bords (gauche, droite, bas, haut) et son texte.
-struct Piece { edges: [f32; 4], text: String }
+/// `size` : la hauteur de sa dernière lettre, à la mesure de la fonte de la ligne (un appel de
+/// note ou un exposant n'en change rien).
+struct Piece { edges: [f32; 4], size: f32, text: String }
 
 /// Caractère par caractère (`all()` perd des fins de ligne) : le texte dans l'ordre du document, et
-/// ses morceaux de ligne. Un saut de ligne, un retour vers la gauche, un grand blanc ou un changement
-/// de hauteur commence un autre morceau.
+/// ses morceaux de ligne. Un saut de ligne, un retour vers la gauche, un grand blanc ou une lettre
+/// hors de la hauteur du morceau en commence un autre.
 fn page_text(text: &PdfPageText) -> (String, Vec<Piece>) {
     let (mut plain, mut out) = (String::new(), Vec::<Piece>::new());
-    let mut open = false;
+    let (mut open, mut last) = (false, None);
     for c in text.chars().iter() {
         let Some(u) = c.unicode_char() else { continue };
+        let generated = u.is_control() || c.is_generated().unwrap_or(true);
+        let edges = if generated { None } else { c.loose_bounds().ok().map(|b| [b.left().value, b.right().value, b.bottom().value, b.top().value]) };
+        if let (Some(e), Some((before, b))) = (edges, last) && !plain.ends_with(char::is_whitespace) && note_mark(&plain, before, b, u, e) {
+            plain.push(' ');
+            if let Some(p) = out.last_mut().filter(|_| open) { p.text.push(' ') }
+        }
         match u {
             // Le trait d'union d'une fin de ligne, que PDFium signale au lieu de l'écrire.
             '\u{2}' | '\u{FFFE}' => plain.push_str("-\n"),
@@ -153,7 +161,7 @@ fn page_text(text: &PdfPageText) -> (String, Vec<Piece>) {
             u if u.is_control() || u == '\u{FFFF}' => {}
             u => plain.push(u),
         }
-        if u.is_control() || c.is_generated().unwrap_or(true) {
+        if generated {
             match u {
                 '\u{2}' | '\u{FFFE}' => { if let Some(p) = out.last_mut().filter(|_| open) { p.text.push('-'); } open = false }
                 '\n' | '\r' => open = false,
@@ -162,18 +170,31 @@ fn page_text(text: &PdfPageText) -> (String, Vec<Piece>) {
             }
             continue
         }
-        let Ok(b) = c.loose_bounds() else { continue };
-        let e = [b.left().value, b.right().value, b.bottom().value, b.top().value];
+        let Some(e) = edges else { continue };
+        last = Some((u, e));
         let height = (e[3] - e[2]).max(1.0);
+        // Un exposant reste dans sa ligne : son milieu tombe dans la hauteur du morceau ouvert.
         let next = out.last().filter(|_| open).is_none_or(|p| {
-            e[0] > p.edges[1] + 2.0 * height || e[1] < p.edges[0] || (e[2] - p.edges[2]).abs() > height / 2.0
+            e[0] > p.edges[1] + 2.0 * height || e[1] < p.edges[0] || !(p.edges[2]..=p.edges[3]).contains(&((e[2] + e[3]) / 2.0))
         });
-        if next { out.push(Piece { edges: e, text: String::new() }); open = true; }
+        if next { out.push(Piece { edges: e, size: 0.0, text: String::new() }); open = true; }
         let p = out.last_mut().expect("ouvert");
+        if u.is_alphabetic() || p.size == 0.0 { p.size = e[3] - e[2] }
         p.edges = [p.edges[0].min(e[0]), p.edges[1].max(e[1]), p.edges[2].min(e[2]), p.edges[3].max(e[3])];
         if u != '\u{FFFF}' { p.text.push(u); }
     }
     (plain, out)
+}
+
+/// Un appel de note collé à son mot (« précis¹ », « ¹Échantillon ») : un chiffre plus petit et
+/// plus haut que la lettre voisine. Sans espace, la recherche ne trouverait plus le mot. Un
+/// exposant après une ou deux lettres (x², cm², mc²) reste collé ; un indice (H₂O) descend, un
+/// ordinal (1ᵉʳ) monte en lettres : aucun n'est touché.
+fn note_mark(plain: &str, before: char, b: [f32; 4], now: char, e: [f32; 4]) -> bool {
+    let mark = |c: char| c.is_ascii_digit() || matches!(c, '*' | '†' | '‡');
+    let raised = |small: [f32; 4], line: [f32; 4]| { let h = line[3] - line[2]; small[3] - small[2] < 0.8 * h && small[2] > line[2] + 0.2 * h };
+    if before.is_alphabetic() && mark(now) { return raised(e, b) && plain.chars().rev().take(3).take_while(|c| c.is_alphabetic()).count() == 3 }
+    mark(before) && now.is_alphabetic() && raised(b, e) && plain.chars().rev().take(4).find(|c| !mark(*c)).is_none_or(char::is_whitespace)
 }
 
 /// Une page en colonnes : son texte colonne par colonne, et de haut en bas entre deux morceaux qui
@@ -205,10 +226,13 @@ fn by_columns(pieces: &[Piece]) -> Option<String> {
         }
     }
     if gutters.is_empty() || end - gutters.last()?.1 < MIN_COLUMN { return None }
-    // La colonne de chaque morceau ; `None` s'il traverse une gouttière.
+    // La colonne de chaque morceau ; `None` s'il traverse une gouttière. Un morceau dans une
+    // gouttière (le numéro de page centré) passe après les colonnes de sa bande.
     let columns: Vec<Option<usize>> = pieces.iter().map(|p| {
         if gutters.iter().any(|g| p.edges[0] < g.0 && p.edges[1] > g.1) { return None }
-        Some(gutters.iter().filter(|g| g.1 <= (p.edges[0] + p.edges[1]) / 2.0).count())
+        let mid = (p.edges[0] + p.edges[1]) / 2.0;
+        if gutters.iter().any(|g| g.0 < mid && mid < g.1) { return Some(gutters.len() + 1) }
+        Some(gutters.iter().filter(|g| g.1 <= mid).count())
     }).collect();
     // Des lignes de prose remplissent presque leur colonne ; les cellules d'un tableau, non.
     for c in 0..=gutters.len() {
@@ -222,16 +246,35 @@ fn by_columns(pieces: &[Piece]) -> Option<String> {
     order.sort_by(|a, b| top(*b).total_cmp(&top(*a)));
     // Entre deux morceaux qui traversent, une bande : ses colonnes l'une après l'autre.
     let (mut out, mut band) = (String::new(), Vec::new());
+    // Deux morceaux de la même ligne : le milieu de chacun dans la hauteur de l'autre. PDFium coupe
+    // une ligne à chaque exposant, et le haut seul mettrait « x² + y² » avant le début de sa ligne.
+    let mid = |e: [f32; 4]| (e[2] + e[3]) / 2.0;
+    let inside = |a: [f32; 4], b: [f32; 4]| (b[2]..=b[3]).contains(&mid(a));
+    let size = |i: usize| pieces[i].size;
     let flush = |band: &mut Vec<usize>, out: &mut String| {
         band.sort_by(|a, b| columns[*a].cmp(&columns[*b]).then(top(*b).total_cmp(&top(*a))));
-        let mut last: Option<usize> = None;
-        for &i in band.iter() {
-            // À peu près le même haut dans la même colonne : la suite de la même ligne.
-            let e = pieces[i].edges;
-            let same = last.is_some_and(|l| columns[l] == columns[i] && (top(l) - e[3]).abs() < (e[3] - e[2]) / 2.0);
-            if !out.is_empty() { out.push(if same { ' ' } else { '\n' }); }
-            out.push_str(pieces[i].text.trim_end());
-            last = Some(i);
+        // Les notes du bas d'une colonne, plus petites que son texte, passent après les colonnes :
+        // un mot coupé d'une colonne à l'autre se rejoint.
+        let (mut notes, mut at) = (Vec::new(), 0);
+        while at < band.len() {
+            let n = band[at..].iter().take_while(|i| columns[**i] == columns[band[at]]).count();
+            let mut sizes: Vec<f32> = band[at..at + n].iter().map(|i| size(*i)).collect();
+            sizes.sort_by(f32::total_cmp);
+            let small = band[at..at + n].iter().rev().take_while(|i| size(**i) < 0.88 * sizes[n / 2]).count();
+            notes.extend(band.drain(at + n - small..at + n));
+            at += n - small;
+        }
+        band.extend(notes);
+        let mut at = 0;
+        while at < band.len() {
+            let first = pieces[band[at]].edges;
+            let end = at + band[at..].iter().take_while(|i| columns[**i] == columns[band[at]] && inside(pieces[**i].edges, first) && inside(first, pieces[**i].edges)).count();
+            band[at..end].sort_by(|a, b| pieces[*a].edges[0].total_cmp(&pieces[*b].edges[0]));
+            for (k, &i) in band[at..end].iter().enumerate() {
+                if !out.is_empty() { out.push(if k > 0 { ' ' } else { '\n' }); }
+                out.push_str(pieces[i].text.trim_end());
+            }
+            at = end;
         }
         band.clear();
     };
@@ -263,8 +306,54 @@ fn metadata(document: &PdfDocument) -> DocMeta {
 
 #[cfg(test)]
 mod tests {
+    use crate::parite::{drawn, escaped, read, tmp, write};
+
     #[test]
     fn titres_mal_encodes() {
         for (raw, want) in [("FrÃ©dÃ©ric", "Frédéric"), ("Frédéric", "Frédéric"), ("œuvre Ã©", "œuvre Ã©"), ("plain", "plain")] { assert_eq!(super::mended(raw), want); }
+    }
+
+    /// Une ligne en opérateurs : `^` met la lettre suivante en exposant, `_` en indice, aux deux tiers.
+    fn line(x: u32, y: u32, size: u32, text: &str) -> String {
+        let mut ops = format!("/F1 {size} Tf 1 0 0 1 {x} {y} Tm (");
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if !matches!(c, '^' | '_') { ops.push_str(&escaped(&c.to_string())); continue }
+            let (script, rise) = (chars.next().unwrap(), if c == '^' { size as i32 / 3 } else { -(size as i32) / 4 });
+            ops.push_str(&format!(") Tj /F1 {} Tf {rise} Ts ({script}) Tj /F1 {size} Tf 0 Ts (", size * 2 / 3));
+        }
+        ops + ") Tj"
+    }
+
+    /// Un article à deux colonnes, comme LaTeX les écrit : la colonne gauche, ses notes en petit, le
+    /// numéro de page dans la gouttière, puis la colonne droite.
+    #[test]
+    fn notes_appels_et_exposants_d_un_article_a_deux_colonnes() {
+        let mut ops = vec![];
+        for i in 0..20 {
+            let text = match i {
+                5 => "gauche5 la méthode^1 suit le protocole prévu".to_string(),
+                7 => "gauche7 alpha^2 plus beta^2 egale gamma^2 enfin".to_string(),
+                9 => "gauche9 dix cm^2 de H_2O pour la réaction".to_string(),
+                19 => "gauche19 la chromatographie sépa-".to_string(),
+                _ => format!("gauche{i} la chromatographie sépare tout"),
+            };
+            ops.push(line(40, 700 - 16 * i, 12, &text));
+        }
+        ops.push(line(40, 90, 9, "^1Une note en bas de la colonne gauche"));
+        ops.push(line(40, 80, 9, "qui tient sur deux lignes entières ici"));
+        ops.push(line(303, 40, 10, "7"));
+        for i in 0..20 { ops.push(line(340, 700 - 16 * i, 12, &format!("{}droite{i} enthalpie et entropie du système", if i == 0 { "ration " } else { "" }))); }
+        let d = tmp();
+        let text = read(&write(d.path(), "article.pdf", &drawn(&[ops.join(" ")]))).unwrap().pages[0].text.clone();
+        let at = |w: &str| text.find(w).unwrap_or_else(|| panic!("{w} : {text}"));
+        // Le mot coupé d'une colonne à l'autre se rejoint : ni la note ni le numéro ne s'interposent.
+        assert!(text.contains("sépa-\nration séparation"), "{text}");
+        assert!(at("gauche19") < at("droite0") && at("droite19") < at("Une note") && at("Une note") < at("lignes entières"), "{text}");
+        // L'appel de note se détache du mot, dans le texte comme dans la note ; l'exposant d'une
+        // unité et l'indice d'une formule restent collés.
+        assert!(text.contains("méthode 1") && text.contains("1 Une note") && text.contains("cm2") && text.contains("H2O"), "{text}");
+        // Les exposants ne sortent pas leur ligne de l'ordre de lecture.
+        assert!(at("gauche7") < at("alpha") && at("alpha") < at("beta") && at("beta") < at("gamma") && at("gamma") < at("gauche8"), "{text}");
     }
 }

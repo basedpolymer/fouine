@@ -325,13 +325,9 @@ fn add_root_accepts_empty_directory() {
 
 #[test]
 fn fs_event_cursor_round_trip() {
-    // Sans objet sous Linux ; la colonne d'un volume enregistré reste à zéro, lisible par le Mac.
+    // Sans objet sous Linux : la v11 n'a plus la colonne du curseur FSEvents.
     let db = db();
-    let dir = db.dir.path().join("r2");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("f"), "x").unwrap();
-    db.add_root(&dir, Some("R2")).unwrap();
-    assert_eq!(ints(&db, "SELECT fsevent_id FROM volumes"), [0]);
+    assert_eq!(ints(&db, "SELECT count(*) FROM pragma_table_info('volumes') WHERE name = 'fsevent_id'"), [0]);
 }
 
 #[test]

@@ -1,5 +1,6 @@
-//! Sons et vidéos : ce qu'ils disent d'eux-mêmes, lu par `ffprobe`. La parole est l'affaire d'un
-//! autre étage, à qui l'on ne donne que des échantillons.
+//! Sons et vidéos : ce qu'ils disent d'eux-mêmes, lu dans le fichier pour les formats courants
+//! (`probe`), par `ffprobe` pour les autres. La parole est l'affaire d'un autre étage, à qui l'on ne
+//! donne que des échantillons.
 use crate::{ExtractOptions, date, paginate, tool};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,10 @@ const CRUMB: f64 = 30.0;
 /// En combien de morceaux s'écoute un enregistrement.
 pub fn windows(seconds: f64) -> u32 { ((seconds - CRUMB) / f64::from(WINDOW)).ceil().max(1.0) as u32 }
 
-pub fn probe(path: &Path) -> Result<Media> { ffprobe(path).map(|root| media(&root)) }
+pub fn probe(path: &Path) -> Result<Media> { described(path).map(|root| media(&root)) }
+
+/// Le JSON de ffprobe, ou son imitation quand le format se lit sans lui.
+fn described(path: &Path) -> Result<Value> { crate::probe::probe(path).map_or_else(|| ffprobe(path), Ok) }
 
 fn media(root: &Value) -> Media {
     // La pochette d'un album est une piste vidéo : seul le son compte.
@@ -110,7 +114,7 @@ fn asset_tags(path: &Path) -> Vec<(&'static str, String)> {
 }
 
 pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
-    let mut root = ffprobe(path)?;
+    let mut root = described(path)?;
     if matches!(ext, "mp4" | "m4v" | "m4a" | "m4b" | "mov")
         && let Some(table) = root["format"].as_object_mut().map(|f| f.entry("tags").or_insert_with(|| Value::Object(Default::default())))
         && let Some(table) = table.as_object_mut() {
@@ -178,10 +182,14 @@ fn user_dir(named: &str, key: &str, home: &Path) -> Option<PathBuf> {
 }
 
 /// Une balise, quel que soit le conteneur : Ogg les range dans la piste, et la casse des noms varie.
+/// La pochette n'en est pas une (« Cover (front) ») ; ffmpeg 9 suffixe la langue des commentaires
+/// ID3 (`comment-fra`) et des paroles (`lyrics-eng`, `lyrics-refrain-eng`).
 fn tags<'a>(root: &'a Value) -> impl Fn(&[&str]) -> Option<&'a str> {
-    let tables: Vec<&Value> = std::iter::once(&root["format"]["tags"]).chain(root["streams"].as_array().into_iter().flatten().map(|s| &s["tags"])).collect();
+    let tables: Vec<&Value> = std::iter::once(&root["format"]["tags"])
+        .chain(root["streams"].as_array().into_iter().flatten().filter(|s| s["disposition"]["attached_pic"] != 1).map(|s| &s["tags"])).collect();
+    let comment = |k: &str| k.len() == 11 && k.as_bytes()[..8].eq_ignore_ascii_case(b"comment-") && k.bytes().skip(8).all(|c| c.is_ascii_alphabetic());
     move |names: &[&str]| names.iter().find_map(|name| tables.iter().find_map(|t| t.as_object()?.iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(name) || *name == "lyrics" && k.to_lowercase().starts_with("lyrics-"))
+        .find(|(k, _)| k.eq_ignore_ascii_case(name) || *name == "lyrics" && k.to_lowercase().starts_with("lyrics-") || *name == "comment" && comment(k))
         .and_then(|(_, v)| v.as_str()).map(str::trim).filter(|v| !v.is_empty())))
 }
 
@@ -206,6 +214,71 @@ pub fn timestamp(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lu sans ffprobe, un son répond comme avec : texte et fiche, musique ou non, piste son, durée
+    /// (à la milliseconde : un MP4 la donne en millièmes).
+    fn comme_ffprobe(path: &Path) -> std::result::Result<(), String> {
+        let native = crate::probe::probe(path).ok_or("not read natively")?;
+        let reference = ffprobe(path).map_err(|e| e.to_string())?;
+        let said = |root: &Value| { let (text, meta) = describe(root); format!("{text:?} {:?} {:?} {:?} {:?}", meta.title, meta.author, meta.doc_date, music(path, root)) };
+        let (a, b) = (said(&native), said(&reference));
+        if a != b { return Err(format!("{a} ≠ {b}")) }
+        let (a, b) = (media(&native), media(&reference));
+        if a.audio != b.audio || (a.seconds - b.seconds).abs() > 0.0015 { return Err(format!("{a:?} ≠ {b:?}")) }
+        Ok(())
+    }
+
+    /// `FOUINE_SONS=dossier` : chaque fichier comparé, les écarts et les refus listés.
+    #[test]
+    #[ignore = "a folder of recordings, and ffprobe"]
+    fn un_dossier_se_lit_comme_avec_ffprobe() {
+        let dir = std::env::var_os("FOUINE_SONS").expect("FOUINE_SONS");
+        let (mut same, mut refused, mut differ) = (0, Vec::new(), Vec::new());
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+        paths.sort();
+        for path in paths {
+            match comme_ffprobe(&path) {
+                Ok(()) => same += 1,
+                Err(e) if e == "not read natively" => refused.push(path.display().to_string()),
+                Err(e) => differ.push(format!("{}: {e}", path.display())),
+            }
+        }
+        eprintln!("{same} same, {} left to ffprobe: {refused:?}", refused.len());
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
+
+    #[test]
+    fn la_pochette_n_est_pas_une_balise_mais_un_commentaire_id3_si() {
+        // ffmpeg 9 suffixe la langue d'un COMM ; la pochette devient une piste « Cover (front) ».
+        let root = serde_json::json!({ "format": { "tags": { "comment-fra": "Dit en séance", "comment-iTunNORM-eng": " 0000" } },
+            "streams": [{ "codec_type": "audio" }, { "codec_type": "video", "disposition": { "attached_pic": 1 }, "tags": { "title": "pochette", "comment": "Cover (front)" } }] });
+        assert_eq!(describe(&root).0, "Comment: Dit en séance");
+    }
+
+    /// Les sons que fabrique ffmpeg, balisés ou non, avec ou sans en-tête Xing : lus sans ffprobe,
+    /// ils disent la même chose qu'avec.
+    #[test]
+    fn les_sons_courants_se_lisent_comme_avec_ffprobe() {
+        let (Some(ffmpeg), Some(_)) = (crate::tool::find("ffmpeg"), crate::tool::find("ffprobe")) else { return };
+        let d = tempfile::tempdir().unwrap();
+        let tags = ["title=Réunion", "artist=Une radio", "album=Saison 2", "date=2021-05-04", "comment=Un mot", "genre=Podcast", "description=Résumé", "lyrics=la la"];
+        let tagged: Vec<&str> = tags.iter().flat_map(|t| ["-metadata", t]).collect();
+        let cases: [(&str, &[&str], bool); 12] = [
+            ("pcm.wav", &[], true), ("id3.wav", &["-write_id3v2", "1"], true), ("bext.wav", &["-write_bext", "1"], true), ("u8.wav", &["-c:a", "pcm_u8"], false),
+            ("a.flac", &[], true), ("a.ogg", &["-c:a", "libvorbis"], true), ("a.opus", &["-c:a", "libopus"], true),
+            ("info.mp3", &["-c:a", "libmp3lame", "-q:a", "5"], true), ("cbr.mp3", &["-c:a", "libmp3lame", "-b:a", "64k", "-write_xing", "0"], true),
+            ("v23.mp3", &["-c:a", "libmp3lame", "-id3v2_version", "3"], true), ("a.m4a", &["-c:a", "aac"], true), ("nu.m4a", &["-c:a", "aac"], false),
+        ];
+        for (name, args, with_tags) in cases {
+            let path = d.path().join(name);
+            let made = std::process::Command::new(&ffmpeg).args(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=300:duration=3.7:sample_rate=48000", "-map_metadata", "-1"])
+                .args(args).args(if with_tags { &tagged[..] } else { &[] }).arg(&path).status().is_ok_and(|s| s.success());
+            // Un codec absent de cette version de ffmpeg : rien à comparer.
+            if !made { continue }
+            assert_eq!(comme_ffprobe(&path), Ok(()), "{name}");
+        }
+    }
+
     #[test]
     fn les_boites_piegees_ne_bloquent_ni_ne_paniquent() {
         let d = tempfile::tempdir().unwrap();

@@ -1,7 +1,8 @@
 //! Rejoue les requêtes de la version Swift et compare les réponses, sans rien afficher du
 //! contenu : `cargo run --release --example oracle -- <fouine.db> <oracle/> [série]`. Chaque
 //! requête se chronomètre encore cinq fois, la médiane est gardée ; `FOUINE_TIMES=1` imprime le
-//! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>`.
+//! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>`. Une copie
+//! d'un index plus ancien (v10, celui de l'oracle) : `-- <copie.db> --upgrade` la met à jour.
 use fouine_core::query::{digest::DigestOptions, explain, parser};
 use fouine_core::{FacetKey, FuzzyMode, FuzzyScope, Store};
 use serde_json::Value;
@@ -11,6 +12,7 @@ use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args[1] == "--upgrade" { return drop(Store::open(Path::new(&args[0])).unwrap()) }
     let store = Store::open_immutable(Path::new(&args[0])).unwrap();
     if args[1] == "--bench" { return bench(&store, &args[2]) }
     let dir = Path::new(&args[1]);

@@ -1,6 +1,5 @@
 //! Ce que Fouine sait de plus d'un document : titre, auteur, DOI, ISBN, empreinte du texte,
-//! chapitres, numéros imprimés. Des tables AJOUTÉES : un index venu du Mac ne les a pas et se
-//! lit quand même, comme un index où elles seraient vides.
+//! chapitres, numéros imprimés.
 use super::Store;
 use super::listing::ints;
 use crate::{Chapter, DocMeta, Result};
@@ -20,11 +19,6 @@ CREATE TABLE IF NOT EXISTS page_labels(
   doc_id INTEGER NOT NULL, page INTEGER NOT NULL, label TEXT NOT NULL,
   PRIMARY KEY(doc_id, page)
 ) WITHOUT ROWID;";
-
-/// Créées ensemble, la dernière suffit à savoir.
-pub(super) fn present(c: &Connection) -> Result<bool> {
-    Ok(c.query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'page_labels'", [], |r| r.get(0))?)
-}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DocInfo {
@@ -62,7 +56,6 @@ pub(super) fn forget(c: &Connection, id: i64) -> Result<()> {
 impl Store {
     pub fn doc_info(&self, id: i64) -> Result<DocInfo> {
         self.read(|c| {
-            if !present(c)? { return Ok(DocInfo::default()) }
             Ok(c.prepare_cached("SELECT title, author, doi, isbn, fingerprint FROM doc_info WHERE doc_id = ?")?.query_row([id], |r| {
                 Ok(DocInfo { title: r.get(0)?, author: r.get(1)?, doi: r.get(2)?, isbn: r.get(3)?, fingerprint: r.get(4)? })
             }).optional()?.unwrap_or_default())
@@ -72,7 +65,6 @@ impl Store {
     /// Dans l'ordre du document.
     pub fn chapters(&self, id: i64) -> Result<Vec<Chapter>> {
         self.read(|c| {
-            if !present(c)? { return Ok(vec![]) }
             let mut st = c.prepare_cached("SELECT page, level, title FROM chapters WHERE doc_id = ? ORDER BY seq")?;
             Ok(st.query_map([id], |r| Ok(Chapter { page: r.get(0)?, level: r.get(1)?, title: r.get(2)? }))?.collect::<Result<_, _>>()?)
         })
@@ -91,7 +83,6 @@ impl Store {
     fn per_page(&self, keys: &[(i64, u32)], sql: &str) -> Result<HashMap<(i64, u32), String>> {
         self.read(|c| {
             let mut out = HashMap::new();
-            if !present(c)? { return Ok(out) }
             let mut st = c.prepare_cached(sql)?;
             for k in keys { if let Some(v) = st.query_row(*k, |r| r.get(0)).optional()? { out.insert(*k, v); } }
             Ok(out)
@@ -101,7 +92,6 @@ impl Store {
     /// Empreinte du texte de chaque document qui en a une : deux copies ont la même.
     pub fn fingerprints(&self, ids: &[i64]) -> Result<HashMap<i64, String>> {
         self.read(|c| {
-            if !present(c)? { return Ok(HashMap::new()) }
             let mut st = c.prepare(&format!("SELECT doc_id, fingerprint FROM doc_info WHERE fingerprint IS NOT NULL AND doc_id IN ({})",
                                             ints(ids.iter().copied())))?;
             Ok(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
@@ -111,7 +101,6 @@ impl Store {
     /// Les autres documents de même texte, dans l'ordre des chemins.
     pub fn copies_of(&self, id: i64) -> Result<Vec<i64>> {
         self.read(|c| {
-            if !present(c)? { return Ok(vec![]) }
             let mut st = c.prepare_cached("SELECT d.id FROM doc_info a JOIN doc_info b ON b.fingerprint = a.fingerprint
                 JOIN docs d ON d.id = b.doc_id WHERE a.doc_id = ?1 AND d.id != ?1 ORDER BY d.rel_path, d.id")?;
             Ok(st.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?)
@@ -121,7 +110,6 @@ impl Store {
     /// Tous les groupes de copies, le plus gros livre d'abord.
     pub fn duplicate_groups(&self) -> Result<Vec<Vec<i64>>> {
         self.read(|c| {
-            if !present(c)? { return Ok(vec![]) }
             let mut st = c.prepare("SELECT i.fingerprint, d.id, max(d.size) OVER (PARTITION BY i.fingerprint) AS s,
                     count(*) OVER (PARTITION BY i.fingerprint) AS n
                 FROM doc_info i JOIN docs d ON d.id = i.doc_id WHERE i.fingerprint IS NOT NULL
