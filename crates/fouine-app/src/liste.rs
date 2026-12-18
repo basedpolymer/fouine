@@ -378,6 +378,9 @@ pub fn actions(s: &Etat, t: &Theme, boite: El) -> El {
 /// L'ordre de la liste.
 pub fn tri(s: &Etat, t: &Theme, boite: El) -> El {
     boite.w(330.).gap(2.).anchored_fit("trier", Side::Bottom, Align::Start, 6.).role("radiogroup").children(Tri::TOUS.into_iter().map(|o| {
-        choix(format!("tri-{}", o.cle()), o.nom().into(), None, s.rech.tri == o, t).role("radio").checked(s.rech.tri == o).on_press(move |s: &mut Etat| { s.panneau = None; s.trie(o); })
+        choix(format!("tri-{}", o.cle()), o.nom().into(), None, s.rech.tri == o, t).role("radio").checked(s.rech.tri == o).on_press(move |s: &mut Etat, tx: &mut Tx| {
+            // Un autre ordre se lit depuis son début.
+            s.panneau = None; s.trie(o); tx.scroll_to_instant("liste", 0., 0.);
+        })
     }))
 }

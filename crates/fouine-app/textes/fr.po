@@ -1735,3 +1735,44 @@ msgstr "Exporter, copier les références, chercher dans ces résultats"
 
 msgid "Search within these results"
 msgstr "Chercher dans ces résultats"
+
+# page.rs : la date que porte le document
+
+msgid "dated {month} {day}, {year}"
+msgstr "daté du {day} {month} {year}"
+
+msgid "January"
+msgstr "janvier"
+
+msgid "February"
+msgstr "février"
+
+msgid "March"
+msgstr "mars"
+
+msgid "April"
+msgstr "avril"
+
+msgid "May"
+msgstr "mai"
+
+msgid "June"
+msgstr "juin"
+
+msgid "July"
+msgstr "juillet"
+
+msgid "August"
+msgstr "août"
+
+msgid "September"
+msgstr "septembre"
+
+msgid "October"
+msgstr "octobre"
+
+msgid "November"
+msgstr "novembre"
+
+msgid "December"
+msgstr "décembre"

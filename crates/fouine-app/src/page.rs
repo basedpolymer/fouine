@@ -43,7 +43,7 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let fleche = |cle: &str, f: &str, dit: &str, pas: isize| row().key(cle).role("button").label(dit).focusable(true).size(30., 30.).center().radius(6.).hover(t.encre.alpha(0.08))
         .cursor(Cursor::Pointer).keeps_text_selection().child(mot(f, theme::CORPS, t.encre)).on_press(move |s: &mut Etat, tx: &mut Tx| s.saute(pas, tx));
     let mut tete = row().key("tete").w_full().h(50.).px(16.).gap(14.).items_center().child(row().grow(1.).min_w(0.).gap(12.).items_center()
-        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre")
+        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre").help(sous_titre(&d.dossier, d.date))
             // Un long nom de chapitre cède la place au titre ; étroite, la barre le tronque plus tôt (la
             // liste le montre en entier), pour que les compteurs et le lieu gardent leur place.
             .min_w((d.titre.chars().count() as f32 * 8.5).min(if l >= 1100. { 150. } else { 64. })))
@@ -270,6 +270,29 @@ fn blocs(texte: &str, mise: Mise) -> Vec<String> {
 /// Le livre entier sur un côté : ses chapitres, et un trait par page touchée.
 const LARGEUR_BANDE: f32 = 30.;
 
+/// Le dossier, et la date que porte le document (le Swift : `PreviewModel.subtitle`).
+pub fn sous_titre(dossier: &str, date: Option<f64>) -> String {
+    match date.and_then(date_dite) {
+        Some(d) if dossier.is_empty() => d,
+        Some(d) => format!("{dossier} · {d}"),
+        None => dossier.to_owned(),
+    }
+}
+
+/// « daté du 12 avril 2003 », ou « daté de 2003 » : une année seule s'écrit au 1er janvier, et ce
+/// jour-là dit donc l'année, pour ne pas inventer une précision qu'on citerait de bonne foi. Le jour
+/// se lit en UTC, comme il est écrit.
+fn date_dite(secondes: f64) -> Option<String> {
+    const MOIS: [&str; 12] = [cle!("January"), cle!("February"), cle!("March"), cle!("April"), cle!("May"), cle!("June"),
+        cle!("July"), cle!("August"), cle!("September"), cle!("October"), cle!("November"), cle!("December")];
+    let jour = fouine_core::query::dates::day(secondes);
+    let mut p = jour.split('-').map(|x| x.parse::<u32>().ok());
+    let (Some(Some(an)), Some(Some(m)), Some(Some(j))) = (p.next(), p.next(), p.next()) else { return None };
+    if an == 0 || !(1..=12).contains(&m) { return None }
+    if (m, j) == (1, 1) { return Some(t!("dated {year}", year = an)) }
+    Some(t!("dated {month} {day}, {year}", month = crate::textes::texte(MOIS[m as usize - 1]), day = j, year = an))
+}
+
 /// Les occurrences par page, moyennées sur une fenêtre d'un soixantième du livre : le trait d'une
 /// page dit où le sujet se concentre, pas le hasard d'une page. À dix pages, chaque page compte seule.
 fn lissee(comptes: &HashMap<u32, u32>, n: u32) -> Vec<f32> {
@@ -354,6 +377,19 @@ pub fn citer(s: &Etat, t: &Theme, boite: El) -> El {
 mod tests {
     use super::Mise;
     use std::collections::HashMap;
+    #[test]
+    fn le_titre_dit_son_dossier_et_sa_date() {
+        use super::sous_titre;
+        let jour = |s: &str| fouine_core::query::dates::start_of_day(s).unwrap() + 43_200.;
+        assert_eq!(sous_titre("Livres/Chimie", None), "Livres/Chimie");
+        let s = sous_titre("Livres/Chimie", Some(jour("2003-04-12")));
+        assert!(s.starts_with("Livres/Chimie · ") && s.contains("2003") && s.contains("12"), "{s}");
+        // Une année seule : ni jour ni mois inventés.
+        let s = sous_titre("Livres", Some(jour("2003-01-01")));
+        assert!(s.contains("2003") && !s.contains('1'), "{s}");
+        assert_ne!(sous_titre("Livres", Some(jour("2003-04-01"))), "Livres");
+    }
+
     #[test]
     fn la_densite_se_lisse_sur_un_gros_livre_pas_sur_un_petit() {
         let petit: HashMap<u32, u32> = [(2, 4), (5, 1)].into();

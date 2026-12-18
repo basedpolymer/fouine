@@ -31,6 +31,9 @@ pub struct Doc {
     pub pourquoi: Option<String>,
     /// Pas encore lu, ou pourquoi Fouine n'a pas pu le lire.
     pub illisible: Option<String>,
+    /// Le dossier du document, tel qu'on l'écrit, et sa date à lui (celle qu'il porte, pas celle du
+    /// fichier) : ce que dit l'info-bulle du titre.
+    pub dossier: String, pub date: Option<f64>,
     /// Combien de fois la recherche paraît dans chaque page touchée : la carte du livre en montre
     /// la densité. Compté après l'ouverture, pour ne pas la retarder.
     pub densite: HashMap<u32, u32>,
@@ -324,6 +327,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?,
         illisible: crate::resultats::etat(d.state, d.err.as_deref()), densite: HashMap::new(),
+        dossier: d.rel_path.rsplit_once('/').map_or_else(String::new, |x| x.0.to_owned()), date: d.doc_date,
     }, page))
 }
 
