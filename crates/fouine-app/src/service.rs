@@ -21,6 +21,8 @@ fn lit(sortie: &str, erreur: &str) -> Service {
         "enabled" | "enabled-runtime" | "linked" | "linked-runtime" | "static" | "indirect" | "alias" => Service::Active,
         "disabled" | "masked" | "masked-runtime" => Service::Desactive,
         "not-found" => Service::Absent,
+        // Sans gestionnaire de session (« Failed to connect to user scope bus… ») : on ne sait pas.
+        _ if erreur.contains("Failed to connect") => Service::Inconnu,
         _ if erreur.contains("No such file") || erreur.contains("not found") || erreur.contains("does not exist") => Service::Absent,
         _ => Service::Inconnu,
     }
@@ -58,6 +60,7 @@ mod tests {
     fn ce_que_dit_systemctl() {
         assert_eq!(lit("enabled\n", ""), Service::Active);
         assert_eq!(lit("disabled\n", ""), Service::Desactive);
+        assert_eq!(lit("", "Failed to connect to user scope bus via local transport: No such file or directory"), Service::Inconnu);
         assert_eq!(lit("not-found\n", ""), Service::Absent);
         assert_eq!(lit("", "Failed to get unit file state for fouined.service: No such file or directory"), Service::Absent);
         // Pas de session systemd : on ne sait pas.

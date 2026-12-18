@@ -18,6 +18,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `systeme.rs` | liens `fouine://`, une seule instance, zone de notification, recherche rapide, notifications |
 | `service.rs` | la mise à jour automatique : le service `fouined` de systemd |
 | `apropos.rs` | l'assistant (MCP), À propos, `--self-test` |
+| `guide.rs` | le guide (`docs/guide.md`, `docs/fr/guide.md`) dans sa fenêtre : F1 |
 
 - **Mise à jour de l'index** : avec `fouined`, l'application ne lit rien elle-même. Dossiers, exclusions,
   passe et arrêt lui sont confiés, et `dossiers::suit` traduit l'état qu'il publie. Sans lui, elle fait
@@ -44,6 +45,9 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   lui) ; `--background` démarre sans fenêtre, comme à la connexion ; `--self-test` vérifie
   l'installation dans un terminal. Les liens `fouine://` arrivent par `xdg-open` si le paquet déclare
   `MimeType=x-scheme-handler/fouine;` dans son `.desktop`.
+- **Déposer un dossier** sur la fenêtre : sous un dossier lu, la recherche s'y restreint (filtre de son
+  dossier lu, comme le Swift) ; ailleurs, l'onglet Dossiers demande avant de le lire ; sur cet onglet,
+  il s'ajoute sans question.
 - **Zone de notification** : une icône StatusNotifierItem (D-Bus) qui dit l'état de l'index ; tant
   qu'elle est là, fermer la fenêtre la cache. Les notifications passent par
   `org.freedesktop.Notifications` (`gdbus`).

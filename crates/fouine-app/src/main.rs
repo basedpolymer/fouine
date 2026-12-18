@@ -9,6 +9,7 @@ mod contenus;
 mod dossiers;
 mod etat;
 mod export;
+mod guide;
 mod lecture;
 mod markdown;
 mod liste;

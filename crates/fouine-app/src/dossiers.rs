@@ -45,7 +45,8 @@ pub enum Annonce { /// Les dossiers, et les réglages écrits dans l'index.
     Service(Result<bool, String>) }
 
 /// Ce que la carte de l'index montre, relu de temps en temps.
-pub struct Comptes { pub stats: Option<Stats>, pub derniere: Option<f64>, pub verrou: LockStatus, pub libre: Option<u64>, pub service: Service }
+/// `sans_lecteur` : le modèle qui lit les scans n'est pas installé, la file attend pour rien.
+pub struct Comptes { pub stats: Option<Stats>, pub derniere: Option<f64>, pub verrou: LockStatus, pub libre: Option<u64>, pub service: Service, pub sans_lecteur: bool }
 
 pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le tenir à jour.
     Veille, Passe, Arret, Ajoute(Vec<PathBuf>), Retire(i64), Exclus(i64, String), Inclus(i64, String),
@@ -154,6 +155,7 @@ impl Fil {
         let (derniere, _) = store.and_then(|s| s.index_freshness().ok()).unwrap_or((None, 0));
         (self.envoie)(Annonce::Index(Box::new(Comptes {
             stats: store.and_then(|s| s.stats().ok()), derniere, verrou: store.map_or(LockStatus::Free, Store::lock_status), libre, service: service::etat(),
+            sans_lecteur: !fouine_engine::models::OCR.installed(&fouine_engine::models::dir()),
         })));
     }
     fn montre(&self, store: Option<&Store>) {

@@ -65,6 +65,8 @@ pub struct Reglages {
     pub onglet: Onglet,
     /// Le dossier dont on montre les exclusions, celui qu'on s'apprête à retirer.
     pub deplie: Option<i64>, pub a_retirer: Option<i64>, pub regle: TextEdit,
+    /// Des dossiers déposés sur la fenêtre, hors des dossiers lus : on demande avant de les lire.
+    pub deposes: Vec<PathBuf>,
     /// L'arrêt de la passe est demandé, elle finit son document.
     pub arret: bool,
     /// Quand l'application a allumé la mise à jour automatique, et ce qu'a répondu le dernier geste.
@@ -75,7 +77,7 @@ pub struct Reglages {
     pub modele: contenus::Installation,
     /// L'icône de la zone de notification, la petite fenêtre de recherche. `bureau` faux : sans
     /// écran (`--snap`), rien ne se pose chez l'utilisateur.
-    pub zone: Option<systeme::Zone>, pub fenetre_rapide: Option<rune::WindowHandle>, pub bureau: bool,
+    pub zone: Option<systeme::Zone>, pub fenetre_rapide: Option<rune::WindowHandle>, pub fenetre_guide: Option<rune::WindowHandle>, pub bureau: bool,
     /// Le texte de la licence est déplié.
     pub licence: bool,
 }
@@ -85,9 +87,9 @@ impl Reglages {
         let prefs = Preferences::lues();
         Self { prefs, apparence: prefs.apparence, noctalia: theme::noctalia().map(|n| surligneur(n, prefs.accent)), dossiers: None, avancement: None, ecrit,
                proposes: dossiers::proposes(), demon: false, etat_demon: None, comptes: None, base: None, onglet: Onglet::General,
-               deplie: None, a_retirer: None, regle: TextEdit::new(""), arret: false, allumee_a: None, reponse_service: None, service_en_cours: false,
+               deplie: None, a_retirer: None, regle: TextEdit::new(""), deposes: vec![], arret: false, allumee_a: None, reponse_service: None, service_en_cours: false,
                a_la_connexion: None, notifications: systeme::Notifications::default(), modele: contenus::Installation::default(),
-               zone: None, fenetre_rapide: None, licence: false, bureau: !rune::extra_args().iter().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script")) }
+               zone: None, fenetre_rapide: None, fenetre_guide: None, licence: false, bureau: !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script")) }
     }
 }
 
@@ -159,14 +161,19 @@ impl Etat {
 
     /// Accueil et réglages : seules leurs propres touches comptent. `None` : ce n'est pas pour eux.
     pub fn touche_reglages(&mut self, e: &KeyEvent, tx: &mut Tx) -> Option<bool> {
+        // Partout : Ctrl Q quitte, Ctrl W ferme la fenêtre (qui se cache si l'icône reste).
+        match e.key {
+            Key::Command('q') => { tx.quit(); return Some(true) }
+            Key::Command('w') => { self.ferme_fenetre(tx); return Some(true) }
+            Key::Function(1) => { self.guide(tx); return Some(true) }
+            _ => {}
+        }
         if !(self.accueil() || self.panneau == Some(Panneau::Reglages)) {
             if e.key != Key::Command(',') { return None }
             self.bascule(Panneau::Reglages);
             return Some(true)
         }
         match (&e.key, e.mods.cmd) {
-            (Key::Command('q'), _) => tx.quit(),
-            (Key::Command('w'), _) => self.ferme_fenetre(tx),
             (Key::Command(','), _) | (Key::Escape, _) if !self.accueil() => {
                 if self.reg.a_retirer.take().is_none() { self.ferme_reglages(tx); }
             }
@@ -190,6 +197,7 @@ impl Etat {
     }
     pub fn ferme_reglages(&mut self, tx: &mut Tx) {
         (self.panneau, self.reg.deplie, self.reg.a_retirer) = (None, None, None);
+        self.reg.deposes.clear();
         self.focus_recherche(tx);
     }
 }

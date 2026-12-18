@@ -76,10 +76,11 @@ pub fn message(t: &Theme, titre: &str, suite: &str, action: Option<El>) -> El {
 fn bas(s: &Etat, t: &Theme, l: f32) -> El {
     let touche = |k: &str, dit: &str| row().gap(6.).items_center().child(row().px(5.).radius(4.).border(1., t.trait_).child(mot(k, theme::PETIT, t.doux))).child(mot(dit, theme::PETIT, t.doux));
     let mut r = row().key("bas").w_full().px(16.).py(5.).gap(16.).items_center().fill(t.panneau).border_sides([1., 0., 0., 0.], t.trait_);
-    if l >= if s.reg.avancement.is_some() { 1250. } else { 820. } { r = r.child(touche("↑ ↓", "document")).child(touche("Entrée", "passage suivant")).child(touche("Ctrl D", "garder")).child(touche("Ctrl B", "carnet")).child(touche("Échap", "effacer")); }
+    let index = crate::carte::ligne(s, t);
+    if l >= if index.is_some() { 1250. } else { 820. } { r = r.child(touche("↑ ↓", "document")).child(touche("Entrée", "passage suivant")).child(touche("Ctrl D", "garder")).child(touche("Ctrl B", "carnet")).child(touche("Échap", "effacer")); }
     let compte = if s.rech.reponse.requete.is_some() { format!("{}{}, {:.0} ms", if s.rech.reponse.environ { "≈ " } else { "" }, pluriel(s.rech.reponse.pages, "page"), s.rech.reponse.ms) }
                  else if s.rech.reponse.vide && s.rech.reponse.docs > 0 { pluriel(s.rech.reponse.docs, "document") } else { String::new() };
-    r.child(el().key("ressort").grow(1.)).children(crate::carte::ligne(s, t))
+    r.child(el().key("ressort").grow(1.)).children(index)
         .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), "Réglages", t).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
 }
 

@@ -1,11 +1,11 @@
 //! Les dossiers lus : le premier lancement, l'onglet « Dossiers », ce qu'on y laisse de côté, et un
 //! dossier déposé sur la fenêtre.
 use crate::dossiers::{self, Dossier, Ordre};
-use crate::etat::Etat;
+use crate::etat::{Etat, Panneau};
 use crate::resultats::Genre;
-use crate::reglages::{aide, case, plein, titre};
+use crate::reglages::{Onglet, aide, case, plein, titre};
 use crate::sante::Souci;
-use crate::textes::texte;
+use crate::textes::{nombre, texte};
 use crate::theme::{self, Theme};
 use crate::vue::{barre, bouton, lien, mot};
 use fouine_crawl::{StoredRules, policy};
@@ -102,7 +102,12 @@ impl Etat {
                 Depot::Rien => {}
             }
         }
-        if !nouveaux.is_empty() { self.ajoute(nouveaux, tx); }
+        if nouveaux.is_empty() { return }
+        // Sur la liste des dossiers, déposer c'est ajouter ; ailleurs, le même geste peut vouloir dire
+        // « cherche là-dedans » : on demande, comme le Swift pour un dépôt sur l'icône du Dock.
+        if self.accueil() || (self.panneau == Some(Panneau::Reglages) && self.reg.onglet == Onglet::Dossiers) { return self.ajoute(nouveaux, tx) }
+        self.reg.deposes = nouveaux;
+        self.reglages_sur(Onglet::Dossiers);
     }
     fn exclut(&mut self, tx: &mut Tx) {
         let Some(id) = self.reg.deplie else { return };
@@ -149,13 +154,27 @@ pub fn accueil(s: &Etat, t: &Theme, l: f32) -> El {
 }
 
 pub fn onglet(s: &Etat, t: &Theme) -> El {
-    let mut dossiers = col().w_full().gap(10.);
+    let mut dossiers = col().w_full().gap(10.).children(demande(s, t));
     for d in s.reg.dossiers.iter().flatten() { dossiers = dossiers.child(dossier(s, d, t)); }
     col().w_full().gap(12.).child(titre(t!("Folders read"), t)).child(aide(t!("Fouine reads these folders without ever modifying them."), t))
         .child(dossiers)
         .child(row().w_full().gap(10.).items_center().flex_wrap().child(bouton("ajouter", t!("Add a folder…"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.choisit_dossier(tx))))
         .child(aide(t!("…or drop folders on the window."), t))
         .child(mot(texte(JAMAIS), theme::PETIT, t.doux).wrap().w_full())
+}
+
+/// « Lire aussi “Thermo” ? » : la question posée après un dépôt hors des dossiers lus.
+fn demande(s: &Etat, t: &Theme) -> Option<El> {
+    let v = &s.reg.deposes;
+    let premier = v.first()?;
+    let nom = premier.file_name().map_or_else(|| policy::display(premier), |n| n.to_string_lossy().into_owned());
+    let question = if v.len() == 1 { t!("Read “{name}” too?", name = nom) } else { t!("Read these {count} folders too?", count = nombre(v.len() as i64)) };
+    Some(col().key("depose").w_full().px(14.).py(12.).gap(8.).radius(7.).border(1.5, t.encre)
+        .child(mot(question, theme::FORT, t.encre).wrap().w_full())
+        .children((v.len() == 1).then(|| mot(policy::display(premier), theme::PETIT, t.doux).truncate_middle()))
+        .child(row().gap(10.).items_center()
+            .child(plein("lire-depose", t!("Read"), t).h(32.).on_press(|s: &mut Etat, tx: &mut Tx| { let v = std::mem::take(&mut s.reg.deposes); s.ajoute(v, tx); }))
+            .child(bouton("non-depose", t!("Cancel"), t).on_press(|s: &mut Etat| s.reg.deposes.clear()))))
 }
 
 fn souci(x: Souci) -> &'static str {

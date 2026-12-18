@@ -71,9 +71,10 @@ pub fn ligne(s: &Etat, t: &Theme) -> Option<El> {
         Statut::Travail { progres: Some(p), .. } => t!("{done} / {total} read", done = nombre(p.fait as i64), total = nombre(p.total as i64)),
         _ => sante::titre(&statut),
     };
-    let mut r = row().key("avancement").role("status").gap(10.).items_center()
-        .child(row().key("etat-index").role("button").focusable(true).gap(10.).items_center().radius(4.).cursor(Cursor::Pointer).hover(t.encre.alpha(0.06))
-            .child(mot(dit, if attention { theme::PETIT_FORT } else { theme::PETIT }, t.encre))
+    // Elle cède la place avant le compte et « Réglages » : son texte se coupe.
+    let mut r = row().key("avancement").role("status").gap(10.).items_center().min_w(0.).shrink()
+        .child(row().key("etat-index").role("button").label(dit.clone()).focusable(true).gap(10.).items_center().min_w(0.).shrink().radius(4.).cursor(Cursor::Pointer).hover(t.encre.alpha(0.06))
+            .child(mot(dit, if attention { theme::PETIT_FORT } else { theme::PETIT }, t.encre).truncate().min_w(0.).shrink())
             .children(match &statut { Statut::Travail { progres, .. } => Some(barre_de(progres.map(|p| p.part()), 96., t)), _ => None })
             .on_press(|s: &mut Etat| s.reglages_sur(Onglet::Index)));
     if let Some(g) = statut.geste().filter(|_| !s.reg.arret) {
@@ -86,7 +87,12 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
     let (auto, sante, statut) = s.statut();
     let mut c = col().w_full().gap(10.).child(titre(t!("What Fouine is doing"), t))
         .child(mot(sante::titre(&statut), theme::FORT, t.encre).wrap().w_full().key("etat"));
-    if let Some(d) = sante::detail(&statut, maintenant()) {
+    // Le Swift lisait les scans sans rien installer ; ici, sans modèle, la file attend pour rien.
+    let sans_lecteur = matches!(statut, Statut::Repos { scans: 1.., .. }) && s.reg.comptes.as_ref().is_some_and(|c| c.sans_lecteur);
+    if sans_lecteur {
+        c = c.child(mot(t!("They wait for the model that reads scans: install it in the Reading tab."), theme::CORPS, t.doux).wrap().w_full().key("detail"))
+            .child(lien("vers-lecture".into(), t!("Go to Reading"), t).self_start().on_press(|s: &mut Etat| s.reg.onglet = Onglet::Contenus));
+    } else if let Some(d) = sante::detail(&statut, maintenant()) {
         let d = if s.reg.arret && statut.travaille() { t!("Stopping: the document being read finishes first.").into() } else { d };
         c = c.child(mot(d, theme::CORPS, t.doux).wrap().w_full().key("detail"));
     }
@@ -95,7 +101,7 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
         if let Some(p) = progres { c = c.child(mot(t!("{done} / {total} documents", done = nombre(p.fait as i64), total = nombre(p.total as i64)), theme::PETIT, t.doux)); }
     }
     if let Some(g) = statut.geste() { c = c.child(row().pt(2.).child(bouton_geste(g, s.reg.arret, t))); }
-    c.child(trait_(t)).child(automatique(s, auto, t)).children(sante_vue(&sante, t)).child(trait_(t)).child(contenu(s, t))
+    c.child(trait_(t)).child(automatique(s, auto, t)).children(sante_vue(&sante, statut.geste(), t)).child(trait_(t)).child(contenu(s, t))
 }
 
 /// L'interrupteur, ce qu'il fait, et ce qu'a répondu le dernier geste.
@@ -124,10 +130,12 @@ fn automatique(s: &Etat, auto: Automatique, t: &Theme) -> El {
     c.children(reponse.map(|m| mot(m, theme::PETIT_FORT, t.encre).wrap().w_full().key("reponse-service")))
 }
 
-/// Les lignes de santé qui ont quelque chose à dire : rien quand tout va bien.
-fn sante_vue(s: &Sante, t: &Theme) -> Option<El> {
-    if s.tout_va_bien() || s.pire() == Gravite::Vert { return None }
-    Some(col().key("sante").w_full().gap(6.).pt(4.).children(s.a_montrer().into_iter().map(|l| {
+/// Les lignes de santé qui ont quelque chose à dire : rien quand tout va bien, ni ce que l'état, plus
+/// haut, dit déjà avec son geste.
+fn sante_vue(s: &Sante, deja: Option<Geste>, t: &Theme) -> Option<El> {
+    let neuve = |l: &sante::Ligne| !(l.gravite == Gravite::Orange && l.geste.is_some() && l.geste == deja);
+    if s.tout_va_bien() || !s.lignes().into_iter().any(|l| neuve(l) && l.gravite == Gravite::Orange) { return None }
+    Some(col().key("sante").w_full().gap(6.).pt(4.).children(s.a_montrer().into_iter().filter(|l| neuve(l)).map(|l| {
         let marque = if l.gravite == Gravite::Vert { "·" } else { "!" };
         row().w_full().gap(8.).items_center().child(mot(marque, theme::FORT, t.encre)).child(mot(sante::phrase(&l.message), theme::PETIT, t.encre).wrap().grow(1.).min_w(0.))
             .children(l.geste.map(|g| lien(format!("sante-{g:?}"), sante::libelle(g), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.geste(g, tx))))

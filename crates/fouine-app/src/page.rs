@@ -139,7 +139,7 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
 
 /// Un bloc Markdown, dans les caractères du livre ; le code en chasse fixe. `pose` donne à chaque
 /// morceau de texte sa clé et ses mots surlignés, dans l'ordre où `markdown::morceaux` les compte.
-fn bloc_md(b: markdown::Bloc, police: TextStyle, t: &Theme, zoom: f32, pose: &mut impl FnMut(El, &str) -> El) -> El {
+pub(crate) fn bloc_md(b: markdown::Bloc, police: TextStyle, t: &Theme, zoom: f32, pose: &mut impl FnMut(El, &str) -> El) -> El {
     use markdown::{Sorte, Style};
     let spans: Vec<Span> = b.styles.iter().map(|(r, st)| {
         let s = Span::new(r.start, r.end);

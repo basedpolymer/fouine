@@ -46,7 +46,8 @@ pub fn demande<'a>(args: impl IntoIterator<Item = &'a str>) -> Demande {
 impl Etat {
     /// Une autre `fouine-app` a été lancée : c'est cette fenêtre qui répond.
     pub fn relance_par(&mut self, l: LaunchArgs, tx: &mut Tx) {
-        let args: Vec<String> = l.args().iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        // `args()` commence après le nom du programme.
+        let args: Vec<String> = l.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let d = demande(args.iter().map(String::as_str));
         if d.rapide { return self.rapide(tx) }
         if !d.requete.is_empty() { self.remplace(&d.requete); }
@@ -199,7 +200,8 @@ impl Etat {
     /// La petite fenêtre de recherche : la même recherche que la grande, en plus court.
     pub fn rapide(&mut self, _tx: &mut Tx) {
         let Some(h) = crate::poignee() else { return };
-        self.rech.saisie.focused = true;
+        // Une recherche neuve : le champ est celui de la grande fenêtre, qui la reprendra.
+        self.remplace("");
         let spec = rune::SharedWindowSpec::new("rapide", "Fouine", (560., 380.), vue_rapide);
         self.reg.fenetre_rapide = Some(h.open_shared_window(spec));
     }

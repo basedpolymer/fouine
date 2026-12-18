@@ -1,0 +1,74 @@
+# Fouine Guide
+
+Fouine reads the documents in the folders you choose, then finds any word in them, down to the page.
+Everything stays on this computer, and none of your files is changed.
+
+## First launch
+
+Tick the folders Fouine should read, or choose another one, or drop folders on the window. Hidden
+files, caches, project dependencies, keys and passwords are never read, even inside a chosen folder.
+
+## Searching
+
+Type a few words in the field at the top. The list on the left gives the documents and the page where
+each passage is; the page itself opens on the right, with the words highlighted.
+
+| Key | What it does |
+|---|---|
+| ↑ ↓ | previous or next document |
+| Return | next passage in the page |
+| Ctrl D | keep the page in the notebook |
+| Ctrl B | show the notebook |
+| Esc | clear the search |
+| Ctrl , | settings |
+| Ctrl W | close the window |
+| Ctrl Q | quit Fouine |
+| F1 | this guide |
+
+Drop a folder that Fouine already reads on the window: the search narrows to it. Drop a folder it
+does not read: Fouine asks before reading it.
+
+## The index
+
+The bottom line speaks only when there is something to say: the index is being updated (with a bar
+and Stop), or something needs you, such as a folder on a disk that is not plugged in. Click it to open
+the Index tab of the settings, which says what Fouine is doing and what the index holds.
+
+**Automatic updates.** Ticked, a small background service (`fouined`, started with your session)
+follows your folders even when Fouine is closed, at the lowest priority. Unticked, the index is
+updated when you ask, or each time Fouine opens if you choose so in General.
+
+## Folders
+
+The Folders tab lists what Fouine reads. For each folder: show it in the file manager, remove it (your
+files stay where they are), read its scanned pages first, and say what to skip: a file name, a kind of
+file (`*.log`) or a folder (`Archives/`). A `.fouineignore` file in a folder is obeyed too.
+
+## Reading
+
+Images, sound and video files, and what is said in them, are read if you wish. Scanned pages and
+speech need a recognition model: install it from the Reading tab, once; it is downloaded from its
+publisher and its fingerprint is checked. Nothing else ever goes out on the network.
+
+## System tray and quick search
+
+With **Keep Fouine in the system tray**, a small icon tells what the index is doing and lets you
+search or open Fouine; closing the window then only hides it. To search from anywhere, bind a key of
+your desktop to the command `fouine-app --quick`: a small window opens, and Return opens Fouine on all
+the results.
+
+## Links and the command
+
+A link `fouine://open?path=/a/b.pdf&page=3` opens a document at its page; `fouine://search?q=words`
+runs a search. The `fouine` command does everything from a terminal: `fouine search`, `fouine status`,
+`fouine doctor`, `fouine help`.
+
+## Your AI assistant
+
+The Assistant tab gives a request to paste into your assistant (Claude, Codex…): it installs Fouine's
+MCP server, which only reads. It never changes the index and never hands over your files.
+
+## When something goes wrong
+
+`fouine-app --self-test` checks, in a terminal, that the index opens, that a search answers and that
+every program Fouine needs is there. `fouine doctor` says more about the folders and the index.

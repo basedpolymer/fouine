@@ -403,6 +403,18 @@ msgstr "…ou dépose des dossiers sur la fenêtre."
 msgid "…or drop folders on this window."
 msgstr "…ou dépose des dossiers sur cette fenêtre."
 
+msgid "Read “{name}” too?"
+msgstr "Lire aussi « {name} » ?"
+
+msgid "Read these {count} folders too?"
+msgstr "Lire aussi ces {count} dossiers ?"
+
+msgid "Read"
+msgstr "Lire"
+
+msgid "Cancel"
+msgstr "Annuler"
+
 # carte.rs : l'onglet Index et la ligne du bas
 
 msgid "Add a folder first: there would be nothing to keep up to date."
@@ -481,6 +493,12 @@ msgid "{n} scanned page read with uncertain letters"
 msgid_plural "{n} scanned pages read with uncertain letters"
 msgstr[0] "{n} page scannée lue avec des lettres incertaines"
 msgstr[1] "{n} pages scannées lues avec des lettres incertaines"
+
+msgid "They wait for the model that reads scans: install it in the Reading tab."
+msgstr "Elles attendent le modèle qui lit les scans : installe-le dans l’onglet Lecture."
+
+msgid "Go to Reading"
+msgstr "Aller à Lecture"
 
 # contenus.rs : l'onglet Lecture
 
@@ -783,3 +801,8 @@ msgstr "« fouine-app --self-test » vérifie, depuis un terminal, que l’i
 
 msgid "The fouine command is missing next to Fouine: {path}"
 msgstr "La commande fouine manque à côté de Fouine : {path}"
+
+# guide.rs : le guide
+
+msgid "Fouine Guide"
+msgstr "Le guide de Fouine"

@@ -11,11 +11,14 @@ use std::path::{Path, PathBuf};
 const PAGE_MCP: &str = "https://basedpolymer.eu/fouine/mcp";
 const SOURCE: &str = "https://github.com/basedpolymer/fouine";
 
-/// La commande `fouine` rangée à côté de ce programme, sinon celle du `PATH`.
+/// La commande `fouine` rangée à côté de ce programme : son nom seul si le `PATH` y mène (un paquet),
+/// son chemin sinon ; à défaut, celle du `PATH`.
 fn commande() -> String {
-    std::env::current_exe().ok().map(|p| p.with_file_name("fouine")).filter(|p| p.is_file())
-        .map_or_else(|| "fouine".into(), |p| cite(&p.to_string_lossy()))
+    let Some(voisine) = std::env::current_exe().ok().map(|p| p.with_file_name("fouine")).filter(|p| p.is_file()) else { return "fouine".into() };
+    let dans_le_path = std::env::var_os("PATH").is_some_and(|v| std::env::split_paths(&v).any(|d| meme_fichier(&d.join("fouine"), &voisine)));
+    if dans_le_path { "fouine".into() } else { cite(&voisine.to_string_lossy()) }
 }
+fn meme_fichier(a: &Path, b: &Path) -> bool { a.canonicalize().ok().is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b)) }
 
 /// Un chemin tel qu'un terminal le lit : entre apostrophes s'il le faut.
 pub fn cite(chemin: &str) -> String {
@@ -40,7 +43,7 @@ pub fn assistant(_s: &Etat, t: &Theme) -> El {
     let texte = demande(&commande());
     col().w_full().gap(10.).child(titre(t!("Your AI assistant"), t))
         .child(aide(t!("To use Fouine with your AI assistant (Claude, Codex, Antigravity…), copy this request and paste it to the assistant."), t))
-        .child(col().w_full().padding(12.).radius(6.).fill(t.bureau).child(mot(texte.clone(), theme::PETIT, t.encre).wrap().w_full().selectable(true)))
+        .child(col().w_full().padding(12.).radius(6.).fill(t.bureau).child(mot(texte.clone(), theme::PETIT, t.encre).wrap_anywhere().w_full().selectable(true)))
         .child(row().gap(8.).child(bouton("copie-demande", t!("Copy the request"), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.copie(texte.clone(), t!("Request copied."), tx))))
         .child(aide(t!("The assistant only reads: it never changes the index, and never receives your files."), t))
 }
@@ -61,6 +64,7 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
         .child(mot("Copyright © 2026 Mathis Demory", theme::PETIT, t.doux))
         .child(aide(t!("Source-available licence: you may read, build and modify Fouine for your own use, or to propose a contribution. You may not redistribute it."), t))
         .child(row().gap(8.).flex_wrap()
+            .child(bouton("ouvre-guide", t!("Fouine Guide"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.guide(tx)))
             .child(bouton("licence", if s.reg.licence { t!("Hide the licence") } else { t!("Read the licence") }, t).on_press(|s: &mut Etat| s.reg.licence ^= true))
             .child(bouton("source", t!("Source code"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.copie(SOURCE.into(), t!("Address copied."), tx))));
     if s.reg.licence {
