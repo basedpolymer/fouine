@@ -52,7 +52,7 @@ fn une_page_enorme_se_raccourcit_et_le_dit() {
 
 #[test]
 fn aucun_outil_ne_depasse_le_plafond_et_rien_n_est_dit_quand_rien_n_est_coupe() {
-    let b = Bench::new(Fixture { documents: 20, pages: 20, page_chars: 6_000, failed: 5, skipped: 5 });
+    let b = Bench::new(Fixture { documents: 20, pages: 20, page_chars: 6_000, failed: 5, skipped: 5, ..Default::default() });
     let mut s = b.server();
     for (tool, args) in [("fouine_status", json!({"include_agent": false})),
                          ("fouine_search", json!({"query": "electrolyse", "limit": 50, "snippet_words": 64})),
