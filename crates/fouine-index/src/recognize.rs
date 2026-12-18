@@ -429,8 +429,7 @@ impl Alone {
             Err(TryLockError::WouldBlock) => {
                 let who = LockHolder::parse(&std::fs::read_to_string(&path).unwrap_or_default()).filter(LockHolder::is_alive)
                     .map_or_else(|| "another program".into(), |h| format!("{} (pid {})", h.role.english(), h.pid));
-                // Le même début que le verrou d'écriture : qui sait attendre l'un attend l'autre.
-                return Err(FouineError::Database(format!("the index is locked: {who} is already reading the scans of this index")));
+                return Err(fouine_core::busy(&format!("{who} is already reading the scans of this index; try again when it is finished")));
             }
             Err(TryLockError::Error(e)) => return Err(fail(e)),
         }
