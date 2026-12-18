@@ -38,6 +38,8 @@ pub struct PageReading {
 }
 
 const MISSING: &str = "this page carries no indexed text — it may be an image waiting for OCR (see `fouine status`)";
+/// La même chose pour un assistant, qui a un outil à la place de la commande.
+pub const ASSISTANT_MISSING: &str = "this page carries no indexed text — it may be an image waiting for OCR (see fouine_status.ocr_queue)";
 
 impl Store {
     /// Le texte d'une page tel qu'il est en base.
@@ -125,14 +127,14 @@ impl Page {
     /// « p. xii », « p. 12 », « 12:40 ».
     pub fn locator(&self) -> String { locator(self.number, self.label.as_deref(), self.place.time_seconds) }
 
-    fn json(&self) -> Value {
+    fn json(&self, missing: &str) -> Value {
         let mut out = json!({"page": self.number, "text": self.text});
         if let Some(l) = &self.label { out["page_label"] = l.as_str().into(); }
         if !self.chapters.is_empty() { out["chapters"] = json!(self.chapters); }
         self.place.add_to(&mut out);
         if self.source != PageSource::Native { out["source"] = source_label(self.source).into(); }
         if let Some(c) = self.ocr_confidence { out["ocr_confidence"] = ((c * 100.0).round() / 100.0).into(); }
-        if !self.has_text { out["note"] = MISSING.into(); }
+        if !self.has_text { out["note"] = missing.into(); }
         if let Some(n) = self.next_offset() { out["next_offset"] = n.into(); out["total_chars"] = self.total_chars.into(); }
         out
     }
@@ -157,25 +159,31 @@ impl PageReading {
         }.to_string()
     }
 
-    pub fn json(&self) -> Value {
-        let mut out = self.page.json();
+    pub fn json(&self) -> Value { self.json_with(MISSING) }
+
+    pub fn text(&self) -> String { self.text_with(MISSING, |n| format!("--offset {n}")) }
+
+    /// `missing` : la note d'une page sans texte, qui dit où regarder.
+    pub fn json_with(&self, missing: &str) -> Value {
+        let mut out = self.page.json(missing);
         out["doc_id"] = self.doc_id.into();
         out["page_count"] = self.page_count.into();
-        if !self.context.is_empty() { out["context"] = self.context.iter().map(Page::json).collect(); }
+        if !self.context.is_empty() { out["context"] = self.context.iter().map(|p| p.json(missing)).collect(); }
         out
     }
 
-    pub fn text(&self) -> String {
+    /// `more` : comment demander la suite d'une page longue, propre à chaque surface.
+    pub fn text_with(&self, missing: &str, more: impl Fn(usize) -> String) -> String {
         let name = Path::new(&self.rel_path).file_name().unwrap_or_default().to_string_lossy();
         let mut lines = vec![format!("[{}] {name} · {}", self.doc_id, self.page.header(self.page_count)), self.page.text.clone()];
-        if !self.page.has_text { lines.push(format!("({MISSING})")); }
+        if !self.page.has_text { lines.push(format!("({missing})")); }
         if let Some(n) = self.page.next_offset() {
-            lines.push(format!("({} characters left: --offset {n})", self.page.total_chars - n));
+            lines.push(format!("({} characters left: {})", self.page.total_chars - n, more(n)));
         }
         for p in &self.context {
             lines.push(format!("--- {}", p.header(0)));
             lines.push(p.text.clone());
-            if !p.has_text { lines.push(format!("({MISSING})")); }
+            if !p.has_text { lines.push(format!("({missing})")); }
         }
         lines.join("\n")
     }

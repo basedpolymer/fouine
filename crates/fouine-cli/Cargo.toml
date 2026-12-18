@@ -17,6 +17,7 @@ fouine-extract.workspace = true
 fouine-index.workspace = true
 fouine-names.workspace = true
 fouine-daemon.workspace = true
+fouine-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 clap = { version = "4", features = ["derive", "wrap_help"] }

@@ -118,6 +118,10 @@ impl Store {
     }
 
     pub fn path(&self) -> &Path { &self.path }
+
+    /// Relue maintenant : un programme plus récent a pu migrer l'index sous un lecteur ouvert.
+    /// Une autre version est refusée avec la même phrase qu'à l'ouverture.
+    pub fn schema_version(&self) -> Result<Option<i64>> { self.read(check_version) }
     pub fn is_read_only(&self) -> bool { self.writer.is_none() }
 
     /// Prend le verrou d'écriture ; il est rendu quand la garde est lâchée.
