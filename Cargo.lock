@@ -986,6 +986,7 @@ dependencies = [
  "fouine-names",
  "jiff",
  "libc",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",
@@ -1044,6 +1045,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+ "tiff",
  "unicode-normalization",
 ]
 
