@@ -31,7 +31,7 @@ specs! {
     EXTRACT_MEDIA = "extract.media", Kind::Bool, "true", "FOUINE_EXTRACT_MEDIA",
         "Index audio and video files: titles, artists, albums, descriptions, lyrics and chapters (enabled by default).";
     EXTRACT_TRANSCRIBE = "extract.transcribe", Kind::Bool, "true", "FOUINE_EXTRACT_TRANSCRIBE",
-        "Transcribe the speech of audio and video files on this computer (enabled by default; needs `extract.media`; nothing is ever sent out).";
+        "Transcribe the speech of audio and video files on this computer (enabled by default, except music: the Music folder, tracks that name an album or an artist; needs `extract.media`; nothing is ever sent out).";
     TRANSCRIBE_MAX_MINUTES = "transcribe.max_minutes", int(1, 600), "120", "FOUINE_TRANSCRIBE_MAX_MINUTES",
         "Longest recording that will be transcribed, in minutes. Beyond it, only the metadata is indexed.";
     AGENT_EXTRACT_JOBS = "agent.extractJobs", int(1, 4), "2", "FOUINE_AGENT_JOBS",
@@ -48,8 +48,8 @@ specs! {
         "Suspend OCR while the machine is hot.";
     AGENT_PAUSE_IN_USE = "agent.pauseWhileInUse", Kind::Bool, "true", "FOUINE_AGENT_PAUSE_IN_USE",
         "Suspend OCR while you are using the computer (keyboard or mouse in the last two minutes, a video playing) or while it is busy.";
-    AGENT_TRANSCRIBE = "agent.transcribe", Kind::Bool, "false", "FOUINE_AGENT_TRANSCRIBE",
-        "Let the background agent also write down the speech of recordings (off by default: a music library would be transcribed too). `fouine ocr` always does.";
+    AGENT_TRANSCRIBE = "agent.transcribe", Kind::Bool, "true", "FOUINE_AGENT_TRANSCRIBE",
+        "Let the background agent also write down the speech of recordings when the computer is idle (on by default; music never is).";
     PINNED_ROOTS = "roots.pinned", Kind::Ids, "", "FOUINE_PINNED_ROOTS",
         "Identifiers of the roots that come first for OCR (their pages go ahead of every other page).";
     NOTIFY_QUEUE_DRAINED = "notifications.onQueueDrained", Kind::Bool, "false", "FOUINE_NOTIFY_QUEUE_DRAINED",
@@ -176,7 +176,7 @@ impl Settings {
     pub fn ids(&self, s: &Spec) -> BTreeSet<i64> { tokens(&self.get(s).0).filter_map(|t| t.parse().ok()).collect() }
     /// Transcrire suppose de lire les enregistrements.
     pub fn transcribes(&self) -> bool { self.bool(&EXTRACT_MEDIA) && self.bool(&EXTRACT_TRANSCRIBE) }
-    /// L'agent ne transcrit qu'à la demande : rien ne distingue encore une conférence d'un disque.
+    /// La musique, elle, n'arrive jamais dans la file des pages à écouter.
     pub fn agent_transcribes(&self) -> bool { self.transcribes() && self.bool(&AGENT_TRANSCRIBE) }
 }
 

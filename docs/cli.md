@@ -484,7 +484,7 @@ Erases the row: the value goes back to the default (or to the environment).
 | `agent.pauseOnLowPower` | boolean | `true` | `FOUINE_AGENT_PAUSE_LOW_POWER` |
 | `agent.pauseOnThermal` | boolean | `true` | `FOUINE_AGENT_PAUSE_ON_THERMAL` |
 | `agent.pauseWhileInUse` | boolean | `true` | `FOUINE_AGENT_PAUSE_IN_USE` |
-| `agent.transcribe` | boolean | `false` | `FOUINE_AGENT_TRANSCRIBE` |
+| `agent.transcribe` | boolean | `true` | `FOUINE_AGENT_TRANSCRIBE` |
 | `roots.pinned` | identifiers | *(empty)* | `FOUINE_PINNED_ROOTS` |
 | `notifications.onQueueDrained` | boolean | `false` | `FOUINE_NOTIFY_QUEUE_DRAINED` |
 | `spotlight.enabled` | boolean | `true` | `FOUINE_SPOTLIGHT` |
@@ -544,7 +544,11 @@ retries as soon as the tool is there.
 
 `extract.transcribe` writes down the speech of media files on this machine;
 nothing is sent anywhere (`requiresOnDeviceRecognition`). It is on by default
-since 1.0.1, and does nothing without `extract.media`. Each ten-minute window
+since 1.0.1, and does nothing without `extract.media`. Music is never written
+down: files in the Music folder (`XDG_MUSIC_DIR`, else `~/Music`), and tracks
+whose tags name an album or an artist, unless their genre says podcast,
+audiobook or speech (an `.m4b` is an audiobook); their note says `not
+transcribed: music…`. Each ten-minute window
 becomes a page of origin `transcript`, in paragraphs headed by their `[mm:ss]`
 timestamp. The languages are those of `ocr.languages`, with no extra key, and the
 dictation language must be installed (System Settings ▸ Keyboard ▸ Dictation)
@@ -575,9 +579,9 @@ thing: the machine is hot.
 
 On Linux, `agent.pauseWhileInUse` (on by default) keeps the agent's recognition for when nobody
 uses the computer, as the compositor tells it (two minutes without keyboard or mouse, no video
-playing), and when the machine is not busy (load under one per processor). `agent.transcribe` (off
-by default) lets the agent write down recordings too: nothing yet tells a lecture from a music
-album. `fouine ocr` does both whatever these say.
+playing), and when the machine is not busy (load under one per processor). `agent.transcribe` (on
+by default) lets the agent write down recordings too, music aside. `fouine ocr` does both whatever
+these say.
 
 ```sh
 fouine config set agent.ocrBudgetMinutes 30
