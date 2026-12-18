@@ -28,7 +28,10 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Le verrou d'écriture ne bloque jamais une lecture ; une lecture ne crée jamais d'index.
 - Licences : pas de GPL ni d'AGPL liée au binaire (`mupdf`, caisse `pdfium`). PDFium passe par
   `pdfium-render`, sa bibliothèque est chargée à l'exécution.
-- PDFium se lit CARACTÈRE PAR CARACTÈRE : `text().all()` coupe des fins de ligne.
+- PDFium se lit CARACTÈRE PAR CARACTÈRE : `text().all()` coupe des fins de ligne. Il suit l'ordre
+  du document : une page en colonnes dessinée ligne à ligne en travers se relit colonne par colonne
+  d'après la place des lettres (les « segments » de PDFium ne la donnent pas). Des colonnes étroites
+  ou à moitié vides restent lues ligne à ligne : c'est un tableau.
 
 - **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet

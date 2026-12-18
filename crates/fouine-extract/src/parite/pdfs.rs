@@ -78,3 +78,22 @@ fn la_lecture_ne_touche_pas_au_fichier() {
     let after = std::fs::metadata(&path).unwrap();
     assert_eq!((before.size(), before.mtime(), before.mtime_nsec()), (after.size(), after.mtime(), after.mtime_nsec()));
 }
+
+/// Deux colonnes de prose dessinées ligne à ligne en travers, sous un titre qui les traverse : lues
+/// colonne par colonne. Le Swift le devait à PDFKit ; PDFium suit l'ordre du document.
+#[test]
+fn deux_colonnes_dessinees_en_travers() {
+    let d = tmp();
+    let left: Vec<String> = (0..20).map(|i| format!("gauche{i} la chromatographie sépare tout")).collect();
+    let right: Vec<String> = (0..20).map(|i| format!("droite{i} enthalpie et entropie du système étudié")).collect();
+    let mut page = vec![(40, 760, "Un titre qui traverse les deux colonnes de cette page imprimée".to_string())];
+    for i in 0..20 { page.push((40, 730 - 16 * i, left[i as usize].clone())); page.push((340, 730 - 16 * i, right[i as usize].clone())); }
+    let text = read(&write(d.path(), "colonnes.pdf", &placed(&[page]))).unwrap().pages[0].text.clone();
+    let at = |w: &str| text.find(w).unwrap_or_else(|| panic!("{w} : {text}"));
+    assert!(at("titre") < at("gauche0") && at("gauche0") < at("gauche19") && at("gauche19") < at("droite0") && at("droite0") < at("droite19"), "{text}");
+    // Un tableau dessiné ligne à ligne reste lu ligne à ligne : ses cellules ne remplissent pas leur colonne.
+    let mut table = vec![];
+    for i in 0..20 { table.push((40, 730 - 16 * i, format!("nom{i}"))); table.push((320, 730 - 16 * i, format!("valeur{i} {}", "x".repeat(i as usize % 9)))); }
+    let text = read(&write(d.path(), "tableau.pdf", &placed(&[table]))).unwrap().pages[0].text.clone();
+    assert!(text.find("nom1").unwrap() < text.find("valeur0").unwrap() || text.find("valeur0").unwrap() < text.find("nom1").unwrap() && text.find("nom1").unwrap() < text.find("valeur1").unwrap(), "{text}");
+}

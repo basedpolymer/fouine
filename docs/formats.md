@@ -28,7 +28,7 @@ pages need `ddjvu` (djvulibre). Nothing else is required.
 
 | Extension | What Fouine reads |
 |---|---|
-| `.pdf` | the text layer, page by page. Pages without one go to text recognition, and pictures inside a page are recognised too. |
+| `.pdf` | the text layer, page by page, columns in reading order even when the file draws them line by line across the page. Words cut at a line end are found whole too. Pages without a text layer go to text recognition, and pictures inside a page are recognised too. |
 | `.docx`, `.xlsx`, `.pptx` | the text, plus the pictures embedded in the file, which go to text recognition. |
 | `.odt`, `.ods`, `.odp` | the text of OpenDocument files, read the same way as their OOXML counterparts. |
 | `.doc`, `.xls`, `.ppt` | the old binary Microsoft formats, fully read. The type is decided on the first bytes, so a `.doc` that is really an RTF or a `.docx` is read as what it is. Password-protected files are skipped, with a reason. |
