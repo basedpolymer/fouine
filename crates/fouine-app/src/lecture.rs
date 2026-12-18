@@ -43,6 +43,8 @@ const SCAN: usize = 100;
 
 pub struct Lecture {
     pub doc: Option<Doc>, pub feuilles: HashMap<u32, Feuille>, tour: u64, demandees: Vec<(u32, u32)>,
+    /// Le moment d'un lien `fouine://…&t=` : document, page, secondes.
+    pub moment: Option<(i64, u32, u32)>,
     pub page: u32, pub zoom: f32, pub haut: f32, pub zone: [f32; 2], pub echelle: Cell<f32>, vise: Option<(u32, f64)>,
     /// Page dont on attend le texte pour amener son passage à l'écran.
     attendu: Option<u32>,
@@ -78,7 +80,7 @@ impl Lecture {
 
 impl Default for Lecture {
     fn default() -> Self {
-        Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], page: 1, zoom: 1., haut: 0., zone: [800., 700.],
+        Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], moment: None, page: 1, zoom: 1., haut: 0., zone: [800., 700.],
                echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None, reserve: vec![] }
     }
 }
@@ -345,6 +347,7 @@ impl Etat {
     fn moment_lu(&self) -> Option<u32> {
         let d = self.lect.doc.as_ref().filter(|d| d.duree)?;
         let page = self.lect.page;
+        if let Some((_, _, t)) = self.lect.moment.filter(|m| m.0 == d.id && m.1 == page) { return Some(t) }
         let debut = crate::transcription::debut(page, d.premiere);
         let Contenu::Texte { pages, .. } = &d.contenu else { return Some(debut) };
         let Some((_, texte)) = pages.get(self.rang(page)).filter(|p| p.0 == page) else { return Some(debut) };
