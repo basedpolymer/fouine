@@ -381,4 +381,70 @@ mod tests {
         assert!(blind.admit(2, None, &|| false));
         assert!(blind.notes()[0].starts_with("thermal guard off"));
     }
+
+    #[test]
+    fn les_seuils_du_garde_fou() {
+        assert_eq!((Governor::REDUCE_BELOW, Governor::SUSPEND_BELOW, Governor::THROTTLED), (70, 50, 2));
+        assert_eq!((Governor::SAMPLE_EVERY, CPU_SPEED_FLOOR), (Duration::from_secs(30), 70));
+        let names: Vec<_> = [Thermal::Nominal, Thermal::Fair, Thermal::Serious, Thermal::Critical].map(Thermal::name).into();
+        assert_eq!(names, ["nominal", "fair", "serious", "critical"]);
+    }
+
+    /// Un préparateur hors quota attend comme pendant une suspension : l'échéance le libère.
+    #[test]
+    fn l_echeance_rend_la_main() {
+        let g = Governor::new(1, || Sample { speed: Some(100), heat: None });
+        let started = Instant::now();
+        assert!(!g.admit(3, Some(Instant::now() + Duration::from_millis(600)), &|| false));
+        assert!(started.elapsed() < Duration::from_secs(5) && g.waited() >= Duration::from_millis(500));
+    }
+
+    /// Les mêmes transitions, lues dans un `/sys` qui change entre deux relevés : bridage, puis
+    /// chaleur d'une puce.
+    #[test]
+    fn le_garde_fou_suit_la_machine() {
+        let d = tempfile::tempdir().unwrap();
+        let m = Machine::at(d.path(), d.path());
+        let speed = |pct: u32| for n in 0..2 {
+            put(d.path(), &format!("devices/system/cpu/cpufreq/policy{n}/scaling_max_freq"), &(40_000 * pct).to_string());
+            put(d.path(), &format!("devices/system/cpu/cpufreq/policy{n}/cpuinfo_max_freq"), "4000000");
+        };
+        let probe = m.clone();
+        let g = Governor::new(4, move || Sample::read(&probe));
+        let step = |g: &Governor| { g.lock().last = None; g.current() };
+        speed(100);
+        assert_eq!(step(&g), (4, false));
+        speed(65);
+        assert_eq!(step(&g), (2, false));
+        speed(45);
+        assert_eq!(step(&g), (2, false), "un relevé sous 50 % ne suffit pas");
+        assert_eq!(step(&g), (2, true), "deux de suite : suspendu");
+        speed(55);
+        assert_eq!(step(&g), (2, false), "repart dès 50 %");
+        speed(100);
+        assert_eq!(step(&g), (4, false));
+        // La chaleur seule : « serious » réduit, « critical » deux fois suspend.
+        put(d.path(), "class/hwmon/hwmon0/name", "coretemp");
+        put(d.path(), "class/hwmon/hwmon0/temp1_max", "90000");
+        put(d.path(), "class/hwmon/hwmon0/temp1_crit", "100000");
+        put(d.path(), "class/hwmon/hwmon0/temp1_input", "92000");
+        assert_eq!(step(&g), (2, false));
+        put(d.path(), "class/hwmon/hwmon0/temp1_input", "101000");
+        assert_eq!(step(&g), (2, false));
+        assert_eq!(step(&g), (2, true));
+        put(d.path(), "class/hwmon/hwmon0/temp1_input", "60000");
+        assert_eq!(step(&g), (4, false));
+        let notes = g.notes();
+        assert!(notes.iter().any(|n| n.contains("coretemp 101 °C (critical)") && n.contains("OCR SUSPENDED")), "{notes:?}");
+        assert_eq!(notes.iter().filter(|n| n.contains("SUSPENDED")).count(), 2, "{notes:?}");
+    }
+
+    /// La machine elle-même : un pourcentage plausible, ou rien (et le garde-fou se désarme).
+    #[test]
+    fn cette_machine() {
+        let m = Machine::at("/sys", "/proc");
+        assert!(m.cpu_speed_limit().is_none_or(|s| (1..=100).contains(&s)));
+        assert!(m.load().is_some_and(|l| l >= 0.0));
+        let _ = (m.on_ac_power(), m.heat());
+    }
 }

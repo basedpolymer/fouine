@@ -90,7 +90,7 @@ pub(crate) fn evaluate(policy: &Policy, p: &Probe) -> Verdict {
             block(format!("thermal state {} ({h})", h.state.name()), &format!("thermal state {}", h.state.name()));
         }
     }
-    if let Some(who) = &p.lock { block(format!("the write lock is held: {who}"), "write lock held by another process"); }
+    if let Some(who) = &p.lock { block(format!("fouine.lock is held by another process: {who}"), "fouine.lock is held by another process"); }
     if !p.unreadable.is_empty() {
         let list = format!("unreadable root(s): {}", p.unreadable.join(", "));
         block(list.clone(), &list);
@@ -108,6 +108,7 @@ pub(crate) fn evaluate(policy: &Policy, p: &Probe) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fouine_core::LockHolder;
     use fouine_engine::machine::Heat;
 
     const STRICT: Policy = Policy { require_ac: true, pause_on_low_power: true, pause_on_thermal: true, pause_while_in_use: true };
@@ -129,7 +130,7 @@ mod tests {
                         unreadable: vec!["Livres".into(), "Cours".into()] };
         let v = evaluate(&STRICT, &p);
         assert_eq!(v.kinds, ["no AC power", "power saver mode is on", "CPU speed limit below floor", "thermal state serious",
-                             "write lock held by another process", "unreadable root(s): Livres, Cours", "the computer is in use", "the computer is busy"]);
+                             "fouine.lock is held by another process", "unreadable root(s): Livres, Cours", "the computer is in use", "the computer is busy"]);
         assert!(v.blockers[2].contains("33%") && !v.signature().contains("33") && v.blockers[3].contains("96 °C"));
         let cooler = evaluate(&STRICT, &Probe { speed: Some(28), ..p.clone() });
         assert_eq!(cooler.signature(), v.signature(), "le pourcentage bouge, la nature non");
@@ -145,5 +146,90 @@ mod tests {
         assert!(STRICT.relaxed().is_empty());
         let s = Settings::load(None);
         assert_eq!(Policy::from(&s), STRICT, "tout est armé d'office");
+    }
+
+    fn put(root: &std::path::Path, rel: &str, value: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, value).unwrap();
+    }
+
+    /// Une machine sur batterie, bridée et brûlante, lue pour de bon : désarmée, la politique ne
+    /// demande rien à ses sondes et ne bloque sur rien.
+    #[test]
+    fn rien_de_la_machine_ne_bloque_une_politique_desarmee() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "class/power_supply/BAT0/type", "Battery");
+        put(d.path(), "class/power_supply/BAT0/status", "Discharging");
+        put(d.path(), "devices/system/cpu/cpufreq/policy0/scaling_max_freq", "1000000");
+        put(d.path(), "devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq", "4000000");
+        put(d.path(), "class/hwmon/hwmon0/name", "k10temp");
+        put(d.path(), "class/hwmon/hwmon0/temp1_input", "99000");
+        put(d.path(), "loadavg", "512.0 1.0 1.0 1/2 3");
+        let m = Machine::at(d.path(), d.path());
+        let asked = std::cell::Cell::new(false);
+        let p = Probe::read(&LOOSE, &m, || { asked.set(true); Some(true) }, LockStatus::Free, vec![]);
+        let v = evaluate(&LOOSE, &p);
+        assert!(v.ok() && v.signature() == "ok" && !asked.get(), "{v:?}");
+        let strict = evaluate(&STRICT, &Probe::read(&STRICT, &m, || Some(false), LockStatus::Free, vec![]));
+        assert_eq!(strict.kinds[..3], ["no AC power", "CPU speed limit below floor", "thermal state serious"], "{strict:?}");
+    }
+
+    /// Les deux conditions qui ne se désarment pas : une racine illisible ne donnerait que des
+    /// échecs, et chacune est nommée.
+    #[test]
+    fn des_racines_illisibles_bloquent_toujours_et_sont_nommees() {
+        let v = evaluate(&LOOSE, &Probe { on_ac: true, unreadable: vec!["Livres".into(), "Cours".into()], ..Default::default() });
+        assert_eq!(v.blockers, ["unreadable root(s): Livres, Cours"]);
+    }
+
+    /// Le verrou tenu par un autre bloque ; tenu par le démon lui-même, non.
+    #[test]
+    fn le_verrou_d_un_autre_bloque_le_sien_non() {
+        let other = LockHolder { pid: 1, role: fouine_core::LockRole::Cli, since: jiff::Timestamp::now() };
+        let p = Probe::read(&LOOSE, &Machine::default(), || None, LockStatus::Held(other.clone()), vec![]);
+        let v = evaluate(&LOOSE, &p);
+        assert_eq!(v.kinds, ["fouine.lock is held by another process"]);
+        assert!(v.blockers[0].starts_with("fouine.lock is held by another process: ") && v.blockers[0].contains("pid 1"), "{v:?}");
+        let mine = LockHolder { pid: std::process::id() as i32, ..other.clone() };
+        assert!(evaluate(&LOOSE, &Probe::read(&LOOSE, &Machine::default(), || None, LockStatus::Held(mine), vec![])).ok());
+        // Un nom laissé par un mort, ou rien : le verrou est libre.
+        for free in [LockStatus::Free, LockStatus::Stale(other)] {
+            assert!(evaluate(&LOOSE, &Probe::read(&LOOSE, &Machine::default(), || None, free, vec![])).ok());
+        }
+    }
+
+    /// La politique vient des réglages en base ; ce qui est désarmé se dit.
+    #[test]
+    fn la_politique_vient_des_reglages() {
+        let d = tempfile::tempdir().unwrap();
+        let store = fouine_core::Store::open(&d.path().join("fouine.db")).unwrap();
+        assert!(Policy::from(&Settings::load(Some(&store))).relaxed().is_empty());
+        store.set_setting("agent.requireAC", "false").unwrap();
+        store.set_setting("agent.pauseOnThermal", "false").unwrap();
+        let loose = Policy::from(&Settings::load(Some(&store)));
+        assert_eq!((loose.require_ac, loose.pause_on_low_power, loose.pause_on_thermal), (false, true, false));
+        assert_eq!(loose.relaxed(), ["AC power not required", "thermal guard turned off"]);
+    }
+
+    /// La signature décide de reparler au journal : la même pour deux verdicts pareils, une autre
+    /// dès que la nature change.
+    #[test]
+    fn la_signature_est_stable_et_discriminante() {
+        let v = |roots: &[&str]| evaluate(&LOOSE, &Probe { on_ac: true, unreadable: roots.iter().map(|r| (*r).into()).collect(), ..Default::default() });
+        assert_eq!(v(&["Livres"]).signature(), v(&["Livres"]).signature());
+        assert_ne!(v(&["Livres"]).signature(), v(&["Cours"]).signature());
+        assert_ne!(v(&["Livres"]).signature(), v(&[]).signature());
+        assert_eq!(v(&[]).signature(), "ok");
+    }
+
+    /// Le plancher est une constante, pas un réglage ; un relevé à 70 % passe, à 69 % non.
+    #[test]
+    fn le_plancher_est_de_soixante_dix() {
+        let at = |speed| evaluate(&STRICT, &Probe { speed: Some(speed), ..calm() });
+        assert!(at(70).ok());
+        assert_eq!(at(69).blockers, ["CPU speed limit 69% (< 70%)"]);
+        let hot = |state| evaluate(&STRICT, &Probe { heat: Some(Heat { state, sensor: "x".into(), celsius: 50.0 }), ..calm() }).ok();
+        assert_eq!([Thermal::Nominal, Thermal::Fair, Thermal::Serious, Thermal::Critical].map(hot), [true, true, false, false]);
     }
 }
