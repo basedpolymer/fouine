@@ -82,6 +82,12 @@ pub fn sans_reperes(texte: &str, marques: &[Range<usize>]) -> (String, Vec<Range
     (sortie, marques)
 }
 
+/// Ce moment tombe-t-il dans cette page ? Un moment venu d'ailleurs (un lien) n'y vaut que s'il
+/// est entre son premier repère et la fin de sa fenêtre.
+pub fn couvre(texte: &str, secondes: u32) -> bool {
+    reperes(texte).first().is_some_and(|(debut, _)| secondes >= *debut && secondes < debut + FENETRE)
+}
+
 /// Le moment écrit comme dans la transcription : « 00:41 », « 1:02:40 ».
 pub fn moment(s: u32) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }
@@ -119,6 +125,14 @@ mod tests {
         assert_eq!(tete("[05:00] bonjour", None, 0), 300);
         assert_eq!(tete("Title: Cours", None, 42), 42);
         assert_eq!((moment(0), moment(760), moment(3760)), ("00:00".into(), "12:40".into(), "1:02:40".into()));
+    }
+
+    #[test]
+    fn un_moment_ne_vaut_que_dans_sa_page() {
+        let page = "[10:00] bonjour\n\n[10:41] la suite";
+        assert!(couvre(page, 600) && couvre(page, 1_100));
+        assert!(!couvre(page, 1_200) && !couvre(page, 0));
+        assert!(!couvre("sans repère", 0));
     }
 
     #[test]

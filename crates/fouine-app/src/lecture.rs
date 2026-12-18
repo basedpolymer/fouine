@@ -347,10 +347,11 @@ impl Etat {
     fn moment_lu(&self) -> Option<u32> {
         let d = self.lect.doc.as_ref().filter(|d| d.duree)?;
         let page = self.lect.page;
-        if let Some((_, _, t)) = self.lect.moment.filter(|m| m.0 == d.id && m.1 == page) { return Some(t) }
         let debut = crate::transcription::debut(page, d.premiere);
         let Contenu::Texte { pages, .. } = &d.contenu else { return Some(debut) };
         let Some((_, texte)) = pages.get(self.rang(page)).filter(|p| p.0 == page) else { return Some(debut) };
+        // Le moment d'un lien, s'il tombe dans cette page ; sinon le passage trouvé.
+        if let Some((_, _, t)) = self.lect.moment.filter(|m| m.0 == d.id && m.1 == page && crate::transcription::couvre(texte, m.2)) { return Some(t) }
         Some(crate::transcription::tete(texte, d.formes.dans(texte).first().map(|r| r.start), debut))
     }
     /// Le lecteur du bureau, à ce moment de l'enregistrement.

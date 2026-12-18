@@ -319,8 +319,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let premiere = ecoutees.iter().copied().min().unwrap_or(1);
     let contenu = if pdf { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
-        let e = d.ext.as_str();
-        Contenu::Texte { pages, mise: if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown } else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
+        Contenu::Texte { pages, mise: mise(&d.ext, duree) }
     };
     Ok((Doc {
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
@@ -351,8 +350,33 @@ fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<Strin
 
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",
     "json", "toml", "yaml", "yml", "xml", "css", "scss", "sql", "ini", "conf", "csv", "tsv"];
+/// Comment se met en page un document qui n'est pas dessiné (le Swift : `PreviewRouting`).
+fn mise(ext: &str, duree: bool) -> Mise {
+    let e = ext.to_lowercase();
+    let e = e.as_str();
+    if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown }
+    else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code }
+    else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee }
+}
 const MARKDOWN: [&str; 4] = ["md", "markdown", "mkd", "mdx"];
 const PARAGRAPHES: [&str; 14] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "xlsx", "xls", "ods", "ipynb"];
 
 /// Les mots tapés, pour surligner même ce que le moteur n'a pas marqué (titre, faute tolérée).
 pub fn mots_tapes(texte: &str) -> Vec<String> { explain::words_of(texte).into_iter().map(|w| w.text).collect() }
+
+#[cfg(test)]
+mod tests {
+    use super::{Mise, mise};
+
+    #[test]
+    fn chaque_document_a_sa_mise_en_page() {
+        // Les fichiers techniques en chasse fixe, colorés s'ils ont un langage.
+        for e in ["swift", "py", "yaml", "tex", "json", "sh", "RS"] { assert!(matches!(mise(e, false), Mise::Code), "{e}"); }
+        for e in ["md", "MD", "markdown"] { assert!(matches!(mise(e, false), Mise::Markdown), "{e}"); }
+        for e in ["epub", "docx", "html"] { assert!(matches!(mise(e, false), Mise::Paragraphes), "{e}"); }
+        assert!(matches!(mise("txt", false), Mise::Coupee));
+        // Une parole mise par écrit, quelle que soit l'extension.
+        assert!(matches!(mise("m4a", true), Mise::Transcription));
+        assert!(matches!(mise("md", true), Mise::Transcription));
+    }
+}
