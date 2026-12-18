@@ -7,6 +7,7 @@ use crate::moteur::{Contenu, Doc, Mise};
 use crate::theme::{self, Theme};
 use crate::textes::nombre;
 use crate::vue::{barre, bouton, marques, message, mot};
+use std::collections::HashMap;
 use std::ops::Range;
 use rune::tok::TextStyle;
 use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Span, Tx, col, el, positioned_text, rich, row};
@@ -269,6 +270,19 @@ fn blocs(texte: &str, mise: Mise) -> Vec<String> {
 /// Le livre entier sur un côté : ses chapitres, et un trait par page touchée.
 const LARGEUR_BANDE: f32 = 30.;
 
+/// Les occurrences par page, moyennées sur une fenêtre d'un soixantième du livre : le trait d'une
+/// page dit où le sujet se concentre, pas le hasard d'une page. À dix pages, chaque page compte seule.
+fn lissee(comptes: &HashMap<u32, u32>, n: u32) -> Vec<f32> {
+    let r = (n / 120) as usize;
+    let mut cumul = vec![0u64; n as usize + 2];
+    for p in 1..=n as usize { cumul[p] = cumul[p - 1] + u64::from(comptes.get(&(p as u32)).copied().unwrap_or(0)); }
+    (0..=n as usize).map(|p| {
+        if p == 0 { return 0. }
+        let (a, b) = (p.saturating_sub(r).max(1), (p + r).min(n as usize));
+        (cumul[b] - cumul[a - 1]) as f32 / (b + 1 - a) as f32
+    }).collect()
+}
+
 fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
     let n = d.n.max(1) as f32;
     let y = |p: u32| (p.saturating_sub(1)) as f32 / n;
@@ -279,18 +293,18 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
         let fin = bornes.get(i + 1).copied().unwrap_or(d.n + 1);
         el().absolute(0., y(*p) * h).w_full().h(((y(fin) - y(*p)) * h - 2.).max(1.)).radius(2.).fill(t.papier)
     });
-    // La densité : chaque trait est aussi long que sa page compte d'occurrences. Au plus un trait par
-    // pixel, qui additionne ses pages : un gros livre en aurait des milliers.
     let epais = (h / n - 2.).clamp(2., 14.);
-    let mut seaux: Vec<(f32, u32)> = vec![];
+    let densite = lissee(&d.densite, d.n);
+    // Au plus un trait par pixel, le plus dense de ses pages : un gros livre en aurait des milliers.
+    let mut seaux: Vec<(f32, f32)> = vec![];
     for p in &d.touches {
-        let (v, c) = ((y(*p) * h).round(), d.densite.get(p).copied().unwrap_or(0));
-        match seaux.last_mut() { Some((w, k)) if v - *w < 1. => *k += c, _ => seaux.push((v, c)) }
+        let (v, c) = ((y(*p) * h).round(), densite.get(*p as usize).copied().unwrap_or(0.));
+        match seaux.last_mut() { Some((w, k)) if v - *w < 1. => *k = k.max(c), _ => seaux.push((v, c)) }
     }
-    let plus = seaux.iter().map(|x| x.1).max().unwrap_or(0);
-    // La racine carrée garde visibles les pages qui n'en ont qu'une à côté de celles qui en ont cent ;
-    // avant que le compte n'arrive, tous les traits sont pleins.
-    let longueur = move |c: u32| if plus == 0 { LARGEUR_BANDE } else { 5. + (LARGEUR_BANDE - 5.) * (c as f32 / plus as f32).sqrt() };
+    let plus = seaux.iter().map(|x| x.1).fold(0., f32::max);
+    // Chaque page touchée garde son trait ; sa longueur dit la densité autour d'elle. Avant que le
+    // compte n'arrive, tous les traits sont pleins.
+    let longueur = move |c: f32| if plus <= 0. { LARGEUR_BANDE } else { 5. + (LARGEUR_BANDE - 5.) * c / plus };
     let traits = seaux.into_iter().map(|(v, c)| el().absolute(0., v).w(longueur(c)).h(epais).fill(t.surligneur));
     // À la souris seulement : le clavier a déjà Page précédente, Page suivante et Entrée.
     let bande = el().key("bande").role("group").label(t!("Document outline: page {page} of {count}", page = s.lect.page, count = d.n)).w(LARGEUR_BANDE).h(h).cursor(Cursor::Pointer).children(segments)
@@ -339,6 +353,19 @@ pub fn citer(s: &Etat, t: &Theme, boite: El) -> El {
 #[cfg(test)]
 mod tests {
     use super::Mise;
+    use std::collections::HashMap;
+    #[test]
+    fn la_densite_se_lisse_sur_un_gros_livre_pas_sur_un_petit() {
+        let petit: HashMap<u32, u32> = [(2, 4), (5, 1)].into();
+        assert_eq!(super::lissee(&petit, 10)[1..].to_vec(), [0., 4., 0., 0., 1., 0., 0., 0., 0., 0.]);
+        // Un chapitre dense au milieu d'un livre de 1 200 pages : une occurrence par page partout,
+        // dix dans les pages 500 à 599. Le profil monte au chapitre, et reste plat ailleurs.
+        let gros: HashMap<u32, u32> = (1..=1200).map(|p| (p, if (500..600).contains(&p) { 10 } else { 1 })).collect();
+        let l = super::lissee(&gros, 1200);
+        assert_eq!((l[100], l[550], l[1100]), (1., 10., 1.));
+        assert!(l[495] > 1. && l[495] < 10.);
+    }
+
     #[test]
     fn paragraphes_recolles_mais_pas_les_vers() {
         let long = "une ligne assez longue pour venir d’un paragraphe coupé au bord de la page";
