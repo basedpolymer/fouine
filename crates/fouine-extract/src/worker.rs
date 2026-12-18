@@ -87,8 +87,14 @@ impl WorkerPool {
     }
 
     fn ask(&self, path: &Path, ext: &str, task: Task, stop: &(dyn Fn() -> bool + Sync)) -> Result<(Answer, Vec<u8>)> {
+        // La phrase du Swift ; l'image et le son relèvent de la reconnaissance.
+        let (what, ocr) = match task { Task::Text | Task::Media => ("reading", false), Task::Image(_) => ("rendering", true), Task::Sound(..) => ("decoding the sound of", true) };
+        let limit = self.timeout.unwrap_or_else(|| deadline(path, ext, matches!(task, Task::Image(_))));
+        let late = |limit: Duration| {
+            let message = format!("deadline exceeded ({} s): {what} {}", shown(limit), crate::tool::name(path));
+            if ocr { FouineError::Ocr(message) } else { FouineError::Extraction(message) }
+        };
         let request = Request { path: path.into(), ext: ext.into(), options: self.options.clone(), task };
-        let limit = self.timeout.unwrap_or_else(|| deadline(path));
         let (slot, mut reader) = Slot::take(self, stop)?;
         for attempt in 0.. {
             let mut current = match reader.take() {
@@ -101,7 +107,7 @@ impl WorkerPool {
                     return answer.map(|a| (a, bytes));
                 }
                 Err(Failure::Cancelled) => return Err(FouineError::Cancelled),
-                Err(Failure::Late(d)) => return Err(FouineError::Extraction(format!("reading gave up after {} s", d.as_secs()))),
+                Err(Failure::Late(d)) => return Err(late(d)),
                 // Un lecteur déjà servi est peut-être tombé d'un document précédent : une seconde chance.
                 Err(Failure::Died(_)) if attempt == 0 && current.served > 1 => {}
                 Err(Failure::Died(why)) => return Err(FouineError::Extraction(format!("the reader died on this document ({why})"))),
@@ -138,10 +144,23 @@ impl Drop for Slot<'_> {
     }
 }
 
-/// Deux minutes, plus deux secondes par Mio, trente minutes au plus. `FOUINE_READ_TIMEOUT`
-/// (secondes) la force ; une valeur nulle ou illisible ne désarme pas la garde.
-fn deadline(path: &Path) -> Duration {
-    let forced = std::env::var("FOUINE_READ_TIMEOUT").ok().and_then(|v| v.parse().ok()).filter(|s| *s > 0);
+/// Un budget lu dans l'environnement, en secondes. Vide, illisible, nul ou négatif ne compte pas :
+/// une faute de frappe ne désarme pas la garde (`Deadline.seconds` du Swift).
+pub fn seconds_from(raw: Option<&str>) -> Option<f64> { raw?.trim().parse::<f64>().ok().filter(|s| s.is_finite() && *s > 0.0) }
+
+/// Deux minutes, plus deux secondes par Mio, trente minutes au plus. Le Swift comptait les pages
+/// d'un PDF ; le parent ne les connaît pas avant la lecture, la taille en tient lieu. Les variables
+/// du Swift la forcent : `FOUINE_PDF_TIMEOUT` pour lire un PDF, `FOUINE_RENDER_TIMEOUT` pour l'image
+/// d'une page, `FOUINE_READ_TIMEOUT` pour tout le reste.
+pub fn deadline(path: &Path, ext: &str, rendering: bool) -> Duration {
+    let var = |name: &str| seconds_from(std::env::var(name).ok().as_deref());
+    let own = match (rendering, ext) { (true, _) => var("FOUINE_RENDER_TIMEOUT"), (false, "pdf") => var("FOUINE_PDF_TIMEOUT"), _ => None };
     let mib = std::fs::metadata(path).map_or(0, |m| m.len() >> 20);
-    Duration::from_secs(forced.unwrap_or((120 + 2 * mib).min(1_800)))
+    own.or_else(|| var("FOUINE_READ_TIMEOUT")).map_or(Duration::from_secs((120 + 2 * mib).min(1_800)), Duration::from_secs_f64)
+}
+
+/// `DeadlineExceeded.format` : une décimale sous la seconde.
+fn shown(limit: Duration) -> String {
+    let s = limit.as_secs_f64();
+    if s < 1.0 { format!("{s:.1}") } else { format!("{}", s.round() as u64) }
 }

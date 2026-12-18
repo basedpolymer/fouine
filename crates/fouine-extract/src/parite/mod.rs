@@ -4,8 +4,14 @@
 use fouine_core::{Extraction, Result};
 use std::{io::Write, path::{Path, PathBuf}};
 
+#[path = "../../tests/aide/pdf.rs"]
+mod pdf;
+#[allow(unused_imports)]
+pub use pdf::{filler, pdf};
+
 mod archives;
 mod corpus;
+mod echeances;
 
 pub fn tmp() -> tempfile::TempDir { tempfile::tempdir().unwrap() }
 
@@ -56,43 +62,6 @@ pub fn xml(body: &str) -> String { format!("<?xml version=\"1.0\" encoding=\"UTF
 /// `Fixtures.pngBytes` : la signature PNG et un octet témoin.
 pub fn png(marker: u8) -> Vec<u8> { vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, marker] }
 
-/// `Fixtures.filler`.
-pub fn filler(marker: &str, lines: usize) -> Vec<String> {
-    (0..lines).map(|i| format!("{marker} ligne {i} chromatographie enthalpie polymere azote")).collect()
-}
-
-/// `Fixtures.makePDF` : Helvetica 12, une ligne tous les 16 points depuis le haut.
-pub fn pdf(pages: &[Vec<String>]) -> Vec<u8> {
-    let font = 3 + 2 * pages.len();
-    let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string(),
-                           format!("<</Type/Pages/Kids[{}]/Count {}>>", (0..pages.len()).map(|i| format!("{} 0 R", 3 + 2 * i)).collect::<Vec<_>>().join(" "), pages.len())];
-    for (i, lines) in pages.iter().enumerate() {
-        let mut show = String::from("BT /F1 12 Tf");
-        let mut y = 740;
-        for line in lines {
-            // WinAnsi : les lettres accentuées en octal.
-            let text: String = line.chars().map(|c| match c {
-                '(' | ')' | '\\' => format!("\\{c}"),
-                c if c.is_ascii() => c.to_string(),
-                c => format!("\\{:03o}", u32::from(c).min(255)),
-            }).collect();
-            show.push_str(&format!(" 1 0 0 1 40 {y} Tm ({text}) Tj"));
-            y -= 16;
-            if y < 40 { break }
-        }
-        show.push_str(" ET");
-        objects.push(format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {} 0 R/Resources<</Font<</F1 {font} 0 R>>>>>>", 4 + 2 * i));
-        objects.push(format!("<</Length {}>>stream\n{show}\nendstream", show.len()));
-    }
-    objects.push("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".into());
-    let (mut out, mut offsets) = (String::from("%PDF-1.4\n"), Vec::new());
-    for (i, o) in objects.iter().enumerate() { offsets.push(out.len()); out.push_str(&format!("{} 0 obj{o}endobj\n", i + 1)); }
-    let start = out.len();
-    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
-    for o in offsets { out.push_str(&format!("{o:010} 00000 n \n")); }
-    out.push_str(&format!("trailer<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1));
-    out.into_bytes()
-}
 
 /// Le texte de toutes les pages, bout à bout.
 pub fn joined(e: &Extraction) -> String { e.pages.iter().map(|p| p.text.as_str()).collect() }

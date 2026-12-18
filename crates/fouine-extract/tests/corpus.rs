@@ -1,14 +1,11 @@
 //! Le corpus du dépôt, lu par de vrais processus lecteurs, contre son manifeste.
 use fouine_core::{Extraction, FouineError, Result};
 use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
-use std::path::{Path, PathBuf};
-use unicode_normalization::UnicodeNormalization;
+use std::path::Path;
 
-/// L'exemple `lire`, que `cargo test` construit avec les tests, sait être un lecteur.
-fn reader() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors().map(|d| d.join("examples/lire")).find(|p| p.is_file()).expect("exemple `lire` construit")
-}
+mod aide;
+use aide::{reader, script};
+use unicode_normalization::UnicodeNormalization;
 
 fn fold(s: &str) -> String {
     let plain: String = s.nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).collect();
@@ -58,14 +55,6 @@ fn le_manifeste_est_tenu() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
-
 #[test]
 fn un_lecteur_bloque_ou_mort_ne_bloque_pas_la_passe() {
     let dir = tempfile::tempdir().unwrap();
@@ -87,18 +76,6 @@ fn un_lecteur_bloque_ou_mort_ne_bloque_pas_la_passe() {
     let pool = WorkerPool::new(&reader(), 1, ExtractOptions::default()).unwrap();
     for _ in 0..3 { assert_eq!(pool.extract(&doc, "txt", &|| false).unwrap().pages[0].text, "bonjour"); }
     assert_eq!(pool.extract(&doc, "xyz", &|| false), Err(FouineError::Unsupported { ext: "xyz".into() }));
-}
-
-#[test]
-fn echeance() {
-    let dir = tempfile::tempdir().unwrap();
-    let doc = dir.path().join("a.txt");
-    std::fs::write(&doc, "bonjour").unwrap();
-    let pool = WorkerPool::new(&script(dir.path(), "lent", "sleep 60"), 1, ExtractOptions::default()).unwrap()
-        .with_timeout(std::time::Duration::from_millis(300));
-    // Le message nomme la limite posée, pas le temps écoulé : la charge de la machine n'y change rien.
-    let late = pool.extract(&doc, "txt", &|| false);
-    assert_eq!(late, Err(FouineError::Extraction("reading gave up after 0 s".into())));
 }
 
 /// Un PDF de deux pages en chiffres romains, dont le plan tourne en rond.
