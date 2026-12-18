@@ -19,7 +19,39 @@ pub fn clusters(s: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Longueur perçue : « é » compte pour un, quelle que soit son écriture.
-pub fn char_count(s: &str) -> usize { clusters(s).count() }
+///
+/// La passe la calcule pour chaque page, sur le fil qui écrit l'index : les morceaux sous U+0300
+/// (premier octet sous 0xCC) se comptent octet par octet, un caractère par graphème sauf `\r\n`.
+/// Seul ce qui entoure un caractère plus haut passe par l'analyse Unicode, entre deux limites
+/// sûres : deux caractères simples voisins, qui ne sont pas `\r\n`, ne se lient jamais.
+pub fn char_count(s: &str) -> usize {
+    let b = s.as_bytes();
+    let simple = |r: &[u8]| {
+        let pairs = if r.contains(&b'\r') { r.windows(2).filter(|w| *w == b"\r\n").count() } else { 0 };
+        r.len() - r.iter().filter(|&&x| (x as i8) < -64).count() - pairs
+    };
+    let (mut n, mut at) = (0, 0);
+    while let Some(high) = b[at..].iter().position(|&x| x >= 0xCC).map(|i| at + i) {
+        // Le caractère d'avant peut porter celui-ci : la limite sûre est avant lui (avant `\r\n`).
+        let mut from = high;
+        if from > at {
+            from -= 1;
+            while from > at && b[from] & 0xC0 == 0x80 { from -= 1; }
+            if b[from] == b'\n' && from > at && b[from - 1] == b'\r' { from -= 1; }
+        }
+        n += simple(&b[at..from]);
+        let mut to = b.len();
+        let mut before: Option<char> = None;
+        for (i, c) in s[high..].char_indices() {
+            let low = |c: char| (c as u32) < 0x300;
+            if before.is_some_and(|p| low(p) && low(c) && !(p == '\r' && c == '\n')) { to = high + i; break }
+            before = Some(c);
+        }
+        n += s[from..to].graphemes(true).count();
+        at = to;
+    }
+    n + simple(&b[at..])
+}
 
 /// Les `n` premiers graphèmes.
 pub fn prefix(s: &str, n: usize) -> &str { &s[..clusters(s).take(n).map(str::len).sum()] }
@@ -88,6 +120,21 @@ mod tests {
         assert_eq!(prefix("e\u{301}te\u{301}", 2), "e\u{301}t");
         for s in ["", "a", "naïve e\u{301}\r\n🇫🇷👩\u{200d}🔬x", "\r\r\n\n"] {
             assert!(clusters(s).eq(s.graphemes(true)), "{s:?}");
+        }
+    }
+    /// Le compte rapide tombe juste sur des mélanges tirés au hasard : retours de ligne, marques
+    /// combinantes, préfixe arabe, jointure d'emoji, drapeaux, hangul, © (pictogramme).
+    #[test]
+    fn le_compte_rapide_suit_l_analyse_unicode() {
+        let palette = ['a', 'é', '\r', '\n', ' ', '\u{301}', '\u{600}', '\u{200d}', '👩', '🔬', '🇫', '🇷', 'ᄀ', 'ᅡ', '©', '’', 'ж', '\u{94d}', 'क'];
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..20_000 {
+            let len = (seed % 12) as usize;
+            let s: String = (0..len).map(|_| {
+                seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+                palette[(seed % palette.len() as u64) as usize]
+            }).collect();
+            assert_eq!(char_count(&s), s.graphemes(true).count(), "{s:?}");
         }
     }
     #[test]
