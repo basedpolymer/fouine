@@ -22,8 +22,9 @@ const PER_DOC: i64 = schema::PAGES_PER_DOC;
 /// Les pages trouvées se lisent en quatre tranches, à partir de tant de pages dans l'index.
 const SCAN_READERS: i64 = 4;
 const SCAN_SPLIT_FROM: i64 = 20_000;
-/// Pages trouvées dans le premier quart au-delà desquelles les autres se lisent en parallèle.
-const SCAN_PARALLEL_FROM: usize = 500;
+/// Pages trouvées au-delà desquelles le reste se lit en parallèle : en deçà, des fils et des
+/// lecteurs neufs (ceux d'une commande d'un coup) coûtent plus que bm25 ne gagne.
+pub(super) const SCAN_PARALLEL_FROM: usize = 2000;
 const SCAN_CUTS_KEPT: std::time::Duration = std::time::Duration::from_secs(300);
 /// Les extraits se partagent entre au plus quatre lecteurs, trois pages au moins chacun.
 const SNIPPET_READERS: usize = 4;
@@ -523,23 +524,22 @@ impl Branch {
                from: format!("FROM page_fts{} WHERE page_fts MATCH ?{}", filter.join, filter.sql),
                args: std::iter::once(Value::Text(fts.into())).chain(filter.args.iter().cloned()).collect() }
     }
-    /// Dans l'ordre des rowid, celui de FTS5. bm25 coûte une lecture par page trouvée : quand
-    /// le premier quart de l'index en donne beaucoup, la lecture s'y arrête et les trois autres
-    /// se lisent en parallèle, remis bout à bout. Le score ne change pas (FTS5 compte l'IDF sur
-    /// toute la table) ; une recherche légère, elle, reste une seule lecture.
+    /// Dans l'ordre des rowid, celui de FTS5. bm25 coûte une lecture par page trouvée : passé
+    /// `SCAN_PARALLEL_FROM` pages, la lecture s'arrête et le reste se lit en tranches parallèles,
+    /// remises bout à bout. Le score ne change pas (FTS5 compte l'IDF sur toute la table) ; une
+    /// recherche plus légère reste une seule lecture, sans coupes à calculer.
     fn rows(&self, db: &Store, c: &Connection) -> Result<Vec<Row>> {
-        let cuts = if self.split { db.scan_cuts(c)? } else { vec![] };
+        if !self.split { return Ok(self.scan(c, None, None)?.0) }
         // Un préfixe vaut des centaines de mots : tout en parallèle d'emblée.
         let prefix = matches!(self.args.first(), Some(Value::Text(t)) if t.contains('*'));
-        let (mut rows, starts) = match cuts.first() {
-            None => return self.scan(c, None, None).map(|r| r.0),
-            Some(_) if prefix => (Vec::new(), std::iter::once(i64::MIN).chain(cuts.iter().copied()).collect::<Vec<_>>()),
-            Some(&first) => match self.scan(c, None, Some(first))? {
+        let (mut rows, from) = if prefix { (Vec::new(), i64::MIN) } else {
+            match self.scan(c, None, Some(SCAN_PARALLEL_FROM))? {
                 (rows, false) => return Ok(rows),
-                (rows, true) => (rows, cuts),
-            },
+                (rows, true) => { let at = rows.last().map_or(0, |r| r.doc * PER_DOC + r.page as i64); (rows, at + 1) }
+            }
         };
-        let ends: Vec<i64> = starts.iter().skip(1).map(|c| c - 1).chain([i64::MAX]).collect();
+        let starts: Vec<i64> = std::iter::once(from).chain(db.scan_cuts(c)?.into_iter().filter(|&k| k > from)).collect();
+        let ends: Vec<i64> = starts.iter().skip(1).map(|k| k - 1).chain([i64::MAX]).collect();
         let ranges: Vec<(i64, i64)> = starts.into_iter().zip(ends).collect();
         std::thread::scope(|s| {
             let others: Vec<_> = ranges[1..].iter().map(|&r| s.spawn(move || db.read(|c| self.scan(c, Some(r), None)))).collect();
@@ -549,23 +549,20 @@ impl Branch {
         })
     }
 
-    /// `stop` : arrivée à ce rowid avec déjà `SCAN_PARALLEL_FROM` pages, la lecture s'arrête (vrai).
-    fn scan(&self, c: &Connection, range: Option<(i64, i64)>, stop: Option<i64>) -> Result<(Vec<Row>, bool)> {
+    /// `cap` : arrivée à tant de pages, la lecture s'arrête (vrai).
+    fn scan(&self, c: &Connection, range: Option<(i64, i64)>, cap: Option<usize>) -> Result<(Vec<Row>, bool)> {
         let within = range.map_or(String::new(), |(lo, hi)| format!(" AND {} BETWEEN {lo} AND {hi}", self.rowid));
         let mut st = c.prepare(&format!("SELECT {}, {} {}{within}", self.rowid, self.score, self.from))?;
         let mut found = st.query(params_from_iter(&self.args))?;
-        let (mut rows, mut stop) = (Vec::new(), stop);
+        let mut rows = Vec::new();
         while let Some(r) = found.next()? {
             let rowid: i64 = r.get(0)?;
-            // Décidé une fois, au passage de la coupe : la suite est d'un seul tenant ou en tranches.
-            if stop.is_some_and(|at| rowid >= at) {
-                if rows.len() >= SCAN_PARALLEL_FROM { return Ok((rows, true)) }
-                stop = None;
-            }
             rows.push(Row { doc: rowid / PER_DOC, page: (rowid % PER_DOC) as u32, r: r.get(1)?, fz: self.fz });
+            if cap.is_some_and(|n| rows.len() >= n) { return Ok((rows, true)) }
         }
         Ok((rows, false))
     }
+
     /// Les pages seules, pour les comptes en SQL.
     fn pages(&self) -> String { format!("SELECT {0} / {PER_DOC} AS doc_id, {0} % {PER_DOC} AS page {1}", self.rowid, self.from) }
 }

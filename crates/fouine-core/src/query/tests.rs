@@ -250,9 +250,8 @@ fn le_carnet_survit_a_l_index() {
 #[test]
 fn les_tranches_ne_changent_rien() {
     let db = db();
-    // Le premier document passe le seuil de 500 pages : la lecture s'arrête à la coupe et passe
-    // aux tranches ; sans lui, une recherche reste une seule lecture.
-    db.doc("gros.pdf", &vec!["azote"; 520]);
+    // Le premier document passe le seuil : la lecture s'y arrête et passe aux tranches.
+    db.doc("gros.pdf", &vec!["azote"; search::SCAN_PARALLEL_FROM + 20]);
     let ids: Vec<i64> = (0..12).map(|i| db.doc(&format!("d{i}.pdf"), &[&"azote ".repeat(i + 1), "azotique carbone", &format!("azoture {}", if i % 3 == 0 { "zinc" } else { "fer" })])).collect();
     let cut = |at: &[usize]| *db.scan_cuts.lock().unwrap() = Some((std::time::Instant::now(), at.iter().map(|&i| ids[i] * schema::PAGES_PER_DOC).collect()));
     let seen = |q: &str| {
