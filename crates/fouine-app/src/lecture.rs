@@ -87,6 +87,15 @@ impl Etat {
         self.va(page, tx);
     }
 
+    pub fn ferme_doc(&mut self) {
+        if self.lect.doc.take().is_none() { return }
+        self.lect.tour += 1;
+        self.lect.feuilles.clear();
+        self.lect.demandees.clear();
+        self.pdf.ferme(self.lect.tour);
+        self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);
+    }
+
     /// Les lignes reconnues d'une page scannée : le texte à surligner.
     pub fn calque(&mut self, doc: i64, page: u32, lignes: &[OcrLine], tx: &mut Tx) {
         let Some(Doc { id, contenu: Contenu::Pdf { tailles }, formes, .. }) = &self.lect.doc else { return };

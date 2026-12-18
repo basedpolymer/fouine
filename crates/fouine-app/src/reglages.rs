@@ -210,7 +210,7 @@ pub fn trait_(t: &Theme) -> El { el().w_full().h(1.).fill(t.trait_) }
 /// Une case à cocher, son libellé et, dessous, ce qu'elle fait. `actif` faux : grisée.
 pub fn case(cle: &str, nom: &str, oui: bool, actif: bool, t: &Theme) -> El {
     let encre = if actif { t.encre } else { t.doux };
-    row().key(cle).role("checkbox").label(nom).focusable(actif).w_full().py(4.).gap(10.).items_center().cursor(if actif { Cursor::Pointer } else { Cursor::Default })
+    row().key(cle).role("checkbox").label(nom).checked(oui).aria_disabled(!actif).focusable(actif).w_full().py(4.).gap(10.).items_center().cursor(if actif { Cursor::Pointer } else { Cursor::Default })
         .child(row().size(18., 18.).center().radius(4.).border(1.5, if oui { encre } else { t.doux }).fill(if oui { encre } else { t.papier })
             .children(oui.then(|| mot("✓", theme::PETIT_FORT, t.papier))))
         .child(mot(nom, theme::CORPS, encre).wrap().grow(1.).min_w(0.))
@@ -218,7 +218,7 @@ pub fn case(cle: &str, nom: &str, oui: bool, actif: bool, t: &Theme) -> El {
 
 /// Un choix parmi quelques-uns, en pastilles.
 pub fn pastille(cle: String, nom: &str, ici: bool, t: &Theme) -> El {
-    row().key(cle).role("radio").label(nom).focusable(true).h(32.).px(13.).center().radius(6.).cursor(Cursor::Pointer)
+    row().key(cle).role("radio").label(nom).checked(ici).focusable(true).h(32.).px(13.).center().radius(6.).cursor(Cursor::Pointer)
         .fill(if ici { t.encre } else { t.papier }).border(1., if ici { t.encre } else { t.trait_ })
         .child(mot(nom, theme::CORPS, if ici { t.papier } else { t.encre }))
 }
@@ -238,7 +238,7 @@ pub fn panneau(s: &Etat, t: &Theme, boite: El, (l, h): (f32, f32)) -> El {
     let haut = (h - 60.).min(780.);
     let onglets = Onglet::TOUS.into_iter().map(|(o, nom)| {
         let ici = s.reg.onglet == o;
-        col().key(format!("onglet-{nom}")).role("tab").label(texte(nom)).focusable(true).pb(6.).cursor(Cursor::Pointer)
+        col().key(format!("onglet-{nom}")).role("tab").label(texte(nom)).checked(ici).focusable(true).pb(6.).cursor(Cursor::Pointer)
             .border_sides([0., 0., 2., 0.], if ici { t.encre } else { t.encre.alpha(0.) })
             .child(mot(texte(nom), if ici { theme::FORT } else { theme::CORPS }, if ici { t.encre } else { t.doux }))
             .on_press(move |s: &mut Etat| s.reg.onglet = o)

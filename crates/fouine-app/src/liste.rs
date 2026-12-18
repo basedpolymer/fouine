@@ -64,7 +64,7 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
 pub fn gauche(s: &Etat, t: &Theme, l: f32) -> El {
     let onglet = |cle: &str, nom: String, c: Colonne| {
         let ici = s.rech.colonne == c;
-        col().key(cle).role("tab").label(crate::aide::a_voix_haute(&nom)).focusable(true).pb(6.).border_sides([0., 0., 2., 0.], if ici { t.encre } else { t.encre.alpha(0.) }).cursor(Cursor::Pointer)
+        col().key(cle).role("tab").label(crate::aide::a_voix_haute(&nom)).checked(ici).focusable(true).pb(6.).border_sides([0., 0., 2., 0.], if ici { t.encre } else { t.encre.alpha(0.) }).cursor(Cursor::Pointer)
             .child(mot(nom, if ici { theme::FORT } else { theme::CORPS }, if ici { t.encre } else { t.doux }))
             .on_press(move |s: &mut Etat| s.rech.colonne = c)
     };
@@ -149,11 +149,11 @@ fn resultats(s: &Etat, t: &Theme) -> El {
     }
     if !r.noms.is_empty() {
         rangs = rangs.child(col().w_full().pt(16.).px(10.).pb(4.).child(mot(aide::noms_trouves(r.noms.len(), rech.faite().trim()), theme::PETIT, t.doux).wrap().w_full()))
-            .children(r.noms.iter().map(|d| {
+            .children(r.noms.iter().map(|(d, lieu)| {
                 let id = d.id;
                 rang(format!("n{id}"), s.lect.doc.as_ref().is_some_and(|x| x.id == id), t).label(t!("Open {name}", name = d.file_name())).on_press(move |s: &mut Etat| s.choisit(id, None))
                     .child(mot(d.file_name(), theme::CORPS, t.encre).wrap().w_full())
-                    .child(mot(d.rel_path.rsplit_once('/').map_or("", |x| x.0), theme::PETIT, t.doux).truncate_middle())
+                    .child(mot(lieu.clone(), theme::PETIT, t.doux).truncate_middle())
             }));
     }
     defilant("liste", t, rangs)
@@ -165,7 +165,7 @@ fn parcours(s: &Etat, t: &Theme) -> El {
     let mut e = row().key("parcours").role("group").label(t!("Order of the documents")).w_full().px(10.).pb(8.).gap(14.).flex_wrap().items_center()
         .children(Parcours::TOUS.into_iter().map(|p| {
             let fort = p == ici;
-            row().key(format!("parcours-{p:?}")).role("radio").label(p.nom()).focusable(true).cursor(Cursor::Pointer)
+            row().key(format!("parcours-{p:?}")).role("radio").label(p.nom()).checked(fort).focusable(true).cursor(Cursor::Pointer)
                 .child(mot(p.nom(), if fort { theme::PETIT_FORT } else { theme::PETIT }, if fort { t.encre } else { t.doux }))
                 .on_press(move |s: &mut Etat, tx: &mut Tx| { s.parcourt(p, s.rech.illisibles); s.focus_recherche(tx) })
         }));
@@ -273,7 +273,7 @@ pub fn filtres(s: &Etat, t: &Theme, boite: El) -> El {
     let a = |g: Genre, v: &str| r.filtres.iter().any(|f| f.0 == g && f.1 == v);
     let rapide = |cle: &str, nom: &str, f: (Genre, String)| {
         let ici = a(f.0, &f.1);
-        row().key(format!("vite-{cle}")).role("checkbox").label(nom).focusable(true).h(28.).px(9.).center().radius(5.).cursor(Cursor::Pointer)
+        row().key(format!("vite-{cle}")).role("checkbox").label(nom).checked(ici).focusable(true).h(28.).px(9.).center().radius(5.).cursor(Cursor::Pointer)
             .fill(if ici { t.encre } else { t.papier }).border(1., if ici { t.encre } else { t.trait_ })
             .child(mot(nom, theme::PETIT, if ici { t.papier } else { t.encre })).on_press(move |s: &mut Etat, tx: &mut Tx| s.filtre(f.clone(), tx))
     };
@@ -291,12 +291,12 @@ pub fn filtres(s: &Etat, t: &Theme, boite: El) -> El {
         if let Some(a) = g.aide() { titre = titre.help(a); }
         colonnes = colonnes.child(col().max_w(260.).child(titre).children(valeurs.iter().map(|(v, n)| {
             let f = (g, v.clone());
-            choix(format!("f-{}-{v}", g.cle()), g.valeur(v), (*n > 0).then_some(*n), a(g, v), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.filtre(f.clone(), tx))
+            choix(format!("f-{}-{v}", g.cle()), g.valeur(v), (*n > 0).then_some(*n), a(g, v), t).checked(a(g, v)).on_press(move |s: &mut Etat, tx: &mut Tx| s.filtre(f.clone(), tx))
         })).children((*total > VALEURS).then(|| mot(t!("Only the first {count} are shown", count = VALEURS), theme::PETIT, t.doux).px(8.).pt(4.))));
     }
     let mode = |m: FuzzyMode, nom: &str| {
         let ici = r.fautes == m;
-        row().key(format!("fautes-{m:?}")).role("radio").label(nom).focusable(true).h(28.).px(9.).center().radius(5.).cursor(Cursor::Pointer)
+        row().key(format!("fautes-{m:?}")).role("radio").label(nom).checked(ici).focusable(true).h(28.).px(9.).center().radius(5.).cursor(Cursor::Pointer)
             .fill(if ici { t.encre } else { t.papier }).border(1., if ici { t.encre } else { t.trait_ })
             .child(mot(nom, theme::PETIT, if ici { t.papier } else { t.encre })).on_press(move |s: &mut Etat| s.fautes(m))
     };
@@ -325,7 +325,7 @@ pub fn recherches(s: &Etat, t: &Theme, boite: El) -> El {
     });
     let hist = m.historique.iter().enumerate().map(|(i, h)| {
         let h2 = h.clone();
-        choix(format!("hist-{i}"), h.clone(), None, false, t).role("button").label(t!("Recent search: {query}", query = h)).on_press(move |s: &mut Etat, tx: &mut Tx| s.lance(&h2, tx))
+        choix(format!("hist-{i}"), h.clone(), None, false, t).role("button").label(t!("{query}, recent search", query = h)).on_press(move |s: &mut Etat, tx: &mut Tx| s.lance(&h2, tx))
     });
     let peut = !s.rech.faite().trim().is_empty();
     let mut c = boite.w(380.).max_w_frac(0.95).gap(10.).anchored_fit("recherches", Side::Bottom, Align::End, 12.)
@@ -343,6 +343,6 @@ pub fn recherches(s: &Etat, t: &Theme, boite: El) -> El {
 /// L'ordre de la liste.
 pub fn tri(s: &Etat, t: &Theme, boite: El) -> El {
     boite.w(330.).gap(2.).anchored_fit("trier", Side::Bottom, Align::Start, 6.).role("radiogroup").children(Tri::TOUS.into_iter().map(|o| {
-        choix(format!("tri-{}", o.cle()), o.nom().into(), None, s.rech.tri == o, t).role("radio").on_press(move |s: &mut Etat| { s.panneau = None; s.trie(o); })
+        choix(format!("tri-{}", o.cle()), o.nom().into(), None, s.rech.tri == o, t).role("radio").checked(s.rech.tri == o).on_press(move |s: &mut Etat| { s.panneau = None; s.trie(o); })
     }))
 }

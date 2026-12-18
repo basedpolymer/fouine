@@ -107,15 +107,18 @@ pub fn action(lien: &str, trouve: &dyn Fn(&Target) -> Option<i64>, pages: &dyn F
 
 impl Etat {
     /// Un lien `fouine://` reçu : le fil des dossiers cherche le document, puis `suit_lien` agit.
-    pub fn lien(&mut self, url: &str, _tx: &mut Tx) {
+    pub fn lien(&mut self, url: &str, tx: &mut Tx) {
         if let Some(h) = crate::poignee() { h.open(); h.focus(); }
+        // Ce que le lien montre passe devant : réglages et panneaux se ferment.
+        if self.panneau.is_some() { self.ferme_reglages(tx); }
         let requete = match DeepLink::parse(url) { Some(DeepLink::Open { query, .. }) => query, _ => None };
         if let Some(q) = requete { self.remplace(&q); }
         self.ordonne(Ordre::Lien(url.to_owned()));
     }
     pub fn suit_lien(&mut self, a: Action, tx: &mut Tx) {
         match a {
-            Action::Cherche(q) => self.remplace(&q),
+            // Le lien dit toute la recherche : un filtre resté posé cacherait ce qu'elle trouve.
+            Action::Cherche(q) => { (self.rech.filtres, self.rech.portee) = (vec![], crate::resultats::Portee::Tout); self.remplace(&q) }
             Action::Document(d) => self.ouvre(d, None),
             Action::Page { doc, page, manquante } => {
                 self.ouvre(doc, Some(page));

@@ -18,7 +18,8 @@ pub fn bouton(cle: &str, nom: &str, t: &Theme) -> El {
 }
 pub fn lien(cle: String, nom: impl Into<String>, t: &Theme) -> El {
     let nom = nom.into();
-    row().key(cle).role("button").focusable(true).radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.doux))
+    // 24 points de haut au moins : une cible qu'on touche sans viser.
+    row().key(cle).role("button").focusable(true).min_h(24.).items_center().radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.doux))
 }
 pub fn barre(e: El, t: &Theme) -> El {
     let k = rune_kit_core::Kit::neutral(t.sombre);
@@ -41,7 +42,8 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
         .on_drop_files(|s: &mut Etat, p: &[std::path::PathBuf], tx: &mut Tx| s.depose(p, tx));
     if let Some(p) = s.panneau {
         let voile = if p == Panneau::Reglages { Color::BLACK.alpha(0.35) } else { Color::BLACK.alpha(0.) };
-        racine = racine.child(el().key("dehors").absolute(0., 0.).w_full().h_full().fill(voile).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx)))
+        // Le voile se clique pour fermer ; un lecteur d'écran a Échap et le bouton Fermer.
+        racine = racine.child(el().key("dehors").role("presentation").absolute(0., 0.).w_full().h_full().fill(voile).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx)))
             .child(panneau(s, p, &t, cx.window_size()));
     }
     dit(s, &t, racine)

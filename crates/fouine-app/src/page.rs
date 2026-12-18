@@ -39,7 +39,8 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
         .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre")
             // Un long nom de chapitre cède la place au titre.
             .min_w((d.titre.chars().count() as f32 * 8.5).min(150.)))
-        .children(d.chapitre(s.lect.page).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().key("chapitre").role("group")))
+        // Étroite, la barre n'a pas la place d'un chapitre lisible : le plan à droite le montre.
+        .children(d.chapitre(s.lect.page).filter(|_| l >= 1100.).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().min_w(90.).key("chapitre").role("group")))
         .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu"))));
     if n > 0 { tete = tete.child(row().gap(4.).items_center().child(fleche("avant", "↑", t!("Previous passage"), -1)).child(mot(rang, theme::CORPS, t.doux)).child(fleche("apres", "↓", t!("Next passage"), 1))); }
     // Le mot cherché sur la page : Ctrl G va au suivant, dans l'ordre où on lit.
@@ -91,7 +92,7 @@ fn papier(l: f32, t: &Theme) -> El { col().w(l).fill(t.papier).shadow(1., 3., Co
 fn page_pdf(s: &Etat, i: usize, t: &Theme) -> El {
     let [l, h] = s.taille(i);
     // Le papier d'un PDF reste blanc : c'est son image.
-    let mut p = papier(l, t).h(h).key(format!("f{i}")).fill(Color::WHITE);
+    let mut p = papier(l, t).h(h).key(format!("f{i}")).label(t!("Page {page}", page = i + 1)).fill(Color::WHITE);
     if let Some(f) = s.lect.feuilles.get(&(i as u32 + 1)) {
         p = p.pixels(&f.image);
         if let Some(x) = &f.texte {
@@ -247,7 +248,8 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
     let epais = (h / n - 2.).clamp(2., 14.);
     let traits = d.touches.iter().filter_map(|p| { let v = (y(*p) * h).round(); (v - derniere >= 1.).then(|| { derniere = v; v }) }).collect::<Vec<_>>().into_iter()
         .map(|v| el().absolute(0., v).w_full().h(epais).fill(t.surligneur));
-    let bande = el().key("bande").role("slider").label(t!("Document outline")).w(30.).h(h).cursor(Cursor::Pointer).children(segments)
+    // À la souris seulement : le clavier a déjà Page précédente, Page suivante et Entrée.
+    let bande = el().key("bande").role("group").label(t!("Document outline: page {page} of {count}", page = s.lect.page, count = d.n)).w(30.).h(h).cursor(Cursor::Pointer).children(segments)
         .child(el().key("ici").absolute(-5., y(s.lect.page) * h - 1.).w(40.).h(3.).radius(1.5).fill(t.encre))
         // Par-dessus le repère : on voit que la page courante est touchée.
         .children(traits)

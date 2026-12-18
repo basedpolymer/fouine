@@ -175,6 +175,9 @@ impl Etat {
                 self.rech.reponse = Reponse::de(t);
                 self.regroupe();
                 tx.scroll_to_instant("liste", 0., 0.);
+                // Rien trouvé : la page d'une recherche passée, surlignée de ses mots, tromperait.
+                let r = &self.rech.reponse;
+                if r.erreur.is_none() && !r.vide && r.groupes.is_empty() { self.ferme_doc(); }
                 let garde = self.rech.reponse.erreur.is_some() || self.rech.reponse.vide && self.lect.doc.is_some();
                 match self.rech.reprise.take() {
                     Some((doc, page)) if self.rech.reponse.groupes.iter().any(|g| g.doc == doc) => self.ouvre(doc, Some(page)),
@@ -354,8 +357,15 @@ impl Etat {
                 self.relance();
             }
             (Key::Escape, ..) => {
+                // Le champ déjà vide : Échap retire aussi les filtres.
+                let filtres = r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout);
                 if self.rech.nom.take().is_some() { return true }
-                if self.panneau.take().is_none() { self.oublie_session(); self.remplace(""); tx.focus("q", false); }
+                if self.panneau.take().is_some() { return true }
+                if filtres {
+                    (self.rech.filtres, self.rech.portee) = (vec![], Portee::Tout);
+                    self.relance();
+                } else { self.oublie_session(); self.remplace(""); }
+                tx.focus("q", false);
             }
             _ => return false,
         }

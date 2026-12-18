@@ -133,7 +133,7 @@ pub fn accueil(s: &Etat, t: &Theme, l: f32) -> El {
     let home = fouine_core::paths::home();
     let choix = s.reg.proposes.iter().enumerate().map(|(i, (p, oui))| {
         let nom = if *p == home { t!("Your whole home folder").into() } else { p.file_name().map_or_else(|| policy::display(p), |n| n.to_string_lossy().into_owned()) };
-        row().key(format!("propose-{i}")).role("checkbox").label(nom.clone()).focusable(true).w_full().px(12.).py(9.).gap(12.).items_center().radius(7.).cursor(Cursor::Pointer)
+        row().key(format!("propose-{i}")).role("checkbox").label(format!("{nom}, {}", policy::display(p))).checked(*oui).focusable(true).w_full().px(12.).py(9.).gap(12.).items_center().radius(7.).cursor(Cursor::Pointer)
             .hover(t.encre.alpha(0.05))
             .child(row().size(18., 18.).center().radius(4.).border(1.5, if *oui { t.encre } else { t.doux }).fill(if *oui { t.encre } else { t.papier })
                 .children(oui.then(|| mot("✓", theme::PETIT_FORT, t.papier))))

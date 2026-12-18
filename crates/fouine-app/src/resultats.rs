@@ -155,7 +155,7 @@ pub struct Tranche {
     /// Pages rendues par le moteur avant le repli des copies : le départ de la tranche suivante.
     pub bruts: usize,
     pub pages: i64, pub docs: i64, pub environ: bool, pub flou: bool, pub quorum: bool, pub ms: f64,
-    pub noms: Vec<DocumentListing>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
+    pub noms: Vec<(DocumentListing, String)>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
     /// Liste des documents récents, sans requête.
     pub vide: bool, pub facettes: Vec<(Genre, Vec<(String, i64)>)>,
     /// L'erreur vient de l'ouverture de l'index, pas de la requête.
@@ -184,7 +184,7 @@ pub struct Groupe {
 pub struct Reponse {
     pub touches: Vec<Touche>, pub infos: HashMap<i64, InfoDoc>, pub groupes: Vec<Groupe>, pub bruts: usize,
     pub pages: i64, pub docs: i64, pub environ: bool, pub flou: bool, pub quorum: bool, pub ms: f64,
-    pub noms: Vec<DocumentListing>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
+    pub noms: Vec<(DocumentListing, String)>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
     pub vide: bool, pub panne: bool, pub illisibles: i64,
     /// Valeurs de chaque filtre, et combien il y en a en tout.
     pub facettes: Vec<Facette>,
@@ -340,7 +340,8 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
         if !infos.contains_key(&h.doc_id) && let Some(row) = s.doc_row(h.doc_id)? { infos.insert(h.doc_id, info(row, &m)); }
     }
     for (id, v) in &copies {
-        let chemins = v.iter().filter_map(|c| s.doc_row(*c).ok().flatten()).map(|c| format!("/{}", c.record.rel_path)).collect();
+        let chemins = v.iter().filter_map(|c| s.doc_row(*c).ok().flatten())
+            .map(|c| m.absolute(&c.record.vol_uuid, &c.record.rel_path).map_or(c.record.rel_path, |p| fouine_crawl::policy::display(&p))).collect();
         if let Some(i) = infos.get_mut(id) { i.copies = chemins; }
     }
     let cles: Vec<(i64, u32)> = r.hits.iter().map(|h| (h.doc_id, h.page)).collect();
@@ -355,9 +356,11 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
         Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu }
     }).collect();
     let exclus = parser::parse(&d.texte).map(|p| p.nodes.into_iter().filter_map(|n| match n { parser::Node::Not(t) => Some(t), _ => None }).collect()).unwrap_or_default();
+    let racines = racines(s)?;
+    let noms = std::mem::take(&mut r.name_matches).into_iter().map(|l| { let lieu = lieu(&racines, &l); (l, lieu) }).collect();
     Ok(Some(Tranche {
         generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, pages: r.total_pages, docs: r.total_docs, environ: r.totals_approximate,
-        flou: r.fuzzy_fallback, quorum: r.quorum, ms: r.elapsed_ms, noms: std::mem::take(&mut r.name_matches), requete: Some(Arc::new(q)), exclus, ..Default::default()
+        flou: r.fuzzy_fallback, quorum: r.quorum, ms: r.elapsed_ms, noms, requete: Some(Arc::new(q)), exclus, ..Default::default()
     }))
 }
 
@@ -370,11 +373,23 @@ pub fn comptes(s: &Store, d: &Demande, faite: &SearchQuery, perimee: &dyn Fn() -
         let sans = requete(d, Some(g))?;
         // La requête élargie par le moteur garde ses mots ; seuls les filtres changent.
         let q = SearchQuery { exts: sans.exts, folders: sans.folders, langs: sans.langs, sources: sans.sources, limit: faite.limit, ..faite.clone() };
-        facettes.push((g, s.facets(&q, k)?.into_iter().filter(|f| !f.0.is_empty()).collect()));
+        // La facette des scans garde le mot du Swift, `ocr_accurate` ; le filtre, lui, dit `ocr`.
+        let valeurs = s.facets(&q, k)?.into_iter().filter(|f| !f.0.is_empty())
+            .map(|(v, n)| (if g == Genre::Origine && v == "ocr_accurate" { SCANS.into() } else { v }, n));
+        facettes.push((g, valeurs.collect()));
     }
     if perimee() { return Ok(None) }
     let touchees = s.matched_page_counts(faite)?;
     Ok(Some(Comptes { generation: d.generation, facettes, touchees }))
+}
+
+fn racines(s: &Store) -> fouine_core::Result<Vec<(String, String)>> { Ok(s.roots()?.into_iter().map(|r| (r.vol_uuid, r.rel_path)).collect()) }
+
+/// Le dossier lu, puis le chemin sous lui : le chemin depuis la racine du disque ne dit rien.
+fn lieu(racines: &[(String, String)], l: &DocumentListing) -> String {
+    let dedans = racines.iter().filter(|r| r.0 == l.vol_uuid && (r.1.is_empty() || l.rel_path.starts_with(&format!("{}/", r.1))))
+        .max_by_key(|r| r.1.len()).map_or(l.rel_path.as_str(), |r| l.rel_path[r.1.len()..].trim_start_matches('/'));
+    match dedans.rsplit_once('/') { Some((d, _)) => format!("{} › {}", l.top_folder, d.replace('/', " › ")), None => l.top_folder.clone() }
 }
 
 /// Sans mots : tous les documents que Fouine connaît, lus ou non, par tranches de l'index (son
@@ -386,17 +401,10 @@ fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
     let m = Mounts::now();
     let mut infos = HashMap::new();
     let liste = s.list_documents(&f, d.parcours.ordre(), d.limite, d.depart)?;
-    // Le dossier sous celui qu'on a choisi : le chemin depuis la racine du disque ne dit rien.
-    let racines: Vec<(String, String)> = s.roots()?.into_iter().map(|r| (r.vol_uuid, r.rel_path)).collect();
-    let sous = |l: &DocumentListing| {
-        let dedans = racines.iter().filter(|r| r.0 == l.vol_uuid && (r.1.is_empty() || l.rel_path.starts_with(&format!("{}/", r.1))))
-            .max_by_key(|r| r.1.len()).map_or(l.rel_path.as_str(), |r| l.rel_path[r.1.len()..].trim_start_matches('/'));
-        dedans.rsplit_once('/').map_or(String::new(), |x| x.0.replace('/', " › "))
-    };
+    let racines = racines(s)?;
     let bruts = liste.len();
     let touches = liste.into_iter().map(|l| {
-        let dossier = sous(&l);
-        let lieu = if dossier.is_empty() { l.top_folder.clone() } else { format!("{} › {dossier}", l.top_folder) };
+        let lieu = lieu(&racines, &l);
         infos.insert(l.id, InfoDoc { titre: titre(&l.rel_path), absolu: m.absolute(&l.vol_uuid, &l.rel_path), ext: l.ext, racine: l.top_folder, mtime: l.mtime,
                                      date: l.doc_date, n_pages: l.n_pages, rel: l.rel_path, copies: vec![], etat: etat(l.state, l.err.as_deref()) });
         Touche { doc: l.id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu }

@@ -1237,9 +1237,6 @@ msgstr "Descendre"
 msgid "Remove {name}"
 msgstr "Retirer {name}"
 
-msgid "Recent search: {query}"
-msgstr "Recherche récente : {query}"
-
 msgid "Save this search…"
 msgstr "Enregistrer cette recherche…"
 
@@ -1450,9 +1447,6 @@ msgstr "Écouter depuis {time}"
 msgid "Opens the recording at this moment"
 msgstr "Ouvre l’enregistrement à ce moment"
 
-msgid "Document outline"
-msgstr "Plan du document"
-
 msgid "Copy the reference"
 msgstr "Copier la référence"
 
@@ -1659,3 +1653,14 @@ msgstr "Fouine n’a pas pu lire ce fichier, pour une raison inconnue."
 
 msgid "Fouine updates the index each time it opens, and when you ask."
 msgstr "Fouine met l’index à jour à chaque ouverture, et quand tu le demandes."
+
+# page.rs, liste.rs : ce que dit un lecteur d'écran
+
+msgid "Page {page}"
+msgstr "Page {page}"
+
+msgid "Document outline: page {page} of {count}"
+msgstr "Carte du document : page {page} sur {count}"
+
+msgid "{query}, recent search"
+msgstr "{query}, recherche récente"
