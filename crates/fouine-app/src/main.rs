@@ -1,11 +1,25 @@
 //! Fouine, l'application. `fouine-app [requête]`.
+mod aide;
+mod code;
 mod dossiers;
 mod etat;
+mod export;
+mod lecture;
+mod markdown;
+mod liste;
+mod memoire;
 mod moteur;
+mod occurrences;
+mod ouverture;
+mod illisibles;
+mod page;
 mod pdf;
+mod recherche;
+mod resultats;
 mod reglages;
 mod surligne;
 mod theme;
+mod transcription;
 mod vue;
 
 use etat::Etat;
@@ -34,7 +48,7 @@ fn main() {
         let file = pdf::File::default();
         file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
         let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
-        let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.recoit(n, tx)));
+        let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
         Etat::new(moteur, file, dossiers, &depart)
     }).app_id("fouine").on_key_capture(Etat::touche).run();
 }
