@@ -6,7 +6,7 @@
 use super::morphology::{self, Expansions};
 use super::parser::{self, quote};
 use super::{FacetKey, FuzzyMode, FuzzyScope, Hit, SearchQuery, SearchResults, UNDETERMINED_LANGUAGE, fuzzy, place, toc};
-use crate::store::page_meta;
+use crate::store::{bm25, page_meta};
 use crate::{DocumentListing, PageSource, Result, Store, schema, text};
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
@@ -19,8 +19,11 @@ pub(crate) const FUZZY_VARIANT_CAP: usize = 12;
 /// Trois mots à trois formes : au-delà, la phrase ne se cherche que telle que tapée.
 const PROBE_COMBINATIONS_CAP: usize = 27;
 const PER_DOC: i64 = schema::PAGES_PER_DOC;
-/// Les pages trouvées se lisent en quatre tranches, à partir de tant de pages dans l'index.
-const SCAN_READERS: i64 = 4;
+/// Les pages trouvées se lisent en seize tranches d'autant de pages de l'index, que se
+/// partagent les lecteurs (un par cœur, au plus six : huit ne gagnent plus rien), à partir de
+/// tant de pages dans l'index.
+const SCAN_PIECES: i64 = 16;
+const SCAN_WORKERS_MAX: usize = 6;
 const SCAN_SPLIT_FROM: i64 = 20_000;
 /// Pages trouvées au-delà desquelles le reste se lit en parallèle : en deçà, des fils et des
 /// lecteurs neufs (ceux d'une commande d'un coup) coûtent plus que bm25 ne gagne.
@@ -51,7 +54,7 @@ impl Store {
             let (mut sum, mut k) = (0, 1);
             for (id, n) in docs {
                 sum += n;
-                while k < SCAN_READERS && sum * SCAN_READERS >= total * k { k += 1; if cuts.last() != Some(&((id + 1) * PER_DOC)) { cuts.push((id + 1) * PER_DOC); } }
+                while k < SCAN_PIECES && sum * SCAN_PIECES >= total * k { k += 1; if cuts.last() != Some(&((id + 1) * PER_DOC)) { cuts.push((id + 1) * PER_DOC); } }
             }
         }
         *kept = Some((Instant::now(), cuts.clone()));
@@ -515,12 +518,13 @@ impl Probes {
 
 // La tolérance aux fautes
 
-/// Une requête FTS : `rowid` et `score` lus sur `from` ; ses pages sont à la distance `fz`.
-struct Branch { rowid: &'static str, score: String, from: String, args: Args, fz: u32, split: bool }
+/// Une requête FTS : `rowid` et score (bm25 divisé par `divisor`) lus sur `from` ; ses pages sont
+/// à la distance `fz`.
+struct Branch { rowid: &'static str, divisor: f64, from: String, args: Args, fz: u32, split: bool }
 
 impl Branch {
     fn exact(fts: &str, filter: &Filter) -> Self {
-        Self { rowid: "page_fts.rowid", score: "bm25(page_fts)".into(), fz: 0, split: !filter.one_doc,
+        Self { rowid: "page_fts.rowid", divisor: 1.0, fz: 0, split: !filter.one_doc,
                from: format!("FROM page_fts{} WHERE page_fts MATCH ?{}", filter.join, filter.sql),
                args: std::iter::once(Value::Text(fts.into())).chain(filter.args.iter().cloned()).collect() }
     }
@@ -529,35 +533,61 @@ impl Branch {
     /// remises bout à bout. Le score ne change pas (FTS5 compte l'IDF sur toute la table) ; une
     /// recherche plus légère reste une seule lecture, sans coupes à calculer.
     fn rows(&self, db: &Store, c: &Connection) -> Result<Vec<Row>> {
-        if !self.split { return Ok(self.scan(c, None, None)?.0) }
-        // Un préfixe vaut des centaines de mots : tout en parallèle d'emblée.
+        if !self.split { return Ok(self.scan(c, None, None, None)?.0) }
+        // Un préfixe vaut des centaines de mots : tout en parallèle d'emblée, chaque tranche avec
+        // son IDF (la calculer d'abord coûterait plus qu'elle ne rapporte).
         let prefix = matches!(self.args.first(), Some(Value::Text(t)) if t.contains('*'));
-        let (mut rows, from) = if prefix { (Vec::new(), i64::MIN) } else {
-            match self.scan(c, None, Some(SCAN_PARALLEL_FROM))? {
-                (rows, false) => return Ok(rows),
-                (rows, true) => { let at = rows.last().map_or(0, |r| r.doc * PER_DOC + r.page as i64); (rows, at + 1) }
-            }
+        let (mut rows, from, idf) = if prefix { (Vec::new(), i64::MIN, None) } else {
+            bm25::forget_idf();
+            let (rows, more) = self.scan(c, None, Some(SCAN_PARALLEL_FROM), None)?;
+            if !more { return Ok(rows) }
+            // Calculée par cette première lecture, l'IDF passe aux tranches.
+            let from = rows.last().map_or(0, |r| r.doc * PER_DOC + r.page as i64) + 1;
+            (rows, from, bm25::take_idf())
         };
-        let starts: Vec<i64> = std::iter::once(from).chain(db.scan_cuts(c)?.into_iter().filter(|&k| k > from)).collect();
+        let mut cuts = db.scan_cuts(c)?;
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, SCAN_WORKERS_MAX);
+        // Un préfixe paie sa mise en route à chaque tranche : une par lecteur.
+        if prefix {
+            let pick = |k: usize| (k * (cuts.len() + 1) / workers).checked_sub(1).and_then(|i| cuts.get(i)).copied();
+            cuts = (1..workers).filter_map(pick).collect();
+            cuts.dedup();
+        }
+        let starts: Vec<i64> = std::iter::once(from).chain(cuts.into_iter().filter(|&k| k > from)).collect();
         let ends: Vec<i64> = starts.iter().skip(1).map(|k| k - 1).chain([i64::MAX]).collect();
         let ranges: Vec<(i64, i64)> = starts.into_iter().zip(ends).collect();
+        // Chaque lecteur prend la tranche suivante ; elles se remettent bout à bout, dans l'ordre.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let idf = idf.as_deref();
+        let work = |c: &Connection| -> Result<Vec<(usize, Vec<Row>)>> {
+            let mut done = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&r) = ranges.get(i) else { return Ok(done) };
+                done.push((i, self.scan(c, Some(r), None, idf)?.0));
+            }
+        };
         std::thread::scope(|s| {
-            let others: Vec<_> = ranges[1..].iter().map(|&r| s.spawn(move || db.read(|c| self.scan(c, Some(r), None)))).collect();
-            rows.extend(self.scan(c, Some(ranges[0]), None)?.0);
-            for h in others { rows.extend(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?.0); }
+            let others: Vec<_> = (1..workers.min(ranges.len())).map(|_| s.spawn(|| db.read(|c| work(c)))).collect();
+            let mut parts = work(c)?;
+            for h in others { parts.extend(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?); }
+            parts.sort_unstable_by_key(|p| p.0);
+            rows.extend(parts.into_iter().flat_map(|p| p.1));
             Ok(rows)
         })
     }
 
-    /// `cap` : arrivée à tant de pages, la lecture s'arrête (vrai).
-    fn scan(&self, c: &Connection, range: Option<(i64, i64)>, cap: Option<usize>) -> Result<(Vec<Row>, bool)> {
+    /// `cap` : arrivée à tant de pages, la lecture s'arrête (vrai). `idf` : celle d'une lecture
+    /// précédente de la même requête.
+    fn scan(&self, c: &Connection, range: Option<(i64, i64)>, cap: Option<usize>, idf: Option<&[u8]>) -> Result<(Vec<Row>, bool)> {
         let within = range.map_or(String::new(), |(lo, hi)| format!(" AND {} BETWEEN {lo} AND {hi}", self.rowid));
-        let mut st = c.prepare(&format!("SELECT {}, {} {}{within}", self.rowid, self.score, self.from))?;
-        let mut found = st.query(params_from_iter(&self.args))?;
+        let score = format!("{}(page_fts{})", bm25::NAME, if idf.is_some() { ", ?" } else { "" });
+        let mut st = c.prepare(&format!("SELECT {}, {score} {}{within}", self.rowid, self.from))?;
+        let mut found = st.query(params_from_iter(idf.map(|b| Value::Blob(b.to_vec())).iter().chain(&self.args)))?;
         let mut rows = Vec::new();
         while let Some(r) = found.next()? {
             let rowid: i64 = r.get(0)?;
-            rows.push(Row { doc: rowid / PER_DOC, page: (rowid % PER_DOC) as u32, r: r.get(1)?, fz: self.fz });
+            rows.push(Row { doc: rowid / PER_DOC, page: (rowid % PER_DOC) as u32, r: r.get::<_, f64>(1)? / self.divisor, fz: self.fz });
             if cap.is_some_and(|n| rows.len() >= n) { return Ok((rows, true)) }
         }
         Ok((rows, false))
@@ -602,7 +632,7 @@ fn fuzzy_plan(db: &Store, c: &Connection, q: &SearchQuery, exact: &str, filter: 
         let expanded = morphology::substitute(&q.fts, &table);
         if expanded == exact || expanded == widest { continue }
         branches.push(Branch {
-            rowid: "f.rowid", score: format!("bm25(page_fts) / {}.0", 1 + d), fz: d as u32, split: !f.one_doc,
+            rowid: "f.rowid", divisor: (1 + d) as f64, fz: d as u32, split: !f.one_doc,
             from: format!("FROM page_fts f {join}{} WHERE page_fts MATCH ?{clause}{}", f.join, f.sql),
             args: std::iter::once(Value::Text(expanded.clone())).chain(f.args.iter().cloned()).collect(),
         });

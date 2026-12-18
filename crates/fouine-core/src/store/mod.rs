@@ -1,5 +1,6 @@
 //! L'index SQLite : une connexion d'écriture sous verrou, des connexions de lecture réutilisées.
 mod agent;
+pub(crate) mod bm25;
 mod docs;
 mod extras;
 mod language;
@@ -315,6 +316,7 @@ fn connect(path: &Path, access: Access) -> Result<Connection> {
     }
     c.create_scalar_function("fold", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| Ok(ctx.get_raw(0).as_str_or_null()?.map(text::fold)))?;
+    bm25::register(&c)?;
     Ok(c)
 }
 
