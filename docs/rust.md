@@ -112,8 +112,12 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   que son texte promettait la liste entière).
 - `doctor` : une racine désactivée n'est pas une panne (sortie 0) ; l'agent est `fouined` sous
   systemd, et son journal celui de `journalctl --user -u fouined`.
-- `config set ocr.languages` refuse un code dont la langue n'est pas ISO 639-1 (le Swift
-  demandait à Vision ce que la machine lit).
+- `config set ocr.languages` refuse une langue que Cohere Transcribe 2 n'entend pas : ar, de, el,
+  en, es, fr, it, ja, ko, nl, pl, pt, vi, zh (`stt.cohere_v2.prompt.languages` de ses fichiers ; le
+  Swift demandait à Vision ce que la machine lit). Le modèle reconnaît lui-même la langue de chaque
+  enregistrement : la lui imposer (la première de la liste) n'a rien gagné en français, anglais ou
+  allemand, et a fait passer de 0 à 17,9 % d'erreurs sur des phrases courtes en espagnol (voix de
+  synthèse, exemple `ecoute` de `fouine-speech`).
 - `extract.jobs` plafonne à 4 comme `JobsCap`, avec des processus lecteurs (2 Go chacun au plus).
 - Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
   `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent

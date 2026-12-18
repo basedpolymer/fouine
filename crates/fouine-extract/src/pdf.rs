@@ -83,7 +83,7 @@ fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractO
         let number = index + 1;
         let page = document.pages().get(index as i32);
         if let Some(label) = page.as_ref().ok().and_then(|p| printed(p, number)) { labels.push((number, label)); }
-        let raw = page.and_then(|p| p.text().map(|t| by_columns(&pieces(&t)).unwrap_or_else(|| page_text(&t)))).unwrap_or_default();
+        let raw = page.and_then(|p| p.text().map(|t| { let (plain, pieces) = page_text(&t); by_columns(&pieces).unwrap_or(plain) })).unwrap_or_default();
         if raw.trim().chars().count() < o.limits.ocr_threshold_chars { out.ocr_candidates.push(number); continue; }
         let text = budget.take(paginate::rejoin(&raw));
         if !text.trim().is_empty() { out.pages.push(PageText { page: number, text, source: PageSource::Native }); }
@@ -127,22 +127,6 @@ fn chapters(document: &PdfDocument, meta: &mut DocMeta) {
     }
 }
 
-/// Caractère par caractère : `all()` perd des fins de ligne.
-fn page_text(text: &PdfPageText) -> String {
-    let mut out = String::new();
-    for c in text.chars().iter().filter_map(|c| c.unicode_char()) {
-        match c {
-            // Le trait d'union d'une fin de ligne, que PDFium signale au lieu de l'écrire.
-            '\u{2}' | '\u{FFFE}' => out.push_str("-\n"),
-            '\r' => {}
-            '\n' if out.ends_with("-\n") => {}
-            '\n' | '\t' => out.push(c),
-            c if c.is_control() || c == '\u{FFFF}' => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
 
 /// Le blanc vertical le plus étroit qui sépare deux colonnes, en points.
 const GUTTER: f32 = 8.0;
@@ -152,15 +136,24 @@ const MIN_COLUMN: f32 = 120.0;
 /// Un morceau de ligne : ses bords (gauche, droite, bas, haut) et son texte.
 struct Piece { edges: [f32; 4], text: String }
 
-/// Les morceaux de ligne dans l'ordre du document : un saut de ligne, un retour vers la gauche, un
-/// grand blanc ou un changement de hauteur en commence un autre.
-fn pieces(text: &PdfPageText) -> Vec<Piece> {
-    let mut out: Vec<Piece> = Vec::new();
+/// Caractère par caractère (`all()` perd des fins de ligne) : le texte dans l'ordre du document, et
+/// ses morceaux de ligne. Un saut de ligne, un retour vers la gauche, un grand blanc ou un changement
+/// de hauteur commence un autre morceau.
+fn page_text(text: &PdfPageText) -> (String, Vec<Piece>) {
+    let (mut plain, mut out) = (String::new(), Vec::<Piece>::new());
     let mut open = false;
     for c in text.chars().iter() {
         let Some(u) = c.unicode_char() else { continue };
-        let generated = c.is_generated().unwrap_or(true);
-        if generated || u.is_control() {
+        match u {
+            // Le trait d'union d'une fin de ligne, que PDFium signale au lieu de l'écrire.
+            '\u{2}' | '\u{FFFE}' => plain.push_str("-\n"),
+            '\r' => {}
+            '\n' if plain.ends_with("-\n") => {}
+            '\n' | '\t' => plain.push(u),
+            u if u.is_control() || u == '\u{FFFF}' => {}
+            u => plain.push(u),
+        }
+        if u.is_control() || c.is_generated().unwrap_or(true) {
             match u {
                 '\u{2}' | '\u{FFFE}' => { if let Some(p) = out.last_mut().filter(|_| open) { p.text.push('-'); } open = false }
                 '\n' | '\r' => open = false,
@@ -180,7 +173,7 @@ fn pieces(text: &PdfPageText) -> Vec<Piece> {
         p.edges = [p.edges[0].min(e[0]), p.edges[1].max(e[1]), p.edges[2].min(e[2]), p.edges[3].max(e[3])];
         if u != '\u{FFFF}' { p.text.push(u); }
     }
-    out
+    (plain, out)
 }
 
 /// Une page en colonnes : son texte colonne par colonne, et de haut en bas entre deux morceaux qui
