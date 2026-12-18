@@ -35,6 +35,8 @@ pub struct Recherche {
     pub panne: crate::ouverture::Panne,
     /// Sans mots, tous les documents : leur ordre, et seulement les illisibles.
     pub parcours: Parcours, pub illisibles: bool,
+    /// Le document demandé, avant même qu'il arrive : les flèches et le focus partent de lui.
+    pub vise: Option<i64>,
 }
 
 impl Recherche {
@@ -45,7 +47,7 @@ impl Recherche {
             copies: HashSet::new(), passages: vec![], ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
-            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false,
+            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false, vise: None,
         };
         // Reprendre où on en était : la dernière recherche validée, ses filtres, sa page.
         if depart.trim().is_empty() && let Some(s) = r.memoire.session.clone().filter(|s| !s.texte.trim().is_empty()) {
@@ -213,19 +215,29 @@ impl Etat {
         let page = self.rech.reponse.groupes.iter().find(|g| g.doc == doc).map(|g| g.page);
         self.ouvre(doc, page);
     }
-    pub fn ouvre(&self, doc: i64, page: Option<u32>) {
+    pub fn ouvre(&mut self, doc: i64, page: Option<u32>) {
+        self.rech.vise = Some(doc);
         let distance = self.rech.reponse.groupes.iter().find(|g| g.doc == doc && Some(g.page) == page).map_or(0, |g| g.distance);
         self.moteur.ouvre(Ouvre { doc, page, requete: self.rech.reponse.requete.clone(), mots: mots_tapes(&self.rech.tape), texte: self.lect.sans_image.contains(&doc),
                                   tape: self.rech.tape.clone(), distance });
     }
     /// Un document choisi dans la liste : la recherche a servi, elle est retenue.
     pub fn choisit(&mut self, doc: i64, page: Option<u32>) { self.valide(); self.ouvre(doc, page); }
+    /// Le document choisi : celui qu'on a demandé, sinon celui qui est ouvert.
+    pub fn choisi(&self) -> Option<i64> { self.rech.vise.or(self.lect.doc.as_ref().map(|d| d.id)) }
     /// Le document voisin dans la liste.
     pub fn voisin(&mut self, pas: isize, tx: &mut Tx) {
         let g = &self.rech.reponse.groupes;
-        let ici = self.lect.doc.as_ref().and_then(|d| g.iter().position(|x| x.doc == d.id));
+        let ici = self.choisi().and_then(|d| g.iter().position(|x| x.doc == d));
         let n = ici.map_or(0, |i| i.saturating_add_signed(pas).min(g.len().saturating_sub(1)));
-        if let Some(x) = g.get(n) { let id = x.doc; tx.scroll_into_view(format!("g{id}")); self.montre(id); }
+        // Le focus suit le document s'il était dans la liste : le lecteur d'écran dit le nouveau.
+        let suit = tx.focused().and_then(|k| k.strip_prefix('g')).is_some_and(|k| k.trim_end_matches("-doc").parse::<i64>().is_ok());
+        if let Some(x) = g.get(n) {
+            let id = x.doc;
+            tx.scroll_into_view(format!("g{id}"));
+            if suit { tx.focus(format!("g{id}"), true); }
+            self.montre(id);
+        }
     }
 
     // Ce que la recherche retient

@@ -141,7 +141,7 @@ fn resultats(s: &Etat, t: &Theme) -> El {
     let n = r.groupes.len();
     rangs = rangs.child(col().key("groupes").role("list").label(t!("Documents found")).w_full().growth(GrowthSpec::default())
         .virtual_rows(n, 110., |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(|| format!("x{i}"), |g| format!("g{}", g.doc)).into(),
-            move |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(el, |g| groupe(s, g, &th).position_in_set(i + 1, n))));
+            move |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(el, |g| groupe(s, g, arret(s, i), &th).position_in_set(i + 1, n))));
     if r.plus() {
         let auto = r.auto;
         let suite = IntersectionSpec::new().root("liste").root_margin([0., 0., 300., 0.]);
@@ -200,7 +200,14 @@ fn rang(cle: String, ici: bool, t: &Theme) -> El {
     if ici { e.fill(t.choix).border(1., t.trait_) } else { e.hover(t.choix.alpha(0.55)) }
 }
 
-fn groupe(s: &Etat, g: &Groupe, t: &Theme) -> El {
+/// La liste est un seul arrêt de Tab, comme une liste du Mac : le document choisi, sinon le
+/// premier ; les flèches vont d'un document à l'autre. Sans cela, Tab traverse deux cents lignes.
+fn arret(s: &Etat, i: usize) -> bool {
+    let g = &s.rech.reponse.groupes;
+    match s.choisi().and_then(|d| g.iter().position(|x| x.doc == d)) { Some(c) => c == i, None => i == 0 }
+}
+
+fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
     let (id, page, ici) = (g.doc, g.page, s.lect.doc.as_ref().is_some_and(|d| d.id == g.doc));
     let ce_doc = matches!(&s.rech.portee, Portee::Document(d, _) if *d == id);
     let compte: El = if s.rech.reponse.vide {
@@ -210,7 +217,7 @@ fn groupe(s: &Etat, g: &Groupe, t: &Theme) -> El {
         let nom = c.nom();
         if c.est_geste() {
             let titre = g.titre.clone();
-            lien(format!("tout{id}"), nom, t).help(c.aide()).on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
+            lien(format!("tout{id}"), nom, t).focusable(arret).help(c.aide()).on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
         } else { mot(nom, theme::PETIT, t.doux).help(c.aide()) }
     };
     let lieu = if g.source == PageSource::Ocr { t!("{place} · scanned", place = g.lieu) } else { g.lieu.clone() };
@@ -223,7 +230,7 @@ fn groupe(s: &Etat, g: &Groupe, t: &Theme) -> El {
     let dit = if g.extrait.is_empty() { crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance) }
         else { format!("{}, {}", crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance), crate::aide::extrait_dit(&g.extrait)) };
     let mut e = rang(format!("g{id}"), ici, t).label(if s.rech.reponse.vide { crate::aide::a_voix_haute(&format!("{}, {}", g.titre, g.lieu)) } else { dit })
-        .on_press(move |s: &mut Etat| s.choisit(id, Some(page)))
+        .on_press(move |s: &mut Etat| s.choisit(id, Some(page))).focusable(arret)
         .child(mot(g.titre.clone(), theme::FORT, t.encre).max_lines(2).w_full())
         .child(ligne.child(compte));
     if let Some(etat) = &g.etat { e = e.child(mot(etat.clone(), theme::PETIT, t.doux).key(format!("etat{id}")).max_lines(3).w_full()); }
@@ -238,7 +245,7 @@ fn groupe(s: &Etat, g: &Groupe, t: &Theme) -> El {
     let e = e.key(format!("g{id}-doc"));
     let n = g.copies.len();
     let mut c = col().w_full().px(10.).pb(8.).child(lien(format!("c{id}"), tn!(n, "{n} identical copy", "{n} identical copies"), t)
-        .self_start().on_press(move |s: &mut Etat| if !s.rech.copies.remove(&id) { s.rech.copies.insert(id); }));
+        .focusable(arret).self_start().on_press(move |s: &mut Etat| if !s.rech.copies.remove(&id) { s.rech.copies.insert(id); }));
     if s.rech.copies.contains(&id) { c = c.children(g.copies.iter().map(|p| mot(p.clone(), theme::PETIT_CODE, t.doux).wrap().w_full())); }
     col().w_full().child(e).child(c)
 }

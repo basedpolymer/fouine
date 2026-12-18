@@ -106,6 +106,7 @@ impl Etat {
     }
 
     pub fn ferme_doc(&mut self) {
+        self.rech.vise = None;
         if self.lect.doc.take().is_none() { return }
         self.lect.tour += 1;
         self.lect.oublie(|_| false);

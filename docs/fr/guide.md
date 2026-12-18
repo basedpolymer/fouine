@@ -17,6 +17,7 @@ passage ; la page elle-même s’ouvre à droite, les mots surlignés.
 | Touche | Ce qu’elle fait |
 |---|---|
 | ↑ ↓ | document précédent ou suivant |
+| Tab | contrôle suivant ; la liste des documents n’est qu’un arrêt, celui du document ouvert |
 | Entrée | passage suivant (Maj Entrée : le précédent) |
 | Page préc., Page suiv. | page précédente ou suivante |
 | Ctrl G | mot surligné suivant dans la page (Maj Ctrl G : le précédent) |

@@ -17,6 +17,7 @@ each passage is; the page itself opens on the right, with the words highlighted.
 | Key | What it does |
 |---|---|
 | ↑ ↓ | previous or next document |
+| Tab | next control; the list of documents is a single stop, the open document |
 | Return | next passage (Shift Return: the previous one) |
 | Page Up, Page Down | previous or next page |
 | Ctrl G | next highlighted word in the page (Shift Ctrl G: the previous one) |
