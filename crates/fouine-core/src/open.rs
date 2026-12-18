@@ -53,7 +53,13 @@ fn at_place(desktop: &str, path: &Path, page: Option<u32>, time: Option<u32>) ->
         Some(out)
     };
     if let Some(t) = time {
-        return match program { "mpv" => with("mpv", &[format!("--start={t}")]), "vlc" => with("vlc", &[format!("--start-time={t}")]), _ => None };
+        return match program {
+            "mpv" => with("mpv", &[format!("--start={t}")]),
+            "vlc" => with("vlc", &[format!("--start-time={t}")]),
+            // Une fenêtre à part : sinon le fichier remplace ce que Celluloid lit déjà.
+            "celluloid" => with("celluloid", &["--new-window".into(), format!("--mpv-start={t}")]),
+            _ => None,
+        };
     }
     let page = page?;
     // Un navigateur lit un PDF à la page demandée, pas un autre document.
@@ -75,3 +81,17 @@ fn at_place(desktop: &str, path: &Path, page: Option<u32>, time: Option<u32>) ->
 const BROWSERS: &[(&str, &str)] = &[("com.google.chrome", "google-chrome-stable"), ("google-chrome", "google-chrome-stable"), ("chromium", "chromium"),
     ("org.chromium.chromium", "chromium"), ("brave-browser", "brave"), ("firefox", "firefox"), ("org.mozilla.firefox", "firefox"), ("microsoft-edge", "microsoft-edge-stable"),
     ("vivaldi-stable", "vivaldi-stable")];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_lecteur_s_ouvre_au_moment_demande() {
+        let p = Path::new("/x/cours.m4a");
+        let dit = |d: &str| at_place(d, p, None, Some(641)).map(|v| v.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "));
+        assert_eq!(dit("mpv").as_deref(), Some("mpv --start=641 /x/cours.m4a"));
+        assert_eq!(dit("io.github.celluloid_player.celluloid").as_deref(), Some("celluloid --new-window --mpv-start=641 /x/cours.m4a"));
+        assert_eq!(dit("org.gnome.Totem"), None);
+    }
+}
