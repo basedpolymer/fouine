@@ -58,7 +58,7 @@ fn sigterm_en_pleine_passe_puis_reprise() {
     let store = Store::open_read_only(&db).unwrap();
     assert_eq!(store.agent_status().unwrap().unwrap().phase, AgentPhase::Stopped);
     let (read, waiting) = states(&db);
-    assert!(read >= 100 && read < FILES, "arrêté en pleine passe : {read} lus");
+    assert!((100..FILES).contains(&read), "arrêté en pleine passe : {read} lus");
     assert_eq!(read + waiting, FILES, "chaque document est lu ou à lire, aucun en échec");
     drop(store);
 
