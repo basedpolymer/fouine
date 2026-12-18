@@ -536,18 +536,36 @@ compilations. The Swift row is the oracle's own run, on the Mac.
 |---|---:|---:|---:|
 | Swift (Mac) | 45.8 ms | 319 ms | 13.9 s |
 | Rust, before this work | 17.0 ms | 109 ms | 4.6 s |
-| Rust, now | **11.5 ms** | **69 ms** | **3.1 s** |
+| Rust, first round | 11.5 ms | 69 ms | 3.1 s |
+| Rust, schema v11 and parallel scan | **10.4 ms** | **55 ms** | **2.7 s** |
 
-All 159 answers stay identical to the Swift ones (same pages in the same order,
-same totals and facets): the ranking did not move, so the judged figures above
-still hold. The ratings were not on the measuring machine and were not rerun.
+The last two rows come from the same five alternated passes (the first round
+measured 11.0 ms, 67.5 ms and 3.2 s there). All 159 answers stay identical to
+the Swift ones (same pages in the same order, same totals and facets): the
+ranking did not move, so the judged figures above still hold. The ratings were
+not on the measuring machine and were not rerun.
 
 What paid: one pass over FTS5, then score, document diversity and the slice
 computed in Rust (SQLite ranked every matching page with a window function);
 trigram neighbours read as a stream; no bm25 for the counts of a widened search;
 snippets, contents-page detection and the neighbours of each fuzzy word spread
 over pooled readers. Measured without gain and dropped: `mmap_size` and
-`cache_size`, the FTS5 scan cut into four document ranges read in parallel, the
-two fuzzy branches scanned in parallel. Not done: keeping each word's length in
-the rowid of the trigram vocabulary halves the neighbour lookups (1.5 to 2.8
-times faster on their own) but needs a new schema version.
+`cache_size`, the two fuzzy branches scanned in parallel.
+
+**Schema v11** keeps each word's length in the rowid of the trigram vocabulary
+(`rank × 64 + length`), so a neighbour of the wrong length is set aside without
+reading its text: the fuzzy queries went from 34 to 24 ms (median, six passes).
+
+**Prefixes, and frequent words.** FTS5 has no prefix index worth having (one
+serves a single prefix length and costs nearly a copy of the postings), so
+`spectro*` reads the postings of every word it covers, 25 000 to 35 000 pages,
+and bm25 costs 1 to 1.5 µs a page; a common word costs the same. That cost is
+now split: the index is cut into four ranges holding as many pages each; a
+search that has found 2 000 pages stops there and reads what is left of those
+ranges in parallel, a prefix all four at once. bm25 counts its IDF over the
+whole table, so the scores do not change. A lighter search stays one read and
+does not even look up the ranges, which costs a fresh `fouine search` 2 ms. Before → after, same alternated passes: the twelve
+prefix queries of the oracle 38 → 27 ms (median), the heaviest plain queries
+51 → 39 ms, light queries unchanged (4.5 → 4.8 ms). Cutting by rowid quarters
+instead, tried in the first round, gained nothing: 93 % of the pages sit in
+the first quarter.

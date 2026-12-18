@@ -1360,7 +1360,10 @@ under the role `cli`, with the same message and the same exit code 3 as `fouine
 index` when another process is writing.
 
 The operations, in order: optimise the two FTS5 tables, `PRAGMA optimize`, then
-`PRAGMA wal_checkpoint(TRUNCATE)`. With `--vacuum`, a second checkpoint runs
+`PRAGMA wal_checkpoint(TRUNCATE)`. An index of schema v10 (an earlier Linux
+build, or the macOS version) is first brought to v11 without reading a document
+again: about a minute on a large index, under the write lock. Until then the
+reading commands refuse it and say so. With `--vacuum`, a second checkpoint runs
 after the compaction, before the size is measured. Measured right after the
 `VACUUM`, the sum of the three files would count the rewritten database twice,
 and the command would report a growth instead of the space reclaimed.
