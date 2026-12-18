@@ -1,5 +1,4 @@
 //! Les fils qui parlent à l'index. La vue poste une demande ; seule la dernière compte.
-use crate::dossiers::{Avancement, Dossier};
 use crate::surligne::{Formes, extrait};
 use fouine_core::{cite::{self, Reference}, open};
 use fouine_daemon::{Client, Request};
@@ -77,10 +76,7 @@ pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<
     /// Son image ne se dessine pas : montrer le texte de l'index.
     pub texte: bool }
 pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64) }
-pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String), Dossiers(Vec<Dossier>), Avancement(Option<Avancement>),
-    /// `fouined` sert-il cet index ?
-    Demon(bool), /// L'index a changé sans nous.
-    Grandi,
+pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String),
     /// Des fichiers trouvés par leur nom, hors des documents lus, pour ces mots.
     Ailleurs(String, Vec<Ailleurs>),
     /// Les lignes reconnues d'une page scannée.
