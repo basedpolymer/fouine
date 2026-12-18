@@ -421,10 +421,10 @@ fn stats_exposes_every_section_43_key() {
     let s = db.stats().unwrap();
     let json = serde_json::to_value(s).unwrap();
     for key in ["docs_total", "docs_extracted", "docs_failed", "docs_skipped", "pages_indexed", "pages_native",
-                "pages_ocr_accurate", "pages_ocr_low_conf", "pages_ocr_no_lines", "ocr_queue_len", "db_bytes"] {
+                "pages_ocr", "pages_ocr_low_conf", "pages_ocr_no_lines", "ocr_queue_len", "db_bytes"] {
         assert!(json.get(key).is_some(), "clé {key} absente");
     }
-    assert!(json.get("pages_ocr_fast").is_none());
+    assert!(json.get("pages_ocr_fast").is_none() && json.get("pages_ocr_accurate").is_none());
     assert_eq!((s.docs_total, s.docs_extracted, s.docs_failed, s.docs_skipped), (4, 1, 1, 1));
     assert_eq!((s.pages_indexed, s.pages_native, s.pages_ocr), (3, 2, 1));
     assert_eq!((s.pages_ocr_low_conf, s.pages_ocr_no_lines, s.ocr_queue_len), (1, 0, 1));

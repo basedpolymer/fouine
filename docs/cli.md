@@ -48,22 +48,18 @@ instead of showing an empty one.
 
 ## Installing
 
-In the app, Settings ▸ Advanced ▸ **Install the command line tool…** creates a
-symlink `/usr/local/bin/fouine` pointing at the CLI inside the app. If the
-folder does not exist or is not writable, the app shows the command to paste and
-puts it on the clipboard. It never asks for your administrator password.
+The Linux package (`Packaging/linux/PKGBUILD`, or `Packaging/linux/install.sh`
+under a prefix of your choice) installs `fouine` beside `fouined` and the app,
+with the completions of bash, zsh and fish. From a clone of the repository,
+`cargo build --release` leaves the program in `target/release/fouine`.
+
+### `fouine completions <bash|zsh|fish|elvish|powershell>`
+
+Prints the completion script of a shell, for a `fouine` installed by hand:
 
 ```sh
-sudo mkdir -p /usr/local/bin
-sudo ln -sf /Applications/Fouine.app/Contents/Helpers/fouine /usr/local/bin/fouine
-fouine --version          # 1.0.1
+fouine completions fish > ~/.config/fish/completions/fouine.fish
 ```
-
-It is a link, not a copy: a copy would fall behind at the first app update and
-read the database with an old schema.
-
-From a clone of the repository, the binary is `.build/release/fouine` after
-`make release-cli`.
 
 ---
 
@@ -499,21 +495,12 @@ A boolean accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, and, for
 compatibility with databases written before the CLI moved to English,
 `oui`/`non` and `vrai`/`faux`.
 
-The `spotlight.*` and `sources.*` keys exist only in the macOS version: Linux
-has no Spotlight, and the notes `fouine sources` copies are those of macOS
-applications. A database brought over from a Mac keeps their rows, unread.
+The macOS version also has `spotlight.*` keys (what it hands to Spotlight's
+index): Linux has no Spotlight, and a database brought over from a Mac keeps
+their rows, unread.
 
-The three `spotlight.*` keys decide what Fouine hands to Spotlight's index:
-`enabled` (hand over or not), `all_documents` (everything, or only what
-Spotlight cannot read by itself) and `text_kb` (limit on the text handed over per
-document, cut on a page boundary). The app does the handover: `fouine index` and
-`fouine ocr` skip it and print `Spotlight: skipped, no bundle`, because a
-terminal command has no bundle identity. A fourth key, `spotlight.synced_at`, is
-in the settings table but not in `config list`: it is an internal marker, not a
-preference.
-
-The three `sources.*` keys turn on copying Apple Notes notes, Bear notes and
-Anki flashcards into Fouine's folder. They are off by default. Writing them by
+The three `sources.*` keys turn on copying Anki flashcards, and on a Mac Apple
+Notes and Bear notes, into Fouine's folder. They are off by default. Writing them by
 hand with `config set` works but copies nothing right away: the copy happens at
 the start of the next indexing pass, whereas the `enable` subcommand copies
 immediately.
@@ -1138,7 +1125,7 @@ It also gives:
 ```
 $ fouine status
 documents   total 1 · extracted 1 · failed 0 · skipped 0 · waiting 0 · language unknown 0
-pages       indexed 1 · native 1 · ocr_accurate 0 · transcript 0
+pages       indexed 1 · native 1 · ocr 0 · transcript 0
 OCR pages   doubtful 0 (0 < conf < 0.6) · no recognised line 0
 OCR queue   0 page(s)
 database    274992 bytes (275 kB · 5.0 KiB/page) — /home/…/fouine.db
@@ -1426,7 +1413,7 @@ maintenance completed in 2840.1 ms:
 ### `fouine licenses [--full]`
 
 Shows who owns what, without leaving the terminal. It prints the version, the
-holder (Mathis Demory), Fouine's source-available licence, the address of the
+holder (basedpolymer), Fouine's source-available licence, the address of the
 sources, then the components shipped beside the programs or downloaded on
 request (SQLite, PDFium, ONNX Runtime and Dawn, transcribe.cpp, the models) and
 the number of Rust crates linked into them.

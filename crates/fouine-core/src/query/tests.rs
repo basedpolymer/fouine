@@ -113,7 +113,7 @@ fn filtres() {
     let mut lang = db.facets(&q, FacetKey::Lang).unwrap();
     lang.sort();
     assert_eq!(lang, [("fr".to_owned(), 1), ("und".to_owned(), 2)]);
-    assert_eq!(db.facets(&q, FacetKey::Source).unwrap(), [("native".to_owned(), 2), ("ocr_accurate".to_owned(), 1)]);
+    assert_eq!(db.facets(&q, FacetKey::Source).unwrap(), [("native".to_owned(), 2), ("ocr".to_owned(), 1)]);
 }
 
 #[test]

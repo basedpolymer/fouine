@@ -169,6 +169,10 @@ fn reglages() {
     let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,ru-RU"]);
     assert!(code == 64 && why.contains("unknown to the speech model: ru-RU — choose among ar, de,"), "{why}");
     assert_eq!(b.ok(&["config", "set", "ocr.languages", "fr-fr, en_us"]), "ocr.languages = fr-FR,en-US\n");
+    // `JobsCapTests.swift` : hors des bornes, ramené et dit ; dedans, rien n'est dit.
+    assert!(b.ok(&["index", "--jobs", "16"]).contains("--jobs 16 is outside 1–4: 4 used"));
+    assert!(b.ok(&["index", "--jobs", "0"]).contains("--jobs 0 is outside 1–4: 1 used"));
+    assert!(!b.ok(&["index", "--jobs", "3"]).contains("--jobs"));
 }
 
 #[test]
@@ -267,6 +271,7 @@ fn les_licences_sans_index() {
     let b = Bench::new();
     let text = b.ok(&["licenses"]);
     assert!(text.contains("Fouine Source-Available Licence 1.1") && text.contains("Rust crates, linked"), "{text}");
+    assert!(text.contains("\nCopyright (C) 2026 basedpolymer\n"), "décision 33 : le pseudonyme");
     let full = b.ok(&["licenses", "--full"]);
     assert!(full.contains("FOUINE SOURCE-AVAILABLE LICENCE") && full.contains("| serde_json |") && full.contains("Permission is hereby granted"));
     assert!(!b.db().exists());
@@ -305,4 +310,41 @@ fn numero_imprime_d_un_index_venu_du_mac() {
     assert!(text.starts_with(&format!("[{id}] livre.pdf · p.2/3 · printed \"ii\"")), "{text}");
     fs::remove_file(b.home().join("Livres/livre.pdf")).unwrap();
     assert!(b.json(&["read", &id.to_string(), "1", "--json"]).get("page_label").is_none(), "sans fichier, le rang");
+}
+
+/// Sous le verrou d'un autre programme : les lectures passent, l'entretien attend son tour
+/// (`BrowseRecetteTests`, `MaintenanceRecetteTests`).
+#[test]
+fn sous_le_verrou_d_un_autre() {
+    let b = Bench::indexed();
+    let store = fouine_core::Store::open(&b.db()).unwrap();
+    let _held = store.write_lock(fouine_core::LockRole::App).unwrap();
+    for args in [&["list", "--json"][..], &["search", "azote", "--json"], &["status", "--json"], &["read", "1", "1"]] {
+        assert_eq!(b.run(args).status.code(), Some(0), "{args:?}");
+    }
+    let (code, why) = b.refused(&["maintain"]);
+    assert!(code == 3 && why.contains("database locked by another process"), "{code} {why}");
+    assert_eq!(b.run(&["ocr"]).status.code(), Some(0), "file vide : rien à écrire, pas d'attente");
+}
+
+/// Chaque commande et chaque option de `--help` est dans `docs/cli.md`
+/// (`testDocsCliMatchesHelpSubcommandsAndOptions`).
+#[test]
+fn l_aide_et_la_documentation_s_accordent() {
+    let b = Bench::new();
+    let doc = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/cli.md")).unwrap();
+    let help = b.ok(&["--help"]);
+    let commands: Vec<String> = help.lines().skip_while(|l| !l.starts_with("Commands:")).skip(1).take_while(|l| l.starts_with("  "))
+        .filter_map(|l| l.split_whitespace().next()).filter(|c| *c != "help").map(str::to_owned).collect();
+    assert!(commands.len() >= 15, "{help}");
+    let mut missing = Vec::new();
+    for c in &commands {
+        if !doc.contains(&format!("fouine {c}")) { missing.push(format!("fouine {c}")); }
+        for word in b.ok(&[c, "--help"]).split(|ch: char| !ch.is_alphanumeric() && ch != '-') {
+            if word.starts_with("--") && word.len() > 2 && !["--help", "--version"].contains(&word) && !doc.contains(word) {
+                missing.push(format!("fouine {c} {word}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "absent de docs/cli.md : {missing:?}");
 }
