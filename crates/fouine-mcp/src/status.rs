@@ -70,7 +70,7 @@ impl Server {
     /// Le démon `fouined` : sa prise s'il répond, son service systemd, son dernier rapport en base.
     fn agent(&mut self) -> Value {
         if let Some((v, at)) = &self.agent && at.elapsed() < self.opts.ttl { return v.clone() }
-        let live = fouine_daemon::Client::connect(self.index.path()).and_then(|mut c| c.ask::<Status>(&Request::Status).ok());
+        let live = fouine_daemon::Client::probe(self.index.path()).and_then(|mut c| c.ask::<Status>(&Request::Status).ok());
         let installed = self.opts.service_unit.as_ref().is_some_and(|p| p.is_file());
         let report = self.index.store().ok().and_then(|s| s.agent_status().ok().flatten());
         let (healthy, summary) = agent_summary(live.as_ref(), installed, report.as_ref());
@@ -83,7 +83,7 @@ impl Server {
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Starting => "starting up", Phase::Idle => "idle", Phase::Crawl => "walking the folders", Phase::Extract => "extracting text",
-        Phase::Optimize => "optimizing the index", Phase::Waiting => "waiting", Phase::Stopped => "stopped",
+        Phase::Optimize => "optimizing the index", Phase::Ocr => "reading scans", Phase::Waiting => "waiting", Phase::Stopped => "stopped",
     }
 }
 

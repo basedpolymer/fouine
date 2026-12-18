@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Fouine
+GenericName=Document Search
+GenericName[fr]=Recherche dans les documents
+Comment=Full-text search in your documents, down to the page
+Comment[fr]=Cherche dans le texte de vos documents, jusqu'à la page
+Exec=fouine-app
+Icon=io.github.basedpolymer.fouine
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=search;find;documents;pdf;ocr;full-text;recherche;
+StartupNotify=true
+StartupWMClass=fouine

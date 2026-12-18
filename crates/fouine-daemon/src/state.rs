@@ -1,6 +1,7 @@
 //! Ce que les fils partagent.
+use crate::presence::Presence;
 use crate::protocol::{Documents, Phase, RootReport, Status};
-use fouine_core::Store;
+use fouine_core::{AgentStatus, Store};
 use fouine_names::Names;
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -43,6 +44,7 @@ pub(crate) struct Todo {
 pub(crate) struct Daemon {
     pub store: Arc<Store>,
     pub program: PathBuf,
+    pub presence: Presence,
     todo: Mutex<Todo>,
     woken: Condvar,
     status: Mutex<(u64, Status)>,
@@ -56,16 +58,18 @@ pub(crate) struct Daemon {
     waiting: AtomicUsize,
     /// Tenu pendant une passe.
     busy: Mutex<()>,
+    /// L'état n'a pas pu s'écrire en base, et on l'a dit.
+    unpublished: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(PoisonError::into_inner) }
 
 impl Daemon {
-    pub fn new(store: Arc<Store>, program: PathBuf) -> Self {
+    pub fn new(store: Arc<Store>, program: PathBuf, presence: Presence) -> Self {
         let status = Status { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id(), database: store.path().into(), ..Default::default() };
-        Self { store, program, todo: Mutex::default(), woken: Condvar::new(), status: Mutex::new((0, status)), changed: Condvar::new(),
+        Self { store, program, presence, todo: Mutex::default(), woken: Condvar::new(), status: Mutex::new((0, status)), changed: Condvar::new(),
                names: RwLock::default(), last_pass: AtomicU64::new(0), quit: AtomicBool::new(false), cancel: AtomicBool::new(false),
-               waiting: AtomicUsize::new(0), busy: Mutex::default() }
+               waiting: AtomicUsize::new(0), busy: Mutex::default(), unpublished: AtomicBool::new(false) }
     }
 
     pub fn quit(&self) {
@@ -147,6 +151,17 @@ impl Daemon {
     }
 
     // Ce qu'on en dit.
+
+    /// L'état en base, pour l'application et `fouine status`. Un refus ne coûte que la barre de
+    /// progression : il se dit une fois, et le travail continue.
+    pub fn publish(&self, s: &AgentStatus) {
+        match self.store.write_agent_status(s) {
+            Ok(()) => self.unpublished.store(false, Ordering::Relaxed),
+            Err(e) => if !self.unpublished.swap(true, Ordering::Relaxed) {
+                crate::journal::warn(&format!("agent state not published (agent_status): {e} — the work goes on, only the app's progress bar is blind"));
+            },
+        }
+    }
 
     pub fn status(&self) -> Status { lock(&self.status).1.clone() }
     pub fn update(&self, change: impl FnOnce(&mut Status)) {
