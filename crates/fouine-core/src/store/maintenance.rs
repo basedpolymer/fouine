@@ -268,7 +268,10 @@ impl Store {
                  WHERE d.indexed_at >= ? LIMIT {}", FULL_REFILL_FROM))?
                 .query_map([t], |r| r.get(0))?.collect::<Result<_, _>>()?)).transpose()?;
             match rowids.filter(|r| r.len() < FULL_REFILL_FROM) {
-                None => c.execute_batch(schema::VOCAB_REFILL)?,
+                None => {
+                    c.execute(schema::VOCAB_REFILL_TRI, [last_rank(c)?])?;
+                    c.execute(schema::VOCAB_REFILL_SEEN, [])?;
+                }
                 Some(r) => {
                     let mut page = c.prepare("SELECT body FROM page_fts WHERE rowid = ?")?;
                     harvest(c, r.iter().map(|id| Ok(page.query_row([id], |r| r.get(0))?)))?;
@@ -296,6 +299,8 @@ pub(crate) fn verify_backup(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn last_rank(c: &Connection) -> Result<i64> { Ok(c.query_row(schema::VOCAB_LAST_RANK, [], |r| r.get(0))?) }
+
 /// Autour de ce nombre de pages, relire tout le vocabulaire revient moins cher.
 const FULL_REFILL_FROM: usize = 5_000;
 
@@ -303,7 +308,7 @@ fn harvest(c: &Connection, texts: impl Iterator<Item = Result<String>>) -> Resul
     c.execute_batch(schema::HARVEST_DDL)?;
     let mut st = c.prepare("INSERT INTO temp.ocr_harvest(body) VALUES (?)")?;
     for t in texts { st.execute([t?])?; }
-    let n = c.execute(schema::HARVEST_TRI, [])?;
+    let n = c.execute(schema::HARVEST_TRI, [last_rank(c)?])?;
     c.execute_batch(schema::HARVEST_SEEN)?;
     c.execute_batch("DELETE FROM temp.ocr_harvest")?;
     Ok(n)

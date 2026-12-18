@@ -78,15 +78,15 @@ impl Store {
             .map_err(|e| FouineError::Database(format!("opening {}: {e}", path.display())))?;
         let c = connect(path, Access::Write)?;
         let lock = ExclusiveLock::new(paths::lock(path), lock_timeout);
-        if check_version(&c)?.is_none() {
+        let found = check_version(&c)?;
+        if found != Some(schema::VERSION) {
             let _guard = lock.acquire(None, None)?;
-            // Un autre programme a pu créer l'index pendant l'attente.
-            if check_version(&c)?.is_none() { create_schema(&c)?; }
-        } else if !extras::present(&c)? {
-            // Un index venu du Mac : ses tables à lui ne bougent pas.
-            let tx = c.unchecked_transaction()?;
-            tx.execute_batch(extras::DDL)?;
-            tx.commit()?;
+            // Un autre programme a pu créer ou mettre à jour l'index pendant l'attente.
+            match check_version(&c)? {
+                None => create_schema(&c)?,
+                Some(v) if v < schema::VERSION => upgrade_v10(&c)?,
+                Some(_) => {}
+            }
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
         Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
@@ -111,7 +111,7 @@ impl Store {
         let frozen = immutable || copy_wal.is_some();
         let c = connect(path, if frozen { Access::Immutable } else { Access::Read })?;
         let stamp = if frozen { stamp(path, immutable) } else { None };
-        let version = check_version(&c).map_err(|e| {
+        let version = readable_version(&c, path).map_err(|e| {
             if !matches!(&e, FouineError::Database(m) if m.contains("unable to open")) { return e }
             let why = if with_suffix(path, "-wal").exists() {
                 "the index has a write-ahead log that only a writer can recover (this happens after a crash, or \
@@ -134,7 +134,7 @@ impl Store {
 
     /// Relue maintenant : un programme plus récent a pu migrer l'index sous un lecteur ouvert.
     /// Une autre version est refusée avec la même phrase qu'à l'ouverture.
-    pub fn schema_version(&self) -> Result<Option<i64>> { self.read(check_version) }
+    pub fn schema_version(&self) -> Result<Option<i64>> { self.read(|c| readable_version(c, &self.path)) }
     pub fn is_read_only(&self) -> bool { self.writer.is_none() }
 
     /// Prend le verrou d'écriture ; il est rendu quand la garde est lâchée.
@@ -271,7 +271,8 @@ fn connect(path: &Path, access: Access) -> Result<Connection> {
     Ok(c)
 }
 
-/// `None` : pas encore d'index dans ce fichier. Une autre version est refusée.
+/// `None` : pas encore d'index dans ce fichier. Une autre version est refusée, sauf la v10 qu'un
+/// programme qui écrit met à jour.
 fn check_version(c: &Connection) -> Result<Option<i64>> {
     let has_meta: bool = c.query_row(
         "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'", [], |r| r.get(0))?;
@@ -281,11 +282,43 @@ fn check_version(c: &Connection) -> Result<Option<i64>> {
     match v {
         Some(v) if v > schema::VERSION => Err(FouineError::Database(
             "this Fouine index was written by a newer version — update the fouine binary".into())),
-        Some(v) if v < schema::VERSION => Err(FouineError::Database(format!(
+        Some(v) if v < schema::VERSION - 1 => Err(FouineError::Database(format!(
             "this Fouine index is too old (schema v{v}, this binary expects v{}) — delete it and index again",
             schema::VERSION))),
         v => Ok(v),
     }
+}
+
+/// Un lecteur ne met rien à jour : une v10 attend le premier programme qui écrit.
+fn readable_version(c: &Connection, path: &Path) -> Result<Option<i64>> {
+    match check_version(c)? {
+        Some(v) if v < schema::VERSION => Err(FouineError::Database(format!(
+            "this Fouine index is schema v{v}: `fouine maintain` (or fouined) brings it to v{} in about a minute, \
+             without reading the documents again (FOUINE_DB={} fouine maintain)", schema::VERSION, path.display()))),
+        v => Ok(v),
+    }
+}
+
+/// v10 → v11 sans relire un document : le vocabulaire trigramme reprend ses mots dans le même
+/// ordre, leur longueur dans le rowid (45 s pour 6,6 millions de mots) ; ce qu'un index du Mac
+/// n'avait pas s'ajoute, la colonne FSEvents s'en va.
+fn upgrade_v10(c: &Connection) -> Result<()> {
+    let tx = c.unchecked_transaction()?;
+    // L'ancien d'abord jeté : le nouveau reprend ses pages, le fichier ne grossit pas.
+    tx.execute_batch("CREATE TEMP TABLE vocab_v10 AS SELECT id, c0 FROM vocab_tri_content;
+        DROP TABLE vocab_tri;
+        CREATE VIRTUAL TABLE vocab_tri USING fts5(term, tokenize = 'trigram');
+        INSERT INTO vocab_tri(rowid, term) SELECT id * 64 + min(length(c0), 63), c0 FROM temp.vocab_v10 ORDER BY id;
+        DROP TABLE temp.vocab_v10;
+        INSERT INTO vocab_tri(vocab_tri) VALUES('optimize');")?;
+    tx.execute_batch(extras::DDL)?;
+    let has = |table: &str, column: &str| -> Result<bool> {
+        Ok(tx.query_row("SELECT count(*) > 0 FROM pragma_table_info(?) WHERE name = ?", [table, column], |r| r.get(0))?)
+    };
+    if !has("roots", "ignore_rules")? { tx.execute_batch("ALTER TABLE roots ADD COLUMN ignore_rules TEXT")?; }
+    if has("volumes", "fsevent_id")? { tx.execute_batch("ALTER TABLE volumes DROP COLUMN fsevent_id")?; }
+    tx.execute("UPDATE meta SET v = ? WHERE k = 'schema_version'", [schema::VERSION.to_string()])?;
+    Ok(tx.commit()?)
 }
 
 fn create_schema(c: &Connection) -> Result<()> {

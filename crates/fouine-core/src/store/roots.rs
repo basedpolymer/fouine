@@ -89,7 +89,6 @@ impl Store {
 
     pub fn ignore_rules_by_root(&self) -> Result<HashMap<i64, String>> {
         self.read(|c| {
-            if !has_ignore_rules(c)? { return Ok(HashMap::new()) }
             let mut st = c.prepare("SELECT id, ignore_rules FROM roots WHERE ignore_rules IS NOT NULL")?;
             let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(rows.collect::<Result<_, _>>()?)
@@ -98,8 +97,6 @@ impl Store {
 
     pub fn set_ignore_rules_json(&self, root_id: i64, json: Option<&str>) -> Result<()> {
         self.write_unnamed(|c| {
-            // Un index venu du Mac peut ne pas encore avoir la colonne.
-            if !has_ignore_rules(c)? { c.execute_batch("ALTER TABLE roots ADD COLUMN ignore_rules TEXT")?; }
             match c.execute("UPDATE roots SET ignore_rules = ? WHERE id = ?", (json, root_id))? {
                 0 => Err(unknown_root(root_id)),
                 _ => Ok(()),
@@ -155,14 +152,10 @@ pub(super) fn root_place(c: &Connection, id: i64) -> Result<Option<(String, Stri
 fn unknown_root(id: i64) -> FouineError { FouineError::Usage(format!("unknown root {id}")) }
 
 fn register_volume(c: &Connection, uuid: &str, label: &str) -> Result<()> {
-    c.execute("INSERT INTO volumes(uuid, label, last_seen, fsevent_id) VALUES (?, ?, ?, 0)
+    c.execute("INSERT INTO volumes(uuid, label, last_seen) VALUES (?, ?, ?)
                ON CONFLICT(uuid) DO UPDATE SET label = excluded.label, last_seen = excluded.last_seen",
         params![uuid, label, now()])?;
     Ok(())
-}
-
-fn has_ignore_rules(c: &Connection) -> Result<bool> {
-    Ok(c.query_row("SELECT count(*) > 0 FROM pragma_table_info('roots') WHERE name = 'ignore_rules'", [], |r| r.get(0))?)
 }
 
 /// Deux racines « Cours » se confondraient dans le filtre de dossier : la seconde devient « Cours 2 ».

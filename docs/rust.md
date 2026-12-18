@@ -6,7 +6,7 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 
 | Caisse | Rôle |
 |---|---|
-| `fouine-core` | contrats, index SQLite (schéma v10), requêtes, classement, réglages, volumes |
+| `fouine-core` | contrats, index SQLite (schéma v11), requêtes, classement, réglages, volumes |
 | `fouine-extract` | documents → pages de texte, dans des processus lecteurs |
 | `fouine-crawl` | parcours, exclusions, secrets, déplacements, surveillance |
 | `fouine-index` | la passe |
@@ -142,6 +142,12 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   taille, extraction), sauf `Ocr`, sans le préfixe « OCR: » : la variante porte aussi les modèles
   et les moteurs. Le verrou occupé est déjà la phrase, sans jeton `fouine-lock-busy` : le
   détenteur se relit par la sonde du verrou.
+- Schéma v11 : le rowid du vocabulaire trigramme porte la longueur du mot (`rang × 64 +
+  longueur`), si bien que la recherche tolérante écarte un voisin sans lire son texte ; les tables
+  du titre, des chapitres et des numéros imprimés et `roots.ignore_rules` sont toujours là, la
+  colonne FSEvents de `volumes` n'y est plus. Une v10 (de Linux ou du Mac) se met à jour à la
+  première ouverture en écriture (`fouine maintain`, `fouined`), sans relire un document : 45 s
+  pour 6,6 millions de mots ; un lecteur la refuse en le disant. Toute autre version se refait.
 - Un `.db` recopié seul, sans `-wal` ni `-shm`, se lit sans rien créer à côté (le Swift le
   refusait avec le code 3) : il est ouvert immuable tant qu'aucun `-wal` n'apparaît, puis relu
   normalement dès qu'un programme y écrit. La phrase « made without its -wal and -shm » reste pour

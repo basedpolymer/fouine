@@ -39,7 +39,7 @@ fn lecture_seule_ne_cree_rien_et_n_ecrit_rien() {
 #[test]
 fn autre_version_refusee_et_intacte() {
     let dir = tempfile::tempdir().unwrap();
-    for (v, word) in [(9, "too old"), (11, "newer version")] {
+    for (v, word) in [(9, "too old"), (12, "newer version")] {
         let p = dir.path().join(format!("v{v}.db"));
         Connection::open(&p).unwrap().execute_batch(&format!(
             "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT); INSERT INTO meta VALUES ('schema_version', '{v}')")).unwrap();
@@ -49,6 +49,41 @@ fn autre_version_refusee_et_intacte() {
             .query_row("SELECT count(*) FROM sqlite_master WHERE name = 'docs'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
     }
+}
+
+/// Une v10 (de Linux ou du Mac) : un lecteur la refuse en disant quoi faire, le premier programme
+/// qui écrit la met à jour sans relire un document, les mots du vocabulaire dans le même ordre.
+#[test]
+fn une_v10_se_met_a_jour_sur_place() {
+    let db = db();
+    let id = db.upsert_doc(&record("a.pdf")).unwrap();
+    db.store_extraction(id, &Extraction { pages: vec![page(1, "azote carbonate carbonique")], page_count: 1, ..Default::default() }, 1).unwrap();
+    db.warm_vocabulary().unwrap();
+    let words = || -> Vec<String> {
+        db.read(|c| Ok(c.prepare("SELECT c0 FROM vocab_tri_content ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)).unwrap()
+    };
+    db.write(|c| Ok(c.execute_batch("
+        DROP TABLE vocab_tri; CREATE VIRTUAL TABLE vocab_tri USING fts5(term, tokenize = 'trigram');
+        INSERT INTO vocab_tri(rowid, term) SELECT row_number() OVER (ORDER BY term DESC), term FROM vocab_seen;
+        DROP TABLE doc_info; DROP TABLE chapters; DROP TABLE page_labels;
+        ALTER TABLE roots DROP COLUMN ignore_rules; ALTER TABLE volumes ADD COLUMN fsevent_id INTEGER NOT NULL DEFAULT 0;
+        UPDATE meta SET v = '10' WHERE k = 'schema_version'")?)).unwrap();
+    let before = words();
+    let path = db.path().to_path_buf();
+    let ro = Store::open_read_only(&path).err().unwrap().to_string();
+    assert!(ro.contains("schema v10") && ro.contains("fouine maintain"), "{ro}");
+    let up = Store::open(&path).unwrap();
+    assert_eq!(up.schema_version().unwrap(), Some(schema::VERSION));
+    assert_eq!(words(), before);
+    assert_eq!(db.ints("SELECT count(*) FROM vocab_tri_content WHERE id % 64 != min(length(c0), 63)"), [0]);
+    assert_eq!(db.ints("SELECT count(*) FROM sqlite_master WHERE name IN ('doc_info', 'chapters', 'page_labels')"), [3]);
+    assert_eq!(db.ints("SELECT count(*) FROM pragma_table_info('roots') WHERE name = 'ignore_rules'
+                        UNION ALL SELECT count(*) FROM pragma_table_info('volumes') WHERE name = 'fsevent_id'"), [1, 0]);
+    let near = up.read(|c| crate::query::fuzzy::expand(c, "carbonete", 8, 2)).unwrap();
+    assert!(near.iter().any(|n| n.1 == "carbonate"), "{near:?}");
+    // Un mot de plus prend la suite des rangs, sa longueur avec.
+    up.warm_vocabulary_with(&["oxygenation".into()]).unwrap();
+    assert_eq!(db.ints("SELECT id % 64 FROM vocab_tri_content WHERE c0 = 'oxygenation'"), [11]);
 }
 
 #[test]

@@ -120,7 +120,7 @@ fn une_seance_sur_le_corpus() {
     assert!(by_id(&r, 16)["result"]["structuredContent"]["hits"].is_array());
     // Le journal : une ligne par requête, jamais une requête ni un chemin de document.
     let lines: Vec<_> = log.lines().collect();
-    assert!(lines[0].contains(" info start fouine/") && lines[0].ends_with("schema=v10"), "{log}");
+    assert!(lines[0].contains(" info start fouine/") && lines[0].ends_with(&format!("schema=v{}", fouine_core::schema::VERSION)), "{log}");
     assert!(lines.iter().any(|l| l.contains(" info tools/call fouine_search ")) && lines.last().unwrap().ends_with("info stop - - 0"), "{log}");
     assert!(!log.contains("polymere") && !log.contains("corpus/"), "{log}");
     // Et l'index n'a pas bougé d'un octet.

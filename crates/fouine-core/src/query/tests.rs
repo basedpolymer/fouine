@@ -244,15 +244,3 @@ fn le_carnet_survit_a_l_index() {
     assert_eq!(Store::open_read_only(&copy.path().join("copie.db")).unwrap().passages(None).unwrap().len(), 3);
 }
 
-#[test]
-fn un_index_sans_les_tables_ajoutees_se_lit() {
-    let db = db();
-    let a = db.doc("a.pdf", &["azote"]);
-    db.write(|c| Ok(c.execute_batch("DROP TABLE doc_info; DROP TABLE chapters; DROP TABLE page_labels")?)).unwrap();
-    let ro = Store::open_read_only(db.path()).unwrap();
-    assert_eq!(ro.digest(&query("azote").unwrap(), &[], Default::default()).unwrap().hits.len(), 1);
-    assert!(ro.read_page(a, 1, 10, 0, 1).is_ok() && ro.passages(None).unwrap().is_empty() && ro.duplicate_groups().unwrap().is_empty());
-    assert_eq!(cite::bibtex(&ro.references(&[a]).unwrap()), "@misc{a,\n  title = {{a}},\n}\n".replace("misc{a,", "misc{document,"));
-    let again = Store::open(db.path()).unwrap();
-    again.keep_passage(a, 1, "azote", None).unwrap();
-}

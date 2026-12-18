@@ -112,13 +112,10 @@ impl Store {
     /// sinon ce qui se trouve au même endroit.
     fn document_of(&self, vol: &str, rel: &str, fingerprint: Option<&str>) -> Result<Option<(i64, String, String)>> {
         self.read(|c| {
-            let (join, same, or) = if super::extras::present(c)? {
-                ("LEFT JOIN doc_info i ON i.doc_id = d.id", "i.fingerprint = ?3",
-                 "OR ?3 IS NOT NULL AND d.id IN (SELECT doc_id FROM doc_info WHERE fingerprint = ?3)")
-            } else { ("", "0 AND ?3", "") };
-            Ok(c.prepare_cached(&format!("SELECT d.id, d.vol_uuid, d.rel_path FROM docs d {join}
-                    WHERE d.vol_uuid = ?1 AND d.rel_path = ?2 {or}
-                    ORDER BY coalesce({same}, 0) DESC, d.vol_uuid = ?1 AND d.rel_path = ?2 DESC, d.id LIMIT 1"))?
+            Ok(c.prepare_cached("SELECT d.id, d.vol_uuid, d.rel_path FROM docs d LEFT JOIN doc_info i ON i.doc_id = d.id
+                    WHERE d.vol_uuid = ?1 AND d.rel_path = ?2
+                       OR ?3 IS NOT NULL AND d.id IN (SELECT doc_id FROM doc_info WHERE fingerprint = ?3)
+                    ORDER BY coalesce(i.fingerprint = ?3, 0) DESC, d.vol_uuid = ?1 AND d.rel_path = ?2 DESC, d.id LIMIT 1")?
                 .query_row((vol, rel, fingerprint), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?)
         })
     }
@@ -151,10 +148,8 @@ impl Store {
     /// De quoi citer ces documents, dans l'ordre demandé.
     pub fn references(&self, ids: &[i64]) -> Result<Vec<Reference>> {
         self.read(|c| {
-            let extras = super::extras::present(c)?;
-            let (info, join) = if extras { ("i.title, i.author, i.doi, i.isbn", "LEFT JOIN doc_info i ON i.doc_id = d.id") }
-                               else { ("NULL, NULL, NULL, NULL", "") };
-            let mut st = c.prepare(&format!("SELECT {info}, d.doc_date, d.rel_path FROM docs d {join} WHERE d.id = ?"))?;
+            let mut st = c.prepare("SELECT i.title, i.author, i.doi, i.isbn, d.doc_date, d.rel_path
+                FROM docs d LEFT JOIN doc_info i ON i.doc_id = d.id WHERE d.id = ?")?;
             let mut out = Vec::new();
             for id in ids {
                 out.extend(st.query_row([id], |r| Ok(Reference {
