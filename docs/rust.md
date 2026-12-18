@@ -107,6 +107,8 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - `config set ocr.languages` refuse un code dont la langue n'est pas ISO 639-1 (le Swift
   demandait à Vision ce que la machine lit).
 - `extract.jobs` plafonne à 4 comme `JobsCap`, avec des processus lecteurs (2 Go chacun au plus).
+- Les scans s'appellent `ocr` partout : facette `source`, clé `pages_ocr` de `status --json`, ligne
+  `pages` de `status` (le Swift disait `ocr_accurate`).
 - Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
   `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent
   pas (macOS).

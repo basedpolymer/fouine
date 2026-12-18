@@ -87,7 +87,9 @@ fn differences(a: &Value, b: &Value) -> Vec<String> {
     for k in ["total_pages", "total_docs", "totals_approximate", "quorum", "fuzzy_fallback", "fuzzy_expanded", "next_offset", "name_matches", "note"] {
         if a[k] != b[k] { out.push(if a[k].is_string() || b[k].is_string() { k.to_string() } else { format!("{k} {} / {}", a[k], b[k]) }); }
     }
-    let facets = |v: &Value| serde_json::from_value::<BTreeMap<String, BTreeMap<String, i64>>>(v["facets"].clone()).ok();
+    // Les scans s'appellent `ocr` partout (décision 2), `ocr_accurate` dans le Swift.
+    let facets = |v: &Value| serde_json::from_value::<BTreeMap<String, BTreeMap<String, i64>>>(v["facets"].clone()).ok()
+        .map(|f| f.into_iter().map(|(k, m)| (k, m.into_iter().map(|(v, n)| (if v == "ocr_accurate" { "ocr".into() } else { v }, n)).collect())).collect::<BTreeMap<_, BTreeMap<_, _>>>());
     if facets(a) != facets(b) { out.push("facettes".into()); }
     let hits = |v: &Value| v["hits"].as_array().unwrap().clone();
     let (a, b) = (hits(a), hits(b));

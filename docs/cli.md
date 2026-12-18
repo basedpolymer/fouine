@@ -1137,7 +1137,7 @@ It also gives:
 ```
 $ fouine status
 documents   total 1 · extracted 1 · failed 0 · skipped 0 · waiting 0 · language unknown 0
-pages       indexed 1 · native 1 · ocr_accurate 0 · transcript 0
+pages       indexed 1 · native 1 · ocr 0 · transcript 0
 OCR pages   doubtful 0 (0 < conf < 0.6) · no recognised line 0
 OCR queue   0 page(s)
 database    274992 bytes (275 kB · 5.0 KiB/page) — /home/…/fouine.db

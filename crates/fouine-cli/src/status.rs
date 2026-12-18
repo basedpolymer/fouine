@@ -92,7 +92,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
     for w in &settings.warnings { out::warn(w); }
     say!("documents   total {} · extracted {} · failed {} · skipped {} · waiting {} · language unknown {unknown}", s.docs_total,
          s.docs_extracted, s.docs_failed, s.docs_skipped, s.docs_discovered);
-    say!("pages       indexed {} · native {} · ocr_accurate {} · transcript {}", s.pages_indexed, s.pages_native, s.pages_ocr, s.pages_transcript);
+    say!("pages       indexed {} · native {} · ocr {} · transcript {}", s.pages_indexed, s.pages_native, s.pages_ocr, s.pages_transcript);
     say!("OCR pages   doubtful {} (0 < conf < {DOUBTFUL_CONFIDENCE}) · no recognised line {}", s.pages_ocr_low_conf, s.pages_ocr_no_lines);
     say!("OCR queue   {} page(s)", s.ocr_queue_len);
     let size = if per_page > 0 { format!(" ({} · {:.1} KiB/page)", disk::human(s.db_bytes as u64), per_page as f64 / 1024.0) } else { String::new() };

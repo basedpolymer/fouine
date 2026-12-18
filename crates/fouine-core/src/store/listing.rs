@@ -72,7 +72,6 @@ pub struct Stats {
     pub docs_skipped: i64,
     pub pages_indexed: i64,
     pub pages_native: i64,
-    #[serde(rename = "pages_ocr_accurate")]
     pub pages_ocr: i64,
     pub pages_transcript: i64,
     pub pages_ocr_low_conf: i64,
