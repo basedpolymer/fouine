@@ -8,13 +8,30 @@ use std::path::Path;
 /// Images comprises : un RTF les écrit en hexadécimal.
 const MAX_RTF: usize = 512 << 20;
 
+/// Ce qu'un `.doc` est vraiment, d'après ses premiers octets : le nom ment souvent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shape { Word97, Ooxml, Rtf, Rtfd }
+
+pub fn shape(path: &Path, ext: &str) -> Option<Shape> {
+    if ext == "rtfd" { return Some(Shape::Rtfd) }
+    let (head, _) = guard::read_up_to(path, 8).ok()?;
+    if head.starts_with(&ole::SIGNATURE[..4]) { Some(Shape::Word97) }
+    else if head.starts_with(b"PK\x03\x04") { Some(Shape::Ooxml) }
+    else if head.starts_with(b"{\\rtf") { Some(Shape::Rtf) }
+    else { None }
+}
+
 pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let inner = path.join("TXT.rtf");
     let path = if ext == "rtfd" && path.is_dir() { &inner } else { path };
-    let (head, _) = guard::read_up_to(path, 8)?;
-    if head.starts_with(&ole::SIGNATURE[..4]) { return word97(&Ole::open(path)?, o); }
-    if head.starts_with(b"PK\x03\x04") { return ooxml::read(path, "doc", o); }
-    if !head.starts_with(b"{\\rtf") { return Err(unrecognised(path)); }
+    // Une erreur de lecture se dit telle quelle, pas en « format inconnu ».
+    guard::read_up_to(path, 8)?;
+    match shape(path, if ext == "rtfd" { "rtf" } else { ext }) {
+        Some(Shape::Word97) => return word97(&Ole::open(path)?, o),
+        Some(Shape::Ooxml) => return ooxml::read(path, "doc", o),
+        Some(Shape::Rtf | Shape::Rtfd) => {}
+        None => return Err(unrecognised(path)),
+    }
     let rtf = rtf::parse(&guard::read_up_to(path, MAX_RTF)?.0, o.limits.max_text_bytes);
     let some = |s: String| Some(s.trim().to_string()).filter(|s| !s.is_empty());
     let meta = DocMeta { title: some(rtf.title), author: some(rtf.author), doc_date: date::parse(&rtf.created), ..Default::default() };

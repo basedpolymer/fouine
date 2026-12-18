@@ -5,6 +5,7 @@ use fouine_core::{Extraction, Result};
 use std::{io::Write, path::{Path, PathBuf}};
 
 mod archives;
+mod corpus;
 
 pub fn tmp() -> tempfile::TempDir { tempfile::tempdir().unwrap() }
 
