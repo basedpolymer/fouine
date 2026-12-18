@@ -31,6 +31,9 @@ pub struct Doc {
     pub pourquoi: Option<String>,
     /// Pas encore lu, ou pourquoi Fouine n'a pas pu le lire.
     pub illisible: Option<String>,
+    /// Combien de fois la recherche paraît dans chaque page touchée : la carte du livre en montre
+    /// la densité. Compté après l'ouverture, pour ne pas la retarder.
+    pub densite: HashMap<u32, u32>,
 }
 impl Doc {
     pub fn lieu(&self, page: u32) -> String {
@@ -74,7 +77,9 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     /// Les lignes reconnues d'une page scannée.
     Calque { doc: i64, page: u32, lignes: Vec<OcrLine> },
     /// Ce que répond `fouine doctor`.
-    Diagnostic(String) }
+    Diagnostic(String),
+    /// Les occurrences par page touchée d'un document ouvert.
+    Densite { doc: i64, comptes: HashMap<u32, u32> } }
 
 #[derive(Clone)]
 pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
@@ -169,7 +174,15 @@ impl Moteur {
             let mut store = None;
             loop {
                 let o = b.attend();
-                match lecteur(&mut store, &d).and_then(|s| document(s, &o)) { Ok((doc, page)) => e(Nouvelle::Doc(Box::new(doc), page)), Err(x) => e(Nouvelle::Erreur(dit(&x))) }
+                match lecteur(&mut store, &d).and_then(|s| document(s, &o)) {
+                    Ok((doc, page)) => {
+                        let (id, touches, formes) = (doc.id, doc.touches.clone(), doc.formes.clone());
+                        e(Nouvelle::Doc(Box::new(doc), page));
+                        // Un autre document demandé entre-temps : son compte ne servirait à rien.
+                        if !b.perimee() && let Ok(comptes) = lecteur(&mut store, &d).and_then(|s| densite(s, id, &touches, &formes)) { e(Nouvelle::Densite { doc: id, comptes }); }
+                    }
+                    Err(x) => e(Nouvelle::Erreur(dit(&x))),
+                }
             }
         });
         fil("carnet", move || for c in rx {
@@ -274,8 +287,19 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?,
-        illisible: crate::resultats::etat(d.state, d.err.as_deref()),
+        illisible: crate::resultats::etat(d.state, d.err.as_deref()), densite: HashMap::new(),
     }, page))
+}
+
+/// Les mots surlignés de chaque page touchée, comptés comme la page les montre. Une page touchée
+/// où aucune forme n'est retrouvée (un titre, une faute tolérée) compte pour un.
+fn densite(s: &Store, doc: i64, touches: &[u32], formes: &Formes) -> fouine_core::Result<HashMap<u32, u32>> {
+    let mut comptes: HashMap<u32, u32> = touches.iter().map(|p| (*p, 1)).collect();
+    let Some(derniere) = touches.last() else { return Ok(comptes) };
+    for (p, texte) in s.page_texts(doc, touches[0], (derniere - touches[0] + 1) as usize)? {
+        if let Some(c) = comptes.get_mut(&p) { *c = (formes.dans(&texte).len() as u32).max(1); }
+    }
+    Ok(comptes)
 }
 /// Sur le texte entier de la page : sur un extrait, l'absence d'un mot ne prouverait rien.
 fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<String>> {

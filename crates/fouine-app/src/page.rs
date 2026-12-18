@@ -36,27 +36,34 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let large = l >= 1250.;
     let n = d.touches.len();
     let i = d.touches.partition_point(|p| *p < s.lect.page);
-    let rang = if d.touches.get(i) == Some(&s.lect.page) { format!("{} / {}", nombre(i as i64 + 1), nombre(n as i64)) } else { format!("– / {}", nombre(n as i64)) };
+    // Sur une page touchée, son rang ; ailleurs, combien il y en a : jamais de tiret à deviner.
+    let rang = if d.touches.get(i) == Some(&s.lect.page) { t!("{current} of {total}", current = nombre(i as i64 + 1), total = nombre(n as i64)) }
+        else { tn!(n as i64, "{n} passage", "{n} passages") };
     let fleche = |cle: &str, f: &str, dit: &str, pas: isize| row().key(cle).role("button").label(dit).focusable(true).size(30., 30.).center().radius(6.).hover(t.encre.alpha(0.08))
         .cursor(Cursor::Pointer).keeps_text_selection().child(mot(f, theme::CORPS, t.encre)).on_press(move |s: &mut Etat, tx: &mut Tx| s.saute(pas, tx));
     let mut tete = row().key("tete").w_full().h(50.).px(16.).gap(14.).items_center().child(row().grow(1.).min_w(0.).gap(12.).items_center()
         .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre")
-            // Un long nom de chapitre cède la place au titre.
-            .min_w((d.titre.chars().count() as f32 * 8.5).min(150.)))
+            // Un long nom de chapitre cède la place au titre ; étroite, la barre le tronque plus tôt (la
+            // liste le montre en entier), pour que les compteurs et le lieu gardent leur place.
+            .min_w((d.titre.chars().count() as f32 * 8.5).min(if l >= 1100. { 150. } else { 64. })))
         // Étroite, la barre n'a pas la place d'un chapitre lisible : le plan à droite le montre.
         .children(d.chapitre(s.lect.page).filter(|_| l >= 1100.).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().min_w(90.).key("chapitre").role("group")))
-        .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu"))));
+        .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu").shrink_by(0.))));
     if n > 0 {
         tete = tete.child(row().gap(4.).items_center()
             .child(fleche("avant", "↑", t!("Previous passage"), -1).shortcut_hint("Shift+Return").help(t!("Previous passage (Shift Return)")))
-            .child(mot(rang, theme::CORPS, t.doux))
+            .child(mot(rang, theme::CORPS, t.doux).key("rang").help(t!("The pages where your search appears; Return goes to the next one")))
             .child(fleche("apres", "↓", t!("Next passage"), 1).shortcut_hint("Return").help(t!("Next passage (Return)"))));
     }
     // Le mot cherché sur la page : Ctrl G va au suivant, dans l'ordre où on lit.
     let (mots, ici) = s.occurrences_page(s.lect.page);
     if mots > 0 {
-        let dit = t!("word {current} / {total}", current = ici.map_or("–".into(), |k| nombre(k as i64 + 1)), total = nombre(mots as i64));
-        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&t!("{words} on this page", words = dit))).focusable(true).px(6.).h(30.).items_center().radius(6.)
+        let (dit, voix) = match ici {
+            Some(k) => (t!("occurrence {current} of {total}", current = nombre(k as i64 + 1), total = nombre(mots as i64)),
+                        t!("Occurrence {current} of {total} on this page", current = nombre(k as i64 + 1), total = nombre(mots as i64))),
+            None => (tn!(mots as i64, "{n} occurrence", "{n} occurrences"), tn!(mots as i64, "{n} occurrence on this page", "{n} occurrences on this page")),
+        };
+        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&voix)).focusable(true).px(6.).h(30.).items_center().radius(6.)
             .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).shortcut_hint("Ctrl+G").help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
             .child(mot(dit, theme::PETIT, t.doux)).on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
     }
@@ -154,7 +161,7 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
             col().w_full().gap(4.)
                 .child(row().key(format!("t{i}-{j}")).role("button").label(t!("Listen from {time}", time = quand)).focusable(true).self_start().px(6.).py(2.).gap(6.).radius(5.)
                     .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Opens the recording at this moment"))
-                    .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT_CODE, t.doux))
+                    .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT, t.doux))
                     .on_press(move |s: &mut Etat, tx: &mut Tx| s.ecoute(sec, tx)))
                 .child(corps)
         }));
@@ -260,6 +267,8 @@ fn blocs(texte: &str, mise: Mise) -> Vec<String> {
 }
 
 /// Le livre entier sur un côté : ses chapitres, et un trait par page touchée.
+const LARGEUR_BANDE: f32 = 30.;
+
 fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
     let n = d.n.max(1) as f32;
     let y = |p: u32| (p.saturating_sub(1)) as f32 / n;
@@ -270,13 +279,21 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
         let fin = bornes.get(i + 1).copied().unwrap_or(d.n + 1);
         el().absolute(0., y(*p) * h).w_full().h(((y(fin) - y(*p)) * h - 2.).max(1.)).radius(2.).fill(t.papier)
     });
-    // Au plus un trait par pixel : un gros livre en aurait des milliers.
-    let mut derniere = -9.;
+    // La densité : chaque trait est aussi long que sa page compte d'occurrences. Au plus un trait par
+    // pixel, qui additionne ses pages : un gros livre en aurait des milliers.
     let epais = (h / n - 2.).clamp(2., 14.);
-    let traits = d.touches.iter().filter_map(|p| { let v = (y(*p) * h).round(); (v - derniere >= 1.).then(|| { derniere = v; v }) }).collect::<Vec<_>>().into_iter()
-        .map(|v| el().absolute(0., v).w_full().h(epais).fill(t.surligneur));
+    let mut seaux: Vec<(f32, u32)> = vec![];
+    for p in &d.touches {
+        let (v, c) = ((y(*p) * h).round(), d.densite.get(p).copied().unwrap_or(0));
+        match seaux.last_mut() { Some((w, k)) if v - *w < 1. => *k += c, _ => seaux.push((v, c)) }
+    }
+    let plus = seaux.iter().map(|x| x.1).max().unwrap_or(0);
+    // La racine carrée garde visibles les pages qui n'en ont qu'une à côté de celles qui en ont cent ;
+    // avant que le compte n'arrive, tous les traits sont pleins.
+    let longueur = move |c: u32| if plus == 0 { LARGEUR_BANDE } else { 5. + (LARGEUR_BANDE - 5.) * (c as f32 / plus as f32).sqrt() };
+    let traits = seaux.into_iter().map(|(v, c)| el().absolute(0., v).w(longueur(c)).h(epais).fill(t.surligneur));
     // À la souris seulement : le clavier a déjà Page précédente, Page suivante et Entrée.
-    let bande = el().key("bande").role("group").label(t!("Document outline: page {page} of {count}", page = s.lect.page, count = d.n)).w(30.).h(h).cursor(Cursor::Pointer).children(segments)
+    let bande = el().key("bande").role("group").label(t!("Document outline: page {page} of {count}", page = s.lect.page, count = d.n)).w(LARGEUR_BANDE).h(h).cursor(Cursor::Pointer).children(segments)
         .child(el().key("ici").absolute(-5., y(s.lect.page) * h - 1.).w(40.).h(3.).radius(1.5).fill(t.encre))
         // Par-dessus le repère : on voit que la page courante est touchée.
         .children(traits)

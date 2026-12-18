@@ -192,6 +192,7 @@ impl Etat {
             Nouvelle::Carnet(p) => self.rech.passages = p,
             Nouvelle::Erreur(e) => self.dire(e, tx),
             Nouvelle::Calque { doc, page, lignes } => self.calque(doc, page, &lignes, tx),
+            Nouvelle::Densite { doc, comptes } => if let Some(d) = self.lect.doc.as_mut().filter(|d| d.id == doc) { d.densite = comptes; },
             Nouvelle::Diagnostic(d) => { self.rech.panne.en_cours = false; self.rech.panne.diagnostic = Some(d) }
             Nouvelle::Ailleurs(mots, v) => if mots == self.rech.tape || v.is_empty() { self.rech.ailleurs = v },
         }

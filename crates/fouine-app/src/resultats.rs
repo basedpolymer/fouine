@@ -353,6 +353,7 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
         let mut lieu = seconde.map_or_else(|| cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), None), crate::transcription::moment);
         if let Some(c) = chapitres.get(&cle) { lieu = format!("{c}, {lieu}"); }
         let (extrait, marques) = extrait(&h.snippet, '\u{1}', '\u{2}');
+        let (extrait, marques) = if h.source == PageSource::Transcript { crate::transcription::sans_reperes(&extrait, &marques) } else { (extrait, marques) };
         Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu }
     }).collect();
     let exclus = parser::parse(&d.texte).map(|p| p.nodes.into_iter().filter_map(|n| match n { parser::Node::Not(t) => Some(t), _ => None }).collect()).unwrap_or_default();

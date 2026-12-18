@@ -94,5 +94,6 @@ fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
         Panneau::Reglages => reglages::panneau(s, t, boite(col()).padding(0.), fenetre),
         Panneau::Recherches => liste::recherches(s, t, boite(col())),
         Panneau::Tri => liste::tri(s, t, boite(col())),
+        Panneau::Actions => liste::actions(s, t, boite(col())),
     }
 }
