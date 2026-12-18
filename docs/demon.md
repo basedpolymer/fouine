@@ -40,9 +40,9 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
   (`agent.pollSeconds`) relit les réglages, les racines et les montages.
 - **Scans et parole**, au repos seulement (`idle.rs`) : quand il n'y a plus rien à indexer, un lot
   d'`agent.ocrBudgetMinutes` (10 min) lit les scans en file. Un fichier qui change, une demande, ou
-  quelqu'un qui revient au clavier l'arrête à la page près. Les enregistrements ne sont écoutés que si
-  `agent.transcribe` est vrai (faux d'office : de la musique serait transcrite) ; `fouine ocr` les
-  écoute toujours. Avant chaque lot, et à chaque tour, toutes ces conditions doivent tenir, sinon
+  quelqu'un qui revient au clavier l'arrête à la page près. Les enregistrements aussi, sauf la musique
+  (dossier Musique, pistes qui disent leur album ou leur artiste) ; `agent.transcribe` à faux les
+  laisse à `fouine ocr`. Avant chaque lot, et à chaque tour, toutes ces conditions doivent tenir, sinon
   l'état est `waiting` et dit pourquoi, une fois dans le journal :
 
   | Condition | Lue dans | Réglage qui la désarme |
