@@ -6,7 +6,7 @@ use fouine_names::{Names, answer, path_for};
 use serde_json::Value;
 use crate::resultats::{self, Comptes, Demande, Tranche};
 use fouine_core::query::{explain, place::Place};
-use fouine_core::{Chapter, FouineError, OcrLine, Passage, SearchQuery, Store, volumes::Mounts};
+use fouine_core::{Chapter, FouineError, OcrLine, Passage, ReadInterrupt, SearchQuery, Store, volumes::Mounts};
 use std::sync::OnceLock;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -57,7 +57,16 @@ struct Boite<T>(Arc<(Mutex<Option<T>>, Condvar)>);
 impl<T> Clone for Boite<T> { fn clone(&self) -> Self { Self(self.0.clone()) } }
 impl<T> Boite<T> {
     fn new() -> Self { Self(Arc::new((Mutex::new(None), Condvar::new()))) }
-    fn pose(&self, t: T) { *self.0.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(t); self.0.1.notify_one(); }
+    fn pose(&self, t: T) { self.pose_puis(t, || {}) }
+    /// `f` passe avant que le fil ne puisse prendre `t` ; s'il rend la main sur ce qu'il faisait,
+    /// `perimee` le lui dit déjà.
+    fn pose_puis(&self, t: T, f: impl FnOnce()) {
+        let mut g = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        *g = Some(t);
+        f();
+        drop(g);
+        self.0.1.notify_one();
+    }
     fn attend(&self) -> T {
         let mut g = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
         loop { if let Some(t) = g.take() { return t } g = self.0.1.wait(g).unwrap_or_else(|e| e.into_inner()); }
@@ -82,7 +91,9 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     Densite { doc: i64, comptes: HashMap<u32, u32> } }
 
 #[derive(Clone)]
-pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
+pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>,
+    /// De quoi arrêter la recherche en cours quand une autre la dépasse.
+    arret: Arc<OnceLock<ReadInterrupt>>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
     dehors: std::sync::mpsc::Sender<Dehors> }
 
 /// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
@@ -106,7 +117,7 @@ impl Moteur {
             };
             e(Nouvelle::Diagnostic(dit));
         });
-        let m = Self { diagnostic, recherche: Boite::new(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
+        let m = Self { diagnostic, recherche: Boite::new(), arret: Arc::default(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
         let (b, e, d) = (m.noms.clone(), envoie.clone(), base.clone());
         fil("noms", move || {
             let mut noms = Noms::default();
@@ -140,7 +151,7 @@ impl Moteur {
                 if let Ok(Some(lignes)) = lecteur(&mut store, &d).and_then(|s| s.ocr_layout(doc, page)) { e(Nouvelle::Calque { doc, page, lignes }); }
             }
         });
-        let (b, e, d) = (m.recherche.clone(), envoie.clone(), base.clone());
+        let (b, e, d, arret) = (m.recherche.clone(), envoie.clone(), base.clone(), m.arret.clone());
         // Le vocabulaire attend la première réponse : au lancement, il lui prendrait le disque.
         let (premiere, attendue) = std::sync::mpsc::channel::<()>();
         fil("recherche", move || {
@@ -152,17 +163,31 @@ impl Moteur {
                 let panne = store.is_none() && d.exists();
                 let ouvert = lecteur(&mut store, &d).map_err(|x| (x, panne));
                 rune::marks::mark("fouine.index.ouvert");
+                if let Ok(s) = &ouvert { arret.get_or_init(|| s.read_interrupt()); }
                 let r = ouvert.and_then(|s| resultats::cherche(s, &q, &perimee).map_err(|x| (x, false)));
                 rune::marks::mark("fouine.recherche.fin");
                 let _ = premiere.send(());
                 match r {
                     Ok(Some(t)) => {
                         let faite = t.requete.clone().filter(|_| q.depart == 0 && !t.vide);
+                        // La première tranche est courte pour paraître vite ; la suite part aussitôt,
+                        // avant les filtres.
+                        let reste = (q.depart == 0 && q.limite == resultats::PREMIERE && t.bruts == q.limite)
+                            .then(|| Demande { depart: t.bruts, limite: resultats::TRANCHE - t.bruts, ..q.clone() });
                         e(Nouvelle::Tranche(t));
+                        if let Some(r) = reste && !perimee() {
+                            match lecteur(&mut store, &d).and_then(|s| resultats::cherche(s, &r, &perimee)) {
+                                Ok(Some(t)) => e(Nouvelle::Tranche(t)),
+                                Err(x) if !perimee() => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), generation: r.generation, depart: r.depart, ..Default::default() })),
+                                _ => {}
+                            }
+                        }
                         // Les valeurs des filtres coûtent plusieurs requêtes : après les pages, jamais avant.
                         if let Some(f) = faite && let Ok(Some(c)) = lecteur(&mut store, &d).and_then(|s| resultats::comptes(s, &q, &f, &perimee)) { e(Nouvelle::Comptes(c)); }
                     }
                     Ok(None) => {}
+                    // Interrompue : une autre attend déjà.
+                    Err(_) if perimee() => {}
                     Err((x, panne)) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), panne, generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
                 }
             }
@@ -207,7 +232,11 @@ impl Moteur {
         });
         m
     }
-    pub fn cherche(&self, d: Demande) { self.recherche.pose(d); }
+    /// Une demande nouvelle arrête celle qui tourne : sur un mot présent presque partout, une
+    /// recherche dépassée par la frappe prendrait des centaines de ms à la suivante.
+    pub fn cherche(&self, d: Demande) {
+        self.recherche.pose_puis(d, || if let Some(a) = self.arret.get() { a.interrupt() });
+    }
     /// Les mots de l'index qui commencent comme `debut`, les plus fréquents d'abord.
     pub fn suggestions(&self, debut: &str) -> Vec<String> {
         let debut = fouine_core::text::fold(debut);

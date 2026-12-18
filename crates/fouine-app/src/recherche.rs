@@ -3,7 +3,7 @@ use crate::etat::{Etat, Panneau};
 use crate::export::{self, Format};
 use crate::memoire::{Memoire, Session};
 use crate::moteur::{Ailleurs, Carnet, Contenu, Dehors, Doc, Moteur, Nouvelle, Ouvre, mots_tapes};
-use crate::resultats::{Demande, Filtre, Genre, PLAFOND_TRI, Parcours, Portee, Reponse, TRANCHE, Tri, reference};
+use crate::resultats::{Demande, Filtre, Genre, PLAFOND_TRI, PREMIERE, Parcours, Portee, Reponse, TRANCHE, Tri, reference};
 use fouine_core::{FuzzyMode, Passage};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use std::collections::HashSet;
@@ -58,7 +58,7 @@ impl Recherche {
             r.validee = Some(s.texte);
         }
         r.saisie.focused = true;
-        moteur.cherche(r.demande(0, TRANCHE, false));
+        moteur.cherche(r.demande(0, PREMIERE, false));
         moteur.noms(&r.tape);
         moteur.carnet(Carnet::Relis);
         r
@@ -78,7 +78,7 @@ impl Etat {
         r.tape = r.saisie.text.to_string();
         r.colonne = Colonne::Resultats;
         r.generation += 1;
-        self.moteur.cherche(r.demande(0, TRANCHE, false));
+        self.moteur.cherche(r.demande(0, PREMIERE, false));
         // Les filtres ne disent rien d'un fichier qui n'a pas été lu.
         self.moteur.noms(if r.filtres.is_empty() { &r.tape } else { "" });
         let dernier = r.tape.rsplit(' ').next().unwrap_or("");
@@ -176,6 +176,8 @@ impl Etat {
             }
             Nouvelle::Tranche(t) => {
                 self.rech.reponse = Reponse::de(t);
+                // Une première tranche pleine : le moteur cherche déjà la suite.
+                self.rech.reponse.en_route = self.rech.reponse.bruts == PREMIERE;
                 self.regroupe();
                 tx.scroll_to_instant("liste", 0., 0.);
                 // Rien trouvé : la page d'une recherche passée, surlignée de ses mots, tromperait.
