@@ -65,6 +65,10 @@ fn le_dossier_personnel_sans_ses_secrets_ni_son_bruit() {
         // Bruit.
         "projet/package.json", "projet/node_modules/m/README.md", "projet/dist/a.html", "Caches/a.txt", "py/pyvenv.cfg",
         "py/lib/LICENSE.txt", "gros/CACHEDIR.TAG", "gros/a.txt", "Photos.photoslibrary/a.json", "go/pkg/mod/README.md",
+        // Jeux installés : une bibliothèque Steam, un préfixe Wine, Heroic (Epic), GOG.
+        "Disque/SteamLibrary/steamapps/common/Jeu/lisezmoi.txt", "Games/Prefixes/Jeu/drive_c/notes.txt",
+        "Games/Prefixes/Jeu/system.reg", "Games/Prefixes/Jeu/user.reg", "Games/Epic/.egstore/a.manifest", "Games/Epic/manuel.txt",
+        "Games/Gog/goggame-1207658924.info", "Games/Gog/manuel.txt",
     ] { b.put(f); }
     for f in ["Documents/cours.md", "Documents/build/plan.txt", "Histoire/Carthage/guerres.txt", "Sauvegarde/lettre.txt",
               "Téléchargements/cookies.sqlite", "Téléchargements/notice.pdf"] { b.put(f); }
@@ -75,7 +79,7 @@ fn le_dossier_personnel_sans_ses_secrets_ni_son_bruit() {
     assert_eq!(b.names(root), ["Documents/build/plan.txt", "Documents/cours.md", "Documents/expose.key",
         "Histoire/Carthage/guerres.txt", "Sauvegarde/lettre.txt", "Téléchargements/notice.pdf", "projet/package.json"]);
     assert_eq!(one.result.unwrap().added, 7);
-    assert!(one.counts.get(Rule::Secret) >= 20 && one.counts.get(Rule::Build) == 1 && one.counts.get(Rule::Package) == 1);
+    assert!(one.counts.get(Rule::Secret) >= 20 && one.counts.get(Rule::Build) == 1 && one.counts.get(Rule::Package) == 5);
 }
 
 #[test]

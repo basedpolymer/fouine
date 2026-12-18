@@ -35,7 +35,7 @@ impl Rule {
             Self::Cache => "cache folder",
             Self::Dependency => "dependencies of a software project",
             Self::Build => "build output of a software project",
-            Self::Package => "application or library package",
+            Self::Package => "application, game or library package",
             Self::User => "one of your exclusion rules",
             Self::OtherRoot => "belongs to another indexed folder",
             Self::Mount => "another volume is mounted here: add it as its own folder",
@@ -63,6 +63,8 @@ pub fn by_name(lower: &str, is_dir: bool, parent: &str) -> Option<Rule> {
         | "jspm_packages") { return Some(Rule::Dependency) }
     if is_dir && matches!(lower, ".cache" | "cache" | "caches" | "code cache" | "gpucache" | "cachestorage" | "cache_data"
         | "cacheddata" | "shadercache" | "dawncache" | "service worker") { return Some(Rule::Cache) }
+    // Une bibliothèque de jeux Steam, où qu'elle soit (un disque externe en a souvent une).
+    if is_dir && lower == "steamapps" { return Some(Rule::Package) }
     lower.starts_with('.').then_some(Rule::Hidden)
 }
 
@@ -137,7 +139,7 @@ pub fn starts_like_private_key(head: &[u8]) -> bool {
 /// Un profil demande DEUX indices de la même famille : un `cookies.sqlite` égaré dans
 /// Téléchargements ne doit pas faire disparaître Téléchargements.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Markers { firefox: u8, chromium: u8, ssh: u8, gnupg: u8, environment: bool, cache: bool, project: bool }
+pub struct Markers { firefox: u8, chromium: u8, ssh: u8, gnupg: u8, wine: u8, environment: bool, cache: bool, game: bool, project: bool }
 
 impl Markers {
     pub fn see(&mut self, lower: &str) {
@@ -148,6 +150,10 @@ impl Markers {
             "pubring.kbx" | "pubring.gpg" | "secring.gpg" | "trustdb.gpg" | "private-keys-v1.d" => self.gnupg += 1,
             "pyvenv.cfg" | "conda-meta" => self.environment = true,
             "cachedir.tag" => self.cache = true,
+            "drive_c" | "system.reg" | "user.reg" | "userdef.reg" => self.wine += 1,
+            // Un jeu installé par Heroic ou Legendary (Epic), ou par un installeur GOG.
+            ".egstore" => self.game = true,
+            n if n.starts_with("goggame-") && n.ends_with(".info") => self.game = true,
             "package.json" | "cargo.toml" | "pom.xml" | "build.gradle" | "build.gradle.kts" | "pyproject.toml"
             | "setup.py" | "go.mod" | "package.swift" | "gemfile" | "composer.json" | ".git" | "cmakelists.txt"
             | "meson.build" | "podfile" | "cartfile" => self.project = true,
@@ -160,6 +166,8 @@ impl Markers {
         if self.firefox.max(self.chromium).max(self.gnupg) >= 2 || self.ssh >= 2 && !is_root { return Some(Rule::Secret) }
         if is_root { return None }
         if self.environment { return Some(Rule::Dependency) }
+        // Un préfixe Wine (Lutris, Heroic, Bottles) : tout un Windows, sons et images de jeux compris.
+        if self.wine >= 2 || self.game { return Some(Rule::Package) }
         self.cache.then_some(Rule::Cache)
     }
     /// `build` ou `target` sont des noms ordinaires, sauf à côté d'un `package.json`.
@@ -300,6 +308,13 @@ mod tests {
         assert_eq!(seen(&["pyvenv.cfg"], false), Some(Rule::Dependency));
         assert_eq!(seen(&["cachedir.tag"], false), Some(Rule::Cache));
         assert_eq!(seen(&["pyvenv.cfg", "cachedir.tag"], true), None);
+        assert_eq!(seen(&["drive_c", "system.reg", "user.reg"], false), Some(Rule::Package), "un préfixe Wine");
+        assert_eq!(seen(&["drive_c", "notes.md"], false), None, "un seul indice ne suffit pas");
+        assert_eq!(seen(&[".egstore", "jeu.exe"], false), Some(Rule::Package));
+        assert_eq!(seen(&["goggame-1207658924.info", "start.sh"], false), Some(Rule::Package));
+        assert_eq!(seen(&["drive_c", "system.reg"], true), None, "désigné exprès");
+        assert_eq!(by_name("steamapps", true, "steamlibrary"), Some(Rule::Package));
+        assert_eq!(by_name("steamapps", false, "d"), None);
     }
 
     #[test]

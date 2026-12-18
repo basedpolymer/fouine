@@ -82,6 +82,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   se compile et s'essaie partout.
 - `Pods`, `Carthage`, `build`, `target`… ne sont écartés qu'à côté d'un projet (`package.json`, `Cargo.toml`…) :
   le Swift écartait `Pods` et `Carthage` partout, un cours sur Carthage compris.
+- Les jeux installés sont écartés (le Swift ne les connaissait pas) : `steamapps`, préfixe Wine (`drive_c` et un
+  `.reg`), `.egstore` de Heroic, `goggame-*.info`. Leurs sons partaient en transcription.
 - Jamais ouvert, faute de contenu sur le disque : un fichier creux (une taille, aucun bloc, 64 Kio
   au moins) et tout fichier d'un nuage monté à la demande (rclone, onedriver…). Un partage réseau
   (NFS, SMB, SSH) se lit, comme un disque réseau sur le Mac.
@@ -102,6 +104,7 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   les dossiers pleins de sons et de vidéos vont plus vite.
 - Transcription (décision 6) : jamais la musique, c'est-à-dire le dossier Musique (`XDG_MUSIC_DIR`) et
   les pistes qui disent leur album ou leur artiste, sauf genre podcast, livre audio ou parole, et `.m4b`.
+  Ni un son de moins de 3 s, bruit de jeu, effet ou bip : « no speech » dit à la lecture, le Swift écoutait d'abord.
 
 ## Scans et enregistrements
 
