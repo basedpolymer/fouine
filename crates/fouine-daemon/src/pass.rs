@@ -206,6 +206,7 @@ impl Memory {
                 d.update(|s| s.done = before.done + counters.done);
                 told.write(d, false);
             }
+            Event::Note(n) => log(n),
             _ => {}
         })?;
         for r in &roots {
