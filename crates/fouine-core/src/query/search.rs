@@ -411,7 +411,7 @@ impl Probes {
     }
 }
 
-fn probe_ctes(p: &Probes) -> String {
+pub(crate) fn probe_ctes(p: &Probes) -> String {
     p.each().map(|(t, _, _, doc)| {
         let fts = if doc { "docs_fts" } else { "page_fts" };
         format!(", {t} AS (SELECT rowid AS id FROM {fts} WHERE {fts} MATCH ?)")

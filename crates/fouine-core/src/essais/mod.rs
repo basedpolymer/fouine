@@ -3,6 +3,7 @@
 mod query_parser;
 mod quorum;
 mod ranking_boost;
+mod typed_form_boost;
 mod search;
 
 use crate::store::testing;
