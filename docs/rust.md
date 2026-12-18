@@ -119,9 +119,10 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   taille, extraction), sauf `Ocr`, sans le préfixe « OCR: » : la variante porte aussi les modèles
   et les moteurs. Le verrou occupé est déjà la phrase, sans jeton `fouine-lock-busy` : le
   détenteur se relit par la sonde du verrou.
-- Un `.db` recopié seul, sans `-wal` ni `-shm`, s'ouvre en lecture sous Linux (le Swift le
-  refusait avec le code 3, faute de pouvoir l'ouvrir) : SQLite crée alors `-shm` à côté de la
-  copie. La phrase « made without its -wal and -shm » reste pour une copie que SQLite refuse.
+- Un `.db` recopié seul, sans `-wal` ni `-shm`, se lit sans rien créer à côté (le Swift le
+  refusait avec le code 3) : il est ouvert immuable tant qu'aucun `-wal` n'apparaît, puis relu
+  normalement dès qu'un programme y écrit. La phrase « made without its -wal and -shm » reste pour
+  une copie que SQLite refuse.
 - Les essais Swift de `Tests/FouineCoreTests` sont portés dans `fouine-core/src/essais`, un module
   par fichier, mêmes données et mêmes attentes ; un écart voulu y est dit en tête de l'essai.
 
@@ -141,8 +142,6 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Le programme inscrit : le `fouine` du `PATH` quand c'est celui-ci (il survit aux mises à jour),
   sinon le programme lui-même. L'agent de `fouine_status` est `fouined` : sa prise, son service
   systemd, son dernier rapport en base.
-- Un lecteur SQLite crée un `-wal` vide à côté d'un index en WAL qui n'en a pas : le `.db`, lui,
-  ne bouge pas d'un octet.
 
 ## Style
 

@@ -49,8 +49,12 @@ const IDLE_READERS: usize = 4;
 pub struct Store {
     path: PathBuf,
     immutable: bool,
+    /// Le `-wal` d'une copie ouverte sans ses journaux : tant qu'il n'existe pas, personne n'écrit,
+    /// et la copie se lit immuable, sans rien créer à côté.
+    copy_wal: Option<PathBuf>,
     writer: Option<Mutex<Connection>>,
-    readers: Mutex<Vec<Connection>>,
+    /// Chaque lecteur garde son mode d'ouverture : immuable ou non.
+    readers: Mutex<Vec<(Connection, bool)>>,
     lock: Arc<ExclusiveLock>,
 }
 
@@ -84,10 +88,11 @@ impl Store {
             tx.commit()?;
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
-        Ok(Self { path: path.into(), immutable: false, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
+        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
     }
 
-    /// Ne crée JAMAIS rien : erreur si l'index n'existe pas.
+    /// Ne crée JAMAIS rien : erreur si l'index n'existe pas. Une copie sans `-wal` ni `-shm` se lit
+    /// immuable, sans en créer, jusqu'à ce qu'un programme y écrive.
     pub fn open_read_only(path: &Path) -> Result<Self> { Self::open_reader(path, false) }
 
     /// Pour une copie à laquelle personne n'écrit : ni `-wal` ni `-shm` ne sont lus ou créés.
@@ -100,7 +105,10 @@ impl Store {
                 path.display())));
         }
         if path.is_dir() { return Err(not_an_index(path)) }
-        let c = connect(path, if immutable { Access::Immutable } else { Access::Read })?;
+        let (wal, shm) = (with_suffix(path, "-wal"), with_suffix(path, "-shm"));
+        let copy_wal = (!immutable && !wal.exists() && !shm.exists()).then_some(wal);
+        let frozen = immutable || copy_wal.is_some();
+        let c = connect(path, if frozen { Access::Immutable } else { Access::Read })?;
         let version = check_version(&c).map_err(|e| {
             if !matches!(&e, FouineError::Database(m) if m.contains("unable to open")) { return e }
             let why = if with_suffix(path, "-wal").exists() {
@@ -117,7 +125,7 @@ impl Store {
                 "{} is not a Fouine index (no schema_version in meta)", path.display())));
         }
         let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
-        Ok(Self { path: path.into(), immutable, writer: None, readers: Mutex::new(vec![c]), lock })
+        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, frozen)]), lock })
     }
 
     pub fn path(&self) -> &Path { &self.path }
@@ -150,13 +158,19 @@ impl Store {
         self.write(|c| Ok(c.execute_batch("INSERT INTO page_fts(page_fts) VALUES('optimize')")?))
     }
 
-    /// Une lecture, sur un instantané cohérent.
+    /// Une lecture, sur un instantané cohérent. Sur une copie, un `-wal` apparu dit qu'on y
+    /// écrit : les lecteurs immuables sont lâchés pour des lecteurs ordinaires.
     pub(crate) fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let pooled = self.readers.lock().unwrap_or_else(PoisonError::into_inner).pop();
-        let mut c = match pooled { Some(c) => c, None => connect(&self.path, if self.immutable { Access::Immutable } else { Access::Read })? };
+        let frozen = self.immutable || self.copy_wal.as_ref().is_some_and(|w| !w.exists());
+        let pooled = {
+            let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
+            idle.retain(|r| r.1 == frozen);
+            idle.pop()
+        };
+        let mut c = match pooled { Some((c, _)) => c, None => connect(&self.path, if frozen { Access::Immutable } else { Access::Read })? };
         let out = { let tx = c.transaction()?; f(&tx) };
         let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
-        if idle.len() < IDLE_READERS { idle.push(c); }
+        if idle.len() < IDLE_READERS { idle.push((c, frozen)); }
         out
     }
 
