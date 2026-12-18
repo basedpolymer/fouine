@@ -27,7 +27,7 @@ pub fn split(text: &str, limit: usize) -> Vec<String> {
 }
 
 /// Ce qui reste du plafond de texte d'un document.
-pub struct Budget { left: usize, pub cut: bool }
+pub struct Budget { pub(crate) left: usize, pub cut: bool }
 impl Budget {
     pub fn new(limits: &ExtractLimits) -> Self { Self { left: limits.max_text_bytes, cut: false } }
     pub fn take(&mut self, mut text: String) -> String {
@@ -134,13 +134,15 @@ pub fn cap_pages(out: &mut Extraction, max: usize) {
     out.page_count = max;
 }
 
-/// Les coupures recollables : la position du tiret et la longueur du saut (`\n` ou `\r\n`).
-/// Minuscules exigées des deux côtés : ni « 1990-1995 », ni « A-B », ni un tiret de dialogue.
+/// Les coupures recollables : la position du tiret et la longueur du tiret et du saut (`\n` ou
+/// `\r\n`). Minuscules exigées des deux côtés : ni « 1990-1995 », ni « A-B », ni un tiret de
+/// dialogue. Le tiret peut être conditionnel, insécable, typographique, ou le signe moins qu'écrivent
+/// les PDF venus de PostScript en Latin-1.
 fn cuts(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     let lower = |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() && c.is_lowercase());
-    text.match_indices('-').filter_map(move |(at, _)| {
-        let rest = &text[at + 1..];
-        let jump = if rest.starts_with("\r\n") { 3 } else if rest.starts_with('\n') { 2 } else { return None };
+    text.match_indices(['-', '\u{AD}', '\u{2010}', '\u{2011}', '\u{2212}']).filter_map(move |(at, dash)| {
+        let rest = &text[at + dash.len()..];
+        let jump = dash.len() + if rest.starts_with("\r\n") { 2 } else if rest.starts_with('\n') { 1 } else { return None };
         (lower(text[..at].chars().next_back()) && lower(text[at + jump..].chars().next())).then_some((at, jump))
     })
 }
@@ -204,6 +206,8 @@ mod tests {
     fn recolle_les_cesures_sans_toucher_au_reste() {
         assert_eq!(rejoin("se dispen-\nser de"), "se dispen-\nser dispenser de");
         assert_eq!(rejoin("a-\nb-\nc"), "a-\nb ab-\nc");
+        for dash in ['\u{AD}', '\u{2010}', '\u{2011}', '\u{2212}'] { assert_eq!(rejoin(&format!("par{dash}\r\nam\u{E8}tres")), format!("par{dash}\r\nam\u{E8}tres param\u{E8}tres")); }
+        assert_eq!(rejoin("x \u{2212}\ny"), "x \u{2212}\ny");
         for same in ["1914-\n1918", "ONU-\nOMS", "fin.-\n-", "-\n", "Jean-\nPierre"] { assert_eq!(rejoin(same), same); }
     }
     #[test]

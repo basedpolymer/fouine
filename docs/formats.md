@@ -8,8 +8,8 @@ Your files are never modified.
 Three families have their own checkbox in Settings, ticked by default: images,
 audio and video, and the transcription of what is said in recordings. On Linux,
 audio and video need `ffmpeg` (with `ffprobe`) from the distribution; the old
-binary archives (`.cbr`, `.cb7`) need `bsdtar` (libarchive). Nothing else is
-required.
+binary archives (`.cbr`, `.cb7`) need `bsdtar` (libarchive), and scanned DjVu
+pages need `ddjvu` (djvulibre). Nothing else is required.
 
 - [Documents and office files](#documents-and-office-files)
 - [Books, comics and scans](#books-comics-and-scans)
@@ -28,7 +28,7 @@ required.
 
 | Extension | What Fouine reads |
 |---|---|
-| `.pdf` | the text layer, page by page. Pages without one go to text recognition, and pictures inside a page are recognised too. |
+| `.pdf` | the text layer, page by page, columns in reading order even when the file draws them line by line across the page. Words cut at a line end are found whole too. Pages without a text layer go to text recognition, and pictures inside a page are recognised too. |
 | `.docx`, `.xlsx`, `.pptx` | the text, plus the pictures embedded in the file, which go to text recognition. |
 | `.odt`, `.ods`, `.odp` | the text of OpenDocument files, read the same way as their OOXML counterparts. |
 | `.doc`, `.xls`, `.ppt` | the old binary Microsoft formats, fully read. The type is decided on the first bytes, so a `.doc` that is really an RTF or a `.docx` is read as what it is. Password-protected files are skipped, with a reason. |
@@ -41,7 +41,7 @@ required.
 |---|---|
 | `.epub` | the text of every chapter, split into pages. |
 | `.cbz`, `.cbr` | one page per image in the archive, each read by text recognition. |
-| `.djvu` | one page per page of the document, from its text layer, read by Fouine itself. A DjVu without a text layer is listed as unreadable. |
+| `.djvu` | one page per page of the document, from its text layer, read by Fouine itself. Pages without a text layer go to text recognition when `ddjvu` (djvulibre) is installed; without it, a DjVu that has no text at all is listed with `ddjvu is missing`, and read at the first pass after it is installed. |
 
 Scanned PDFs belong here in practice. A PDF whose pages are photographs of paper
 has no text layer, so every page goes to text recognition. Spotlight finds

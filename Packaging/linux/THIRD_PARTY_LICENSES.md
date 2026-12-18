@@ -48,6 +48,8 @@ covers. Generated from `Cargo.lock` by `Tools/rust-licences.py`.
 | clap_complete | 4.6.12 | MIT OR Apache-2.0 |
 | clap_derive | 4.6.9 | MIT OR Apache-2.0 |
 | clap_lex | 1.1.2 | MIT OR Apache-2.0 |
+| cld2 | 1.0.2 | Unlicense |
+| cld2-sys | 1.0.2 | Unlicense/Apache-2.0 |
 | clipper2-rust | 1.3.0 | BSL-1.0 |
 | color_quant | 1.1.0 | MIT |
 | colorchoice | 1.0.6 | MIT OR Apache-2.0 |
@@ -130,6 +132,7 @@ covers. Generated from `Cargo.lock` by `Tools/rust-licences.py`.
 | jiff-core | 0.1.8 | Unlicense OR MIT |
 | jiff-static | 0.2.46 | Unlicense OR MIT |
 | kamadak-exif | 0.6.2 | BSD-2-Clause |
+| lazy_static | 0.1.16 | MIT |
 | lebe | 0.5.3 | BSD-3-Clause |
 | libc | 0.2.191 | MIT OR Apache-2.0 |
 | libloading | 0.9.1 | ISC |
@@ -749,7 +752,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### ahash 0.8.17, aligned 0.4.3, approx 0.5.1, arrayvec 0.7.9, as-slice 0.2.1, base64 0.13.1, base64 0.23.1, base64ct 1.8.3, bitflags 2.13.2, bitstream-io 4.10.0, block-buffer 0.12.2, bumpalo 3.20.4, bytemuck 1.25.2, cfg-if 1.0.5, chacha20 0.10.2, chardetng 1.0.0, const-oid 0.10.3, core_detect 1.0.0, cpufeatures 0.3.2, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.2.2, der 0.8.3, digest 0.11.3, either 1.19.0, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, esaxx-rs 0.1.10, flate2 1.1.11, fnv 1.0.7, gif 0.14.2, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.12.3, heck 0.5.0, httparse 1.10.1, hybrid-array 0.4.16, imgref 1.12.3, indexmap 2.15.0, itertools 0.14.0, itertools 0.16.0, linux-raw-sys 0.12.1, log 0.4.35, matrixmultiply 0.3.11, minimal-lexical 0.2.1, multiversion 0.8.1, multiversion 0.9.2, multiversion-macros 0.8.1, multiversion-macros 0.9.2, multiversion_no_op 1.0.0, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-derive 0.4.2, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, openssl-probe 0.2.2, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, pem-rfc7468 1.0.0, percent-encoding 2.3.2, png 0.18.1, primal-check 0.3.4, qoi 0.4.1, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustix 1.1.6, scopeguard 1.2.0, sha2 0.11.3, signal-hook 0.4.6, signal-hook-registry 1.4.9, smallvec 1.16.6, spm_precompiled 0.1.4, stable_deref_trait 1.2.1, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, tokenizers 0.23.2, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, ureq 3.6.0, ureq-proto 0.7.2, utf16string 0.2.0, wasm-bindgen 0.2.130, wasm-bindgen-macro 0.2.130, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, weezl 0.1.12, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.5, zune-inflate 0.2.55, zune-jpeg 0.5.17
+### ahash 0.8.17, aligned 0.4.3, approx 0.5.1, arrayvec 0.7.9, as-slice 0.2.1, base64 0.13.1, base64 0.23.1, base64ct 1.8.3, bitflags 2.13.2, bitstream-io 4.10.0, block-buffer 0.12.2, bumpalo 3.20.4, bytemuck 1.25.2, cfg-if 1.0.5, chacha20 0.10.2, chardetng 1.0.0, cld2 1.0.2, const-oid 0.10.3, core_detect 1.0.0, cpufeatures 0.3.2, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.2.2, der 0.8.3, digest 0.11.3, either 1.19.0, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, esaxx-rs 0.1.10, flate2 1.1.11, fnv 1.0.7, gif 0.14.2, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.12.3, heck 0.5.0, httparse 1.10.1, hybrid-array 0.4.16, imgref 1.12.3, indexmap 2.15.0, itertools 0.14.0, itertools 0.16.0, linux-raw-sys 0.12.1, log 0.4.35, matrixmultiply 0.3.11, minimal-lexical 0.2.1, multiversion 0.8.1, multiversion 0.9.2, multiversion-macros 0.8.1, multiversion-macros 0.9.2, multiversion_no_op 1.0.0, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-derive 0.4.2, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, openssl-probe 0.2.2, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, pem-rfc7468 1.0.0, percent-encoding 2.3.2, png 0.18.1, primal-check 0.3.4, qoi 0.4.1, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustix 1.1.6, scopeguard 1.2.0, sha2 0.11.3, signal-hook 0.4.6, signal-hook-registry 1.4.9, smallvec 1.16.6, spm_precompiled 0.1.4, stable_deref_trait 1.2.1, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, tokenizers 0.23.2, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, ureq 3.6.0, ureq-proto 0.7.2, utf16string 0.2.0, wasm-bindgen 0.2.130, wasm-bindgen-macro 0.2.130, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, weezl 0.1.12, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.5, zune-inflate 0.2.55, zune-jpeg 0.5.17
 
 ```
 Apache License
@@ -1019,7 +1022,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, jiff 0.2.46, jiff-core 0.1.8, jiff-static 0.2.46, memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1
+### aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, cld2 1.0.2, jiff 0.2.46, jiff-core 0.1.8, jiff-static 0.2.46, memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1
 
 ```
 This is free and unencumbered software released into the public domain.
@@ -4285,6 +4288,32 @@ HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
 LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
 OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
+```
+
+### lazy_static 0.1.16
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2014 Marvin Löbel
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### lebe 0.5.3
@@ -10832,6 +10861,7 @@ freely, subject to the following restrictions:
 
 Their licence is the one declared above, in its standard text.
 
+- cld2-sys 1.0.2 (Unlicense/Apache-2.0)
 - djvu-bzz 0.46.0 (MIT)
 - djvu-zp 0.46.0 (MIT)
 - oar-ocr-core 0.11.2 (Apache-2.0)

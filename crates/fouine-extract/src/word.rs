@@ -44,7 +44,7 @@ pub fn unrecognised(path: &Path) -> FouineError {
     FouineError::Extraction(format!("unrecognised format ({name}): neither OLE, RTF nor OOXML"))
 }
 
-fn plausible(text: &str) -> Result<()> {
+pub(crate) fn plausible(text: &str) -> Result<()> {
     if decode::plausible(text) { Ok(()) } else { Err(FouineError::Extraction("implausible content (mojibake)".into())) }
 }
 
