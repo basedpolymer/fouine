@@ -90,6 +90,17 @@ impl Store {
         })
     }
 
+    /// Combien de pages de la file voit `filter`.
+    pub fn pending_ocr_count(&self, filter: &OcrFilter) -> Result<i64> {
+        let list = |v: &[String]| serde_json::to_string(v).expect("des mots");
+        self.read(|c| Ok(c.prepare_cached(
+            "SELECT count(*) FROM ocr_queue q JOIN docs d ON d.id = q.doc_id
+             WHERE (?1 IS NULL OR q.doc_id = ?1) AND (?2 IS NULL OR d.top_folder = ?2)
+               AND (?3 = '[]' OR d.ext IN (SELECT value FROM json_each(?3)))
+               AND d.ext NOT IN (SELECT value FROM json_each(?4)) AND d.vol_uuid NOT IN (SELECT value FROM json_each(?5))")?
+            .query_row((filter.document, &filter.folder, list(&filter.only_ext), list(&filter.not_ext), list(&filter.not_volumes)), |r| r.get(0))?))
+    }
+
     pub fn ocr_pages_to_revisit(&self, which: OcrPopulation, below: Option<f64>, limit: usize) -> Result<Vec<PendingOcr>> {
         self.read(|c| {
             let mut st = c.prepare(&format!(
@@ -214,6 +225,12 @@ impl Store {
             for (doc, prio) in priorities { n += st.execute((prio, doc))?; }
             Ok(n)
         })
+    }
+
+    /// La page attend-elle encore ? Une passe qui ne garde pas le verrou entre deux pages le
+    /// demande avant d'écrire : le document a pu être relu, ou effacé, entre-temps.
+    pub fn ocr_queued(&self, doc_id: i64, page: u32) -> Result<bool> {
+        self.read(|c| Ok(c.prepare_cached("SELECT 1 FROM ocr_queue WHERE doc_id = ? AND page = ?")?.exists((doc_id, page))?))
     }
 
     pub fn ocr_queue_length(&self) -> Result<i64> {

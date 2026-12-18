@@ -45,6 +45,10 @@ specs! {
         "Suspend OCR while the power saver profile is on.";
     AGENT_PAUSE_THERMAL = "agent.pauseOnThermal", Kind::Bool, "true", "FOUINE_AGENT_PAUSE_ON_THERMAL",
         "Suspend OCR while the machine is hot.";
+    AGENT_PAUSE_IN_USE = "agent.pauseWhileInUse", Kind::Bool, "true", "FOUINE_AGENT_PAUSE_IN_USE",
+        "Suspend OCR while you are using the computer (keyboard or mouse in the last two minutes, a video playing) or while it is busy.";
+    AGENT_TRANSCRIBE = "agent.transcribe", Kind::Bool, "false", "FOUINE_AGENT_TRANSCRIBE",
+        "Let the background agent also write down the speech of recordings (off by default: a music library would be transcribed too). `fouine ocr` always does.";
     PINNED_ROOTS = "roots.pinned", Kind::Ids, "", "FOUINE_PINNED_ROOTS",
         "Identifiers of the roots that come first for OCR (their pages go ahead of every other page).";
     NOTIFY_QUEUE_DRAINED = "notifications.onQueueDrained", Kind::Bool, "false", "FOUINE_NOTIFY_QUEUE_DRAINED",
@@ -135,6 +139,8 @@ impl Settings {
     pub fn ids(&self, s: &Spec) -> BTreeSet<i64> { tokens(&self.get(s).0).filter_map(|t| t.parse().ok()).collect() }
     /// Transcrire suppose de lire les enregistrements.
     pub fn transcribes(&self) -> bool { self.bool(&EXTRACT_MEDIA) && self.bool(&EXTRACT_TRANSCRIBE) }
+    /// L'agent ne transcrit qu'à la demande : rien ne distingue encore une conférence d'un disque.
+    pub fn agent_transcribes(&self) -> bool { self.transcribes() && self.bool(&AGENT_TRANSCRIBE) }
 }
 
 impl Store {
