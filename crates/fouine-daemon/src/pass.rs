@@ -1,7 +1,8 @@
 //! Le fil qui indexe : poser la surveillance, puis parcourir, puis lire.
 use crate::protocol::{Failure, Phase, Report, RootReport, Watch};
 use crate::state::{Daemon, Job};
-use crate::{give_memory_back, idle, log, lower_priority};
+use crate::idle::{Rest, Scans};
+use crate::{give_memory_back, journal, log, lower_priority};
 use fouine_core::settings::{self, Settings};
 use fouine_core::{AgentPhase, AgentStatus, FouineError, LockRole, Result, RootRecord, is_busy, volumes};
 use fouine_crawl::Watcher;
@@ -45,6 +46,7 @@ struct Memory {
     optimized: Option<Instant>,
     /// Documents lus depuis la dernière fusion.
     read: usize,
+    scans: Scans,
 }
 
 pub(crate) fn run(d: &Arc<Daemon>) {
@@ -61,8 +63,12 @@ pub(crate) fn run(d: &Arc<Daemon>) {
         }
         let Some(job) = m.next(d) else {
             if m.optimize_is_due() && m.optimize(d) { continue }
-            if idle::work(d, &|| d.has_work()) { continue }
-            m.rest(d);
+            match m.scans.work(d, &d.presence) {
+                Rest::More => continue,
+                Rest::Waiting => {}
+                Rest::Idle => m.rest(d),
+            }
+            journal::enforce_rotation();
             // Un repos fini n'abrège plus rien : il ferait tourner ce fil sans fin.
             let left = m.rest_until.map(|t| t.saturating_duration_since(Instant::now())).filter(|l| !l.is_zero());
             let resting = left.is_some();
@@ -234,12 +240,13 @@ impl Memory {
         done.is_ok()
     }
 
-    /// Plus rien à faire.
+    /// Plus rien à faire. L'état s'écrit en base à chaque tour : c'est le battement qui distingue
+    /// un démon au repos d'un démon mort.
     fn rest(&self, d: &Daemon) {
-        if d.status().phase == Phase::Idle { return }
+        if d.is_quitting() { return }
         let queue = d.store.ocr_queue_length().unwrap_or(0);
         d.update(|s| { (s.phase, s.pass, s.done, s.total, s.ocr_queue) = (Phase::Idle, None, 0, 0, queue); s.detail.clear(); });
-        let _ = d.store.write_agent_status(&AgentStatus::new(AgentPhase::Idle, ""));
+        let _ = d.store.write_agent_status(&AgentStatus::new(AgentPhase::Idle, if queue == 0 { "queue-drained" } else { "" }));
     }
 }
 

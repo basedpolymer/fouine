@@ -57,7 +57,8 @@ impl From<FouineError> for Failure {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase { #[default] Starting, Idle, Crawl, Extract, /// Fusion de l'index, vocabulaire.
-    Optimize, /// Un autre programme écrit dans l'index.
+    Optimize, /// Scans lus, enregistrements écoutés : `done` et `total` comptent des pages.
+    Ocr, /// Un autre programme écrit dans l'index, ou une condition de la reconnaissance manque.
     Waiting, Stopped }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

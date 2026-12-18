@@ -52,7 +52,7 @@ fn lock_json(s: &LockStatus) -> Value {
 fn agent(store: &Store) -> Result<Option<AgentStatus>> {
     let Some(s) = daemon::state() else { return store.agent_status() };
     let phase = match s.phase {
-        Phase::Idle => AgentPhase::Idle, Phase::Crawl => AgentPhase::Crawl, Phase::Extract | Phase::Optimize => AgentPhase::Extract,
+        Phase::Idle => AgentPhase::Idle, Phase::Crawl => AgentPhase::Crawl, Phase::Extract | Phase::Optimize => AgentPhase::Extract, Phase::Ocr => AgentPhase::Ocr,
         Phase::Starting | Phase::Waiting => AgentPhase::Waiting, Phase::Stopped => AgentPhase::Stopped,
     };
     Ok(Some(AgentStatus { done: s.done as i64, total: s.total as i64, pid: s.pid as i32, updated_at: Some(jiff::Timestamp::now()),

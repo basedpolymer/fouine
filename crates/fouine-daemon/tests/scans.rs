@@ -1,0 +1,64 @@
+//! Le démon au repos devant une file de scans, sans modèle : il attend, le dit, et s'arrête proprement.
+use fouine_daemon::protocol::{Added, Client, Phase, Request};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Une image blanche assez lourde pour entrer dans la file : un BMP s'écrit à la main.
+fn scan(path: &Path) {
+    let (side, size) = (400u32, 400 * 400 * 3u32);
+    let mut bmp = b"BM".to_vec();
+    for n in [54 + size, 0, 54, 40, side, side, 1 | 24 << 16, 0, size, 2835, 2835, 0, 0] { bmp.extend(n.to_le_bytes()); }
+    bmp.resize(54 + size as usize, 255);
+    fs::write(path, bmp).unwrap();
+}
+
+#[test]
+fn la_file_attend_son_modele_et_le_journal_le_dit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for d in ["home/scans", "run", "modeles"] { fs::create_dir_all(root.join(d)).unwrap(); }
+    for n in ["a", "b"] { scan(&root.join(format!("home/scans/{n}.bmp"))); }
+    let db = root.join("base/fouine.db");
+    // SAFETY: avant tout fil.
+    unsafe { std::env::set_var("XDG_RUNTIME_DIR", root.join("run")); }
+    // Les conditions de la machine sont désarmées : l'essai ne dépend ni de sa chaleur ni de sa charge.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fouined")).env("FOUINE_DB", &db).env("HOME", root.join("home"))
+        .env("XDG_RUNTIME_DIR", root.join("run")).env_remove("XDG_STATE_HOME").env_remove("FOUINE_AGENT_LOG")
+        .env("FOUINE_MODELS", root.join("modeles")).env("FOUINE_AGENT_POLL_SECONDS", "5")
+        .env("FOUINE_AGENT_REQUIRE_AC", "0").env("FOUINE_AGENT_PAUSE_LOW_POWER", "0").env("FOUINE_AGENT_PAUSE_ON_THERMAL", "0")
+        .env("FOUINE_AGENT_PAUSE_IN_USE", "0").stderr(Stdio::null()).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let client = || loop {
+        if let Some(c) = Client::connect(&db) { return c }
+        assert!(Instant::now() < end, "le démon ne répond pas");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let added: Added = client().ask(&Request::AddRoot { path: root.join("home/scans"), label: None }).unwrap();
+    let report = client().follow(|s| s.reports.into_iter().find(|r| r.pass == added.pass)).unwrap();
+    assert_eq!(report.documents.queued, 2, "{report:?}");
+
+    let waiting = client().follow(|s| (s.phase == Phase::Waiting).then_some(s)).unwrap();
+    assert!(waiting.detail.contains("fouine models install ocr") && waiting.ocr_queue == 2, "{waiting:?}");
+    let store = fouine_core::Store::open_read_only(&db).unwrap();
+    let told = store.agent_status().unwrap().unwrap();
+    assert_eq!((told.phase, told.total), (fouine_core::AgentPhase::Waiting, 2));
+
+    let log = root.join("home/.local/state/fouine/fouine.log");
+    assert_eq!(fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
+    let text = fs::read_to_string(&log).unwrap();
+    for line in ["started (pid", "OCR conditions TURNED OFF by the settings", "OCR conditions: AC power", "settings forced by the environment",
+                 "OCR waiting — "] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert_eq!(text.matches("OCR waiting — ").count(), 1, "une attente se dit une fois\n{text}");
+    assert!(!text.contains("a.bmp") && !text.contains("/scans"), "aucun nom de document\n{text}");
+
+    rustix::process::kill_process(rustix::process::Pid::from_child(&child), rustix::process::Signal::TERM).unwrap();
+    assert!(child.wait().unwrap().success());
+    let told = store.agent_status().unwrap().unwrap();
+    assert_eq!((told.phase, told.detail.as_str()), (fouine_core::AgentPhase::Stopped, "signal-received(SIGTERM)"));
+    assert!(fs::read_to_string(&log).unwrap().trim_end().ends_with("info  stopped"));
+}

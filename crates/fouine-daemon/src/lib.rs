@@ -1,20 +1,25 @@
 //! Le démon `fouined` et sa prise.
 //!
 //! Trois fils de fond et un par client :
-//! - `passe` (basse priorité) pose la surveillance, puis parcourt et lit ; lui seul indexe ;
+//! - `passe` (basse priorité) pose la surveillance, puis parcourt et lit ; lui seul indexe, et au
+//!   repos il lit les scans ;
 //! - `noms` (basse priorité) tient l'index des noms de la machine ;
-//! - la surveillance ne fait que dire ce qui a bougé ;
+//! - la surveillance ne fait que dire ce qui a bougé, `présence` si quelqu'un se sert de l'ordinateur ;
 //! - chaque client a son fil, à priorité normale : une recherche n'attend jamais une passe.
 mod clients;
+mod conditions;
 mod idle;
+mod journal;
 mod names;
 mod pass;
+mod presence;
 pub mod protocol;
 mod state;
 
 pub use protocol::{Client, Request, Status, socket_path};
 
-use fouine_core::{AgentPhase, AgentStatus, FouineError, Result, Store};
+use fouine_core::settings::{self, Origin, Settings};
+use fouine_core::{AgentPhase, AgentStatus, FouineError, Result, Store, paths};
 use state::Daemon;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -24,6 +29,7 @@ use std::sync::Arc;
 /// `program` : l'exécutable qui sait être un lecteur ([`fouine_extract::WORKER_ARG`]).
 /// Revient quand un signal d'arrêt est reçu.
 pub fn run(database: &Path, program: PathBuf) -> Result<()> {
+    journal::open(&paths::log());
     let fail = |what: &str, e: std::io::Error| FouineError::Usage(format!("{what}: {e}"));
     let mut signals = signal_hook::iterator::Signals::new([signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP])
         .map_err(|e| fail("cannot listen to signals", e))?;
@@ -43,7 +49,8 @@ pub fn run(database: &Path, program: PathBuf) -> Result<()> {
     let listener = UnixListener::bind(&path).map_err(|e| fail("cannot create the socket", e))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|e| fail("cannot protect the socket", e))?;
 
-    let d = Arc::new(Daemon::new(store, program));
+    let d = Arc::new(Daemon::new(store, program, presence::Presence::start()));
+    let _ = d.store.write_agent_status(&AgentStatus::new(AgentPhase::Idle, "starting"));
     let thread = |name: &str, f: fn(&Arc<Daemon>)| {
         let d = d.clone();
         std::thread::Builder::new().name(name.into()).spawn(move || f(&d)).map_err(|e| fail("cannot start a thread", e))
@@ -53,19 +60,70 @@ pub fn run(database: &Path, program: PathBuf) -> Result<()> {
         let d = d.clone();
         std::thread::Builder::new().name("prise".into()).spawn(move || clients::accept(&d, &listener)).map_err(|e| fail("cannot start a thread", e))?;
     }
-    log(&format!("started, pid {}", std::process::id()));
+    log(&format!("——— fouined {} started (pid {}) ———", env!("CARGO_PKG_VERSION"), std::process::id()));
+    announce(&d);
 
-    let signal = signals.forever().next();
-    log(&format!("stopping (signal {})", signal.unwrap_or_default()));
+    let signal = signals.forever().next().unwrap_or_default();
+    let name = match signal { signal_hook::consts::SIGTERM => "SIGTERM", signal_hook::consts::SIGINT => "SIGINT", _ => "SIGHUP" };
+    log(&format!("{name} received — shutting down"));
+    // Tout de suite : l'application doit lire « arrêté » à la seconde, pas au bout de cinq minutes.
+    let stopped = AgentStatus::new(AgentPhase::Stopped, format!("signal-received({name})"));
+    let _ = d.store.write_agent_status(&stopped);
     d.quit();
-    for t in work { let _ = t.join(); }
+    // Une page en cours a le temps de finir ; au-delà, on sort quand même : une page est une
+    // transaction, celle qui est coupée sera reprise.
+    let end = std::time::Instant::now() + grace();
+    while !work.iter().all(std::thread::JoinHandle::is_finished) && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if work.iter().all(std::thread::JoinHandle::is_finished) {
+        for t in work { let _ = t.join(); }
+    } else {
+        journal::warn(&format!("work still in flight after {} s — exiting now; the page in progress will be picked up again", grace().as_secs()));
+    }
     let _ = std::fs::remove_file(&path);
-    let _ = d.store.write_agent_status(&AgentStatus::new(AgentPhase::Stopped, ""));
+    // Et encore à la fin : un fil qui finissait son tour a pu écrire par-dessus.
+    let _ = d.store.write_agent_status(&stopped);
+    log("stopped");
     Ok(())
 }
 
-/// Le journal de systemd. Ni chemin ni nom de document : il se colle dans un rapport de bogue.
-fn log(message: &str) { eprintln!("fouined: {message}"); }
+/// Le délai laissé au travail en cours après le signal d'arrêt : 15 s, sous les 20 s que l'unité
+/// accorde avant de tuer (`FOUINE_AGENT_GRACE_SECONDS`, de 1 à 19).
+fn grace() -> std::time::Duration {
+    let asked = std::env::var("FOUINE_AGENT_GRACE_SECONDS").ok().and_then(|v| v.trim().parse::<u64>().ok());
+    std::time::Duration::from_secs(asked.unwrap_or(15).clamp(1, 19))
+}
+
+/// Ce qui explique, au démarrage, ce que le démon fera : réglages, ce que l'environnement impose,
+/// conditions de la reconnaissance désarmées, et leur état en ce moment.
+fn announce(d: &Daemon) {
+    log(&format!("database: {}", d.store.path().display()));
+    let s = Settings::load(Some(&d.store));
+    for w in &s.warnings { journal::warn(w); }
+    log(&format!("settings: extraction {} job(s) · OCR {} job(s) in batches of {} min · polling every {} s · transcription by the agent {} · languages {}",
+                 s.int(&settings::AGENT_EXTRACT_JOBS), s.int(&settings::OCR_JOBS), s.int(&settings::AGENT_OCR_BUDGET_MINUTES),
+                 s.int(&settings::AGENT_POLL_SECONDS), if s.agent_transcribes() { "on" } else { "off" }, s.list(&settings::OCR_LANGUAGES).join(", ")));
+    let forced: Vec<String> = settings::ALL.iter().filter_map(|spec| {
+        let (value, origin) = s.get(spec);
+        (origin == Origin::Environment).then(|| format!("{}={value}", spec.env))
+    }).collect();
+    if !forced.is_empty() { journal::warn(&format!("settings forced by the environment (they take priority over `fouine config`): {}", forced.join(" · "))); }
+    let policy = conditions::Policy::from(&s);
+    if !policy.relaxed().is_empty() { journal::warn(&format!("OCR conditions TURNED OFF by the settings: {}", policy.relaxed().join(" · "))); }
+    let all = conditions::Policy { require_ac: true, pause_on_low_power: true, pause_on_thermal: true, pause_while_in_use: true };
+    let p = idle::probe(d, &all, &d.presence);
+    let verdict = conditions::evaluate(&policy, &p);
+    let or = |v: Option<String>| v.unwrap_or_else(|| "unknown".into());
+    log(&format!("OCR conditions: AC power {} · power saver {} · CPU speed limit {} · temperature {} · in use {} ({}) · load {} → {}",
+                 if p.on_ac { "yes" } else { "no" }, or(p.power_saver.map(|b| if b { "on" } else { "off" }.into())), or(p.speed.map(|s| format!("{s}%"))),
+                 or(p.heat.as_ref().map(ToString::to_string)), or(p.in_use.map(|b| if b { "yes" } else { "no" }.into())), d.presence.source(),
+                 or(p.load.map(|l| format!("{l:.2} per processor"))),
+                 if verdict.ok() { "met".into() } else { format!("waiting ({})", verdict.reason()) }));
+}
+
+/// Le journal (`journal`). Ni chemin de document ni nom : il se colle dans un rapport de bogue.
+fn log(message: &str) { journal::info(message); }
 
 /// Le fil courant, et ceux qu'il lancera, passent après tout le reste.
 fn lower_priority() {
