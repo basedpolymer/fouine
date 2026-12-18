@@ -19,7 +19,7 @@ pub struct Recherche {
     /// Dernière recherche relancée parce que l'index grandissait.
     rafraichi: f64,
     /// Numéro de la recherche en cours : la réponse d'une recherche dépassée ne remplace rien.
-    generation: u64,
+    pub(crate) generation: u64,
     pub tri: Tri, pub portee: Portee, pub fautes: FuzzyMode, pub memoire: Memoire,
     /// Le nom sous lequel enregistrer la recherche, tant que la case est ouverte.
     pub nom: Option<TextEdit>,
@@ -345,7 +345,7 @@ impl Etat {
     /// Rien dans les pages : les noms se montrent d'eux-mêmes.
     pub fn rien_trouve(&self) -> bool { let r = &self.rech.reponse; r.requete.is_some() && r.groupes.is_empty() && r.noms.is_empty() }
     pub fn ouvre_ailleurs(&self, i: usize, dossier: bool) {
-        if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier, temps: None }); }
+        if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier, programme: false, temps: None }); }
     }
 
     // Le clavier

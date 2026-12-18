@@ -366,7 +366,7 @@ impl Etat {
     /// Le lecteur du bureau, à ce moment de l'enregistrement.
     pub fn ecoute(&mut self, secondes: u32, tx: &mut Tx) {
         match self.lect.doc.as_ref().map(|d| d.chemin.clone()) {
-            Some(Some(c)) => self.moteur.dehors(Dehors { chemin: c, page: None, dossier: false, temps: Some(secondes) }),
+            Some(Some(c)) => self.moteur.dehors(Dehors { chemin: c, page: None, dossier: false, programme: false, temps: Some(secondes) }),
             Some(None) => self.dire(t!("The file is not there: is its disk plugged in?").into(), tx),
             None => {}
         }
@@ -377,7 +377,7 @@ impl Etat {
             Some(Some(c)) => {
                 // Les pages d'un texte sont les nôtres : son application ne les connaît pas.
                 let pages = c.extension().and_then(|e| e.to_str()).is_some_and(|e| PAGINES.contains(&e.to_lowercase().as_str()));
-                self.moteur.dehors(Dehors { page: pages.then_some(self.lect.page), chemin: c, dossier: false, temps: None });
+                self.moteur.dehors(Dehors { page: pages.then_some(self.lect.page), chemin: c, dossier: false, programme: false, temps: None });
             }
             Some(None) => self.dire(t!("The file is not there: is its disk plugged in?").into(), tx),
             None => {}

@@ -13,8 +13,9 @@ use rune::{Align, Cursor, El, GrowthSpec, IntersectionSpec, Side, Tx, col, el, r
 
 /// Une étiquette posée dans le champ ; la croix la retire.
 fn puce(cle: String, nom: String, t: &Theme) -> El {
-    row().key(cle).role("button").label(t!("Remove the filter {name}", name = nom)).focusable(true).h(28.).px(9.).gap(7.).center().radius(5.)
-        .fill(t.encre).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.papier)).child(mot("×", theme::PETIT, t.papier.alpha(0.65)))
+    // Un nom sans fin se tronque : quatre étiquettes tiennent sur deux rangs, le champ reste à portée.
+    row().key(cle).role("button").label(t!("Remove the filter {name}", name = nom)).focusable(true).h(28.).max_w(260.).min_w(0.).px(9.).gap(7.).center().radius(5.)
+        .fill(t.encre).cursor(Cursor::Pointer).help(nom.clone()).child(mot(nom, theme::PETIT, t.papier).truncate().min_w(0.)).child(mot("×", theme::PETIT, t.papier.alpha(0.65)))
 }
 /// Un mot cliquable discret, dans le champ.
 fn dans_champ(cle: &str, nom: &str, t: &Theme) -> El {
@@ -30,7 +31,7 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
     });
     let champ = row().key("champ").w_full().min_h(42.).pl(12.).pr(6.).py(5.).gap(6.).items_center().flex_wrap().radius(8.).fill(t.papier).border(1., t.trait_)
         .children(portee).children(puces)
-        .child(text_input(&r.saisie, theme::SAISIE).key("q").label(t!("Search")).shortcut_hint("Ctrl+F").grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+        .child(text_input(&r.saisie, theme::SAISIE).single_line().key("q").label(t!("Search")).shortcut_hint("Ctrl+F").grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
             .placeholder(t!("A word, a phrase in quotes, a file name"), t.doux)
             .help(t!("Quotes for an exact phrase, an asterisk for the start of a word, a hyphen before a word to leave it out."))
             .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee()))
@@ -44,7 +45,7 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
         c = c.child(row().key("nommer").w_full().px(4.).gap(8.).items_center().flex_wrap()
             .child(mot(t!("Search name"), theme::PETIT, t.doux))
             .child(row().grow(1.).min_w(160.).h(32.).px(10.).items_center().radius(6.).fill(t.papier).border(1., t.trait_)
-                .child(text_input(nom, theme::CORPS).key("nom").label(t!("Search name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+                .child(text_input(nom, theme::CORPS).single_line().key("nom").label(t!("Search name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
                     .on_edit(|s: &mut Etat| s.rech.nom.get_or_insert_with(Default::default)).on_submit(|s: &mut Etat, tx| s.enregistre(tx))))
             .child(bouton("enregistrer", t!("Save"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.enregistre(tx)))
             .child(lien("annuler-nom".into(), t!("Cancel"), t).on_press(|s: &mut Etat| s.rech.nom = None)));

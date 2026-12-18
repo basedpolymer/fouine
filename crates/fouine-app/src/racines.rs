@@ -199,7 +199,7 @@ fn dossier(s: &Etat, d: &Dossier, t: &Theme) -> El {
     let (en_cours, ancien) = (s.reg.renomme == Some(id), d.nom.clone());
     let nom = if en_cours {
         row().h(30.).px(8.).items_center().radius(5.).fill(t.papier).border(1., t.trait_)
-            .child(text_input(&s.reg.nom, theme::FORT).key("nouveau-nom").label(t!("New name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+            .child(text_input(&s.reg.nom, theme::FORT).single_line().key("nouveau-nom").label(t!("New name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
                 .on_edit(|s: &mut Etat| &mut s.reg.nom).on_submit(|s: &mut Etat, tx| s.renomme_dossier(tx)))
     } else { mot(d.nom.clone(), theme::FORT, t.encre).truncate() };
     let mut e = col().key(format!("dossier{id}")).w_full().px(14.).py(12.).gap(6.).radius(7.).border(1., t.trait_)
@@ -238,7 +238,7 @@ fn exclusions_de(s: &Etat, d: &Dossier, t: &Theme) -> El {
         .children(regles)
         .child(row().key("nouvelle").w_full().gap(8.)
             .child(row().grow(1.).min_w(0.).h(32.).px(10.).items_center().radius(6.).fill(t.papier).border(1., t.trait_)
-                .child(text_input(&s.reg.regle, theme::CORPS).key("regle").label(t!("New exclusion")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+                .child(text_input(&s.reg.regle, theme::CORPS).single_line().key("regle").label(t!("New exclusion")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
                     .placeholder(t!("Archives/   *.log   draft.txt"), t.doux).on_edit(|s: &mut Etat| &mut s.reg.regle).on_submit(|s: &mut Etat, tx| s.exclut(tx))))
             .child(bouton("exclure", t!("Exclude"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.exclut(tx))))
         .child(row().gap(10.).child(lien(format!("exclut-dossier{id}"), t!("Skip a folder inside it…"), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.exclut_dossier(id, tx))))

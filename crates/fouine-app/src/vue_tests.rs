@@ -1,0 +1,158 @@
+//! La vraie fenêtre, montée sans écran à sa plus petite taille (`min_size`, 640 × 420) avec les
+//! phrases les plus longues qu'elle puisse dire : rien ne la fait déborder, le champ de recherche
+//! reste à portée (le Swift : ColumnOverflow). Le témoin prouve que le harnais voit un débordement.
+use crate::dossiers::{Dossier, Dossiers};
+use crate::etat::Etat;
+use crate::moteur::{Contenu, Doc, Mise, Moteur, Nouvelle};
+use crate::pdf::File;
+use crate::resultats::{InfoDoc, Touche, Tranche};
+use fouine_core::{Chapter, PageSource};
+use rune::{Cx, El, Env, Runtime, TextEdit, col, row, text};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+const PETITE: (f32, f32) = (640., 420.);
+const LONG: &str = "Relevés phytosociologiques des berges de l’étang de la Tour, quadrats permanents 2019–2024, protocole complet";
+
+/// Un état sans index (le moteur n'en trouve pas, ses réponses se perdent) : la fenêtre ne montre que
+/// ce que l'essai lui donne.
+fn etat(dir: &Path) -> Etat {
+    let base = dir.join("fouine.db");
+    let mut s = Etat::new(Moteur::demarre(base.clone(), |_| {}), File::default(), Dossiers::demarre(base, |_| {}), "");
+    s.reg.dossiers = Some(vec![Dossier { id: 1, nom: LONG.into(), chemin: format!("~/{LONG}"), reel: format!("/home/x/{LONG}"), docs: 4,
+                                         attente: 0, refuses: 0, souci: None, regles: vec![] }]);
+    s
+}
+
+fn monte<S: 'static>(s: S, vue: fn(&S, &mut Cx<S>) -> El, taille: (f32, f32)) -> Runtime<S> {
+    let mut rt = Runtime::new(s, vue, taille, Env::new(false, 1.));
+    for p in crate::theme::POLICES { rt.add_static_font(p); }
+    rt.set_font_families(crate::theme::FAMILLES.0, crate::theme::FAMILLES.1);
+    for i in 0..4 { rt.frame(f64::from(i) / 60.); }
+    rt
+}
+
+/// Quatre documents aux noms et aux extraits sans fin, et tous les avis de la liste à la fois.
+fn tranche(generation: u64) -> Tranche {
+    let mut infos = HashMap::new();
+    let touches = (1..=4).map(|id| {
+        infos.insert(id, InfoDoc { rel: format!("{LONG}/{LONG} {id}.pdf"), titre: format!("{LONG} {id}"), ext: "pdf".into(), racine: LONG.into(), n_pages: 1_412, ..Default::default() });
+        Touche { doc: id, page: 3, score: 1., extrait: format!("{LONG} {LONG}"), marques: std::iter::once(0..7).collect(), distance: 1, source: PageSource::Ocr, lieu: format!("{LONG}, p. 3") }
+    }).collect();
+    Tranche { generation, touches, infos, bruts: 4, pages: 1_203_456, docs: 4, environ: true, flou: true, quorum: true, ms: 12.,
+              requete: Some(Arc::new(fouine_core::query("relevés").unwrap())), ..Default::default() }
+}
+
+/// Un texte de douze pages sans fichier (le disque est débranché), au titre et au plan sans fin.
+fn document() -> Doc {
+    Doc { id: 1, titre: LONG.into(), ext: "md".into(), chemin: None, n: 12, touches: vec![3, 7], formes: Default::default(), etiquettes: HashMap::new(),
+          chapitres: (1..=3).map(|i| Chapter { title: format!("{i}. {LONG}"), level: 1, page: i * 3 }).collect(),
+          reference: Default::default(), duree: false, premiere: 1, pourquoi: Some(LONG.into()), illisible: None, dossier: LONG.into(), date: Some(1.6e9),
+          anki: None, densite: HashMap::new(),
+          contenu: Contenu::Texte { pages: (1..=12).map(|p| (p, Arc::from(format!("{LONG}\n\n{LONG}")))).collect(), mise: Mise::Paragraphes } }
+}
+
+fn fenetre(dir: &Path, taille: (f32, f32)) -> Runtime<Etat> {
+    let mut rt = monte(etat(dir), crate::vue::vue, taille);
+    rt.update(|s, tx| {
+        // Une phrase au guillemet ouvert : l'avis du champ s'ajoute sous lui.
+        s.rech.saisie = TextEdit::new(format!("\"{LONG} {LONG}"));
+        s.rech.filtres = (0..4).map(|i| (crate::resultats::Genre::Dossier, format!("{LONG} {i}"))).collect();
+        let g = s.rech.generation;
+        s.recoit(Nouvelle::Tranche(tranche(g)), tx);
+        s.recoit(Nouvelle::Doc(Box::new(document()), 3), tx);
+    });
+    for i in 4..10 { rt.frame(f64::from(i) / 60.); }
+    rt
+}
+
+/// Ce qui dépasse : un élément qui sort de la fenêtre hors d'un défilement horizontal, ou un texte
+/// ni replié ni tronqué plus large que sa boîte.
+fn debordements<S>(rt: &Runtime<S>, (l, _): (f32, f32)) -> Vec<String> {
+    let e = rt.elements();
+    let defile = |mut i: Option<usize>| { while let Some(k) = i { if e[k].scroll_axes[0] { return true } i = e[k].parent; } false };
+    e.iter().filter(|x| !x.exiting && x.opacity > 0.).filter(|x| {
+        // `rect` : x, y, largeur, hauteur.
+        let dehors = (x.rect[0] + x.rect[2] > l + 0.5 || x.rect[0] < -0.5) && !defile(x.parent);
+        let large = x.rect[2] - x.inset[0] - x.inset[2];
+        // Un champ d'une ligne défile sous le curseur : son texte peut être plus large que lui.
+        let champ = matches!(x.role, "textbox" | "searchbox");
+        let coupe = !champ && x.text_size.is_some_and(|t| !x.wrap && !x.truncate && t[0] > large + 0.5);
+        dehors || coupe
+    }).map(|x| format!("{} {:?} {:?}", x.path, x.text.as_deref().unwrap_or(""), x.rect)).collect()
+}
+
+fn rect<S>(rt: &Runtime<S>, cle: &str) -> [f32; 4] {
+    rt.elements().into_iter().find(|x| x.key.as_deref() == Some(cle)).unwrap_or_else(|| panic!("pas de « {cle} »")).rect
+}
+
+/// Le premier lancement, et chaque onglet des réglages, à la plus petite fenêtre.
+#[test]
+fn l_accueil_et_les_reglages_tiennent_aussi() {
+    use crate::reglages::Onglet;
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = monte(etat(d.path()), crate::vue::vue, PETITE);
+    rt.update(|s, _| {
+        s.reg.dossiers = Some(vec![]);
+        s.reg.proposes = (0..6).map(|i| (std::path::PathBuf::from(format!("/home/x/{LONG} {i}")), i == 0)).collect();
+    });
+    for i in 0..4 { rt.frame(1. + f64::from(i) / 60.); }
+    assert!(debordements(&rt, PETITE).is_empty(), "accueil : {:#?}", debordements(&rt, PETITE));
+    for o in [Onglet::General, Onglet::Index, Onglet::Dossiers, Onglet::Contenus, Onglet::Assistant, Onglet::Apropos] {
+        let mut rt = fenetre(d.path(), PETITE);
+        rt.update(move |s, _| { s.bascule(crate::etat::Panneau::Reglages); s.reg.onglet = o; });
+        for i in 0..4 { rt.frame(1. + f64::from(i) / 60.); }
+        let v = debordements(&rt, PETITE);
+        assert!(v.is_empty(), "onglet {o:?}: {v:#?}");
+        let p = rect(&rt, "panneau");
+        assert!(p[1] >= 0. && p[1] + p[3] <= PETITE.1 + 0.5, "le panneau sort de la fenêtre : {p:?}");
+    }
+}
+
+#[test]
+fn le_harnais_voit_un_texte_qui_deborde() {
+    fn fige(_: &(), _: &mut Cx<()>) -> El { col().w_full().child(row().w(200.).child(text(LONG).key("fige"))) }
+    fn replie(_: &(), _: &mut Cx<()>) -> El { col().w_full().child(row().w(200.).child(text(LONG).key("fige").wrap().w_full())) }
+    assert!(!debordements(&monte((), fige, PETITE), PETITE).is_empty(), "le harnais ne voit plus le débordement");
+    assert!(debordements(&monte((), replie, PETITE), PETITE).is_empty());
+}
+
+#[test]
+fn rien_ne_deborde_de_la_plus_petite_fenetre() {
+    let d = tempfile::tempdir().unwrap();
+    for taille in [PETITE, (944., 1025.)] {
+        let rt = fenetre(d.path(), taille);
+        let v = debordements(&rt, taille);
+        assert!(v.is_empty(), "{taille:?} : {v:#?}");
+        // Le champ en entier dans la fenêtre, la liste et la page gardent leur place, la barre du
+        // bas reste au bas.
+        let q = rect(&rt, "q");
+        assert!(q[0] >= 0. && q[1] >= 0. && q[0] + q[2] <= taille.0 + 0.5 && q[1] + q[3] <= taille.1, "{q:?}");
+        let corps = rect(&rt, "corps");
+        let haut: Vec<String> = rt.elements().iter().filter(|x| x.path.starts_with("#0/haut") && x.path.matches('/').count() <= 3).map(|x| format!("{} {:?}", x.path, x.rect)).collect();
+        assert!(corps[3] >= 150., "{taille:?} : la liste et la page n'ont plus que {} pt\n{haut:#?}", corps[3]);
+        let bas = rect(&rt, "bas");
+        assert!(bas[1] + bas[3] <= taille.1 + 0.5, "{bas:?}");
+        for cle in ["quorum", "flou", "titre", "rang", "ouvrir"] { rect(&rt, cle); }
+    }
+}
+
+/// Le champ vidé, la page reste ouverte mais ne surligne plus les mots d'une recherche passée, et
+/// sa carte ne marque plus rien.
+#[test]
+fn le_champ_vide_la_page_ne_surligne_plus_rien() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    rt.update(|s, tx| {
+        let doc = s.lect.doc.as_mut().unwrap();
+        doc.formes = crate::surligne::Formes::new(["quadrats"]);
+        doc.densite = HashMap::from([(3, 2)]);
+        assert!(!doc.formes.dans(LONG).is_empty());
+        let g = s.rech.generation;
+        s.recoit(Nouvelle::Tranche(Tranche { generation: g, vide: true, docs: 4, ..Default::default() }), tx);
+        let doc = s.lect.doc.as_ref().expect("la page reste ouverte");
+        assert!(doc.formes.dans(LONG).is_empty() && doc.touches.is_empty() && doc.densite.is_empty());
+        assert!(s.lect.feuilles.values().all(|f| f.marques.is_empty()));
+    });
+}

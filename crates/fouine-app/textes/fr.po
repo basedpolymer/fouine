@@ -1776,3 +1776,11 @@ msgstr "novembre"
 
 msgid "December"
 msgstr "décembre"
+
+# page.rs : un paquet Anki recopié s’ouvre dans Anki
+
+msgid "Open in Anki"
+msgstr "Ouvrir dans Anki"
+
+msgid "Opens Anki, where this deck comes from"
+msgstr "Ouvre Anki, d’où vient ce paquet"
