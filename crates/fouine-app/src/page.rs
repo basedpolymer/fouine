@@ -5,7 +5,8 @@ use crate::code::{Genre, Langage, morceaux};
 use crate::markdown;
 use crate::moteur::{Contenu, Doc, Mise};
 use crate::theme::{self, Theme};
-use crate::vue::{barre, bouton, marques, message, milliers, mot};
+use crate::textes::nombre;
+use crate::vue::{barre, bouton, marques, message, mot};
 use rune::tok::TextStyle;
 use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Span, Tx, col, el, positioned_text, rich, row};
 
@@ -31,7 +32,7 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let large = l >= 1250.;
     let n = d.touches.len();
     let i = d.touches.partition_point(|p| *p < s.lect.page);
-    let rang = if d.touches.get(i) == Some(&s.lect.page) { format!("{} / {}", milliers(i as i64 + 1), milliers(n as i64)) } else { format!("– / {}", milliers(n as i64)) };
+    let rang = if d.touches.get(i) == Some(&s.lect.page) { format!("{} / {}", nombre(i as i64 + 1), nombre(n as i64)) } else { format!("– / {}", nombre(n as i64)) };
     let fleche = |cle: &str, f: &str, dit: &str, pas: isize| row().key(cle).role("button").label(dit).focusable(true).size(30., 30.).center().radius(6.).hover(t.encre.alpha(0.08))
         .cursor(Cursor::Pointer).keeps_text_selection().child(mot(f, theme::CORPS, t.encre)).on_press(move |s: &mut Etat, tx: &mut Tx| s.saute(pas, tx));
     let mut tete = row().key("tete").w_full().h(50.).px(16.).gap(14.).items_center().child(row().grow(1.).min_w(0.).gap(12.).items_center()
@@ -40,18 +41,18 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
             .min_w((d.titre.chars().count() as f32 * 8.5).min(150.)))
         .children(d.chapitre(s.lect.page).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().key("chapitre").role("group")))
         .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu"))));
-    if n > 0 { tete = tete.child(row().gap(4.).items_center().child(fleche("avant", "↑", "Passage précédent", -1)).child(mot(rang, theme::CORPS, t.doux)).child(fleche("apres", "↓", "Passage suivant", 1))); }
+    if n > 0 { tete = tete.child(row().gap(4.).items_center().child(fleche("avant", "↑", t!("Previous passage"), -1)).child(mot(rang, theme::CORPS, t.doux)).child(fleche("apres", "↓", t!("Next passage"), 1))); }
     // Le mot cherché sur la page : Ctrl G va au suivant, dans l'ordre où on lit.
     let (mots, ici) = s.occurrences_page(s.lect.page);
     if mots > 0 {
-        let dit = format!("mot {} / {}", ici.map_or("–".into(), |k| milliers(k as i64 + 1)), milliers(mots as i64));
-        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&format!("{dit} sur cette page"))).focusable(true).px(6.).h(30.).items_center().radius(6.)
-            .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help("Mot suivant : Ctrl G ; précédent : Maj Ctrl G")
+        let dit = t!("word {current} / {total}", current = ici.map_or("–".into(), |k| nombre(k as i64 + 1)), total = nombre(mots as i64));
+        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&t!("{words} on this page", words = dit))).focusable(true).px(6.).h(30.).items_center().radius(6.)
+            .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
             .child(mot(dit, theme::PETIT, t.doux)).on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
     }
-    tete = tete.child(bouton("garder", if large { "Garder ce passage" } else { "Garder" }, t).keeps_text_selection().on_press(|s: &mut Etat, tx: &mut Tx| s.garde(tx)))
-        .child(bouton("citer", "Citer", t).on_press(|s: &mut Etat| s.bascule(Panneau::Citer)))
-        .child(bouton("ouvrir", "Ouvrir", t).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
+    tete = tete.child(bouton("garder", if large { t!("Keep this passage") } else { t!("Keep") }, t).keeps_text_selection().on_press(|s: &mut Etat, tx: &mut Tx| s.garde(tx)))
+        .child(bouton("citer", t!("Cite"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Citer)))
+        .child(bouton("ouvrir", t!("Open"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
     let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)
@@ -62,9 +63,10 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
     let rangs = match &d.contenu {
         Contenu::Attente => el(),
         Contenu::Texte { pages, .. } if pages.is_empty() => {
+            let pas_encore = crate::resultats::pas_encore_lu();
             let (titre, texte) = match &d.illisible {
-                Some(r) => (if r.starts_with("Pas encore") { "Pas encore lu." } else { "Fouine n’a pas pu lire ce document." }, format!("{r} « Ouvrir » le montre dans son application.")),
-                None => ("Rien à lire ici.", "Fouine n’a pas trouvé de texte dans ce document. « Ouvrir » le montre dans son application.".into()),
+                Some(r) => (if r == pas_encore { pas_encore } else { t!("Fouine could not read this document.") }, t!("{reason} “Open” shows it in its application.", reason = r)),
+                None => (t!("Nothing to read here."), t!("Fouine found no text in this document. “Open” shows it in its application.").into()),
             };
             return col().key("pages").grow(1.).h_full().child(message(t, titre, &texte, None))
         }
@@ -134,8 +136,8 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
             let Some(sec) = sec else { return corps };
             let quand = crate::transcription::moment(sec);
             col().w_full().gap(4.)
-                .child(row().key(format!("t{i}-{j}")).role("button").label(format!("Écouter depuis {quand}")).focusable(true).self_start().px(6.).py(2.).gap(6.).radius(5.)
-                    .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help("Ouvre l’enregistrement à ce moment")
+                .child(row().key(format!("t{i}-{j}")).role("button").label(t!("Listen from {time}", time = quand)).focusable(true).self_start().px(6.).py(2.).gap(6.).radius(5.)
+                    .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Opens the recording at this moment"))
                     .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT_CODE, t.doux))
                     .on_press(move |s: &mut Etat, tx: &mut Tx| s.ecoute(sec, tx)))
                 .child(corps)
@@ -245,7 +247,7 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
     let epais = (h / n - 2.).clamp(2., 14.);
     let traits = d.touches.iter().filter_map(|p| { let v = (y(*p) * h).round(); (v - derniere >= 1.).then(|| { derniere = v; v }) }).collect::<Vec<_>>().into_iter()
         .map(|v| el().absolute(0., v).w_full().h(epais).fill(t.surligneur));
-    let bande = el().key("bande").role("slider").label("Plan du document").w(30.).h(h).cursor(Cursor::Pointer).children(segments)
+    let bande = el().key("bande").role("slider").label(t!("Document outline")).w(30.).h(h).cursor(Cursor::Pointer).children(segments)
         .child(el().key("ici").absolute(-5., y(s.lect.page) * h - 1.).w(40.).h(3.).radius(1.5).fill(t.encre))
         // Par-dessus le repère : on voit que la page courante est touchée.
         .children(traits)
@@ -284,8 +286,8 @@ pub fn citer(s: &Etat, t: &Theme, boite: El) -> El {
         .child(mot(c, theme::CITATION, t.encre).wrap().w_full().selectable(true))
         .child(col().w_full().padding(10.).radius(6.).fill(t.bureau).child(mot(bib.trim_end(), theme::PETIT_CODE, t.encre).wrap().w_full().selectable(true)))
         .child(row().gap(8.)
-            .child(bouton("cop-ref", "Copier la référence", t).on_press(|s: &mut Etat, tx: &mut Tx| { let c = s.citation().unwrap_or_default(); s.panneau = None; s.copie(c, "Référence copiée.", tx); }))
-            .child(bouton("cop-bib", "Copier le BibTeX", t).on_press(|s: &mut Etat, tx: &mut Tx| { let b = s.bibtex(); s.panneau = None; s.copie(b, "BibTeX copié.", tx); })))
+            .child(bouton("cop-ref", t!("Copy the reference"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let c = s.citation().unwrap_or_default(); s.panneau = None; s.copie(c, t!("Reference copied."), tx); }))
+            .child(bouton("cop-bib", t!("Copy the BibTeX"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let b = s.bibtex(); s.panneau = None; s.copie(b, t!("BibTeX copied."), tx); })))
 }
 
 #[cfg(test)]

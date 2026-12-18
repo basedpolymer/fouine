@@ -121,7 +121,7 @@ impl Etat {
                 let Some(id) = self.lect.doc.as_ref().map(|d| d.id) else { return };
                 self.lect.sans_image.insert(id);
                 self.ouvre(id, Some(self.lect.page));
-                self.dire(if motif.contains("PDFium is missing") { "La bibliothèque PDFium manque : les PDF s’affichent en texte seul." } else { "Ce PDF ne se dessine pas : voici son texte." }.into(), tx);
+                self.dire(if motif.contains("PDFium is missing") { t!("The PDFium library is missing: PDFs show as text only.") } else { t!("This PDF cannot be drawn: here is its text.") }.into(), tx);
             }
             _ => {}
         }
@@ -252,7 +252,7 @@ impl Etat {
     pub fn occurrence(&mut self, sens: isize, tx: &mut Tx) {
         let page = self.lect.page;
         let (n, ici) = self.occurrences_page(page);
-        let Some(k) = pas(n, ici, sens) else { return self.dire("Aucun mot cherché sur cette page.".into(), tx) };
+        let Some(k) = pas(n, ici, sens) else { return self.dire(t!("No searched word on this page.").into(), tx) };
         self.lect.occurrence = Some((page, k));
         self.lect.vise = Some((page, tx.clock()));
         self.lect.immobile = true;
@@ -285,9 +285,9 @@ impl Etat {
         let Some(d) = &self.lect.doc else { return };
         let mut texte = self.lect.choisi.split_whitespace().collect::<Vec<_>>().join(" ");
         if texte.is_empty() { texte = self.phrase_touchee().unwrap_or_default(); }
-        if texte.is_empty() { return self.dire("Sélectionne d’abord un passage dans la page.".into(), tx) }
+        if texte.is_empty() { return self.dire(t!("Select a passage in the page first.").into(), tx) }
         self.moteur.carnet(Carnet::Garde { doc: d.id, page: self.lect.page, texte });
-        self.dire("Gardé dans le carnet.".into(), tx);
+        self.dire(t!("Kept in the notebook.").into(), tx);
     }
     /// La phrase du premier mot surligné de la page.
     fn phrase_touchee(&self) -> Option<String> {
@@ -322,7 +322,7 @@ impl Etat {
     pub fn ecoute(&mut self, secondes: u32, tx: &mut Tx) {
         match self.lect.doc.as_ref().map(|d| d.chemin.clone()) {
             Some(Some(c)) => self.moteur.dehors(Dehors { chemin: c, page: None, dossier: false, temps: Some(secondes) }),
-            Some(None) => self.dire("Le fichier n’est pas là : son disque est-il branché ?".into(), tx),
+            Some(None) => self.dire(t!("The file is not there: is its disk plugged in?").into(), tx),
             None => {}
         }
     }
@@ -334,7 +334,7 @@ impl Etat {
                 let pages = c.extension().and_then(|e| e.to_str()).is_some_and(|e| PAGINES.contains(&e.to_lowercase().as_str()));
                 self.moteur.dehors(Dehors { page: pages.then_some(self.lect.page), chemin: c, dossier: false, temps: None });
             }
-            Some(None) => self.dire("Le fichier n’est pas là : son disque est-il branché ?".into(), tx),
+            Some(None) => self.dire(t!("The file is not there: is its disk plugged in?").into(), tx),
             None => {}
         }
     }

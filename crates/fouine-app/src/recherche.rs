@@ -277,7 +277,7 @@ impl Etat {
         if requete.trim().is_empty() { return }
         self.rech.memoire.enregistre(&nom.text, &requete);
         self.retient_memoire();
-        self.dire("Recherche enregistrée.".into(), tx);
+        self.dire(t!("Search saved.").into(), tx);
     }
     pub fn oublie(&mut self, requete: &str) { self.rech.memoire.oublie(requete); self.retient_memoire(); }
     pub fn deplace(&mut self, de: usize, vers: usize) { self.rech.memoire.deplace(de, vers); self.retient_memoire(); }
@@ -295,7 +295,7 @@ impl Etat {
         if self.rech.reponse.groupes.is_empty() { return }
         let requete = self.rech.tape.trim().to_owned();
         let o = FileDialogOptions {
-            title: "Exporter les résultats chargés".into(), confirm_label: Some("Exporter".into()), file_name: Some(export::nom_propose(&requete, Format::Csv)),
+            title: t!("Export the loaded results").into(), confirm_label: Some(t!("Export").into()), file_name: Some(export::nom_propose(&requete, Format::Csv)),
             filters: Format::TOUS.iter().map(|f| (f.nom().into(), vec![f.extension().into()])).collect(), ..Default::default()
         };
         tx.save_file_with_filter(o, move |s: &mut Self, r, tx| match r {
@@ -307,16 +307,16 @@ impl Etat {
                 let lignes = s.rech.reponse.lignes();
                 match std::fs::write(&chemin, export::donnees(&lignes, format, &requete)) {
                     Ok(()) => s.dire(export::resume(lignes.len(), s.rech.reponse.pages, s.rech.reponse.bruts, s.rech.filtres.iter().any(|f| f.0.affichage())), tx),
-                    Err(e) => s.dire(format!("L’export n’a pas pu s’écrire : {e}"), tx),
+                    Err(e) => s.dire(t!("The export could not be written: {error}", error = e), tx),
                 }
             }
             Ok(None) => {}
-            Err(e) => s.dire(format!("Le sélecteur de fichier ne s’ouvre pas : {e}"), tx),
+            Err(e) => s.dire(t!("The file chooser does not open: {error}", error = e), tx),
         });
     }
     /// Une référence par page chargée, chacune suivie de son lien.
     pub fn references(&self) -> String {
-        self.rech.reponse.lignes().iter().map(|l| reference(l.chemin.rsplit('/').next().unwrap_or(&l.chemin), &format!("page {}", l.page), &l.lien)).collect::<Vec<_>>().join("\n")
+        self.rech.reponse.lignes().iter().map(|l| reference(l.chemin.rsplit('/').next().unwrap_or(&l.chemin), &t!("page {page}", page = l.page), &l.lien)).collect::<Vec<_>>().join("\n")
     }
 
     // Les noms d'ailleurs

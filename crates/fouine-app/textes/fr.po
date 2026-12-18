@@ -818,3 +818,839 @@ msgstr "La commande fouine manque à côté de Fouine : {path}"
 
 msgid "Fouine Guide"
 msgstr "Le guide de Fouine"
+
+# vue.rs, recherche.rs, lecture.rs, moteur.rs, export.rs : la fenêtre, la recherche, la page
+
+msgid "document"
+msgstr "document"
+
+msgid "Return"
+msgstr "Entrée"
+
+msgid "next passage"
+msgstr "passage suivant"
+
+msgid "keep"
+msgstr "garder"
+
+msgid "notebook"
+msgstr "carnet"
+
+msgid "Esc"
+msgstr "Échap"
+
+msgid "clear"
+msgstr "effacer"
+
+msgid "Search saved."
+msgstr "Recherche enregistrée."
+
+msgid "Export the loaded results"
+msgstr "Exporter les résultats chargés"
+
+msgid "Export"
+msgstr "Exporter"
+
+msgid "The export could not be written: {error}"
+msgstr "L’export n’a pas pu s’écrire : {error}"
+
+msgid "The file chooser does not open: {error}"
+msgstr "Le sélecteur de fichier ne s’ouvre pas : {error}"
+
+msgid "page {page}"
+msgstr "page {page}"
+
+msgid "The PDFium library is missing: PDFs show as text only."
+msgstr "La bibliothèque PDFium manque : les PDF s’affichent en texte seul."
+
+msgid "This PDF cannot be drawn: here is its text."
+msgstr "Ce PDF ne se dessine pas : voici son texte."
+
+msgid "No searched word on this page."
+msgstr "Aucun mot cherché sur cette page."
+
+msgid "Select a passage in the page first."
+msgstr "Sélectionne d’abord un passage dans la page."
+
+msgid "Kept in the notebook."
+msgstr "Gardé dans le carnet."
+
+msgid "The file is not there: is its disk plugged in?"
+msgstr "Le fichier n’est pas là : son disque est-il branché ?"
+
+msgid "description"
+msgstr "description"
+
+msgid "at {time}"
+msgstr "à {time}"
+
+msgid "The diagnostic tool is not available: {error}"
+msgstr "L’outil de diagnostic n’est pas disponible : {error}"
+
+msgid "It does not open: {error}"
+msgstr "Impossible d’ouvrir : {error}"
+
+msgid "This document is no longer in the index."
+msgstr "Ce document n’est plus dans l’index."
+
+msgid "CSV (spreadsheet)"
+msgstr "CSV (tableur)"
+
+msgid "JSON (script)"
+msgstr "JSON (script)"
+
+msgid "Markdown (notes)"
+msgstr "Markdown (notes)"
+
+msgid "# Fouine — {query} ({count})"
+msgstr "# Fouine — {query} ({count})"
+
+msgid "{n} result"
+msgid_plural "{n} results"
+msgstr[0] "{n} résultat"
+msgstr[1] "{n} résultats"
+
+msgid "{name}, page {page}"
+msgstr "{name}, page {page}"
+
+msgid "results"
+msgstr "resultats"
+
+msgid "{n} line exported"
+msgid_plural "{n} lines exported"
+msgstr[0] "{n} ligne exportée"
+msgstr[1] "{n} lignes exportées"
+
+msgid "{lines}: the loaded results."
+msgstr "{lines} : les résultats chargés."
+
+msgid "{lines}: the loaded results, out of {total} pages found."
+msgstr "{lines} : les résultats chargés, sur {total} pages trouvées."
+
+msgid "{lines}: the loaded results, with the display filters."
+msgstr "{lines} : les résultats chargés, filtres d’affichage appliqués."
+
+msgid "{lines}: the loaded results, out of {total} pages found, with the display filters."
+msgstr "{lines} : les résultats chargés, sur {total} pages trouvées, filtres d’affichage appliqués."
+
+# aide.rs : l'aide à la requête, ce que dit un lecteur d'écran
+
+msgid "A quote is not closed."
+msgstr "Un guillemet n’est pas fermé."
+
+msgid "“{prefix}” is not a filter: the filters are folder:, ext:, near:, name:, body: and path:."
+msgstr "« {prefix} » n’est pas un filtre : les filtres sont dossier:, ext:, pres:, nom:, texte: et chemin:."
+
+msgid "“near:” expects two words."
+msgstr "« pres: » attend deux mots."
+
+msgid "A search that only excludes finds nothing."
+msgstr "Une recherche qui ne fait qu’exclure ne trouve rien."
+
+msgid "Tolerate typos"
+msgstr "Tolérer les fautes de frappe"
+
+msgid "Remove the filters"
+msgstr "Retirer les filtres"
+
+msgid "Try fewer words, or check the spelling."
+msgstr "Essaie moins de mots, ou vérifie l’orthographe."
+
+msgid "{n} document whose name contains “{query}”"
+msgid_plural "{n} documents whose name contains “{query}”"
+msgstr[0] "{n} document dont le nom contient « {query} »"
+msgstr[1] "{n} documents dont le nom contient « {query} »"
+
+msgid "{n} p. loaded"
+msgid_plural "{n} p. loaded"
+msgstr[0] "{n} p. chargée"
+msgstr[1] "{n} p. chargées"
+
+msgid "{loaded} of {total} pages · See them all"
+msgstr "{loaded} sur {total} pages · Toutes les voir"
+
+msgid "Pages loaded for this document. The number of pages found appears once the filters are loaded."
+msgstr "Pages chargées pour ce document. Le nombre de pages trouvées paraît une fois les filtres chargés."
+
+msgid "Pages found in this document."
+msgstr "Pages trouvées dans ce document."
+
+msgid "{loaded} loaded out of {total} found in this document."
+msgstr "{loaded} chargées sur {total} trouvées dans ce document."
+
+msgid "Fouine shows the best pages of each document first, so that one document does not fill the list. Click to see all the pages of this one."
+msgstr "Fouine montre d’abord les meilleures pages de chaque document, pour qu’un seul ne remplisse pas la liste. Clique pour voir toutes celles de ce document."
+
+msgid "“{word}”"
+msgstr "« {word} »"
+
+msgid "{list} and {last}"
+msgstr "{list} et {last}"
+
+msgid "Found because this page contains {words}."
+msgstr "Trouvé parce que cette page contient {words}."
+
+msgid "Found because this page contains {found}; {missing} is not on it."
+msgstr "Trouvé parce que cette page contient {found} ; {missing} n’y figure pas."
+
+msgid "Found because this page contains {found}; {missing} are not on it."
+msgstr "Trouvé parce que cette page contient {found} ; {missing} n’y figurent pas."
+
+msgid "Found by a close spelling: “{typed}” → “{found}”."
+msgstr "Trouvé par une orthographe proche : « {typed} » → « {found} »."
+
+msgid "found by exact search"
+msgstr "trouvé par recherche exacte"
+
+msgid "close result, similar spelling, {n} letter off"
+msgid_plural "close result, similar spelling, {n} letters off"
+msgstr[0] "résultat approchant, orthographe proche, {n} lettre d’écart"
+msgstr[1] "résultat approchant, orthographe proche, {n} lettres d’écart"
+
+msgid "empty excerpt"
+msgstr "extrait vide"
+
+msgid "excerpt: {text}"
+msgstr "extrait : {text}"
+
+# liste.rs : le champ, la liste, le carnet, les filtres, les recherches retenues
+
+msgid "Remove the filter {name}"
+msgstr "Retirer le filtre {name}"
+
+msgid "Search"
+msgstr "Rechercher"
+
+msgid "A word, a phrase in quotes, a file name"
+msgstr "Un mot, une phrase entre guillemets, un nom de fichier"
+
+msgid "Quotes for an exact phrase, an asterisk for the start of a word, a hyphen before a word to leave it out."
+msgstr "Des guillemets pour une phrase exacte, une étoile pour un début de mot, un tiret devant un mot pour l’écarter."
+
+msgid "Searches"
+msgstr "Recherches"
+
+msgid "Filter"
+msgstr "Filtrer"
+
+msgid "Search name"
+msgstr "Nom de la recherche"
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Words of the index"
+msgstr "Mots de l’index"
+
+msgid "Suggestion {word}"
+msgstr "Suggestion {word}"
+
+msgid "Unreadable {count}"
+msgstr "Illisibles {count}"
+
+msgid "Documents {count}"
+msgstr "Documents {count}"
+
+msgid "Documents"
+msgstr "Documents"
+
+msgid "Results"
+msgstr "Résultats"
+
+msgid "Results {count}"
+msgstr "Résultats {count}"
+
+msgid "Notebook {count}"
+msgstr "Carnet {count}"
+
+msgid "Elsewhere, by name"
+msgstr "Ailleurs, par leur nom"
+
+msgid "Open {name}"
+msgstr "Ouvrir {name}"
+
+msgid "Folder"
+msgstr "Dossier"
+
+msgid "The search failed."
+msgstr "La recherche n’a pas abouti."
+
+msgid "Nothing yet."
+msgstr "Rien encore."
+
+msgid "Fouine is reading your documents, the smallest first. The list fills up as it goes."
+msgstr "Fouine lit tes documents, les plus petits d’abord. La liste se remplit au fur et à mesure."
+
+msgid "No unreadable document."
+msgstr "Aucun document illisible."
+
+msgid "Fouine has read everything it found in your folders."
+msgstr "Fouine a lu tout ce qu’il a trouvé dans tes dossiers."
+
+msgid "No document."
+msgstr "Aucun document."
+
+msgid "The chosen folders hold no document that Fouine can read."
+msgstr "Les dossiers choisis n’en contiennent pas que Fouine sache lire."
+
+msgid "Sort: {order}"
+msgstr "Trier : {order}"
+
+msgid "The order of the documents found"
+msgstr "L’ordre des documents trouvés"
+
+msgid "Export…"
+msgstr "Exporter…"
+
+msgid "Saves the loaded results as CSV, JSON or Markdown (Ctrl E)"
+msgstr "Enregistre les résultats chargés en CSV, JSON ou Markdown (Ctrl E)"
+
+msgid "Copy the references"
+msgstr "Copier les références"
+
+msgid "One reference and its link for each loaded page"
+msgstr "Une référence et son lien par page chargée"
+
+msgid "References copied."
+msgstr "Références copiées."
+
+msgid "Within these results"
+msgstr "Dans ces résultats"
+
+msgid "Limits the next searches to the documents in the list"
+msgstr "Limite les recherches suivantes aux documents de la liste"
+
+msgid "Except {words}: a document that contains one is left out entirely."
+msgstr "Sauf {words} : un document qui en contient un est écarté en entier."
+
+msgid "This word is very common. Add a second word to narrow the search."
+msgstr "Ce mot est très courant. Ajoute un second mot pour affiner la recherche."
+
+msgid "No exact match: here are the close spellings, in all the documents."
+msgstr "Aucune correspondance exacte : voici les orthographes proches, dans tous les documents."
+
+msgid "Few pages hold all your words: here are also those that hold most of them."
+msgstr "Peu de pages portent tous tes mots : voici aussi celles qui en portent la plupart."
+
+msgid "Loading all the results before sorting them…"
+msgstr "Chargement de tous les résultats avant de les trier…"
+
+msgid "Sorted by {order} over the first {loaded} results, out of {total} pages found."
+msgstr "Tri par {order} sur les {loaded} premiers résultats, parmi {total} pages trouvées."
+
+msgid "Load more ({loaded} / {total})"
+msgstr "Charger plus ({loaded} / {total})"
+
+msgid "The display filter hides the last pages loaded: the rest loads when you ask."
+msgstr "Le filtre d’affichage masque les dernières pages chargées : la suite se charge à la demande."
+
+msgid "Order of the documents"
+msgstr "Ordre des documents"
+
+msgid "All documents"
+msgstr "Tous les documents"
+
+msgid "{n} unreadable"
+msgid_plural "{n} unreadable"
+msgstr[0] "{n} illisible"
+msgstr[1] "{n} illisibles"
+
+msgid "The documents Fouine could not read, and why"
+msgstr "Les documents que Fouine n’a pas pu lire, et pourquoi"
+
+msgid "No result for “{query}”"
+msgstr "Aucun résultat pour « {query} »"
+
+msgid "{place} · scanned"
+msgstr "{place} · scannée"
+
+msgid "Close spelling: {n} letter away from your search"
+msgid_plural "Close spelling: {n} letters away from your search"
+msgstr[0] "Orthographe proche : {n} lettre d’écart avec ta recherche"
+msgstr[1] "Orthographe proche : {n} lettres d’écart avec ta recherche"
+
+msgid "{n} identical copy"
+msgid_plural "{n} identical copies"
+msgstr[0] "{n} copie identique"
+msgstr[1] "{n} copies identiques"
+
+msgid "The notebook is empty."
+msgstr "Le carnet est vide."
+
+msgid "Select a sentence in a page, then “Keep” (Ctrl D)."
+msgstr "Sélectionne une phrase dans une page, puis « Garder » (Ctrl D)."
+
+msgid "Copy as Markdown"
+msgstr "Copier en Markdown"
+
+msgid "Passages copied."
+msgstr "Passages copiés."
+
+msgid "Copy the bibliography"
+msgstr "Copier la bibliographie"
+
+msgid "Bibliography copied."
+msgstr "Bibliographie copiée."
+
+msgid "Modified this year"
+msgstr "Modifié cette année"
+
+msgid "Modified in the last 5 years"
+msgstr "Modifié ces 5 dernières années"
+
+msgid "PDF only"
+msgstr "PDF seulement"
+
+msgid "Scans only"
+msgstr "Scans seulement"
+
+msgid "Only the first {count} are shown"
+msgstr "Seules les {count} premières sont affichées"
+
+msgid "Typos"
+msgstr "Fautes de frappe"
+
+msgid "Auto: typos are tolerated only when a word gives no result."
+msgstr "Auto : les fautes de frappe ne sont tolérées que si un mot ne donne aucun résultat."
+
+msgid "never"
+msgstr "jamais"
+
+msgid "auto"
+msgstr "auto"
+
+msgid "always"
+msgstr "toujours"
+
+msgid "Clear all"
+msgstr "Tout effacer"
+
+msgid "This search runs: {query}"
+msgstr "Cette recherche lance : {query}"
+
+msgid "Move up"
+msgstr "Monter"
+
+msgid "Move down"
+msgstr "Descendre"
+
+msgid "Remove {name}"
+msgstr "Retirer {name}"
+
+msgid "Recent search: {query}"
+msgstr "Recherche récente : {query}"
+
+msgid "Save this search…"
+msgstr "Enregistrer cette recherche…"
+
+msgid "Saved searches"
+msgstr "Recherches enregistrées"
+
+msgid "Only what you typed is kept, not the filters you ticked."
+msgstr "Seul ce que tu as tapé est retenu, pas les filtres que tu as cochés."
+
+msgid "Recent searches"
+msgstr "Récentes"
+
+msgid "No recent search"
+msgstr "Aucune recherche récente"
+
+msgid "Clear the history"
+msgstr "Effacer l’historique"
+
+# resultats.rs : les filtres, les tris, les langues
+
+msgid "File types"
+msgstr "Types de fichiers"
+
+msgid "Languages"
+msgstr "Langues"
+
+msgid "Dated"
+msgstr "Datés de"
+
+msgid "Modified in"
+msgstr "Modifiés en"
+
+msgid "Origin of the text"
+msgstr "Origine du texte"
+
+msgid "Modified"
+msgstr "Modifié"
+
+msgid "The date of the file’s last change, not the document’s. This filter applies to the results already loaded, not to the whole index."
+msgstr "La date du dernier changement du fichier, pas celle du document. Ce filtre porte sur les résultats déjà chargés, pas sur tout l’index."
+
+msgid "The year written in the document itself (PDF, Word, EPUB, email, photo), when it carries one. This filter applies to the results already loaded, not to the whole index."
+msgstr "L’année écrite dans le document lui-même (PDF, Word, EPUB, courriel, photo), quand il en porte une. Ce filtre porte sur les résultats déjà chargés, pas sur tout l’index."
+
+msgid "folder: {name}"
+msgstr "dossier : {name}"
+
+msgid "language: {language}"
+msgstr "langue : {language}"
+
+msgid "dated {year}"
+msgstr "daté de {year}"
+
+msgid "year: {year}"
+msgstr "année : {year}"
+
+msgid "source: {origin}"
+msgstr "provenance : {origin}"
+
+msgid "typed text"
+msgstr "texte tapé"
+
+msgid "scanned, recognised by Fouine"
+msgstr "scanné, reconnu par Fouine"
+
+msgid "written down from sound"
+msgstr "mis par écrit depuis le son"
+
+msgid "other"
+msgstr "autre"
+
+msgid "Latin"
+msgstr "Latin"
+
+msgid "Greek"
+msgstr "Grec"
+
+msgid "Ukrainian"
+msgstr "Ukrainien"
+
+msgid "Czech"
+msgstr "Tchèque"
+
+msgid "Swedish"
+msgstr "Suédois"
+
+msgid "Danish"
+msgstr "Danois"
+
+msgid "Norwegian"
+msgstr "Norvégien"
+
+msgid "Finnish"
+msgstr "Finnois"
+
+msgid "Hungarian"
+msgstr "Hongrois"
+
+msgid "Romanian"
+msgstr "Roumain"
+
+msgid "Catalan"
+msgstr "Catalan"
+
+msgid "Turkish"
+msgstr "Turc"
+
+msgid "Hebrew"
+msgstr "Hébreu"
+
+msgid "Hindi"
+msgstr "Hindi"
+
+msgid "Esperanto"
+msgstr "Espéranto"
+
+msgid "Breton"
+msgstr "Breton"
+
+msgid "undetermined language"
+msgstr "langue non déterminée"
+
+msgid "Relevance"
+msgstr "Pertinence"
+
+msgid "Date modified (newest first)"
+msgstr "Date de modification (récent d’abord)"
+
+msgid "Date modified (oldest first)"
+msgstr "Date de modification (ancien d’abord)"
+
+msgid "File name (A → Z)"
+msgstr "Nom du fichier (A → Z)"
+
+msgid "Path (A → Z)"
+msgstr "Chemin (A → Z)"
+
+msgid "relevance"
+msgstr "pertinence"
+
+msgid "name"
+msgstr "nom"
+
+msgid "path"
+msgstr "chemin"
+
+msgid "in “{name}”"
+msgstr "dans « {name} »"
+
+msgid "in the {n} document found"
+msgid_plural "in the {n} documents found"
+msgstr[0] "dans le {n} document trouvé"
+msgstr[1] "dans les {n} documents trouvés"
+
+msgid "Recent"
+msgstr "Récents"
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "Pages"
+msgstr "Pages"
+
+msgid "Not read yet."
+msgstr "Pas encore lu."
+
+# page.rs : la grande page, le plan, citer
+
+msgid "Previous passage"
+msgstr "Passage précédent"
+
+msgid "Next passage"
+msgstr "Passage suivant"
+
+msgid "word {current} / {total}"
+msgstr "mot {current} / {total}"
+
+msgid "{words} on this page"
+msgstr "{words} sur cette page"
+
+msgid "Next word: Ctrl G; previous: Shift Ctrl G"
+msgstr "Mot suivant : Ctrl G ; précédent : Maj Ctrl G"
+
+msgid "Keep this passage"
+msgstr "Garder ce passage"
+
+msgid "Cite"
+msgstr "Citer"
+
+msgid "Open"
+msgstr "Ouvrir"
+
+msgid "Fouine could not read this document."
+msgstr "Fouine n’a pas pu lire ce document."
+
+msgid "{reason} “Open” shows it in its application."
+msgstr "{reason} « Ouvrir » le montre dans son application."
+
+msgid "Nothing to read here."
+msgstr "Rien à lire ici."
+
+msgid "Fouine found no text in this document. “Open” shows it in its application."
+msgstr "Fouine n’a pas trouvé de texte dans ce document. « Ouvrir » le montre dans son application."
+
+msgid "Listen from {time}"
+msgstr "Écouter depuis {time}"
+
+msgid "Opens the recording at this moment"
+msgstr "Ouvre l’enregistrement à ce moment"
+
+msgid "Document outline"
+msgstr "Plan du document"
+
+msgid "Copy the reference"
+msgstr "Copier la référence"
+
+msgid "Reference copied."
+msgstr "Référence copiée."
+
+msgid "Copy the BibTeX"
+msgstr "Copier le BibTeX"
+
+msgid "BibTeX copied."
+msgstr "BibTeX copié."
+
+# ouverture.rs : l'index qui ne s'ouvre pas
+
+msgid "another program"
+msgstr "un autre programme"
+
+msgid "automatic index updates"
+msgstr "mise à jour automatique de l’index"
+
+msgid "the command line"
+msgstr "ligne de commande"
+
+msgid "this application"
+msgstr "cette application"
+
+msgid "the assistant’s server"
+msgstr "serveur de l’assistant"
+
+msgid "{who}, since {time}"
+msgstr "{who}, depuis {time}"
+
+msgid "The index file is damaged. Restore a backup if you have one; otherwise build the index again: Fouine will read your folders again (this can take a long time)."
+msgstr "Le fichier de l’index est abîmé. Restaure une sauvegarde si tu en as une ; sinon refais l’index : Fouine relira tes dossiers (cela peut être long)."
+
+msgid "Try again in a moment: the index is being updated ({who})."
+msgstr "Réessaie dans un instant : l’index se met à jour ({who})."
+
+msgid "This index was created by a newer version of Fouine. Update Fouine."
+msgstr "Cet index a été créé par une version plus récente de Fouine. Mets Fouine à jour."
+
+msgid "This index comes from an older version of Fouine and can no longer be used. Fouine has to build it again from your folders."
+msgstr "Cet index vient d’une ancienne version de Fouine et ne peut plus servir. Fouine doit le refaire à partir de tes dossiers."
+
+msgid "The disk is full. Free up some disk space, then try again."
+msgstr "Le disque est plein. Libère de l’espace disque, puis réessaie."
+
+msgid "Fouine cannot read or create its index file. Check that the disk is not read-only and that Fouine is allowed to access its folder."
+msgstr "Fouine ne peut ni lire ni créer son fichier d’index. Vérifie que le disque n’est pas en lecture seule et que Fouine a accès à son dossier."
+
+msgid "The backup “{backup}” is now in use. The previous index was kept next to it, as “{previous}”; you can delete it once everything works."
+msgstr "La sauvegarde « {backup} » sert maintenant. L’ancien index est gardé à côté, sous le nom « {previous} » ; tu pourras l’effacer quand tout fonctionne."
+
+msgid "The backup “{backup}” is now in use."
+msgstr "La sauvegarde « {backup} » sert maintenant."
+
+msgid "Backup not restored. The copy failed: {error}. The current index stayed in place. Check that there is room left on the disk, then try again."
+msgstr "Sauvegarde non restaurée. La copie a échoué : {error}. L’index actuel est resté en place. Vérifie qu’il reste de la place sur le disque, puis réessaie."
+
+msgid "Index not deleted. Fouine could not delete the old index: {error}. Choose “Show the file”, quit Fouine, move the index to the trash, then open Fouine again."
+msgstr "Index non supprimé. Fouine n’a pas pu supprimer l’ancien index : {error}. Choisis « Montrer le fichier », quitte Fouine, mets l’index à la corbeille, puis rouvre Fouine."
+
+msgid "Restore a backup"
+msgstr "Restaurer une sauvegarde"
+
+msgid "Restore"
+msgstr "Restaurer"
+
+msgid "Cannot open the index"
+msgstr "Impossible d’ouvrir l’index"
+
+msgid "Index file: {path}"
+msgstr "Fichier de l’index : {path}"
+
+msgid "Restore the backup “{backup}”?"
+msgstr "Restaurer la sauvegarde « {backup} » ?"
+
+msgid "It replaces the current index, which is kept next to it."
+msgstr "Elle remplace l’index actuel, qui est gardé à côté."
+
+msgid "Build the index again?"
+msgstr "Refaire l’index ?"
+
+msgid "Everything Fouine read in your documents will be deleted, including the text recognised on scanned pages. Everything will have to be read again, which can take several hours. Your documents themselves are never touched."
+msgstr "Tout ce que Fouine a lu dans tes documents sera supprimé, y compris le texte reconnu sur les pages scannées. Il faudra tout relire, ce qui peut prendre plusieurs heures. Tes documents eux-mêmes ne sont jamais touchés."
+
+msgid "Build again"
+msgstr "Refaire"
+
+msgid "Build the index again…"
+msgstr "Refaire l’index…"
+
+msgid "Try again"
+msgstr "Réessayer"
+
+msgid "Show the file"
+msgstr "Montrer le fichier"
+
+msgid "Diagnostic in progress…"
+msgstr "Diagnostic…"
+
+msgid "Diagnostic"
+msgstr "Diagnostic"
+
+msgid "Restore the backup “{backup}”"
+msgstr "Restaurer la sauvegarde « {backup} »"
+
+msgid "Restore a backup…"
+msgstr "Restaurer une sauvegarde…"
+
+msgid "This is what Fouine’s diagnostic tool reports. Copy it into a bug report if you need help."
+msgstr "Voici ce que dit l’outil de diagnostic de Fouine. Copie-le dans un rapport de bogue si tu as besoin d’aide."
+
+msgid "Copy"
+msgstr "Copier"
+
+msgid "Diagnostic copied."
+msgstr "Diagnostic copié."
+
+# illisibles.rs : pourquoi un document n'a pas été lu
+
+msgid "Fouine does not know how to read this kind of file."
+msgstr "Fouine ne sait pas lire ce type de fichier."
+
+msgid "A tool Fouine needs to read this file is not installed on this computer."
+msgstr "Un outil dont Fouine a besoin pour lire ce fichier n’est pas installé sur cet ordinateur."
+
+msgid "File too big to be read."
+msgstr "Fichier trop volumineux pour être lu."
+
+msgid "Document with too many pages to be read."
+msgstr "Document comportant trop de pages pour être lu."
+
+msgid "Image too small to hold readable text."
+msgstr "Image trop petite pour contenir du texte lisible."
+
+msgid "Image file too small to hold a document."
+msgstr "Fichier image trop petit pour contenir un document."
+
+msgid "This scanned document holds only pictures of its pages. Fouine cannot read DjVu pictures yet: export it as PDF."
+msgstr "Ce document scanné ne contient que des images de ses pages. Fouine ne sait pas encore lire les images DjVu : exporte-le en PDF."
+
+msgid "Nothing could be written down from this recording. Fouine will try again if the file changes, or when an update improves speech recognition."
+msgstr "Rien n’a pu être mis par écrit depuis cet enregistrement. Fouine réessaiera si le fichier change, ou quand une mise à jour améliorera la reconnaissance de la parole."
+
+msgid "Writing down this recording was interrupted: speech recognition stopped responding. Fouine will try again if the file changes, or when an update improves it."
+msgstr "La mise par écrit de cet enregistrement s’est interrompue : la reconnaissance de la parole ne répondait plus. Fouine réessaiera si le fichier change, ou quand une mise à jour l’améliorera."
+
+msgid "Protected by a password."
+msgstr "Protégé par un mot de passe."
+
+msgid "The system did not allow Fouine to read this file."
+msgstr "Le système n’a pas autorisé Fouine à lire ce fichier."
+
+msgid "The file was no longer there when Fouine tried to read it."
+msgstr "Le fichier n’était plus là quand Fouine a voulu le lire."
+
+msgid "Reading it took too long and was stopped."
+msgstr "La lecture a pris trop de temps et a été interrompue."
+
+msgid "The file looks damaged: nothing readable could be found in it."
+msgstr "Le fichier semble abîmé : rien de lisible n’a pu y être trouvé."
+
+msgid "The scanned pages of this document could not be read."
+msgstr "Les pages scannées de ce document n’ont pas pu être lues."
+
+msgid "Nothing to search in this file: it holds no readable text."
+msgstr "Rien à chercher dans ce fichier : il ne contient pas de texte lisible."
+
+msgid "This file is a stream of data, not a readable text."
+msgstr "Ce fichier est une suite de données, pas un texte lisible."
+
+msgid "This file is named like a mailbox but holds no email message."
+msgstr "Ce fichier porte le nom d’une boîte aux lettres mais ne contient aucun courriel."
+
+msgid "This recording has no title or description, and what is said in it is not written down. Tick “Also write down what is said in them” in the settings to search it."
+msgstr "Cet enregistrement n’a ni titre ni description, et ce qui s’y dit n’est pas mis par écrit. Coche « Écrire aussi ce qui s’y dit » dans les réglages pour y chercher."
+
+msgid "Pages, Numbers or Keynote file saved without a preview. Open it once in its application and save it again."
+msgstr "Fichier Pages, Numbers ou Keynote enregistré sans aperçu. Ouvre-le une fois dans son application et enregistre-le à nouveau."
+
+msgid "Protected against copying: Fouine cannot read it."
+msgstr "Protégé contre la copie : Fouine ne peut pas le lire."
+
+msgid "The content of this file does not match its type."
+msgstr "Le contenu de ce fichier ne correspond pas à son type."
+
+msgid "The file looks incomplete: an unfinished download or copy?"
+msgstr "Le fichier semble incomplet : un téléchargement ou une copie inachevé ?"
+
+msgid "Fouine cannot read the text of this design file yet: export it as PDF."
+msgstr "Fouine ne sait pas encore lire le texte de ce fichier de maquette : exporte-le en PDF."
+
+msgid "Illustrator file saved without a PDF version: save it with “Create PDF Compatible File”."
+msgstr "Fichier Illustrator enregistré sans version PDF : enregistre-le avec « Créer un fichier compatible PDF »."
+
+msgid "This recording is longer than the longest one Fouine writes down, and has no title or description. Raise “Longest recording to write down (minutes)” in the settings."
+msgstr "Cet enregistrement dure plus longtemps que ce que Fouine met par écrit, et n’a ni titre ni description. Augmente « Plus long enregistrement à écrire (minutes) » dans les réglages."
+
+msgid "Fouine could not read this file, for an unknown reason."
+msgstr "Fouine n’a pas pu lire ce fichier, pour une raison inconnue."

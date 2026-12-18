@@ -65,32 +65,32 @@ pub fn classe(brut: Option<&str>) -> Option<Raison> {
 
 pub fn phrase(r: Raison) -> &'static str {
     match r {
-        Raison::FormatInconnu => "Fouine ne sait pas lire ce type de fichier.",
-        Raison::OutilAbsent => "Un outil dont Fouine a besoin pour lire ce fichier n’est pas installé sur cet ordinateur.",
-        Raison::TropGros => "Fichier trop volumineux pour être lu.",
-        Raison::TropDePages => "Document comportant trop de pages pour être lu.",
-        Raison::ImageTropPetite => "Image trop petite pour contenir du texte lisible.",
-        Raison::ImageTropLegere => "Fichier image trop petit pour contenir un document.",
-        Raison::ScanSansTexte => "Ce document scanné ne contient que des images de ses pages. Fouine ne sait pas encore lire les images DjVu : exporte-le en PDF.",
-        Raison::TranscriptionVide => "Rien n’a pu être mis par écrit depuis cet enregistrement. Fouine réessaiera si le fichier change, ou quand une mise à jour améliorera la reconnaissance de la parole.",
-        Raison::TranscriptionArretee => "La mise par écrit de cet enregistrement s’est interrompue : la reconnaissance de la parole ne répondait plus. Fouine réessaiera si le fichier change, ou quand une mise à jour l’améliorera.",
-        Raison::MotDePasse => "Protégé par un mot de passe.",
-        Raison::Refuse => "Le système n’a pas autorisé Fouine à lire ce fichier.",
-        Raison::Disparu => "Le fichier n’était plus là quand Fouine a voulu le lire.",
-        Raison::TropLong => "La lecture a pris trop de temps et a été interrompue.",
-        Raison::Abime => "Le fichier semble abîmé : rien de lisible n’a pu y être trouvé.",
-        Raison::ScansIllisibles => "Les pages scannées de ce document n’ont pas pu être lues.",
-        Raison::RienAChercher => "Rien à chercher dans ce fichier : il ne contient pas de texte lisible.",
-        Raison::Donnees => "Ce fichier est une suite de données, pas un texte lisible.",
-        Raison::PasUneBoite => "Ce fichier porte le nom d’une boîte aux lettres mais ne contient aucun courriel.",
-        Raison::EnregistrementNonEcrit => "Cet enregistrement n’a ni titre ni description, et ce qui s’y dit n’est pas mis par écrit. Coche « Écrire aussi ce qui s’y dit » dans les réglages pour y chercher.",
-        Raison::IWorkSansApercu => "Fichier Pages, Numbers ou Keynote enregistré sans aperçu. Ouvre-le une fois dans son application et enregistre-le à nouveau.",
-        Raison::ProtegeCopie => "Protégé contre la copie : Fouine ne peut pas le lire.",
-        Raison::PasCeQuIlDit => "Le contenu de ce fichier ne correspond pas à son type.",
-        Raison::Incomplet => "Le fichier semble incomplet : un téléchargement ou une copie inachevé ?",
-        Raison::Maquette => "Fouine ne sait pas encore lire le texte de ce fichier de maquette : exporte-le en PDF.",
-        Raison::IllustratorSansPdf => "Fichier Illustrator enregistré sans version PDF : enregistre-le avec « Créer un fichier compatible PDF ».",
-        Raison::EnregistrementTropLong => "Cet enregistrement dure plus longtemps que ce que Fouine met par écrit, et n’a ni titre ni description. Augmente « Plus long enregistrement à écrire (minutes) » dans les réglages.",
+        Raison::FormatInconnu => t!("Fouine does not know how to read this kind of file."),
+        Raison::OutilAbsent => t!("A tool Fouine needs to read this file is not installed on this computer."),
+        Raison::TropGros => t!("File too big to be read."),
+        Raison::TropDePages => t!("Document with too many pages to be read."),
+        Raison::ImageTropPetite => t!("Image too small to hold readable text."),
+        Raison::ImageTropLegere => t!("Image file too small to hold a document."),
+        Raison::ScanSansTexte => t!("This scanned document holds only pictures of its pages. Fouine cannot read DjVu pictures yet: export it as PDF."),
+        Raison::TranscriptionVide => t!("Nothing could be written down from this recording. Fouine will try again if the file changes, or when an update improves speech recognition."),
+        Raison::TranscriptionArretee => t!("Writing down this recording was interrupted: speech recognition stopped responding. Fouine will try again if the file changes, or when an update improves it."),
+        Raison::MotDePasse => t!("Protected by a password."),
+        Raison::Refuse => t!("The system did not allow Fouine to read this file."),
+        Raison::Disparu => t!("The file was no longer there when Fouine tried to read it."),
+        Raison::TropLong => t!("Reading it took too long and was stopped."),
+        Raison::Abime => t!("The file looks damaged: nothing readable could be found in it."),
+        Raison::ScansIllisibles => t!("The scanned pages of this document could not be read."),
+        Raison::RienAChercher => t!("Nothing to search in this file: it holds no readable text."),
+        Raison::Donnees => t!("This file is a stream of data, not a readable text."),
+        Raison::PasUneBoite => t!("This file is named like a mailbox but holds no email message."),
+        Raison::EnregistrementNonEcrit => t!("This recording has no title or description, and what is said in it is not written down. Tick “Also write down what is said in them” in the settings to search it."),
+        Raison::IWorkSansApercu => t!("Pages, Numbers or Keynote file saved without a preview. Open it once in its application and save it again."),
+        Raison::ProtegeCopie => t!("Protected against copying: Fouine cannot read it."),
+        Raison::PasCeQuIlDit => t!("The content of this file does not match its type."),
+        Raison::Incomplet => t!("The file looks incomplete: an unfinished download or copy?"),
+        Raison::Maquette => t!("Fouine cannot read the text of this design file yet: export it as PDF."),
+        Raison::IllustratorSansPdf => t!("Illustrator file saved without a PDF version: save it with “Create PDF Compatible File”."),
+        Raison::EnregistrementTropLong => t!("This recording is longer than the longest one Fouine writes down, and has no title or description. Raise “Longest recording to write down (minutes)” in the settings."),
     }
 }
 
@@ -98,7 +98,7 @@ pub fn phrase(r: Raison) -> &'static str {
 pub fn decrit(brut: Option<&str>) -> String {
     match classe(brut) {
         Some(r) => phrase(r).into(),
-        None => brut.filter(|b| !b.is_empty()).map_or_else(|| "Fouine n’a pas pu lire ce fichier, pour une raison inconnue.".into(), str::to_owned),
+        None => brut.filter(|b| !b.is_empty()).map_or_else(|| t!("Fouine could not read this file, for an unknown reason.").into(), str::to_owned),
     }
 }
 

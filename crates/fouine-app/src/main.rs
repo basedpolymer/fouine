@@ -56,7 +56,7 @@ fn main() {
     let spec = AppSpec {
         fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),
         poll: Some(|s: &mut Etat, t, _| s.horloge(t)),
-        ..AppSpec::new("Fouine", (1400., 900.), || unreachable!("App::init donne l'état"), vue::vue)
+        ..AppSpec::new("Fouine", (1400., 900.), || unreachable!("App::init builds the state"), vue::vue)
     };
     let app = App::new(spec);
     let h = app.handle();

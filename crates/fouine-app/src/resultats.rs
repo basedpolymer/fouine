@@ -17,16 +17,16 @@ impl Genre {
     pub const TOUS: [Self; 7] = [Self::Dossier, Self::Type, Self::Langue, Self::Datee, Self::Annee, Self::Origine, Self::Depuis];
     pub fn nom(self) -> &'static str {
         match self {
-            Self::Dossier => "Dossiers", Self::Type => "Types de fichiers", Self::Langue => "Langues", Self::Datee => "Datés de",
-            Self::Annee => "Modifiés en", Self::Origine => "Origine du texte", Self::Depuis => "Modifié",
+            Self::Dossier => t!("Folders"), Self::Type => t!("File types"), Self::Langue => t!("Languages"), Self::Datee => t!("Dated"),
+            Self::Annee => t!("Modified in"), Self::Origine => t!("Origin of the text"), Self::Depuis => t!("Modified"),
         }
     }
     /// Le moteur ne connaît pas l'année : ce filtre ne trie que ce qui est chargé, et le dit.
     pub fn affichage(self) -> bool { matches!(self, Self::Annee | Self::Datee) }
     pub fn aide(self) -> Option<&'static str> {
         match self {
-            Self::Annee => Some("La date du dernier changement du fichier, pas celle du document. Ce filtre porte sur les résultats déjà chargés, pas sur tout l’index."),
-            Self::Datee => Some("L’année écrite dans le document lui-même (PDF, Word, EPUB, courriel, photo), quand il en porte une. Ce filtre porte sur les résultats déjà chargés, pas sur tout l’index."),
+            Self::Annee => Some(t!("The date of the file’s last change, not the document’s. This filter applies to the results already loaded, not to the whole index.")),
+            Self::Datee => Some(t!("The year written in the document itself (PDF, Word, EPUB, email, photo), when it carries one. This filter applies to the results already loaded, not to the whole index.")),
             _ => None,
         }
     }
@@ -47,8 +47,8 @@ impl Genre {
     /// L'étiquette posée dans le champ.
     pub fn etiquette(self, v: &str) -> String {
         match self {
-            Self::Dossier => format!("dossier : {v}"), Self::Type => format!(".{v}"), Self::Langue => format!("langue : {}", langue(v)),
-            Self::Datee => format!("daté de {v}"), Self::Annee => format!("année : {v}"), Self::Origine => format!("provenance : {}", origine(v)),
+            Self::Dossier => t!("folder: {name}", name = v), Self::Type => format!(".{v}"), Self::Langue => t!("language: {language}", language = langue(v)),
+            Self::Datee => t!("dated {year}", year = v), Self::Annee => t!("year: {year}", year = v), Self::Origine => t!("source: {origin}", origin = origine(v)),
             Self::Depuis => depuis(v).into(),
         }
     }
@@ -57,22 +57,22 @@ pub type Filtre = (Genre, String);
 
 /// Années civiles : « cette année » veut dire depuis le 1er janvier, comme la facette des années.
 pub const DEPUIS: [&str; 2] = ["cette-annee", "cinq-ans"];
-fn depuis(v: &str) -> &'static str { if v == "cinq-ans" { "Modifié ces 5 dernières années" } else { "Modifié cette année" } }
+fn depuis(v: &str) -> &'static str { if v == "cinq-ans" { t!("Modified in the last 5 years") } else { t!("Modified this year") } }
 pub const SCANS: &str = "ocr";
 
 pub fn origine(v: &str) -> &'static str {
-    match v { "native" => "texte tapé", "ocr" => "scanné, reconnu par Fouine", "transcript" => "mis par écrit depuis le son", _ => "autre" }
+    match v { "native" => t!("typed text"), "ocr" => t!("scanned, recognised by Fouine"), "transcript" => t!("written down from sound"), _ => t!("other") }
 }
 
-/// Le nom d'une langue en français ; le code en capitales faute de mieux.
+/// Le nom d'une langue dans celle de l'interface ; le code en capitales faute de mieux.
 pub fn langue(code: &str) -> String {
-    const NOMS: [(&str, &str); 30] = [("fr", "Français"), ("en", "Anglais"), ("de", "Allemand"), ("es", "Espagnol"), ("it", "Italien"),
-        ("pt", "Portugais"), ("nl", "Néerlandais"), ("la", "Latin"), ("el", "Grec"), ("ru", "Russe"), ("uk", "Ukrainien"), ("pl", "Polonais"),
-        ("cs", "Tchèque"), ("sv", "Suédois"), ("da", "Danois"), ("nb", "Norvégien"), ("no", "Norvégien"), ("fi", "Finnois"), ("hu", "Hongrois"),
-        ("ro", "Roumain"), ("ca", "Catalan"), ("tr", "Turc"), ("ar", "Arabe"), ("he", "Hébreu"), ("zh", "Chinois"), ("ja", "Japonais"),
-        ("ko", "Coréen"), ("hi", "Hindi"), ("eo", "Espéranto"), ("br", "Breton")];
-    if code.is_empty() || code == fouine_core::query::UNDETERMINED_LANGUAGE { return "langue non déterminée".into() }
-    NOMS.iter().find(|n| n.0 == code).map_or_else(|| code.to_uppercase(), |n| n.1.into())
+    const NOMS: [(&str, &str); 30] = [("fr", cle!("French")), ("en", cle!("English")), ("de", cle!("German")), ("es", cle!("Spanish")), ("it", cle!("Italian")),
+        ("pt", cle!("Portuguese")), ("nl", cle!("Dutch")), ("la", cle!("Latin")), ("el", cle!("Greek")), ("ru", cle!("Russian")), ("uk", cle!("Ukrainian")), ("pl", cle!("Polish")),
+        ("cs", cle!("Czech")), ("sv", cle!("Swedish")), ("da", cle!("Danish")), ("nb", cle!("Norwegian")), ("no", cle!("Norwegian")), ("fi", cle!("Finnish")), ("hu", cle!("Hungarian")),
+        ("ro", cle!("Romanian")), ("ca", cle!("Catalan")), ("tr", cle!("Turkish")), ("ar", cle!("Arabic")), ("he", cle!("Hebrew")), ("zh", cle!("Chinese")), ("ja", cle!("Japanese")),
+        ("ko", cle!("Korean")), ("hi", cle!("Hindi")), ("eo", cle!("Esperanto")), ("br", cle!("Breton"))];
+    if code.is_empty() || code == fouine_core::query::UNDETERMINED_LANGUAGE { return t!("undetermined language").into() }
+    NOMS.iter().find(|n| n.0 == code).map_or_else(|| code.to_uppercase(), |n| crate::textes::texte(n.1).into())
 }
 
 /// L'ordre de la liste. Aucun n'est poussé dans la requête : le moteur classe par pertinence, et
@@ -82,11 +82,11 @@ pub enum Tri { #[default] Pertinence, Recents, Anciens, Nom, Chemin }
 impl Tri {
     pub const TOUS: [Self; 5] = [Self::Pertinence, Self::Recents, Self::Anciens, Self::Nom, Self::Chemin];
     pub fn nom(self) -> &'static str {
-        match self { Self::Pertinence => "Pertinence", Self::Recents => "Date de modification (récent d’abord)", Self::Anciens => "Date de modification (ancien d’abord)",
-                     Self::Nom => "Nom du fichier (A → Z)", Self::Chemin => "Chemin (A → Z)" }
+        match self { Self::Pertinence => t!("Relevance"), Self::Recents => t!("Date modified (newest first)"), Self::Anciens => t!("Date modified (oldest first)"),
+                     Self::Nom => t!("File name (A → Z)"), Self::Chemin => t!("Path (A → Z)") }
     }
     pub fn court(self) -> &'static str {
-        match self { Self::Pertinence => "pertinence", Self::Recents => "date ↓", Self::Anciens => "date ↑", Self::Nom => "nom", Self::Chemin => "chemin" }
+        match self { Self::Pertinence => t!("relevance"), Self::Recents => "date ↓", Self::Anciens => "date ↑", Self::Nom => t!("name"), Self::Chemin => t!("path") }
     }
     pub fn cle(self) -> &'static str { match self { Self::Pertinence => "score", Self::Recents => "dateDesc", Self::Anciens => "dateAsc", Self::Nom => "title", Self::Chemin => "path" } }
     pub fn de_cle(s: &str) -> Self { Self::TOUS.into_iter().find(|t| t.cle() == s).unwrap_or_default() }
@@ -105,9 +105,8 @@ impl Portee {
     pub fn etiquette(&self) -> Option<String> {
         match self {
             Self::Tout => None,
-            Self::Document(_, nom) => Some(format!("dans « {nom} »")),
-            Self::Resultats(v) if v.len() == 1 => Some("dans 1 document trouvé".into()),
-            Self::Resultats(v) => Some(format!("dans les {} documents trouvés", crate::vue::milliers(v.len() as i64))),
+            Self::Document(_, nom) => Some(t!("in “{name}”", name = nom)),
+            Self::Resultats(v) => Some(tn!(v.len(), "in the {n} document found", "in the {n} documents found")),
         }
     }
 }
@@ -118,7 +117,7 @@ impl Portee {
 pub enum Parcours { #[default] Recents, Nom, Pages }
 impl Parcours {
     pub const TOUS: [Self; 3] = [Self::Recents, Self::Nom, Self::Pages];
-    pub fn nom(self) -> &'static str { match self { Self::Recents => "Récents", Self::Nom => "Nom", Self::Pages => "Pages" } }
+    pub fn nom(self) -> &'static str { match self { Self::Recents => t!("Recent"), Self::Nom => t!("Name"), Self::Pages => t!("Pages") } }
     pub fn ordre(self) -> DocumentOrder { match self { Self::Recents => DocumentOrder::Recent, Self::Nom => DocumentOrder::Path, Self::Pages => DocumentOrder::Pages } }
 }
 
@@ -410,9 +409,10 @@ fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
 }
 
 /// « Pas encore lu » n'est pas un échec ; un échec dit pourquoi.
+pub fn pas_encore_lu() -> &'static str { t!("Not read yet.") }
 pub fn etat(e: DocState, err: Option<&str>) -> Option<String> {
     match e {
-        DocState::Discovered => Some("Pas encore lu.".into()),
+        DocState::Discovered => Some(pas_encore_lu().into()),
         DocState::Failed | DocState::Skipped => Some(crate::illisibles::decrit(err)),
         _ => None,
     }
@@ -431,11 +431,11 @@ mod tests {
     fn le_nom_naturel_et_les_langues() {
         assert!(naturel("doc 9.pdf") < naturel("doc 10.pdf"));
         assert!(naturel("Été") < naturel("hiver"));
-        assert_eq!((langue("fr"), langue("und"), langue("xx")), ("Français".into(), "langue non déterminée".into(), "XX".into()));
+        assert_eq!((langue("fr"), langue("und"), langue("xx")), (crate::textes::texte("French").into(), t!("undetermined language").into(), "XX".into()));
         assert_eq!(Genre::Type.etiquette("pdf"), ".pdf");
         assert_eq!(Tri::de_cle("title"), Tri::Nom);
         assert_eq!(Tri::de_cle("?"), Tri::Pertinence);
-        assert_eq!(Portee::Resultats(vec![1, 2]).etiquette().as_deref(), Some("dans les 2 documents trouvés"));
+        assert_eq!(Portee::Resultats(vec![1, 2]).etiquette(), Some(tn!(2, "in the {n} document found", "in the {n} documents found")));
     }
 
     #[test]
@@ -500,8 +500,8 @@ mod tests {
         assert_eq!((t.docs, t.illisibles, t.vide), (5, 1, true));
         assert_eq!(noms(&t)[0], "neuf.txt");
         let etats: Vec<Option<String>> = t.touches.iter().map(|h| t.infos[&h.doc].etat.clone()).collect();
-        assert_eq!(etats[0].as_deref(), Some("Pas encore lu."));
-        assert_eq!(etats[1].as_deref(), Some("Protégé par un mot de passe."));
+        assert_eq!(etats[0].as_deref(), Some(pas_encore_lu()));
+        assert_eq!(etats[1].as_deref(), Some(crate::illisibles::phrase(crate::illisibles::Raison::MotDePasse)));
         assert!(etats[2..].iter().all(Option::is_none));
         // Par tranches : la suite ne redonne aucune ligne, le total reste celui du filtre.
         let d = Demande { limite: 2, parcours: Parcours::Nom, ..demande("") };
