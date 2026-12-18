@@ -3,7 +3,6 @@
 //!
 //! Quand `fouined` sert cet index, lui seul y écrit : les ordres lui sont confiés, et un second fil
 //! ([`suit`]) traduit ce qu'il publie. Le démon peut arriver ou partir à tout moment.
-use crate::moteur::Nouvelle;
 use fouine_core::settings;
 use fouine_daemon::protocol::{Added, Client, Failure, Phase, Request, Status};
 use fouine_core::{DocState, DocumentFilter, FouineError, LockRole, Result, RootRecord, Store, volumes};
@@ -30,6 +29,12 @@ pub enum Etape { Parcours, Lecture, Rangement, /// Un autre programme écrit dan
 #[derive(Clone, Copy, PartialEq)]
 pub struct Avancement { pub etape: Etape, pub fait: usize, pub total: usize }
 
+/// Ce que le fil des dossiers raconte à la fenêtre.
+pub enum Annonce { Dossiers(Vec<Dossier>), Avancement(Option<Avancement>),
+    /// `fouined` sert-il cet index ?
+    Demon(bool), /// L'index a changé sans nous.
+    Grandi, Erreur(String) }
+
 pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le tenir à jour.
     Veille, Passe, Arret, Ajoute(Vec<PathBuf>), Retire(i64), Exclus(i64, String), Inclus(i64, String) }
 
@@ -37,7 +42,7 @@ pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le 
 pub struct Dossiers { ordres: Sender<Ordre>, attente: Arc<AtomicUsize> }
 
 impl Dossiers {
-    pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
+    pub fn demarre(base: PathBuf, envoie: impl Fn(Annonce) + Send + Clone + 'static) -> Self {
         let (ordres, recus) = channel();
         let attente = Arc::new(AtomicUsize::new(0));
         let demon = Arc::new(AtomicBool::new(false));
@@ -54,7 +59,7 @@ impl Dossiers {
     }
 }
 
-struct Fil { base: PathBuf, envoie: Box<dyn Fn(Nouvelle) + Send>, attente: Arc<AtomicUsize>, demon: Arc<AtomicBool> }
+struct Fil { base: PathBuf, envoie: Box<dyn Fn(Annonce) + Send>, attente: Arc<AtomicUsize>, demon: Arc<AtomicBool> }
 
 impl Fil {
     fn tourne(&self, recus: Receiver<Ordre>) {
@@ -77,22 +82,22 @@ impl Fil {
             match confie {
                 Some(Ok(())) => {}
                 // Mort en route ? Chaque ordre peut se refaire sans dommage : l'application s'en charge.
-                Some(Err(f)) if fouine_daemon::is_running(&self.base) => (self.envoie)(Nouvelle::Erreur(f.message)),
+                Some(Err(f)) if fouine_daemon::is_running(&self.base) => (self.envoie)(Annonce::Erreur(f.message)),
                 _ => if let Err(e) = execute(s, ordre) { self.dit(&e); },
             }
             self.montre(store.as_ref());
             if encore { self.passe(s, discret); }
         }
     }
-    fn dit(&self, e: &FouineError) { (self.envoie)(Nouvelle::Erreur(e.to_string())); }
+    fn dit(&self, e: &FouineError) { (self.envoie)(Annonce::Erreur(e.to_string())); }
     fn montre(&self, store: Option<&Store>) {
-        match store.map_or(Ok(vec![]), liste) { Ok(d) => (self.envoie)(Nouvelle::Dossiers(d)), Err(e) => self.dit(&e) }
+        match store.map_or(Ok(vec![]), liste) { Ok(d) => (self.envoie)(Annonce::Dossiers(d)), Err(e) => self.dit(&e) }
     }
 
     /// `discret` : la passe du lancement ne se montre que si elle trouve quelque chose à lire.
     fn passe(&self, store: &Store, discret: bool) {
         if fouine_daemon::is_running(&self.base) { return }
-        let montre = |a| (self.envoie)(Nouvelle::Avancement(a));
+        let montre = |a| (self.envoie)(Annonce::Avancement(a));
         if !discret { montre(Some(Avancement { etape: Etape::Parcours, fait: 0, total: 0 })); }
         let (attente, demon) = (&self.attente, &self.demon);
         // Un démon qui arrive prend la suite : on ne lit jamais à deux.
@@ -133,29 +138,29 @@ fn met_a_jour(store: &Store, stop: &(dyn Fn() -> bool + Sync), raconte: &mut dyn
 const RELANCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 10 } else { 40 });
 
 /// Le fil qui écoute le démon, et guette son retour quand il n'est pas là.
-fn suit(base: &Path, dossiers: &Dossiers, demon: &AtomicBool, envoie: &impl Fn(Nouvelle)) {
+fn suit(base: &Path, dossiers: &Dossiers, demon: &AtomicBool, envoie: &impl Fn(Annonce)) {
     let mut parti: Option<Instant> = None;
     loop {
         if let Some(mut c) = Client::connect(base) {
             demon.store(true, Ordering::Relaxed);
-            envoie(Nouvelle::Demon(true));
+            envoie(Annonce::Demon(true));
             let (mut dernier, mut bilan) = (None, None);
             let _ = c.follow::<()>(|s| {
                 let a = avancement(&s);
-                if dernier != Some(a) { dernier = Some(a); envoie(Nouvelle::Avancement(a)); }
+                if dernier != Some(a) { dernier = Some(a); envoie(Annonce::Avancement(a)); }
                 let b = s.reports.last().map(|r| (r.pass, r.finished_at));
                 if bilan != Some(b) {
                     // Une passe finie, ou un démon qu'on découvre : l'index et les dossiers ont pu changer.
                     bilan = Some(b);
-                    envoie(Nouvelle::Grandi);
+                    envoie(Annonce::Grandi);
                     dossiers.ordonne(Ordre::Veille);
-                    if let Some(e) = s.reports.last().filter(|r| r.pass > 0).and_then(|r| r.error.as_ref()) { envoie(Nouvelle::Erreur(e.message.clone())); }
+                    if let Some(e) = s.reports.last().filter(|r| r.pass > 0).and_then(|r| r.error.as_ref()) { envoie(Annonce::Erreur(e.message.clone())); }
                 }
                 None
             });
             demon.store(false, Ordering::Relaxed);
-            envoie(Nouvelle::Demon(false));
-            envoie(Nouvelle::Avancement(None));
+            envoie(Annonce::Demon(false));
+            envoie(Annonce::Avancement(None));
             parti = Some(Instant::now());
         } else if parti.is_some_and(|t| t.elapsed() > RELANCE) {
             parti = None;

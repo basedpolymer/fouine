@@ -120,6 +120,36 @@ msgstr "Sombre"
 msgid "Noctalia colours"
 msgstr "Couleurs Noctalia"
 
+msgid "Tick at least one folder."
+msgstr "Coche au moins un dossier."
+
+msgid "Folders to read"
+msgstr "Dossiers à lire"
+
+msgid "Choose"
+msgstr "Choisir"
+
+msgid "The folder chooser does not open: {error}"
+msgstr "Le sélecteur de dossiers ne s’ouvre pas : {error}"
+
+msgid "“{rule}” names neither a folder, nor a file, nor an ending."
+msgstr "« {rule} » ne désigne ni un dossier, ni un fichier, ni une terminaison."
+
+msgid "Choice not saved: {error}"
+msgstr "Choix non enregistré : {error}"
+
+msgid "Looking through the folders…"
+msgstr "Parcours des dossiers…"
+
+msgid "{done} / {total} read"
+msgstr "{done} / {total} lus"
+
+msgid "Tidying up the index…"
+msgstr "Rangement de l’index…"
+
+msgid "Another program is writing to the index…"
+msgstr "Un autre programme écrit dans l’index…"
+
 # dossiers.rs : les dossiers lus
 
 msgid "Its disk is not plugged in. What was read from it can still be searched."

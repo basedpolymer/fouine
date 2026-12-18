@@ -3,8 +3,12 @@
 mod textes;
 mod dossiers;
 mod etat;
+mod lecture;
+mod liste;
 mod moteur;
+mod page;
 mod pdf;
+mod recherche;
 mod reglages;
 mod surligne;
 mod theme;
@@ -36,7 +40,7 @@ fn main() {
         let file = pdf::File::default();
         file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
         let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
-        let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.recoit(n, tx)));
+        let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
         Etat::new(moteur, file, dossiers, &depart)
     }).app_id("fouine").on_key_capture(Etat::touche).run();
 }
