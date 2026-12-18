@@ -327,7 +327,13 @@ warning if the rest of the queue was.
 
 When the lock is held by another program (the agent, the app, another command)
 and the queue is not empty, the pass refuses at once: one line on stderr, exit
-3, queue intact, no engine warm-up. When the queue is empty, the command
+3, queue intact, no engine warm-up. So does a second recognition pass on the same index. Once
+started, the pass takes the lock only to store each page: indexing and every other write go on
+meanwhile, and a writer that holds it makes the pass wait its turn, which it says.
+
+Like the agent, the pass slows down when the processor is throttled or hot: two pages prepared
+at once under a 70 % speed limit or a "serious" temperature, a pause after two readings under 50 %
+or "critical", every 30 s. When the queue is empty, the command
 succeeds silently with 0, lock or no lock, because the agent and the app call
 the pass in a loop, and refusing when there is no work would turn it into a
 failure.
@@ -476,6 +482,8 @@ Erases the row: the value goes back to the default (or to the environment).
 | `agent.requireAC` | boolean | `true` | `FOUINE_AGENT_REQUIRE_AC` |
 | `agent.pauseOnLowPower` | boolean | `true` | `FOUINE_AGENT_PAUSE_LOW_POWER` |
 | `agent.pauseOnThermal` | boolean | `true` | `FOUINE_AGENT_PAUSE_ON_THERMAL` |
+| `agent.pauseWhileInUse` | boolean | `true` | `FOUINE_AGENT_PAUSE_IN_USE` |
+| `agent.transcribe` | boolean | `false` | `FOUINE_AGENT_TRANSCRIBE` |
 | `roots.pinned` | identifiers | *(empty)* | `FOUINE_PINNED_ROOTS` |
 | `notifications.onQueueDrained` | boolean | `false` | `FOUINE_NOTIFY_QUEUE_DRAINED` |
 | `spotlight.enabled` | boolean | `true` | `FOUINE_SPOTLIGHT` |
@@ -559,6 +567,12 @@ setting itself is already recorded, and the next indexing pass applies it.
 
 `agent.pauseOnThermal` covers both thermal conditions, since they mean the same
 thing: the machine is hot.
+
+On Linux, `agent.pauseWhileInUse` (on by default) keeps the agent's recognition for when nobody
+uses the computer, as the compositor tells it (two minutes without keyboard or mouse, no video
+playing), and when the machine is not busy (load under one per processor). `agent.transcribe` (off
+by default) lets the agent write down recordings too: nothing yet tells a lecture from a music
+album. `fouine ocr` does both whatever these say.
 
 ```sh
 fouine config set agent.ocrBudgetMinutes 30
@@ -1057,13 +1071,19 @@ exit 3.
 `fouine search --names N` adds to a search up to N of these files, those the index does not
 hold: `files`, same shape, in the JSON.
 
-### `fouine open <doc_id|path> [--page N] [--time S] [--folder] [--print]`
+### `fouine open <doc_id|path|link> [--page N] [--time S] [--folder] [--print]`
 
 Opens a document and returns at once. `--page` and `--time` are honoured when the default
 program for this file can start there: Okular, Evince, Papers, Xreader, Atril, Zathura, Sioyek, the
-browsers for a PDF, mpv and VLC for a recording. Any other program opens the document at its
-beginning. `--folder` opens the folder that holds it; `--print` shows the command, one word a
-line, and opens nothing.
+browsers for a PDF, mpv and VLC for a recording. The program is started the way its `.desktop`
+file says, so a reader installed with Flatpak gets the page too. Any other program opens the
+document at its beginning. `--folder` shows the document in the file manager
+(`org.freedesktop.FileManager1`), or opens its folder when none answers; `--print` shows the
+command, one word a line, and opens nothing.
+
+A `fouine://open?path=…&page=…` link opens its document the same way (the options win over the
+link); a `fouine://search?q=…` link starts the application with that search. The package registers
+`fouine open` as the handler of these links.
 
 ### `fouine daemon [status [--json] | stop | install [--print] | uninstall]`
 
@@ -1074,7 +1094,9 @@ report what it did, with the same output and the same exit codes; `--jobs` and
 
 `install` writes `~/.config/systemd/user/fouined.service` for the `fouined` that sits next to
 `fouine`, and starts it with your session; `FOUINE_DB` and `FOUINE_PDFIUM`, when set, are written into
-it. `--print` only shows the file. `stop` ends the pass under way, not the service.
+it. When the package already installed that unit for the same program, `install` only enables it.
+`--print` only shows the file. `stop` ends the pass under way, not the service. Its log is
+`~/.local/state/fouine/fouine.log`.
 
 `status --json` is `{"running": …, "installed": …, "state": {…}}`; `state`, present when it runs,
 is described in `demon.md`.

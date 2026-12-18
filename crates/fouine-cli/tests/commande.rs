@@ -372,28 +372,83 @@ fn l_unite_s_installe_et_s_enleve() {
     assert!(!unit.exists());
     let asked = fs::read_to_string(bin.join("systemctl.log")).unwrap();
     assert!(asked.lines().all(|l| l.starts_with("--user ")) && asked.contains("enable fouined.service") && asked.contains("disable --now"), "{asked}");
+
+    // L'unité du paquet, pour ce même programme : on l'active sans en écrire de copie.
+    let shared = b.dir.path().join("partage");
+    fs::create_dir_all(shared.join("systemd/user")).unwrap();
+    let program = bin.canonicalize().unwrap().join("fouined");
+    fs::write(shared.join("systemd/user/fouined.service"), format!("[Service]\nExecStart={}\n", program.display())).unwrap();
+    let packaged = |args: &[&str]| {
+        let like = b.command(args);
+        let o = Command::new(bin.join("fouine")).args(args).envs(like.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .env_remove("FOUINE_DB").env_remove("FOUINE_PDFIUM").env("HOME", b.home()).env("XDG_DATA_HOME", b.dir.path().join("donnees")).env("XDG_DATA_DIRS", &shared).env("PATH", format!("{}:/usr/bin:/bin", bin.display())).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    assert!(packaged(&["daemon", "install", "--print"]).contains("(installed with Fouine)"));
+    fs::remove_file(bin.join("systemctl.log")).unwrap();
+    packaged(&["daemon", "install"]);
+    assert!(!unit.exists(), "aucune copie dans ~/.config");
+    assert!(fs::read_to_string(bin.join("systemctl.log")).unwrap().contains("enable fouined.service"));
+    packaged(&["daemon", "uninstall"]);
+    assert!(shared.join("systemd/user/fouined.service").exists(), "celle du paquet reste");
 }
 
 #[test]
 fn ouvrir_a_la_bonne_page() {
     let b = Bench::new();
     b.put("Cours/a b.pdf", "x");
+    b.put("Cours/cours.mp3", "x");
     let bin = b.dir.path().join("outils");
-    fs::create_dir(&bin).unwrap();
+    let apps = b.dir.path().join("partage/applications");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(apps.join("org/kde")).unwrap();
     use std::os::unix::fs::PermissionsExt;
+    let tool = |name: &str, script: &str| {
+        fs::write(bin.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // Des lecteurs installés pour de faux, comme leurs paquets les décrivent.
+    for (file, exec) in [("okularApplication_pdf.desktop", "okular %U"), ("org/kde/papers.desktop", "papers %U"),
+                         ("org.gnome.Evince.desktop", "/usr/bin/flatpak run --branch=stable --command=evince --file-forwarding org.gnome.Evince @@u %U @@"),
+                         ("com.google.Chrome.desktop", "/usr/bin/google-chrome-stable %U"), ("mpv.desktop", "mpv --player-operation-mode=pseudo-gui -- %U")] {
+        fs::write(apps.join(file), format!("[Desktop Entry]\nType=Application\nName=X\nExec={exec}\n[Desktop Action New]\nExec=autre\n")).unwrap();
+    }
+    tool("busctl", "case \"$*\" in *NameHasOwner*) echo 'b false';; *ListActivatableNames*) echo 'as 1 \"org.freedesktop.FileManager1\"';; *) exit 1;; esac");
     let open = |desktop: &str, args: &[&str]| {
-        fs::write(bin.join("xdg-mime"), format!("#!/bin/sh\n[ $2 = filetype ] && echo application/pdf || echo {desktop}\n")).unwrap();
-        fs::set_permissions(bin.join("xdg-mime"), fs::Permissions::from_mode(0o755)).unwrap();
-        let path = b.home().join("Cours/a b.pdf");
-        let o = b.command(&["open", path.to_str().unwrap(), "--print"]).args(args).env("PATH", format!("{}:/usr/bin:/bin", bin.display())).output().unwrap();
+        tool("xdg-mime", &format!("[ $2 = filetype ] && echo application/pdf || echo {desktop}"));
+        let o = b.command(&["open"]).args(args).arg("--print").env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("XDG_DATA_DIRS", b.dir.path().join("partage")).env("XDG_DATA_HOME", b.dir.path().join("rien")).output().unwrap();
         String::from_utf8(o.stdout).unwrap().lines().map(str::to_owned).collect::<Vec<_>>()
     };
     let path = b.home().join("Cours/a b.pdf").to_str().unwrap().to_owned();
-    assert_eq!(open("org.kde.okular.desktop", &["--page", "12"]), ["okular", "--page", "12", &path]);
-    let chrome = open("com.google.Chrome.desktop", &["--page", "12"]);
-    assert!(chrome[0] == "google-chrome-stable" && chrome[1].starts_with("file:///") && chrome[1].ends_with("/a%20b.pdf#page=12"), "{chrome:?}");
-    assert_eq!(open("inconnu.desktop", &["--page", "12"]), ["xdg-open", &path]);
-    assert_eq!(open("org.kde.okular.desktop", &[]), ["xdg-open", &path]);
-    assert_eq!(open("x", &["--folder"])[1], b.home().join("Cours").to_str().unwrap());
+    let p = path.as_str();
+    assert_eq!(open("okularApplication_pdf.desktop", &[p, "--page", "12"]), ["okular", "--page", "12", p]);
+    assert_eq!(open("org.kde.papers.desktop", &[p, "--page", "12"]), ["papers", "--page-index=12", p]);
+    let flatpak = open("org.gnome.Evince.desktop", &[p, "--page", "3"]);
+    assert_eq!(flatpak[flatpak.len() - 5..], ["org.gnome.Evince", "--page-index=3", "@@u", p, "@@"]);
+    let chrome = open("com.google.Chrome.desktop", &[p, "--page", "12"]);
+    assert!(chrome[0] == "/usr/bin/google-chrome-stable" && chrome[1].starts_with("file:///") && chrome[1].ends_with("/a%20b.pdf#page=12"), "{chrome:?}");
+    let sound = b.home().join("Cours/cours.mp3").to_str().unwrap().to_owned();
+    assert_eq!(open("mpv.desktop", &[&sound, "--time", "90"]), ["mpv", "--player-operation-mode=pseudo-gui", "--start=90", "--", &sound]);
+    assert_eq!(open("inconnu.desktop", &[p, "--page", "12"]), ["xdg-open", p]);
+    assert_eq!(open("okularApplication_pdf.desktop", &[p]), ["xdg-open", p]);
+    // Un lien : la page qu'il porte, celle de la commande d'abord.
+    let link = format!("fouine://open?path={}&page=4&q=gaz", p.replace(' ', "%20"));
+    assert_eq!(open("okularApplication_pdf.desktop", &[&link]), ["okular", "--page", "4", p]);
+    assert_eq!(open("okularApplication_pdf.desktop", &[&link, "--page", "5"])[2], "5");
+    let shown = open("x", &[p, "--folder"]);
+    assert_eq!(shown[..7], ["busctl", "--user", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems"]);
+    assert!(shown[9].ends_with("/Cours/a%20b.pdf") && shown[10].is_empty(), "{shown:?}");
+    tool("busctl", "exit 1");
+    assert_eq!(open("x", &[p, "--folder"])[1], b.home().join("Cours").to_str().unwrap());
     assert_eq!(b.refused(&["open", "/nulle/part"]).0, 64);
+    assert_eq!(b.refused(&["open", "https://exemple.org"]).0, 64);
+    // Une recherche s'ouvre dans l'application installée à côté de la commande.
+    fs::copy(env!("CARGO_BIN_EXE_fouine"), bin.join("fouine")).unwrap();
+    tool("fouine-app", "exit 0");
+    let like = b.command(&[]);
+    let o = Command::new(bin.join("fouine")).args(["open", "fouine://search?q=azote%20liquide", "--print"])
+        .envs(like.get_envs().filter_map(|(k, v)| Some((k, v?)))).output().unwrap();
+    assert_eq!(String::from_utf8(o.stdout).unwrap(), format!("{}\nazote liquide\n", bin.join("fouine-app").canonicalize().unwrap().display()));
 }

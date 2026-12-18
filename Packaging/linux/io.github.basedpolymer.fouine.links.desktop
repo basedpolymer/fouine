@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Fouine links
+Name[fr]=Liens Fouine
+Comment=Opens fouine:// links: a document at its page, or a search
+Exec=fouine open %u
+Icon=io.github.basedpolymer.fouine
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/fouine;

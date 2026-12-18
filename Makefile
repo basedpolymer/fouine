@@ -859,3 +859,14 @@ gate:
 	$(MAKE) ci-bundle ARCHS=$$(uname -m)
 	$(MAKE) ci-bundle-i18n
 	@echo "gate : tout est vert — la fusion peut partir"
+
+# ─── Linux (refonte Rust) ──────────────────────────────────────────────────
+# `make linux-install DESTDIR=/tmp/essai` range les programmes construits en release sous
+# $(DESTDIR)/usr, comme le paquet ; `make linux-dist` en fait une archive dans dist/.
+# Le PKGBUILD d'Arch et de CachyOS est dans Packaging/linux.
+.PHONY: linux-install linux-dist
+linux-install:
+	@test -n "$(DESTDIR)" || { echo "linux-install : DESTDIR est requis (rien ne s'installe sur cette machine)"; exit 1; }
+	Packaging/linux/install.sh target/release "$(DESTDIR)" /usr
+linux-dist:
+	Packaging/linux/dist.sh
