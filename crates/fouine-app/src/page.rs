@@ -62,7 +62,9 @@ fn page_pdf(s: &Etat, i: usize, t: &Theme) -> El {
     if let Some(f) = s.lect.feuilles.get(&(i as u32 + 1)) {
         p = p.pixels(&f.image);
         if let Some(x) = &f.texte {
-            p = p.child(positioned_text(x).key(format!("t{i}")).w_full().h_full().selection_color(Color::srgb(0x3f7fbf).alpha(0.32)).text_highlights(marques(&f.marques, t.surligneur, None))
+            let mut m = marques(&f.marques, t.surligneur, None);
+            if let Some(k) = s.occurrences_page(i as u32 + 1).1 && let Some(o) = f.occurrences().get(k) && let Some(h) = m.get_mut(o.0) { h.ring = Some((Color::BLACK, 2.)); }
+            p = p.child(positioned_text(x).key(format!("t{i}")).w_full().h_full().selection_color(Color::srgb(0x3f7fbf).alpha(0.32)).text_highlights(m)
                 // Comme un feutre : l'encre reste noire sous la couleur.
                 .blend_mode(BlendMode::Multiply));
         }
@@ -80,11 +82,15 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     let police = if code { theme::CODE } else { theme::LECTURE };
     let police = TextStyle { size: police.size * s.lect.zoom, line_height: police.line_height * s.lect.zoom, ..police };
     let mut f = papier(l, t).key(format!("f{i}")).px(marge).pt(marge * 0.75).pb(26.).gap(if code { 0. } else { 12. });
-    // Le premier mot touché porte une clé : c'est là que mène un saut vers cette page.
-    let mut cle = Some(format!("m{i}"));
+    // Chaque mot touché porte une clé : c'est là que mènent un saut vers cette page et Ctrl G.
+    let (mut k, ici) = (0, s.occurrences_page(n).1);
     f = f.children(blocs(texte, *mise).into_iter().enumerate().map(|(j, b)| {
         let mut m = marques(&d.formes.dans(&b), t.surligneur, Some(t.sur));
-        if let Some(h) = m.first_mut() && let Some(c) = cle.take() { h.key = Some(c); }
+        for h in &mut m {
+            h.key = Some(format!("o{i}-{k}"));
+            if ici == Some(k) { h.ring = Some((t.encre, 2.)); }
+            k += 1;
+        }
         mot(b, police, t.encre).key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32)).text_highlights(m)
     }));
     if d.n > 1 { f = f.child(mot(d.lieu(n), theme::PETIT, t.doux).self_center().pt(16.)); }

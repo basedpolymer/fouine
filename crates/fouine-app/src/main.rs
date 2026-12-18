@@ -1,12 +1,17 @@
 //! Fouine, l'application. `fouine-app [requête]`.
+mod aide;
 mod dossiers;
 mod etat;
+mod export;
 mod lecture;
 mod liste;
+mod memoire;
 mod moteur;
+mod occurrences;
 mod page;
 mod pdf;
 mod recherche;
+mod resultats;
 mod reglages;
 mod surligne;
 mod theme;

@@ -1,8 +1,11 @@
-//! La recherche : le champ, ses filtres, la liste, les noms d'ailleurs.
+//! La recherche : le champ, ses filtres, la liste, ce qu'elle retient, les noms d'ailleurs.
 use crate::etat::{Etat, Panneau};
-use crate::moteur::{Ailleurs, Carnet, Contenu, Dehors, Doc, Filtre, Genre, Moteur, Nouvelle, Ouvre, Reponse, mots_tapes};
-use fouine_core::Passage;
-use rune::{Key, KeyEvent, TextEdit, Tx};
+use crate::export::{self, Format};
+use crate::memoire::{Memoire, Session};
+use crate::moteur::{Ailleurs, Carnet, Contenu, Dehors, Doc, Moteur, Nouvelle, Ouvre, mots_tapes};
+use crate::resultats::{Demande, Filtre, Genre, PLAFOND_TRI, Portee, Reponse, TRANCHE, Tri, reference};
+use fouine_core::{FuzzyMode, Passage};
+use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -15,64 +18,162 @@ pub struct Recherche {
     pub ailleurs: Vec<Ailleurs>, pub ailleurs_deplie: bool,
     /// Dernière recherche relancée parce que l'index grandissait.
     rafraichi: f64,
+    /// Numéro de la recherche en cours : la réponse d'une recherche dépassée ne remplace rien.
+    generation: u64,
+    pub tri: Tri, pub portee: Portee, pub fautes: FuzzyMode, pub memoire: Memoire,
+    /// Le nom sous lequel enregistrer la recherche, tant que la case est ouverte.
+    pub nom: Option<TextEdit>,
+    /// La recherche enregistrée qu'on renomme, s'il ne s'agit pas d'en enregistrer une.
+    renommee: Option<String>,
+    /// Les mots de l'index qui commencent comme le dernier mot tapé.
+    pub suggestions: Vec<String>,
+    /// La page qu'on lisait au dernier lancement, à rouvrir quand ses résultats arrivent.
+    reprise: Option<(i64, u32)>,
+    /// La requête validée : seule elle est retenue pour le lancement suivant.
+    validee: Option<String>,
 }
 
 impl Recherche {
     pub fn new(moteur: &Moteur, depart: &str) -> Self {
-        moteur.cherche(depart, &[], false);
-        moteur.noms(depart);
+        let memoire = Memoire::lue();
+        let mut r = Self {
+            saisie: TextEdit::new(depart), tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats,
+            copies: HashSet::new(), passages: vec![], ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
+            tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
+            fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
+            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire,
+        };
+        // Reprendre où on en était : la dernière recherche validée, ses filtres, sa page.
+        if depart.trim().is_empty() && let Some(s) = r.memoire.session.clone().filter(|s| !s.texte.trim().is_empty()) {
+            r.saisie = TextEdit::new(&s.texte);
+            r.tape = s.texte.clone();
+            r.filtres = s.filtres.iter().filter_map(|(g, v)| Some((Genre::de_cle(g)?, v.clone()))).collect();
+            r.reprise = s.doc.zip(s.page);
+            r.validee = Some(s.texte);
+        }
+        r.saisie.focused = true;
+        moteur.cherche(r.demande(0, TRANCHE, false));
+        moteur.noms(&r.tape);
         moteur.carnet(Carnet::Relis);
-        let mut saisie = TextEdit::new(depart);
-        saisie.focused = true;
-        Self { saisie, tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats, copies: HashSet::new(),
-               passages: vec![], ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0. }
+        r
     }
+    fn demande(&self, depart: usize, limite: usize, suite: bool) -> Demande {
+        Demande { texte: self.tape.clone(), filtres: self.filtres.clone(), portee: self.portee.ids(), fautes: self.fautes, depart, limite, generation: self.generation, suite }
+    }
+    pub fn a_des_filtres(&self) -> bool { !self.filtres.is_empty() || self.portee != Portee::Tout }
+    /// Le texte de la dernière recherche faite.
+    pub fn faite(&self) -> &str { &self.tape }
 }
 
 impl Etat {
     pub fn relance(&mut self) {
-        self.rech.tape = self.rech.saisie.text.to_string();
-        self.rech.colonne = Colonne::Resultats;
-        self.moteur.cherche(&self.rech.tape, &self.rech.filtres, false);
+        let r = &mut self.rech;
+        r.tape = r.saisie.text.to_string();
+        r.colonne = Colonne::Resultats;
+        r.generation += 1;
+        self.moteur.cherche(r.demande(0, TRANCHE, false));
         // Les filtres ne disent rien d'un fichier qui n'a pas été lu.
-        self.moteur.noms(if self.rech.filtres.is_empty() { &self.rech.tape } else { "" });
+        self.moteur.noms(if r.filtres.is_empty() { &r.tape } else { "" });
+        let dernier = r.tape.rsplit(' ').next().unwrap_or("");
+        r.suggestions = self.moteur.suggestions(dernier).into_iter().filter(|m| !r.tape.split_whitespace().any(|t| t == m)).collect();
     }
     pub fn saisie_changee(&mut self) { if *self.rech.saisie.text != *self.rech.tape { self.relance(); } }
     pub fn remplace(&mut self, texte: &str) { self.rech.saisie = TextEdit::new(texte); self.rech.saisie.focused = true; self.relance(); }
+
+    // Les filtres
+
     pub fn filtre(&mut self, f: Filtre, tx: &mut Tx) {
-        let etait = self.rech.filtres.contains(&f);
-        self.rech.filtres.retain(|x| x.0 != f.0);
-        if !etait { self.rech.filtres.push(f); }
-        self.panneau = None;
-        self.relance();
-        // La frappe continue là où elle en était.
-        self.rech.saisie.focused = true;
-        tx.focus("q", false);
+        let r = &mut self.rech;
+        let etait = r.filtres.contains(&f);
+        // Une seule fenêtre de dates à la fois.
+        r.filtres.retain(|x| *x != f && !(f.0 == Genre::Depuis && x.0 == Genre::Depuis));
+        if !etait { r.filtres.push(f.clone()); }
+        if f.0.affichage() { self.regroupe(); } else { self.relance(); }
+        self.focus_recherche(tx);
     }
-    pub fn sans_filtre(&mut self, g: Genre, tx: &mut Tx) {
-        self.rech.filtres.retain(|x| x.0 != g);
-        self.relance();
-        self.rech.saisie.focused = true;
-        tx.focus("q", false);
+    pub fn sans_filtre(&mut self, f: &Filtre, tx: &mut Tx) {
+        self.rech.filtres.retain(|x| x != f);
+        if f.0.affichage() { self.regroupe(); } else { self.relance(); }
+        self.focus_recherche(tx);
     }
+    pub fn sans_filtres(&mut self) {
+        self.rech.filtres.clear();
+        self.rech.portee = Portee::Tout;
+        self.relance();
+    }
+    pub fn regroupe(&mut self) { let r = &mut self.rech; r.reponse.regroupe(&r.filtres, r.tri); }
+
+    pub fn trie(&mut self, t: Tri) {
+        self.rech.tri = t;
+        self.rech.memoire.tri = (t != Tri::Pertinence).then(|| t.cle().into());
+        self.retient_memoire();
+        self.regroupe();
+        self.charge_pour_trier();
+    }
+    pub fn fautes(&mut self, m: FuzzyMode) {
+        self.rech.fautes = m;
+        self.rech.memoire.fautes = Some(match m { FuzzyMode::Off => "off", FuzzyMode::Auto => "auto", FuzzyMode::On => "on" }.into());
+        self.retient_memoire();
+        self.relance();
+    }
+
+    // La portée
+
+    pub fn dans_document(&mut self, id: i64, nom: String) { self.rech.portee = Portee::Document(id, nom); self.relance(); }
+    pub fn dans_resultats(&mut self, tx: &mut Tx) {
+        let ids: Vec<i64> = self.rech.reponse.groupes.iter().map(|g| g.doc).collect();
+        if ids.is_empty() { return }
+        self.rech.portee = Portee::Resultats(ids);
+        self.relance();
+        self.focus_recherche(tx);
+    }
+    pub fn sans_portee(&mut self) { self.rech.portee = Portee::Tout; self.relance(); }
+
+    // Les tranches
+
+    /// La suite de la liste, quand elle se montre ou qu'on la demande.
+    pub fn charge_plus(&mut self) {
+        let r = &mut self.rech;
+        if !r.reponse.plus() || r.reponse.en_route { return }
+        r.reponse.en_route = true;
+        self.moteur.cherche(r.demande(r.reponse.bruts, TRANCHE, false));
+    }
+    /// Trier par date les 200 premiers ne rend pas les 200 plus récents : tout se charge d'abord,
+    /// jusqu'au plafond.
+    fn charge_pour_trier(&mut self) {
+        if self.rech.tri != Tri::Pertinence && self.rech.reponse.bruts < PLAFOND_TRI { self.charge_plus(); }
+    }
+    pub fn trie_en_cours(&self) -> bool { self.rech.tri != Tri::Pertinence && self.rech.reponse.en_route }
 
     pub fn recoit(&mut self, n: Nouvelle, tx: &mut Tx) {
         tx.instant();
         match n {
-            Nouvelle::Reponse(r) if r.suite => {
+            Nouvelle::Tranche(t) if t.generation != self.rech.generation => {}
+            Nouvelle::Tranche(t) if t.depart > 0 => {
+                self.rech.reponse.ajoute(t);
+                self.regroupe();
+                self.charge_pour_trier();
+            }
+            Nouvelle::Tranche(t) if t.suite => {
                 // Une erreur passagère ne remplace pas une liste qu'on lit.
-                if r.erreur.is_none() { self.rech.reponse = r; }
+                if t.erreur.is_none() { self.rech.reponse = Reponse::de(t); self.regroupe(); }
                 // Ouvert avant d'être lu : son texte est peut-être arrivé.
                 if let Some(Doc { id, contenu: Contenu::Texte { pages, .. }, .. }) = &self.lect.doc && pages.is_empty() { self.ouvre(*id, None); }
                 if self.lect.doc.is_none() && let Some(g) = self.rech.reponse.groupes.first() { let id = g.doc; self.montre(id); }
             }
-            Nouvelle::Reponse(r) => {
-                self.rech.reponse = r;
+            Nouvelle::Tranche(t) => {
+                self.rech.reponse = Reponse::de(t);
+                self.regroupe();
                 tx.scroll_to_instant("liste", 0., 0.);
                 let garde = self.rech.reponse.erreur.is_some() || self.rech.reponse.vide && self.lect.doc.is_some();
-                if !garde && let Some(g) = self.rech.reponse.groupes.first() { let id = g.doc; self.montre(id); }
+                match self.rech.reprise.take() {
+                    Some((doc, page)) if self.rech.reponse.groupes.iter().any(|g| g.doc == doc) => self.ouvre(doc, Some(page)),
+                    _ => if !garde && let Some(g) = self.rech.reponse.groupes.first() { let id = g.doc; self.montre(id); },
+                }
+                self.charge_pour_trier();
             }
-            Nouvelle::Doc(d, page) => self.pose_doc(*d, page, tx),
+            Nouvelle::Comptes(c) => if c.generation == self.rech.generation { self.rech.reponse.comptes(c); self.regroupe(); },
+            Nouvelle::Doc(d, page) => { self.pose_doc(*d, page, tx); self.retient_session(); }
             Nouvelle::Carnet(p) => self.rech.passages = p,
             Nouvelle::Erreur(e) => self.dire(e, tx),
             Nouvelle::Calque { doc, page, lignes } => self.calque(doc, page, &lignes, tx),
@@ -84,8 +185,11 @@ impl Etat {
     pub fn index_grandit(&mut self, fini: bool, tx: &mut Tx) {
         let delai = if self.rech.reponse.groupes.is_empty() { 0.4 } else { 2. };
         if fini || tx.clock() - self.rech.rafraichi > delai {
-            self.rech.rafraichi = tx.clock();
-            self.moteur.cherche(&self.rech.tape, &self.rech.filtres, true);
+            let r = &mut self.rech;
+            r.rafraichi = tx.clock();
+            r.generation += 1;
+            // Autant de pages qu'en montre la liste : rien ne doit disparaître sous les yeux.
+            self.moteur.cherche(r.demande(0, r.reponse.bruts.max(TRANCHE), true));
         }
     }
     /// La frappe va au champ de recherche.
@@ -96,8 +200,12 @@ impl Etat {
         self.ouvre(doc, page);
     }
     pub fn ouvre(&self, doc: i64, page: Option<u32>) {
-        self.moteur.ouvre(Ouvre { doc, page, requete: self.rech.reponse.requete.clone(), mots: mots_tapes(&self.rech.tape), texte: self.lect.sans_image.contains(&doc) });
+        let distance = self.rech.reponse.groupes.iter().find(|g| g.doc == doc && Some(g.page) == page).map_or(0, |g| g.distance);
+        self.moteur.ouvre(Ouvre { doc, page, requete: self.rech.reponse.requete.clone(), mots: mots_tapes(&self.rech.tape), texte: self.lect.sans_image.contains(&doc),
+                                  tape: self.rech.tape.clone(), distance });
     }
+    /// Un document choisi dans la liste : la recherche a servi, elle est retenue.
+    pub fn choisit(&mut self, doc: i64, page: Option<u32>) { self.valide(); self.ouvre(doc, page); }
     /// Le document voisin dans la liste.
     pub fn voisin(&mut self, pas: isize, tx: &mut Tx) {
         let g = &self.rech.reponse.groupes;
@@ -106,10 +214,104 @@ impl Etat {
         if let Some(x) = g.get(n) { let id = x.doc; tx.scroll_into_view(format!("g{id}")); self.montre(id); }
     }
 
+    // Ce que la recherche retient
+
+    fn retient_memoire(&mut self) {
+        // Ne pas pouvoir retenir n'empêche pas de chercher.
+        let _ = self.rech.memoire.garde();
+    }
+    /// La requête a servi : elle entre dans l'historique et sera reprise au prochain lancement.
+    pub fn valide(&mut self) {
+        let t = self.rech.tape.trim().to_owned();
+        if t.is_empty() || self.rech.validee.as_deref() == Some(&t) { return }
+        self.rech.memoire.retient(&t);
+        self.rech.validee = Some(t);
+        self.retient_session();
+    }
+    fn retient_session(&mut self) {
+        let r = &mut self.rech;
+        if r.validee.as_deref() != Some(r.tape.trim()) { return }
+        r.memoire.session = Some(Session {
+            texte: r.tape.clone(), filtres: r.filtres.iter().map(|(g, v)| (g.cle().into(), v.clone())).collect(),
+            doc: self.lect.doc.as_ref().map(|d| d.id), page: self.lect.doc.as_ref().map(|_| self.lect.page),
+        });
+        self.retient_memoire();
+    }
+    /// Le champ vidé : il n'y a plus rien à reprendre.
+    pub fn oublie_session(&mut self) { self.rech.validee = None; self.rech.memoire.session = None; self.retient_memoire(); }
+    pub fn lance(&mut self, requete: &str, tx: &mut Tx) {
+        self.panneau = None;
+        self.remplace(requete);
+        self.valide();
+        self.focus_recherche(tx);
+    }
+    pub fn efface_historique(&mut self) { self.rech.memoire.historique.clear(); self.retient_memoire(); }
+    pub fn nomme(&mut self) {
+        let mut e = TextEdit::new(self.rech.tape.trim());
+        e.focused = true;
+        (self.rech.nom, self.rech.renommee) = (Some(e), None);
+    }
+    pub fn renomme(&mut self, requete: String, nom: &str) {
+        let mut e = TextEdit::new(nom);
+        e.focused = true;
+        (self.rech.nom, self.rech.renommee) = (Some(e), Some(requete));
+    }
+    pub fn enregistre(&mut self, tx: &mut Tx) {
+        let Some(nom) = self.rech.nom.take() else { return };
+        if let Some(q) = self.rech.renommee.take() {
+            self.rech.memoire.renomme(&q, &nom.text);
+            return self.retient_memoire();
+        }
+        let requete = self.rech.tape.clone();
+        if requete.trim().is_empty() { return }
+        self.rech.memoire.enregistre(&nom.text, &requete);
+        self.retient_memoire();
+        self.dire("Recherche enregistrée.".into(), tx);
+    }
+    pub fn oublie(&mut self, requete: &str) { self.rech.memoire.oublie(requete); self.retient_memoire(); }
+    pub fn deplace(&mut self, de: usize, vers: usize) { self.rech.memoire.deplace(de, vers); self.retient_memoire(); }
+    pub fn applique_suggestion(&mut self, mot: &str, tx: &mut Tx) {
+        let t = self.rech.saisie.text.to_string();
+        let debut = t.rfind(' ').map_or(0, |i| i + 1);
+        self.remplace(&format!("{}{mot} ", &t[..debut]));
+        self.rech.suggestions.clear();
+        self.focus_recherche(tx);
+    }
+
+    // Exporter et citer
+
+    pub fn exporte(&mut self, tx: &mut Tx) {
+        if self.rech.reponse.groupes.is_empty() { return }
+        let requete = self.rech.tape.trim().to_owned();
+        let o = FileDialogOptions {
+            title: "Exporter les résultats chargés".into(), confirm_label: Some("Exporter".into()), file_name: Some(export::nom_propose(&requete, Format::Csv)),
+            filters: Format::TOUS.iter().map(|f| (f.nom().into(), vec![f.extension().into()])).collect(), ..Default::default()
+        };
+        tx.save_file_with_filter(o, move |s: &mut Self, r, tx| match r {
+            Ok(Some(choix)) => {
+                let par_nom = choix.path.extension().and_then(|e| e.to_str()).and_then(|e| Format::TOUS.into_iter().find(|f| f.extension() == e.to_lowercase()));
+                let format = par_nom.or_else(|| choix.filter_index.and_then(|i| Format::TOUS.get(i).copied())).unwrap_or(Format::Csv);
+                let mut chemin = choix.path;
+                if par_nom.is_none() { chemin.set_extension(format.extension()); }
+                let lignes = s.rech.reponse.lignes();
+                match std::fs::write(&chemin, export::donnees(&lignes, format, &requete)) {
+                    Ok(()) => s.dire(export::resume(lignes.len(), s.rech.reponse.pages, s.rech.reponse.bruts, s.rech.filtres.iter().any(|f| f.0.affichage())), tx),
+                    Err(e) => s.dire(format!("L’export n’a pas pu s’écrire : {e}"), tx),
+                }
+            }
+            Ok(None) => {}
+            Err(e) => s.dire(format!("Le sélecteur de fichier ne s’ouvre pas : {e}"), tx),
+        });
+    }
+    /// Une référence par page chargée, chacune suivie de son lien.
+    pub fn references(&self) -> String {
+        self.rech.reponse.lignes().iter().map(|l| reference(l.chemin.rsplit('/').next().unwrap_or(&l.chemin), &format!("page {}", l.page), &l.lien)).collect::<Vec<_>>().join("\n")
+    }
+
     // Les noms d'ailleurs
 
     /// Rien dans les pages : les noms se montrent d'eux-mêmes.
-    pub fn rien_trouve(&self) -> bool { self.rech.reponse.requete.is_some() && self.rech.reponse.groupes.is_empty() && self.rech.reponse.noms.is_empty() }
+    pub fn rien_trouve(&self) -> bool { let r = &self.rech.reponse; r.requete.is_some() && r.groupes.is_empty() && r.noms.is_empty() }
     pub fn ouvre_ailleurs(&self, i: usize, dossier: bool) {
         if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier }); }
     }
@@ -117,23 +319,33 @@ impl Etat {
     // Le clavier
 
     pub fn touche_recherche(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        let (r, l) = (&self.rech, &self.lect);
         match (&e.key, e.mods.cmd, e.mods.shift) {
             (Key::Command('d'), ..) => self.garde(tx),
-            (Key::Command('b'), ..) => self.rech.colonne = if self.rech.colonne == Colonne::Carnet { Colonne::Resultats } else { Colonne::Carnet },
-            (Key::Command('f' | 'l' | 'k'), ..) => { self.rech.saisie.anchor = 0; self.rech.saisie.focused = true; tx.focus("q", false); }
+            (Key::Command('b'), ..) => self.rech.colonne = if r.colonne == Colonne::Carnet { Colonne::Resultats } else { Colonne::Carnet },
+            (Key::Command('f' | 'l' | 'k'), ..) => { self.rech.saisie.anchor = 0; self.focus_recherche(tx); }
+            (Key::Command('g'), _, false) => self.occurrence(1, tx),
+            (Key::Command('G' | 'g'), _, true) => self.occurrence(-1, tx),
             (Key::Command('i'), ..) => self.bascule(Panneau::Citer),
             (Key::Command('o'), ..) => self.ouvre_dehors(tx),
+            (Key::Command('e'), ..) => self.exporte(tx),
             (Key::Command('=' | '+'), ..) => self.agrandit(Some(1.15), tx),
             (Key::Command('-'), ..) => self.agrandit(Some(1. / 1.15), tx),
             (Key::Command('0'), ..) => self.agrandit(None, tx),
-            (Key::Up, false, false) if self.rech.colonne == Colonne::Resultats => self.voisin(-1, tx),
-            (Key::Down, false, false) if self.rech.colonne == Colonne::Resultats => self.voisin(1, tx),
-            (Key::Enter, false, _) if tx.focused() == Some("q") && self.rien_trouve() && !self.rech.ailleurs.is_empty() => self.ouvre_ailleurs(0, false),
-            (Key::Enter, false, s) if tx.focused() == Some("q") => self.saute(if s { -1 } else { 1 }, tx),
-            (Key::PageDown, false, _) => self.va_en_haut(self.lect.page + 1, tx),
-            (Key::PageUp, false, _) => self.va_en_haut(self.lect.page.saturating_sub(1), tx),
-            (Key::Backspace, false, _) if self.rech.saisie.text.is_empty() && !self.rech.filtres.is_empty() => { self.rech.filtres.pop(); self.relance(); }
-            (Key::Escape, ..) => if self.panneau.take().is_none() { self.remplace(""); tx.focus("q", false); },
+            (Key::Up, false, false) if r.colonne == Colonne::Resultats => self.voisin(-1, tx),
+            (Key::Down, false, false) if r.colonne == Colonne::Resultats => self.voisin(1, tx),
+            (Key::Enter, false, _) if tx.focused() == Some("q") && self.rien_trouve() && !r.ailleurs.is_empty() => self.ouvre_ailleurs(0, false),
+            (Key::Enter, false, s) if tx.focused() == Some("q") => { self.valide(); self.saute(if s { -1 } else { 1 }, tx) }
+            (Key::PageDown, false, _) => self.va_en_haut(l.page + 1, tx),
+            (Key::PageUp, false, _) => self.va_en_haut(l.page.saturating_sub(1), tx),
+            (Key::Backspace, false, _) if r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout) => {
+                if self.rech.filtres.pop().is_none() { self.rech.portee = Portee::Tout; }
+                self.relance();
+            }
+            (Key::Escape, ..) => {
+                if self.rech.nom.take().is_some() { return true }
+                if self.panneau.take().is_none() { self.oublie_session(); self.remplace(""); tx.focus("q", false); }
+            }
             _ => return false,
         }
         true
