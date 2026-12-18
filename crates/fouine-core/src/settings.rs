@@ -49,6 +49,12 @@ specs! {
         "Identifiers of the roots that come first for OCR (their pages go ahead of every other page).";
     NOTIFY_QUEUE_DRAINED = "notifications.onQueueDrained", Kind::Bool, "false", "FOUINE_NOTIFY_QUEUE_DRAINED",
         "Send a notification when the OCR queue runs empty.";
+    SOURCES_NOTES = "sources.notes", Kind::Bool, "false", "FOUINE_SOURCE_NOTES",
+        "Index the notes of Apple Notes: their text is copied into Fouine's own folder (macOS only; disabled by default).";
+    SOURCES_BEAR = "sources.bear", Kind::Bool, "false", "FOUINE_SOURCE_BEAR",
+        "Index the notes of Bear: their text is copied into Fouine's own folder (macOS only; disabled by default).";
+    SOURCES_ANKI = "sources.anki", Kind::Bool, "false", "FOUINE_SOURCE_ANKI",
+        "Index the flashcards of Anki: the text of each card is copied into Fouine's own folder, one file per deck (disabled by default).";
 }
 
 pub fn parse_bool(s: &str) -> Option<bool> {
