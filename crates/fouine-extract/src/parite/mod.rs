@@ -25,6 +25,7 @@ mod lecteurs;
 mod medias;
 mod pdfs;
 mod recopies;
+mod rendus;
 mod silence;
 mod sous_titres;
 mod techniques;
