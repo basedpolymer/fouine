@@ -155,7 +155,7 @@ fn source_codes(q: &SearchQuery) -> String {
 }
 
 /// Une page absente de `page_src` est du texte natif : d'où le `LEFT JOIN` quand il est demandé.
-fn source_filter(q: &SearchQuery, rowid: &str) -> (String, String) {
+pub(crate) fn source_filter(q: &SearchQuery, rowid: &str) -> (String, String) {
     if q.keeps_all_sources() { return Default::default() }
     let on = format!("pf.doc_id = {rowid} / {PER_DOC} AND pf.page = {rowid} % {PER_DOC}");
     let codes = source_codes(q);

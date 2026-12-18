@@ -7,6 +7,7 @@ mod name_channel_filter;
 mod name_prefix_search;
 mod path_filter;
 mod query_parser;
+mod source_filter;
 mod quorum;
 mod ranking_boost;
 mod typed_form_boost;
