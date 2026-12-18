@@ -14,6 +14,18 @@ use std::time::Duration;
 /// déjà réglée avec sa région s'y ajoute.
 const LANGUES: [&str; 14] = settings::SPEECH_LANGUAGES;
 
+/// Une langue déjà réglée avec sa région (fr-FR) prend la place de la langue seule : deux cases
+/// « Français » et « Français (France) » ne diraient pas laquelle compte.
+fn proposees(choisies: &[String]) -> Vec<String> {
+    let de = |c: &str| c.split(['-', '_']).next().unwrap_or_default().to_lowercase();
+    let mut codes: Vec<String> = LANGUES.iter().flat_map(|l| {
+        let reglees: Vec<String> = choisies.iter().filter(|c| de(c) == *l).cloned().collect();
+        if reglees.is_empty() { vec![l.to_string()] } else { reglees }
+    }).collect();
+    codes.extend(choisies.iter().filter(|c| !LANGUES.contains(&de(c).as_str())).cloned());
+    codes
+}
+
 fn langue(code: &str) -> Option<&'static str> {
     Some(match code {
         "fr" => cle!("French"), "en" => cle!("English"), "de" => cle!("German"), "es" => cle!("Spanish"), "it" => cle!("Italian"),
@@ -131,8 +143,7 @@ fn pas_a_pas(s: &Etat, cle: &str, nom: &str, spec: &'static Spec, pas: i64, acti
 fn langues(s: &Etat, t: &Theme) -> El {
     let spec = &settings::OCR_LANGUAGES;
     let choisies = s.reg.base.as_ref().map(|b| b.list(spec)).unwrap_or_default();
-    let mut codes: Vec<String> = LANGUES.iter().map(|c| c.to_string()).collect();
-    codes.extend(choisies.iter().filter(|c| !LANGUES.contains(&c.as_str())).cloned());
+    let mut codes = proposees(&choisies);
     // L'ordre des noms, pas celui des codes.
     codes.sort_by_key(|c| nom_langue(c).to_lowercase());
     let libre = !impose(s, spec);
@@ -195,6 +206,9 @@ mod tests {
         // Une région inconnue laisse la langue seule ; un code inconnu reste tel quel.
         assert_eq!(nom_langue("vi-VT"), texte("Vietnamese"));
         assert_eq!(nom_langue("xx-YY"), "xx-YY");
+        let p = super::proposees(&["fr-FR".into(), "xx".into()]);
+        assert!(p.contains(&"fr-FR".to_owned()) && !p.contains(&"fr".to_owned()) && p.contains(&"de".to_owned()) && p.contains(&"xx".to_owned()));
+        assert_eq!(p.len(), super::LANGUES.len() + 1);
         // Chaque langue que la parole connaît a un nom.
         assert!(super::LANGUES.iter().all(|c| langue(c).is_some()), "{:?}", super::LANGUES);
         assert_eq!(Langue::Francais.texte("German"), "Allemand");
