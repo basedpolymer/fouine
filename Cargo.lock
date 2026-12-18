@@ -1119,6 +1119,7 @@ dependencies = [
  "image",
  "oar-ocr",
  "serde",
+ "tempfile",
 ]
 
 [[package]]
