@@ -1,3 +1,38 @@
 //! Les essais Swift de `Tests/FouineCoreTests`, portés un fichier par module, avec les mêmes
 //! données et les mêmes attentes : la parité se prouve ici. Un nom de test reprend celui du Swift.
 mod query_parser;
+mod search;
+
+use crate::store::testing;
+pub(crate) use testing::{TempDb, db, ocr_page};
+use crate::*;
+
+/// `addDoc` du Swift : PDF du dossier « Livres », 1 000 octets, modifié le 14/11/2023.
+pub(crate) fn add(db: &Store, rel: &str) -> i64 { add_doc(db, rel, "pdf", "Livres", 1_700_000_000.0, None) }
+
+pub(crate) fn add_doc(db: &Store, rel: &str, ext: &str, folder: &str, mtime: f64, lang: Option<&str>) -> i64 {
+    db.upsert_doc(&DocRecord {
+        ext: ext.into(), top_folder: folder.into(), mtime, lang: lang.map(Into::into), ..testing::record(rel)
+    }).unwrap()
+}
+
+pub(crate) fn page(n: u32, text: &str) -> PageText { testing::page(n, text) }
+
+pub(crate) fn set_pages(db: &Store, doc: i64, pages: &[(u32, &str)]) {
+    db.replace_pages(doc, &pages.iter().map(|(n, t)| page(*n, t)).collect::<Vec<_>>()).unwrap();
+}
+
+/// `query` du Swift : la tolérance aux fautes y est ÉTEINTE par défaut.
+pub(crate) fn q(input: &str) -> SearchQuery { SearchQuery { fuzzy: FuzzyMode::Off, ..query(input).unwrap() } }
+
+pub(crate) fn find(db: &Store, input: &str) -> SearchResults { db.search(&q(input)).unwrap() }
+
+pub(crate) fn pages_of(r: &SearchResults) -> Vec<u32> { r.hits.iter().map(|h| h.page).collect() }
+pub(crate) fn docs_of(r: &SearchResults) -> Vec<i64> { r.hits.iter().map(|h| h.doc_id).collect() }
+
+pub(crate) fn hit(doc_id: i64, path: &str, page: u32, score: f64) -> Hit {
+    Hit { doc_id, path: path.into(), page, score, snippet: String::new(), source: PageSource::Native,
+          fuzzy_distance: 0, table_of_contents: false }
+}
+
+pub(crate) fn sorted<T: Ord + Clone>(v: &[T]) -> Vec<T> { let mut v = v.to_vec(); v.sort(); v }

@@ -329,7 +329,7 @@ fn demote_tables_of_contents(c: &Connection, q: &SearchQuery, mut rows: Vec<Row>
 
 /// Trois mots au moins, peu de pages qui les portent tous, et rien que des mots nus : une
 /// phrase, un `pres:`, un préfixe ou une exclusion disent déjà ce qui est voulu.
-fn quorum_expression(q: &SearchQuery, strict_pages: i64) -> Option<String> {
+pub(crate) fn quorum_expression(q: &SearchQuery, strict_pages: i64) -> Option<String> {
     let ok = q.quorum && q.negative.is_none() && strict_pages < schema::QUORUM_TRIGGER && q.terms.len() >= 3
         && q.name_terms.is_empty() && q.keeps_all_sources() && only_bare_words(q);
     if ok { parser::quorum_fts(&q.terms) } else { None }
