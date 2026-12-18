@@ -1,6 +1,7 @@
 //! Les essais Swift de `Tests/FouineCoreTests`, portés un fichier par module, avec les mêmes
 //! données et les mêmes attentes : la parité se prouve ici. Un nom de test reprend celui du Swift.
 mod diversity_morphology;
+mod filter_values;
 mod fuzzy;
 mod lang_date_filter;
 mod morphology;
@@ -13,6 +14,7 @@ mod quorum;
 mod ranking_boost;
 mod typed_form_boost;
 mod search;
+mod snippet_marker;
 
 use crate::store::testing;
 pub(crate) use testing::{TempDb, db, ocr_page};
