@@ -13,6 +13,7 @@ mod ancien_office;
 mod archives;
 mod cesures;
 mod corpus;
+mod courriels;
 mod dessin;
 mod echeances;
 mod gardes;
