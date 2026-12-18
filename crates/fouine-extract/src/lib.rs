@@ -31,6 +31,8 @@ mod tool;
 mod word;
 mod worker;
 mod xml;
+#[cfg(test)]
+mod parite;
 
 pub use date::parse as parse_date;
 pub use pdf::{check_pdfium, pdfium};
@@ -124,6 +126,8 @@ pub fn extract(path: &Path, ext: &str, options: &ExtractOptions) -> Result<Extra
     guard::check(path, if format.when == When::Media { u64::MAX } else { options.limits.max_file_bytes })?;
     let mut out = (format.read)(path, ext, options).map_err(|e| match e {
         FouineError::Extraction(_) if guard::starts_empty(path) => FouineError::Skipped("the file starts with empty blocks: unfinished download or copy?".into()),
+        // Comme le Swift : « mkv: ffmpeg is missing (missing-tool:ffmpeg) ».
+        FouineError::Skipped(m) if fouine_core::tool::missing_in(&m).is_some() => FouineError::Skipped(format!("{ext}: {m}")),
         e => e,
     })?;
     if format.split { paginate::cap_pages(&mut out, options.limits.max_split_pages); }

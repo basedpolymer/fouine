@@ -85,8 +85,17 @@ impl Process {
         // Pour comprendre une panne de pilote : ce que l'enfant écrit sur sa sortie d'erreur.
         let told = if std::env::var_os("FOUINE_ENGINE_LOG").is_some() { Stdio::inherit() } else { Stdio::null() };
         // Un groupe à lui : le tuer emporte aussi les outils qu'il aurait lancés.
-        let mut child = Command::new(program).args(args).process_group(0)
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(told).spawn()?;
+        let mut command = Command::new(program);
+        command.args(args).process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(told);
+        // Un programme qu'on vient d'écrire peut rester « occupé » le temps qu'un autre fil, qui
+        // vient de bifurquer, ferme sa copie du descripteur (ETXTBSY) : on réessaie un peu.
+        let mut tries = 0;
+        let mut child = loop {
+            match command.spawn() {
+                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 50 => { tries += 1; std::thread::sleep(std::time::Duration::from_millis(20)) }
+                r => break r?,
+            }
+        };
         let (input, output) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
         Ok(Self { child, input, output, served: 0, reaped: false })
     }

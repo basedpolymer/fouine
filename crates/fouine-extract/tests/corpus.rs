@@ -79,7 +79,8 @@ fn un_lecteur_bloque_ou_mort_ne_bloque_pas_la_passe() {
     let slow = script(dir.path(), "lent", "sleep 60");
     let start = std::time::Instant::now();
     assert_eq!(read(&slow, &|| start.elapsed().as_millis() > 200), Err(FouineError::Cancelled));
-    assert!(start.elapsed().as_secs() < 5);
+    // Large : il s'agit de ne pas attendre les 60 s du lecteur, même sur une machine chargée.
+    assert!(start.elapsed().as_secs() < 30);
     assert!(matches!(WorkerPool::new(Path::new("/n/existe/pas"), 1, ExtractOptions::default()), Err(FouineError::Usage(_))));
 
     // Tombé d'un document précédent : le suivant a droit à un lecteur neuf.
@@ -95,7 +96,9 @@ fn echeance() {
     std::fs::write(&doc, "bonjour").unwrap();
     let pool = WorkerPool::new(&script(dir.path(), "lent", "sleep 60"), 1, ExtractOptions::default()).unwrap()
         .with_timeout(std::time::Duration::from_millis(300));
-    assert_eq!(pool.extract(&doc, "txt", &|| false), Err(FouineError::Extraction("reading gave up after 0 s".into())));
+    // Le message nomme la limite posée, pas le temps écoulé : la charge de la machine n'y change rien.
+    let late = pool.extract(&doc, "txt", &|| false);
+    assert_eq!(late, Err(FouineError::Extraction("reading gave up after 0 s".into())));
 }
 
 /// Un PDF de deux pages en chiffres romains, dont le plan tourne en rond.
