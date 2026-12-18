@@ -25,6 +25,7 @@ mod ranking_boost;
 mod table_of_contents_probe;
 mod typed_form_boost;
 mod search;
+mod settings;
 mod snippet_marker;
 mod store;
 
