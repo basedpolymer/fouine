@@ -56,7 +56,8 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
   | personne au clavier depuis 2 min, pas de vidéo | compositeur (`ext-idle-notify-v1`), sinon `IdleHint` de logind | `agent.pauseWhileInUse` |
   | charge de la minute sous un par processeur | `/proc/loadavg` | `agent.pauseWhileInUse` |
 
-  Une sonde illisible ne bloque rien. Pendant le lot, le garde-fou thermique relève toutes les 30 s :
+  Une sonde illisible ne bloque rien. Sans le modèle de ce qui attend, aucun lot ne part : l'état dit
+  quelle commande `fouine models install` lancer. Pendant le lot, le garde-fou thermique relève toutes les 30 s :
   sous 70 % ou « serious », deux pages préparées à la fois ; sous 50 % ou « critical » deux fois de
   suite, pause jusqu'au retour. Le verrou d'écriture n'est pris que le temps de ranger chaque page :
   la commande et l'application écrivent pendant ce temps. Une seule passe de reconnaissance par

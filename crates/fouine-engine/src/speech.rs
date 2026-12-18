@@ -20,14 +20,18 @@ pub struct Word { pub start: f64, pub text: String }
 pub struct Speech { link: Link, /// Sur la carte, et sur le processeur.
     models: [&'static Model; 2] }
 
+/// Le modèle à proposer quand il n'y en a aucun.
+fn wanted() -> &'static Model { if no_gpu() { &models::SPEECH_SMALL } else { &models::SPEECH } }
+
 impl Speech {
+    /// Ce qu'il faut installer pour écouter, si aucun modèle n'est là. Ne lit que la taille des fichiers.
+    pub fn missing() -> Option<fouine_core::FouineError> { models::speech(&models::dir(), true).is_none().then(|| wanted().missing()) }
+
     /// `threads` : sur le processeur seulement. `Err` : aucun modèle installé, ou abîmé.
     pub fn new(threads: usize) -> Result<Self> {
         let dir = models::dir();
         let (fast, light) = (models::speech(&dir, true), models::speech(&dir, false));
-        let (Some(fast), Some(light)) = (fast, light) else {
-            return Err(if no_gpu() { &models::SPEECH_SMALL } else { &models::SPEECH }.missing())
-        };
+        let (Some(fast), Some(light)) = (fast, light) else { return Err(wanted().missing()) };
         for m in if fast == light { vec![fast] } else { vec![fast, light] } { m.verify(&dir)?; }
         let args = |device: &str, m: &Model| vec![device.to_owned(), threads.max(1).to_string(), dir.join(m.pieces[0].name).to_string_lossy().into_owned()];
         Ok(Self { link: Link::new(program("fouine-speech")?, Some(args("gpu", fast)), args("cpu", light)), models: [fast, light] })

@@ -1,5 +1,5 @@
 //! Le démon au repos devant une file de scans, sans modèle : il attend, le dit, et s'arrête proprement.
-use fouine_daemon::protocol::{Added, Client, Phase, Request};
+use fouine_daemon::protocol::{Added, Client, Phase, Queued, Request};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -53,8 +53,14 @@ fn la_file_attend_son_modele_et_le_journal_le_dit() {
                  "OCR waiting — "] {
         assert!(text.contains(line), "{line}\n{text}");
     }
-    assert_eq!(text.matches("OCR waiting — ").count(), 1, "une attente se dit une fois\n{text}");
     assert!(!text.contains("a.bmp") && !text.contains("/scans"), "aucun nom de document\n{text}");
+    // Une autre passe, et la file attend toujours le même modèle : ni lot lancé pour rien, ni redite.
+    let again: Queued = client().ask(&Request::Index { roots: vec![], crawl: true, extract: true, only: None }).unwrap();
+    client().follow(|s| s.reports.into_iter().find(|r| r.pass == again.pass)).unwrap();
+    client().follow(|s| (s.phase == Phase::Waiting).then_some(s)).unwrap();
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(text.matches("OCR waiting — ").count(), 1, "une attente se dit une fois\n{text}");
+    assert!(!text.contains("OCR: batch of"), "{text}");
 
     // Une racine qu'on ne peut plus lire arrête la reconnaissance, et le journal le dit une fois.
     fs::create_dir_all(root.join("home/Vrac")).unwrap();

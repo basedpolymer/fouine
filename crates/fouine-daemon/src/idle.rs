@@ -9,6 +9,7 @@ use crate::state::Daemon;
 use fouine_core::settings::{self, Settings};
 use fouine_core::{AgentPhase, AgentStatus, LockRole, OcrFilter, Result, is_busy, volumes};
 use fouine_engine::machine::{Machine, busctl};
+use fouine_engine::{Speech, models};
 use fouine_extract::{MEDIA_EXTENSIONS, WorkerPool};
 use fouine_index::{Reading, Recognition, RecognitionEvent, RecognitionOptions, RecognitionSummary};
 use std::time::{Duration, Instant};
@@ -43,6 +44,12 @@ impl Scans {
             let reason = verdict.reason();
             self.note(&format!("OCR waiting — {reason}"), Some(format!("OCR waiting — {}", verdict.signature())));
             self.wait(d, &reason, total);
+            return Rest::Waiting;
+        }
+        // Sans modèle pour ce qui attend, pas de lot : l'attente se dit une fois, jusqu'à l'installation.
+        if let Some(why) = absent(d, &s, &filter) {
+            self.note(&format!("OCR waiting — {why}"), None);
+            self.wait(d, &why, total);
             return Rest::Waiting;
         }
         self.note("OCR: the conditions are met", None);
@@ -153,6 +160,22 @@ impl Scans {
         self.said = Some(key);
         journal::info(message);
     }
+}
+
+/// Les modèles qui manquent à tout ce qui attend, s'il en manque. Ne lit que la taille des fichiers.
+fn absent(d: &Daemon, s: &Settings, filter: &OcrFilter) -> Option<String> {
+    let media: Vec<String> = MEDIA_EXTENSIONS.iter().map(|e| (*e).to_owned()).collect();
+    let waits = |f: OcrFilter| d.store.pending_ocr_count(&f).unwrap_or(1) > 0;
+    let scans = OcrFilter { not_ext: media.clone(), ..filter.clone() };
+    let sounds = OcrFilter { only_ext: media, ..filter.clone() };
+    let ocr = (!models::OCR.installed(&models::dir())).then(|| models::OCR.missing());
+    let mut missing = vec![];
+    for (lacking, pages, wanted) in [(ocr, scans, true), (Speech::missing(), sounds, s.agent_transcribes())] {
+        if !wanted || !waits(pages) { continue }
+        // Un modèle est là pour une partie de ce qui attend : un lot a de quoi faire.
+        missing.push(lacking?.to_string());
+    }
+    (!missing.is_empty()).then(|| missing.join("; "))
 }
 
 /// Les conditions, telles qu'elles sont en ce moment.
