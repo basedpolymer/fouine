@@ -24,7 +24,34 @@ pub struct RootCrawl { pub root: RootRecord, pub result: Result<CrawlSummary>, p
 
 /// Une racine prête à être parcourue.
 pub(crate) struct Place { pub root: RootRecord, pub path: PathBuf, pub stable_inodes: bool, pub ignore: IgnoreRules,
-                          pub others: HashSet<PathBuf> }
+                          pub others: HashSet<PathBuf>,
+                          /// Un nuage monté à la demande : lire un fichier le téléchargerait. Le nom du service.
+                          pub online: Option<String> }
+
+/// Le motif d'un fichier dont le contenu n'est pas sur le disque. Jamais ouvert : l'ouvrir le
+/// ferait télécharger (Swift : `FileResidency`).
+pub const NOT_DOWNLOADED: &str = "not downloaded (no data on the disk yet) — it will be indexed once present";
+
+fn online_only(service: &str) -> String {
+    format!("online only ({service}): Fouine does not download files — keep a local copy to index it")
+}
+
+fn is_offline_reason(why: &str) -> bool { why == NOT_DOWNLOADED || why.starts_with("online only (") }
+
+/// Le service d'un montage qui télécharge à la lecture : rclone, onedriver, Google Drive de GNOME…
+/// Un partage de réseau local (NFS, SMB, SSH) se lit, comme un disque réseau sur le Mac.
+pub fn cloud_mount(fstype: &str, mount: &Path) -> Option<String> {
+    let service = fstype.strip_prefix("fuse.")?;
+    let known = ["rclone", "onedriver", "seadrive", "pcloud", "pcloudfs", "gcsfuse", "s3fs", "goofys", "google-drive-ocamlfuse",
+                 "megafuse", "mega-fuse", "dropbox", "insync", "geesefs"];
+    if known.contains(&service) { return Some(service.into()) }
+    // GNOME et KDE montent tout au même endroit : le nom du dossier dit le service.
+    if matches!(service, "gvfsd-fuse" | "kio-fuse") {
+        let name = mount.file_name()?.to_string_lossy().to_lowercase();
+        return ["google-drive", "onedrive", "gdrive"].into_iter().find(|s| name.starts_with(s)).map(str::to_owned);
+    }
+    None
+}
 
 impl Place {
     pub fn scan<'a>(&'a self, home: &'a Path, extensions: &'a BTreeSet<&'static str>) -> Scan<'a> {
@@ -68,23 +95,34 @@ impl<'a> Crawler<'a> {
         let others = all.iter().filter(|o| o.enabled && o.id != root.id)
             .filter_map(|o| volumes::absolute(&o.vol_uuid, &o.rel_path).ok())
             .filter(|p| *p != path && p.starts_with(&path)).collect();
-        Ok((Place { root: root.clone(), path, stable_inodes: volumes::stable_inodes(&volume.fstype), ignore, others }, warnings))
+        // Sous GNOME, chaque service est un dossier de `gvfs` : c'est le chemin de la racine qui le nomme.
+        let online = cloud_mount(&volume.fstype, &volume.mount)
+            .or_else(|| path.strip_prefix(&volume.mount).ok()?.components().next().and_then(|c| cloud_mount(&volume.fstype, c.as_os_str().as_ref())));
+        Ok((Place { root: root.clone(), path, stable_inodes: volumes::stable_inodes(&volume.fstype), ignore, others, online }, warnings))
     }
 
     /// Cette racine se lit-elle vraiment ?
     pub fn probe(&self, root: &RootRecord) -> Result<()> {
-        self.place(root, &self.store.roots()?)?.0.scan(&self.home, self.extensions).probe()
+        let place = self.place(root, &self.store.roots()?)?.0;
+        place.scan(&self.home, self.extensions).probe(place.online.is_none())
     }
 
     /// Parcourt `roots` et met la table à jour. Une racine en échec garde ses documents et
     /// n'empêche pas les autres. `Err` : la base, ou l'arrêt demandé (rien n'est alors écrit).
     pub fn crawl(&self, roots: &[RootRecord], stop: &(dyn Fn() -> bool + Sync)) -> Result<Vec<RootCrawl>> {
+        self.crawl_telling(roots, stop, &mut |_| {})
+    }
+
+    /// Le même, en disant quelle racine commence : un parcours peut durer, l'application la nomme.
+    pub fn crawl_telling(&self, roots: &[RootRecord], stop: &(dyn Fn() -> bool + Sync), starting: &mut dyn FnMut(&RootRecord))
+        -> Result<Vec<RootCrawl>> {
         let all = self.store.roots()?;
         let mut out = vec![];
         let mut walked: Vec<(usize, Place, Walked)> = vec![];
         for root in roots {
+            starting(root);
             let (mut result, mut counts, mut warnings) = (Ok(CrawlSummary::default()), Counts::default(), vec![]);
-            let placed = self.place(root, &all).and_then(|(p, w)| { warnings = w; p.scan(&self.home, self.extensions).probe()?; Ok(p) });
+            let placed = self.place(root, &all).and_then(|(p, w)| { warnings = w; p.scan(&self.home, self.extensions).probe(p.online.is_none())?; Ok(p) });
             match placed {
                 Err(e @ FouineError::Database(_)) => return Err(e),
                 Err(e) => result = Err(e),
@@ -128,13 +166,25 @@ impl<'a> Crawler<'a> {
         let mut present: HashSet<String> = HashSet::new();
         let (mut upserts, mut moves, mut requeue, mut candidates) = (vec![], vec![], vec![], vec![]);
 
+        let mut offline = vec![];
         for (n, place, w) in &walked {
             let sum = out[*n].result.as_mut().expect("parcours réussi");
-            sum.seen = w.files.len();
             sum.skipped = w.counts.reported();
             for f in &w.files {
-                let new = record(place, f);
+                let mut new = record(place, f);
                 let k = key(&new.vol_uuid, &new.rel_path);
+                // Jamais ouvert, jamais retiré ; un texte déjà indexé reste juste, il reste.
+                if let Some(why) = place.online.as_deref().map(online_only).or_else(|| f.hollow.then(|| NOT_DOWNLOADED.to_owned())) {
+                    sum.skipped += 1;
+                    present.insert(k.clone());
+                    match known.get(&k) {
+                        Some(old) if old.record.state == DocState::Discovered => offline.push((old.id, why)),
+                        Some(_) => {}
+                        None => { (new.state, new.err) = (DocState::Skipped, Some(why)); upserts.push(new); }
+                    }
+                    continue;
+                }
+                sum.seen += 1;
                 match known.get(&k) {
                     Some(old) if old.record.size != new.size || old.record.mtime != new.mtime => {
                         sum.updated += 1;
@@ -193,6 +243,7 @@ impl<'a> Crawler<'a> {
         for ids in gone.chunks(BATCH) { self.store.remove_docs(ids)?; }
         for docs in upserts.chunks(BATCH) { self.store.upsert_docs(docs)?; }
         for id in requeue { self.store.set_doc_state(id, DocState::Discovered, None)?; }
+        for (id, why) in offline { self.store.set_doc_state(id, DocState::Skipped, Some(&why))?; }
         Ok(())
     }
 
@@ -201,7 +252,8 @@ impl<'a> Crawler<'a> {
     fn worth_retrying(&self, old: &DocRecord) -> bool {
         if old.state != DocState::Skipped || !self.extensions.contains(old.ext.as_str()) { return false }
         let Some(why) = old.err.as_deref() else { return false };
-        if why.to_lowercase().starts_with("unsupported") { return true }
+        // Redevenu présent : le contenu est arrivé sans que la taille ni la date bougent.
+        if why.to_lowercase().starts_with("unsupported") || is_offline_reason(why) { return true }
         // Là où la lecture le cherchera : un outil du seul `PATH` ferait relire en boucle.
         tool::missing_in(why).is_some_and(tool::is_installed)
     }

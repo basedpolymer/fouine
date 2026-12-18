@@ -29,6 +29,10 @@ fn check_in(path: &Path, home: &Path) -> Result<PathBuf, String> {
     if let Some(tree) = SYSTEM.iter().find(|t| real.starts_with(t)).filter(|_| !ALLOWED.iter().any(|a| real.starts_with(a) && real != Path::new(a))) {
         return Err(format!("“{tree}” is a system folder: it holds no documents to index."));
     }
+    if let Some((name, id, noun)) = application(&real, home) {
+        return Err(format!("“{shown}” is where {name} keeps its data: it cannot be added as a folder. Run `fouine sources enable {id}` \
+                            to search your {noun} instead."));
+    }
     if cfg!(target_os = "macos") && real.starts_with(home.join("Library")) {
         return Err("“~/Library” is a system folder: it holds no documents to index.".into());
     }
@@ -41,6 +45,24 @@ fn check_in(path: &Path, home: &Path) -> Result<PathBuf, String> {
             Err(format!("“{shown}” is not readable by Fouine (file permissions).")),
         Err(e) => Err(format!("“{shown}” is not readable: {e}")),
     }
+}
+
+/// Le dossier de données d'une application que `fouine sources` sait lire, ou un dossier dessous :
+/// son nom, l'identifiant de sa source, ce qu'on y cherche.
+fn application(path: &Path, home: &Path) -> Option<(&'static str, &'static str, &'static str)> {
+    let mut stores: Vec<(PathBuf, (&str, &str, &str))> = if cfg!(target_os = "macos") {
+        vec![(home.join("Library/Application Support/Anki2"), ("Anki", "anki", "cards")),
+             (home.join("Library/Group Containers/group.com.apple.notes"), ("Apple Notes", "notes", "notes")),
+             (home.join("Library/Group Containers/9K33E3U3T4.net.shinyfrog.bear"), ("Bear", "bear", "notes"))]
+    } else {
+        vec![(home.join(".local/share/Anki2"), ("Anki", "anki", "cards")), (home.join(".var/app/net.ankiweb.Anki"), ("Anki", "anki", "cards"))]
+    };
+    for var in ["XDG_DATA_HOME", "ANKI_BASE"] {
+        let Some(v) = std::env::var_os(var).filter(|v| !v.is_empty()) else { continue };
+        let dir = PathBuf::from(v);
+        stores.push((if var == "ANKI_BASE" { dir } else { dir.join("Anki2") }, ("Anki", "anki", "cards")));
+    }
+    stores.into_iter().find(|(store, _)| path.starts_with(store.canonicalize().as_deref().unwrap_or(store))).map(|(_, a)| a)
 }
 
 /// `~/Cours` plutôt que `/home/moi/Cours`.
@@ -70,6 +92,10 @@ mod tests {
             assert!(ok(s).unwrap_err().contains(why), "{s}");
         }
         assert!(check(Path::new("/")).is_err() && check(Path::new("/usr/share")).unwrap_err().contains("“/usr”"));
+        std::fs::create_dir_all(home.join(".local/share/Anki2/Profil 1")).unwrap();
+        assert_eq!(ok(".local/share/Anki2/Profil 1").unwrap_err(), "“~/.local/share/Anki2/Profil 1” is where Anki keeps its data: it cannot be \
+            added as a folder. Run `fouine sources enable anki` to search your cards instead.");
+        assert!(ok(".local/share").is_ok(), "le dossier parent n'est pas celui d'Anki");
         // Un lien vers un secret ne le contourne pas.
         std::os::unix::fs::symlink(home.join(".ssh"), home.join("lien")).unwrap();
         assert!(ok("lien").is_err());

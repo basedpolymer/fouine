@@ -287,3 +287,41 @@ fn pourquoi() {
         assert_eq!(excluded(rel).0, rule, "{rel}");
     }
 }
+
+#[test]
+fn un_fichier_sans_donnees_n_est_jamais_ouvert() {
+    let b = Bench::new();
+    let root = b.root("D");
+    b.put("D/present.txt");
+    // Un fichier creux : la taille d'un document, aucun bloc sur le disque.
+    let hollow = b.home().join("D/en-ligne.pdf");
+    fs::File::create(&hollow).unwrap().set_len(1 << 20).unwrap();
+    assert_eq!(fs::metadata(&hollow).unwrap().blocks(), 0, "le système de fichiers de l'essai sait faire des trous");
+    let s = b.crawl();
+    assert_eq!((s.seen, s.added, s.skipped), (1, 1, 1), "ni vu ni ajouté : sauté");
+    let doc = b.docs(root).into_iter().find(|d| d.record.rel_path.ends_with("en-ligne.pdf")).unwrap();
+    assert_eq!((doc.record.state, doc.record.err.as_deref()), (DocState::Skipped, Some(NOT_DOWNLOADED)));
+    // Toujours là au parcours suivant, rien de changé.
+    assert_eq!(b.crawl().removed, 0);
+    // Le contenu arrive sans que la taille ni la date bougent : il se relit.
+    let mtime = fs::metadata(&hollow).unwrap().modified().unwrap();
+    let f = fs::File::options().write(true).open(&hollow).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&f, &vec![b'x'; 1 << 20], 0).unwrap();
+    f.set_modified(mtime).unwrap();
+    drop(f);
+    assert_eq!(b.crawl().updated, 1);
+    let doc = b.docs(root).into_iter().find(|d| d.record.rel_path.ends_with("en-ligne.pdf")).unwrap();
+    assert_eq!((doc.record.state, doc.record.err), (DocState::Discovered, None));
+}
+
+#[test]
+fn les_nuages_montes_se_reconnaissent() {
+    let at = |p: &str| PathBuf::from(p);
+    assert_eq!(cloud_mount("fuse.rclone", &at("/home/a/Drive")).as_deref(), Some("rclone"));
+    assert_eq!(cloud_mount("fuse.onedriver", &at("/home/a/OneDrive")).as_deref(), Some("onedriver"));
+    assert_eq!(cloud_mount("fuse.gvfsd-fuse", &at("google-drive:host=gmail.com,user=a")).as_deref(), Some("google-drive"));
+    for (fstype, mount) in [("fuse.gvfsd-fuse", "smb-share:server=nas,share=docs"), ("fuse.sshfs", "/mnt/serveur"), ("nfs4", "/mnt/nas"),
+                            ("cifs", "/mnt/nas"), ("btrfs", "/home"), ("fuseblk", "/run/media/a/USB")] {
+        assert_eq!(cloud_mount(fstype, &at(mount)), None, "{fstype}");
+    }
+}

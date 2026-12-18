@@ -17,7 +17,7 @@ pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
         (Some("ppt/presentation.xml"), _) | (None, "pptx") => slides(&mut a, o)?,
         (Some(_), _) => open_document(&mut a, o)?,
         (None, "docx") => return Err(FouineError::Extraction("container without word/document.xml".into())),
-        (None, "doc") => return Err(FouineError::Extraction("unrecognised format: neither OLE, RTF nor OOXML".into())),
+        (None, "doc") => return Err(crate::word::unrecognised(path)),
         (None, _) => return Err(FouineError::Extraction("container without content.xml".into())),
     };
     properties(&mut a, &mut out.meta);
@@ -143,8 +143,9 @@ fn open_document(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
     let data = a.read("content.xml")?;
     let mut pager = Pager::new(&o.limits, DocMeta::default());
     let (mut text, mut headings, max) = (String::new(), Vec::new(), pager.left());
-    let (mut heading, mut inside, mut deleted) = (None, 0usize, 0usize);
+    let (mut heading, mut inside, mut deleted, mut depth) = (None, 0usize, 0usize, 0usize);
     let read = xml::walk(&data, |n| {
+        match n { Node::Start(..) => depth += 1, Node::End(_) => depth = depth.saturating_sub(1), Node::Text(_) => {} }
         match n {
             Node::Start("tracked-changes", _) => deleted += 1,
             Node::End("tracked-changes") => deleted = deleted.saturating_sub(1),
@@ -163,6 +164,8 @@ fn open_document(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
             // Les espaces qui se suivent s'écrivent à part.
             Node::Start("s", _) if inside > 0 => text.push(' '),
             Node::Text(t) if inside > 0 => text.push_str(t),
+            // Les blancs entre deux paragraphes les séparent d'une ligne vide, comme dans le Swift.
+            Node::Text(t) if depth > 0 && t.trim().is_empty() => text.push_str(t),
             _ => {}
         }
         if text.len() > max { STOP } else { GO }
@@ -341,7 +344,7 @@ mod tests {
         let body = "<o:document-content xmlns:o='o' xmlns:text='t' xmlns:table='b'>\n <text:tracked-changes><text:p>supprimé</text:p></text:tracked-changes><text:h text:outline-level='2'>Titre</text:h>\n<table:table table:name='T1'><text:p>a<text:s/>b<text:tab/>c</text:p></table:table></o:document-content>";
         let meta = "<m xmlns:meta='m' xmlns:dc='d'><dc:creator>Deux</dc:creator><meta:initial-creator>Un</meta:initial-creator><meta:creation-date>2024-03-05T08:00:00</meta:creation-date></m>";
         let out = extract("a.odt", &zipped(&[("content.xml", body), ("meta.xml", meta)])).unwrap();
-        assert_eq!(out.pages[0].text, "Titre\na b\tc\n");
+        assert_eq!(out.pages[0].text, "\n Titre\n\na b\tc\n");
         assert_eq!((out.meta.chapters.len(), out.meta.chapters[0].level, out.meta.author.as_deref(), out.meta.doc_date), (1, 2, Some("Un"), Some(1_709_640_000.0)));
     }
     #[test]

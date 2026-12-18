@@ -125,6 +125,7 @@ fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnc
             Event::ExtractionStarts { total: 0 } => say!("no document to extract"),
             Event::Document { counters, .. } => progress.show(|| format!("{}/{} documents · {} pages", counters.done, counters.total, counters.pages)),
             Event::Consolidating => progress.note("optimizing the index…"),
+            Event::Note(n) => say!("{n}"),
             _ => {}
         }
     });

@@ -65,7 +65,8 @@ fn un_document_qui_echoue_n_arrete_rien() {
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     let s = b.run(&options());
     assert_eq!((s.counters.done, s.counters.extracted), (3, 1), "{:?}", b.docs());
-    assert!(b.doc("b.txt").record.err.is_some_and(|e| e.contains("cannot read")));
+    assert!(b.doc("b.txt").record.err.is_some_and(|e| e.starts_with("extraction: cannot read")));
+    assert!(b.doc("c.pdf").record.err.is_some_and(|e| e.starts_with("extraction: ")), "la phrase du Swift");
     // Réparé, il se relit à la demande.
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o644)).unwrap();
     let only = Options { crawl: false, only: Some(b.doc("b.txt").id), ..options() };
@@ -144,4 +145,23 @@ fn volume_absent_les_autres_racines_passent() {
     let s = b.run(&options());
     assert_eq!(s.counters.extracted, 1);
     assert!(matches!(&s.root_failures[..], [(l, FouineError::VolumeNotMounted { .. })] if l == "Livres"));
+}
+
+#[test]
+fn la_langue_manquante_se_rattrape_en_fin_de_passe() {
+    let b = bench();
+    for n in 0..3 { b.put(&format!("a{n}.txt"), &TEXT.repeat(3)); }
+    b.run(&options());
+    let db = rusqlite::Connection::open(b.store.path()).unwrap();
+    let forget = || db.execute("UPDATE docs SET lang = NULL", []).unwrap();
+    forget();
+    // Arrêtée ou à court de temps, la passe ne fait pas attendre pour un confort.
+    b.put("neuf.txt", TEXT);
+    let s = b.run(&Options { deadline: Some(Instant::now()), ..options() });
+    assert_eq!((s.languages, s.counters.left), (0, 1));
+    let mut notes = vec![];
+    let s = b.run_with(&options(), &|| false, &mut |e| if let Event::Note(n) = e { notes.push(n.to_owned()) }).unwrap();
+    assert_eq!((s.counters.extracted, s.languages), (1, 3));
+    assert_eq!(notes, ["language detected for 3 document(s), 0 left"]);
+    assert!(b.docs().iter().all(|d| d.record.lang.as_deref() == Some("fr")));
 }

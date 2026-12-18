@@ -44,7 +44,8 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
         if !text.trim().is_empty() { out.pages.push(PageText { page: i as u32 + 1, text, source: PageSource::Native }); }
         if budget.cut { paginate::add_note(&mut out.meta, &format!("text cut at page {} of {}", i + 1, pages.len())); break; }
     }
-    if out.pages.is_empty() { return Err(FouineError::Skipped("djvu: no text layer".into())); }
+    // Le Swift en fait un échec, pas un refus : rien ne la fera lire.
+    if out.pages.is_empty() { return Err(FouineError::Extraction(format!("djvu: no text layer ({})", path.file_name().unwrap_or_default().to_string_lossy()))); }
     if let Some(marks) = marks.and_then(|m| bzz_decode(m).ok()) { bookmarks(&marks, &names, &mut out); }
     Ok(out)
 }

@@ -14,12 +14,17 @@ pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let (head, _) = guard::read_up_to(path, 8)?;
     if head.starts_with(&ole::SIGNATURE[..4]) { return word97(&Ole::open(path)?, o); }
     if head.starts_with(b"PK\x03\x04") { return ooxml::read(path, "doc", o); }
-    if !head.starts_with(b"{\\rtf") { return Err(FouineError::Extraction("unrecognised format: neither OLE, RTF nor OOXML".into())); }
+    if !head.starts_with(b"{\\rtf") { return Err(unrecognised(path)); }
     let rtf = rtf::parse(&guard::read_up_to(path, MAX_RTF)?.0, o.limits.max_text_bytes);
     let some = |s: String| Some(s.trim().to_string()).filter(|s| !s.is_empty());
     let meta = DocMeta { title: some(rtf.title), author: some(rtf.author), doc_date: date::parse(&rtf.created), ..Default::default() };
     plausible(&rtf.text)?;
     Ok(paginate::from_text(rtf.text, &rtf.headings, meta, &o.limits))
+}
+
+pub fn unrecognised(path: &Path) -> FouineError {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    FouineError::Extraction(format!("unrecognised format ({name}): neither OLE, RTF nor OOXML"))
 }
 
 fn plausible(text: &str) -> Result<()> {
