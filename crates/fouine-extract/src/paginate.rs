@@ -27,7 +27,7 @@ pub fn split(text: &str, limit: usize) -> Vec<String> {
 }
 
 /// Ce qui reste du plafond de texte d'un document.
-pub struct Budget { left: usize, pub cut: bool }
+pub struct Budget { pub(crate) left: usize, pub cut: bool }
 impl Budget {
     pub fn new(limits: &ExtractLimits) -> Self { Self { left: limits.max_text_bytes, cut: false } }
     pub fn take(&mut self, mut text: String) -> String {
