@@ -94,7 +94,7 @@ fn diagnostic_et_controle_complet() {
     assert_eq!(steps, ["quick_check", "docs_fts", "fts5_integrity"]);
     assert!(v["database"]["elapsed_ms"].is_u64() && v["database"]["doc_names"]["consistent"] == true);
     let text = b.ok(&["doctor", "--deep"]);
-    assert!(text.starts_with("deep check: reading 1 MB, this can take ~3 s") && text.contains("step fts5_integrity:"), "{text}");
+    assert!(text.starts_with("deep check: reading ") && text.contains(" MB, this can take ~3 s (") && text.contains("step fts5_integrity:"), "{text}");
 
     // Un dossier disparu : 5, sans parler de permissions ; désactivé, ce n'est plus une panne.
     fs::rename(b.home().join("Cours"), b.home().join("Ailleurs")).unwrap();
