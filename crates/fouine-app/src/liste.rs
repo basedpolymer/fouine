@@ -30,7 +30,7 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
     });
     let champ = row().key("champ").w_full().min_h(42.).pl(12.).pr(6.).py(5.).gap(6.).items_center().flex_wrap().radius(8.).fill(t.papier).border(1., t.trait_)
         .children(portee).children(puces)
-        .child(text_input(&r.saisie, theme::SAISIE).key("q").label(t!("Search")).grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+        .child(text_input(&r.saisie, theme::SAISIE).key("q").label(t!("Search")).shortcut_hint("Ctrl+F").grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
             .placeholder(t!("A word, a phrase in quotes, a file name"), t.doux)
             .help(t!("Quotes for an exact phrase, an asterisk for the start of a word, a hyphen before a word to leave it out."))
             .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee()))
@@ -74,7 +74,7 @@ pub fn gauche(s: &Etat, t: &Theme, l: f32) -> El {
         else if r.vide { t!("Documents").into() } else if r.erreur.is_some() { t!("Results").into() } else { t!("Results {count}", count = nombre(r.groupes.len() as i64)) };
     let corps = if s.rech.colonne == Colonne::Carnet { carnet(s, t) } else { resultats(s, t) };
     col().key("gauche").w(l).h_full().fill(t.panneau).border_sides([0., 1., 0., 0.], t.trait_)
-        .child(row().role("tablist").px(18.).pt(12.).gap(18.).child(onglet("o-res", nom, Colonne::Resultats)).child(onglet("o-car", t!("Notebook {count}", count = nombre(s.rech.passages.len() as i64)), Colonne::Carnet)))
+        .child(row().role("tablist").px(18.).pt(12.).gap(18.).child(onglet("o-res", nom, Colonne::Resultats)).child(onglet("o-car", t!("Notebook {count}", count = nombre(s.rech.passages.len() as i64)), Colonne::Carnet).shortcut_hint("Ctrl+B").help(t!("The passages you kept (Ctrl B)"))))
         .child(corps).children((s.rech.colonne == Colonne::Resultats).then(|| ailleurs(s, t)).flatten())
 }
 
@@ -119,7 +119,7 @@ fn resultats(s: &Etat, t: &Theme) -> El {
         let tri = t!("Sort: {order}", order = rech.tri.court());
         rangs = rangs.child(row().key("commandes").w_full().px(10.).pb(8.).gap(14.).flex_wrap()
             .child(lien("trier".into(), tri, t).help(t!("The order of the documents found")).on_press(|s: &mut Etat| s.bascule(Panneau::Tri)))
-            .child(lien("exporter".into(), t!("Export…"), t).help(t!("Saves the loaded results as CSV, JSON or Markdown (Ctrl E)")).on_press(|s: &mut Etat, tx: &mut Tx| s.exporte(tx)))
+            .child(lien("exporter".into(), t!("Export…"), t).shortcut_hint("Ctrl+E").help(t!("Saves the loaded results as CSV, JSON or Markdown (Ctrl E)")).on_press(|s: &mut Etat, tx: &mut Tx| s.exporte(tx)))
             .child(lien("references".into(), t!("Copy the references"), t).help(t!("One reference and its link for each loaded page"))
                 .on_press(|s: &mut Etat, tx: &mut Tx| { let r = s.references(); s.copie(r, t!("References copied."), tx); }))
             .children((!matches!(rech.portee, Portee::Resultats(_))).then(|| lien("dans-resultats".into(), t!("Within these results"), t)

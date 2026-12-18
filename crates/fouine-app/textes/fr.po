@@ -1664,3 +1664,26 @@ msgstr "Carte du document : page {page} sur {count}"
 
 msgid "{query}, recent search"
 msgstr "{query}, recherche récente"
+
+# page.rs, liste.rs, vue.rs : les touches dites au survol
+
+msgid "Previous passage (Shift Return)"
+msgstr "Passage précédent (Maj Entrée)"
+
+msgid "Next passage (Return)"
+msgstr "Passage suivant (Entrée)"
+
+msgid "Keeps the selected sentence, or the passage, in the notebook (Ctrl D)"
+msgstr "Garde la phrase choisie, ou le passage, dans le carnet (Ctrl D)"
+
+msgid "The reference of this page, to copy (Ctrl I)"
+msgstr "La référence de cette page, à copier (Ctrl I)"
+
+msgid "Opens the document at this page in its application (Ctrl O)"
+msgstr "Ouvre le document à cette page dans son application (Ctrl O)"
+
+msgid "The passages you kept (Ctrl B)"
+msgstr "Les passages que tu as gardés (Ctrl B)"
+
+msgid "Settings (Ctrl ,); the guide: F1"
+msgstr "Réglages (Ctrl ,) ; le guide : F1"

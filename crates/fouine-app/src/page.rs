@@ -42,18 +42,25 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
         // Étroite, la barre n'a pas la place d'un chapitre lisible : le plan à droite le montre.
         .children(d.chapitre(s.lect.page).filter(|_| l >= 1100.).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().min_w(90.).key("chapitre").role("group")))
         .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu"))));
-    if n > 0 { tete = tete.child(row().gap(4.).items_center().child(fleche("avant", "↑", t!("Previous passage"), -1)).child(mot(rang, theme::CORPS, t.doux)).child(fleche("apres", "↓", t!("Next passage"), 1))); }
+    if n > 0 {
+        tete = tete.child(row().gap(4.).items_center()
+            .child(fleche("avant", "↑", t!("Previous passage"), -1).shortcut_hint("Shift+Return").help(t!("Previous passage (Shift Return)")))
+            .child(mot(rang, theme::CORPS, t.doux))
+            .child(fleche("apres", "↓", t!("Next passage"), 1).shortcut_hint("Return").help(t!("Next passage (Return)"))));
+    }
     // Le mot cherché sur la page : Ctrl G va au suivant, dans l'ordre où on lit.
     let (mots, ici) = s.occurrences_page(s.lect.page);
     if mots > 0 {
         let dit = t!("word {current} / {total}", current = ici.map_or("–".into(), |k| nombre(k as i64 + 1)), total = nombre(mots as i64));
         tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&t!("{words} on this page", words = dit))).focusable(true).px(6.).h(30.).items_center().radius(6.)
-            .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
+            .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).shortcut_hint("Ctrl+G").help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
             .child(mot(dit, theme::PETIT, t.doux)).on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
     }
-    tete = tete.child(bouton("garder", if large { t!("Keep this passage") } else { t!("Keep") }, t).keeps_text_selection().on_press(|s: &mut Etat, tx: &mut Tx| s.garde(tx)))
-        .child(bouton("citer", t!("Cite"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Citer)))
-        .child(bouton("ouvrir", t!("Open"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
+    // Chaque bouton dit sa touche : au survol, et au lecteur d'écran.
+    tete = tete.child(bouton("garder", if large { t!("Keep this passage") } else { t!("Keep") }, t).shortcut_hint("Ctrl+D").help(t!("Keeps the selected sentence, or the passage, in the notebook (Ctrl D)"))
+            .keeps_text_selection().on_press(|s: &mut Etat, tx: &mut Tx| s.garde(tx)))
+        .child(bouton("citer", t!("Cite"), t).shortcut_hint("Ctrl+I").help(t!("The reference of this page, to copy (Ctrl I)")).on_press(|s: &mut Etat| s.bascule(Panneau::Citer)))
+        .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(t!("Opens the document at this page in its application (Ctrl O)")).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
     let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)

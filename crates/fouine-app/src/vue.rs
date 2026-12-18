@@ -81,7 +81,7 @@ fn bas(s: &Etat, t: &Theme, l: f32) -> El {
     let compte = if s.rech.reponse.requete.is_some() { format!("{}{}, {:.0} ms", if s.rech.reponse.environ { "≈ " } else { "" }, tn!(s.rech.reponse.pages, "{n} page", "{n} pages"), s.rech.reponse.ms) }
                  else if s.rech.reponse.vide && s.rech.reponse.docs > 0 { tn!(s.rech.reponse.docs, "{n} document", "{n} documents") } else { String::new() };
     r.child(el().key("ressort").grow(1.)).children(index)
-        .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), t!("Settings"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
+        .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), t!("Settings"), t).shortcut_hint("Ctrl+,").help(t!("Settings (Ctrl ,); the guide: F1")).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
 }
 
 // Ce qui s'ouvre par-dessus
