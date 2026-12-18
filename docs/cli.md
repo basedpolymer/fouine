@@ -272,8 +272,8 @@ volume`.
 ### `fouine crawl [--root <id|label>] [--full] [--delta]`
 
 Walks the folders and updates the document table. `--delta` is the default;
-`--full` also detects deletions. Without `--root`, every enabled folder is
-walked.
+`--full` also detects deletions (on Linux every walk does, and the two are the
+same). Without `--root`, every enabled folder is walked.
 
 With no folder registered at all, the command exits with code 5 and says what to
 do, rather than reporting an empty corpus.
@@ -304,7 +304,7 @@ fouine extract --jobs 4 --budget-minutes 30
 `crawl --delta` then `extract`. With `--with-ocr`, the recognition pass follows.
 
 ```sh
-caffeinate -i fouine index --with-ocr
+systemd-inhibit --what=sleep fouine index --with-ocr   # macOS: caffeinate -i fouine index --with-ocr
 ```
 
 ### `fouine ocr [--jobs N] [--budget-minutes M] [--prio-folder <folder>] [--only <doc>]`
@@ -348,7 +348,7 @@ fouine ocr export --pending --limit 500 --render-png /tmp/renders --out /tmp/que
 ### `fouine ocr import <file.jsonl>`
 
 Imports recognition produced elsewhere. The import gets no special treatment: it
-goes through exactly the same confidence filtering as Vision.
+goes through exactly the same confidence filtering as the built-in recognition.
 
 ### `fouine ocr requeue [--doubtful|--no-lines] [--limit N] [--json]`
 
