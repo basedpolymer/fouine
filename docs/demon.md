@@ -36,10 +36,11 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
   prennent au plus un dixième du temps. Revue complète toutes les 6 heures.
   Une longue passe rend la main toutes les 10 minutes à ce qui vient de changer. La fusion de
   l'index attend 500 documents lus, ou une fois par jour.
-- **Noms** : l'index de la veille répond tout de suite, un parcours le remplace. Ensuite, ce qui
-  apparaît dans un dossier surveillé est cherchable après 3 secondes. Le système et les caches ne sont
-  pas surveillés : reparcours quand un logiciel s'installe (au plus toutes les 10 minutes), quand un
-  disque se branche, et toutes les 6 heures.
+- **Noms** : l'index de la veille répond tout de suite, un parcours le remplace. Ce parcours tourne
+  dans un processus à part (`fouined --walk-names`) : la mémoire qu'il prend s'en va avec lui.
+  Ensuite, ce qui apparaît dans un dossier surveillé est cherchable après 3 secondes. Le système et
+  les caches ne sont pas surveillés : reparcours quand un logiciel s'installe (au plus toutes les
+  10 minutes), quand un disque se branche, et toutes les 6 heures.
 - **Priorité** : les deux fils de fond et leurs lecteurs sont à `nice 19`, disque en classe « idle ».
   Les réponses, elles, gardent la priorité normale. Au repos, un tour par minute
   (`agent.pollSeconds`) relit les réglages, les racines et les montages.

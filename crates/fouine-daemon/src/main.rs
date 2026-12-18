@@ -5,6 +5,10 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         None => {}
         Some(fouine_extract::WORKER_ARG) => fouine_extract::worker_main(),
+        Some(fouine_daemon::NAMES_WALK_ARG) => match std::env::args_os().nth(2) {
+            Some(file) => fouine_daemon::names_walk_main(Path::new(&file)),
+            None => { eprintln!("fouined: {} needs a file", fouine_daemon::NAMES_WALK_ARG); std::process::exit(64) }
+        },
         Some("--version") => { println!("{}", env!("CARGO_PKG_VERSION")); return }
         Some("--help" | "-h") => {
             println!("fouined keeps the index of Fouine up to date and answers on a private socket.\n\n\
