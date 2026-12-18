@@ -93,7 +93,7 @@ fn load(data: &[u8]) -> Result<DynamicImage> {
 
 fn through_ffmpeg(data: &[u8]) -> Result<DynamicImage> {
     let (_file, path) = guard::in_memory(data)?;
-    let before = ["-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-i"];
+    let before = ["-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-i"];
     let after = ["-frames:v", "1", "-f", "image2pipe", "-c:v", "ppm", "-pix_fmt", "rgb24", "pipe:1"];
     let args = before.iter().map(OsStr::new).chain([path.as_os_str()]).chain(after.iter().map(OsStr::new));
     load(&tool::run("ffmpeg", &tool::name(&path), args, MAX_IMAGE)?)

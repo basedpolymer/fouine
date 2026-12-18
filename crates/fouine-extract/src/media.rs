@@ -39,7 +39,7 @@ fn media(root: &Value) -> Media {
 /// Mono, 16 kHz, f32 petit-boutistes : ce qu'attend la reconnaissance de la parole.
 pub fn sound(path: &Path, start: u32, seconds: u32) -> Result<Vec<u8>> {
     let (start, length) = (start.to_string(), seconds.to_string());
-    let before = ["-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-ss", &start, "-t", &length, "-i"];
+    let before = ["-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-ss", &start, "-t", &length, "-i"];
     let after = ["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"];
     let args = before.iter().map(OsStr::new).chain([path.as_os_str()]).chain(after.iter().map(OsStr::new));
     let mut pcm = tool::run("ffmpeg", &tool::name(path), args, (seconds as usize + 1) * 64_000)?;
@@ -58,8 +58,61 @@ fn ffprobe(path: &Path) -> Result<Value> {
     Ok(root)
 }
 
-pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
-    let root = ffprobe(path)?;
+/// Les balises 3GPP (`moov/udta/titl`, `perf`…) qu'AVFoundation écrit dans un MP4 : ffmpeg les prend
+/// pour des chaînes QuickTime et les rend vides.
+fn asset_tags(path: &Path) -> Vec<(&'static str, String)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return Vec::new() };
+    let end = f.metadata().map_or(0, |m| m.len());
+    // La boîte `want` entre deux positions : le début de son contenu et sa fin.
+    let mut boxes = |from: u64, to: u64, want: &[u8; 4]| -> Option<(u64, u64)> {
+        let mut at = from;
+        while at + 8 <= to {
+            let mut h = [0u8; 16];
+            f.seek(SeekFrom::Start(at)).ok()?;
+            f.read_exact(&mut h[..8]).ok()?;
+            let (mut size, mut head) = (u64::from(u32::from_be_bytes(h[..4].try_into().ok()?)), 8);
+            if size == 1 { f.read_exact(&mut h[8..]).ok()?; size = u64::from_be_bytes(h[8..].try_into().ok()?); head = 16 }
+            if size == 0 { size = to - at }
+            if size < head || at + size > to { return None }
+            if &h[4..8] == want { return Some((at + head, at + size)) }
+            at += size;
+        }
+        None
+    };
+    let Some((udta, udta_end)) = boxes(0, end, b"moov").and_then(|(a, b)| boxes(a, b, b"udta")) else { return Vec::new() };
+    let mut data = vec![0u8; (udta_end - udta).min(1 << 20) as usize];
+    if f.seek(SeekFrom::Start(udta)).and_then(|_| f.read_exact(&mut data)).is_err() { return Vec::new() }
+    let mut tags = Vec::new();
+    let mut rest = &data[..];
+    while rest.len() >= 8 {
+        let size = (u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize).clamp(8, rest.len());
+        let (kind, body) = (&rest[4..8], &rest[8..size]);
+        rest = &rest[size..];
+        // Boîte complète (4 octets), langue (2), puis la chaîne, UTF-8 ou UTF-16 marqué, finie par un nul.
+        let key = match kind { b"titl" => "title", b"perf" => "artist", b"auth" => "author", b"dscp" => "description", b"albm" => "album",
+                               b"yrrc" if body.len() >= 6 => { tags.push(("date", u16::from_be_bytes([body[4], body[5]]).to_string())); continue }
+                               _ => continue };
+        let Some(s) = body.get(6..) else { continue };
+        let text = if let Some(u) = s.strip_prefix(&[0xFE, 0xFF]) {
+            String::from_utf16_lossy(&u.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).take_while(|c| *c != 0).collect::<Vec<_>>())
+        } else {
+            String::from_utf8_lossy(s.split(|b| *b == 0).next().unwrap_or_default()).into_owned()
+        };
+        if !text.trim().is_empty() { tags.push((key, text)); }
+    }
+    tags
+}
+
+pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
+    let mut root = ffprobe(path)?;
+    if matches!(ext, "mp4" | "m4v" | "m4a" | "m4b" | "mov")
+        && let Some(table) = root["format"].as_object_mut().map(|f| f.entry("tags").or_insert_with(|| Value::Object(Default::default())))
+        && let Some(table) = table.as_object_mut() {
+        for (key, value) in asset_tags(path) {
+            if table.get(key).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) { table.insert(key.into(), Value::String(value)); }
+        }
+    }
     let (text, mut meta) = describe(&root);
     let to_hear = if o.transcribe_minutes > 0 { to_hear(media(&root), o.transcribe_minutes) } else { Err(String::new()) };
     // Une durée ou l'heure d'une caméra, seules, ne se cherchent pas.
@@ -76,7 +129,7 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
 }
 
 /// Le nombre de morceaux à écouter, ou pourquoi aucun.
-fn to_hear(m: Media, max_minutes: u32) -> std::result::Result<u32, String> {
+pub(crate) fn to_hear(m: Media, max_minutes: u32) -> std::result::Result<u32, String> {
     if !m.audio { return Err("no audio track".into()) }
     if m.seconds <= 0.0 { return Err("unknown duration".into()) }
     if m.seconds > f64::from(max_minutes) * 60.0 { return Err(format!("longer than {max_minutes} min")) }
