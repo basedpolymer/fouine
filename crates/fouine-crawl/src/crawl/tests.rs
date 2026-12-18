@@ -244,15 +244,18 @@ fn les_liens_ne_se_suivent_pas() {
 #[test]
 fn un_format_appris_est_relu() {
     let b = Bench::new();
-    b.put("D/a.txt");
-    b.put("D/b.txt");
+    for f in ["D/a.txt", "D/b.txt", "D/c.txt", "D/d.txt"] { b.put(f); }
     let root = b.root("D");
     b.crawl();
     let ids: Vec<_> = b.docs(root).iter().map(|d| d.id).collect();
     b.store.set_doc_state(ids[0], DocState::Skipped, Some("unsupported format: txt")).unwrap();
     b.store.set_doc_state(ids[1], DocState::Skipped, Some("PDF is encrypted")).unwrap();
-    assert_eq!(b.crawl().updated, 1);
-    assert_eq!(b.docs(root).iter().map(|d| d.record.state).collect::<Vec<_>>(), [DocState::Discovered, DocState::Skipped]);
+    // Un outil installé depuis : relu ; toujours absent : laissé.
+    b.store.set_doc_state(ids[2], DocState::Skipped, Some(&fouine_core::tool::missing("sh"))).unwrap();
+    b.store.set_doc_state(ids[3], DocState::Skipped, Some(&fouine_core::tool::missing("aucun-outil"))).unwrap();
+    assert_eq!(b.crawl().updated, 2);
+    assert_eq!(b.docs(root).iter().map(|d| d.record.state).collect::<Vec<_>>(),
+               [DocState::Discovered, DocState::Skipped, DocState::Discovered, DocState::Skipped]);
 }
 
 #[test]

@@ -6,7 +6,7 @@ use crate::exclusions::is_secret_path;
 use crate::ignore::{IgnoreRules, StoredRules};
 use crate::walk::{Counts, Found, Scan, Walked, mounts_below};
 use fouine_core::{CrawlSummary, DocRecord, DocRelocation, DocRow, DocState, FouineError, OcrState, Result, RootRecord,
-    Store, paths, volumes};
+    Store, paths, tool, volumes};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -202,14 +202,9 @@ impl<'a> Crawler<'a> {
         if old.state != DocState::Skipped || !self.extensions.contains(old.ext.as_str()) { return false }
         let Some(why) = old.err.as_deref() else { return false };
         if why.to_lowercase().starts_with("unsupported") { return true }
-        why.split("missing-tool:").nth(1).is_some_and(|t| {
-            tool_is_installed(t.trim_end_matches(')').split_whitespace().next().unwrap_or_default())
-        })
+        // Là où la lecture le cherchera : un outil du seul `PATH` ferait relire en boucle.
+        tool::missing_in(why).is_some_and(tool::is_installed)
     }
-}
-
-fn tool_is_installed(name: &str) -> bool {
-    !name.is_empty() && std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
 fn record(place: &Place, f: &Found) -> DocRecord {
