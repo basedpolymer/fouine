@@ -349,7 +349,8 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
     let touches = r.hits.iter().filter(|h| infos.contains_key(&h.doc_id)).map(|h| {
         let cle = (h.doc_id, h.page);
         let seconde = if h.source == PageSource::Transcript { place::time_in_snippet(&h.snippet, "\u{1}") } else { None };
-        let mut lieu = cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), seconde);
+        // Le moment s'écrit comme dans la transcription, « 00:41 ».
+        let mut lieu = seconde.map_or_else(|| cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), None), crate::transcription::moment);
         if let Some(c) = chapitres.get(&cle) { lieu = format!("{c}, {lieu}"); }
         let (extrait, marques) = extrait(&h.snippet, '\u{1}', '\u{2}');
         Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu }

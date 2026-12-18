@@ -18,12 +18,15 @@ pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mise { Code, /// Une ligne, un paragraphe.
     Paragraphes, /// Du Markdown, mis en forme.
-    Markdown, /// Lignes coupées à la largeur d'une page.
+    Markdown, /// Une parole mise par écrit : des paragraphes qui s'ouvrent sur leur moment.
+    Transcription, /// Lignes coupées à la largeur d'une page.
     Coupee }
 pub struct Doc {
     pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub n: u32,
     pub chapitres: Vec<Chapter>, pub touches: Vec<u32>, pub formes: Formes, pub etiquettes: HashMap<u32, String>,
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
+    /// La première page transcrite : celle des balises, s'il y en a une, la précède.
+    pub premiere: u32,
     /// Pourquoi la page ouverte est dans la liste.
     pub pourquoi: Option<String>,
     /// Pas encore lu, ou pourquoi Fouine n'a pas pu le lire.
@@ -31,7 +34,9 @@ pub struct Doc {
 }
 impl Doc {
     pub fn lieu(&self, page: u32) -> String {
-        if self.duree { return format!("partie {page}") }
+        // La page des balises précède la parole : elle n'a pas de moment.
+        if self.duree && page < self.premiere { return "description".into() }
+        if self.duree { return format!("à {}", crate::transcription::moment(crate::transcription::debut(page, self.premiere))) }
         cite::locator(page, self.etiquettes.get(&page).map(String::as_str), None)
     }
     pub fn chapitre(&self, page: u32) -> Option<&Chapter> { self.chapitres.iter().rfind(|c| c.page <= page) }
@@ -76,7 +81,9 @@ pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<De
     dehors: std::sync::mpsc::Sender<Dehors> }
 
 /// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
-pub struct Dehors { pub chemin: PathBuf, pub page: Option<u32>, pub dossier: bool }
+pub struct Dehors { pub chemin: PathBuf, pub page: Option<u32>, pub dossier: bool,
+    /// Le moment d'un enregistrement où ouvrir le lecteur.
+    pub temps: Option<u32> }
 
 impl Moteur {
     pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
@@ -107,7 +114,7 @@ impl Moteur {
         let e = envoie.clone();
         fil("dehors", move || for x in sortants {
             // Demander au bureau quel lecteur ouvre ce type prend un instant : pas dans la fenêtre.
-            let c = if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, None) };
+            let c = if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, x.temps) };
             if sans_ecran() {
                 let c = c.iter().map(|m| m.to_string_lossy()).collect::<Vec<_>>().join(" ");
                 eprintln!("fouine-app: {c}");
@@ -254,16 +261,19 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let pdf = matches!(d.ext.as_str(), "pdf" | "ai") && chemin.is_some() && !o.texte;
     let n = (d.n_pages.max(1)) as u32;
     let cles: Vec<(i64, u32)> = (1..=n).map(|p| (o.doc, p)).collect();
-    let duree = Place::of(1, &d.ext, None).phrase().is_none() && s.page_meta(&[(o.doc, 1)])?.values().any(|m| m.source == fouine_core::PageSource::Transcript);
+    // Les balises d'un enregistrement viennent avant la parole : la première page n'en dit rien.
+    let ecoutees: Vec<u32> = s.page_meta(&cles)?.into_iter().filter(|m| m.1.source == fouine_core::PageSource::Transcript).map(|m| (m.0 % fouine_core::schema::PAGES_PER_DOC) as u32).collect();
+    let duree = Place::of(1, &d.ext, None).phrase().is_none() && !ecoutees.is_empty();
+    let premiere = ecoutees.iter().copied().min().unwrap_or(1);
     let contenu = if pdf { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
         let e = d.ext.as_str();
-        Contenu::Texte { pages, mise: if MARKDOWN.contains(&e) { Mise::Markdown } else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
+        Contenu::Texte { pages, mise: if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown } else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
     };
     Ok((Doc {
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
-        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, pourquoi: pourquoi(s, o, page)?,
+        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?,
         illisible: crate::resultats::etat(d.state, d.err.as_deref()),
     }, page))
 }

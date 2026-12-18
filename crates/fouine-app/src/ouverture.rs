@@ -189,7 +189,7 @@ pub fn vue(s: &Etat, t: &Theme, l: f32, brut: &str) -> El {
         let mut gestes = row().key("gestes").w_full().flex_wrap().gap(10.).pt(6.);
         if d.a_refaire() { gestes = gestes.child(bouton("refaire", "Refaire l’index…", t).on_press(|s: &mut Etat| s.rech.panne.confirme = Some(Confirme::Refait))); }
         gestes = gestes.child(bouton("reessayer", "Réessayer", t).on_press(|s: &mut Etat| s.reessaie()))
-            .child(bouton("montrer", "Montrer le fichier", t).on_press(|s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: fouine_core::paths::database(), page: None, dossier: true })))
+            .child(bouton("montrer", "Montrer le fichier", t).on_press(|s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: fouine_core::paths::database(), page: None, dossier: true, temps: None })))
             .child(bouton("diagnostic", if p.en_cours { "Diagnostic…" } else { "Diagnostic" }, t).on_press(|s: &mut Etat| if !s.rech.panne.en_cours { s.rech.panne.en_cours = true; s.moteur.diagnostic() }));
         gestes = match sauvegarde_voisine(&base) {
             Some(f) => gestes.child(bouton("restaurer", &format!("Restaurer la sauvegarde « {} »", nom(&f)), t).on_press(move |s: &mut Etat| s.rech.panne.confirme = Some(Confirme::Restaure(f.clone())))),

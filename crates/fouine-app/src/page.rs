@@ -126,7 +126,21 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
         m
     };
     let lisible = |e: El, j: usize| e.key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32));
-    if *mise == Mise::Markdown {
+    if *mise == Mise::Transcription {
+        // Chaque paragraphe s'ouvre sur son moment : un clic y ouvre le lecteur.
+        f = f.children(crate::transcription::blocs(texte).into_iter().enumerate().map(|(j, (sec, b))| {
+            let m = surligne(&b);
+            let corps = lisible(mot(b, police, t.encre), j).text_highlights(m);
+            let Some(sec) = sec else { return corps };
+            let quand = crate::transcription::moment(sec);
+            col().w_full().gap(4.)
+                .child(row().key(format!("t{i}-{j}")).role("button").label(format!("Écouter depuis {quand}")).focusable(true).self_start().px(6.).py(2.).gap(6.).radius(5.)
+                    .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help("Ouvre l’enregistrement à ce moment")
+                    .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT_CODE, t.doux))
+                    .on_press(move |s: &mut Etat, tx: &mut Tx| s.ecoute(sec, tx)))
+                .child(corps)
+        }));
+    } else if *mise == Mise::Markdown {
         let mut j = 0;
         let mut pose = |e: El, morceau: &str| { let m = surligne(morceau); j += 1; lisible(e, j).text_highlights(m) };
         let faits: Vec<El> = markdown::blocs(texte).into_iter().map(|b| bloc_md(b, police, t, s.lect.zoom, &mut pose)).collect();
@@ -195,7 +209,7 @@ fn bloc_md(b: markdown::Bloc, police: TextStyle, t: &Theme, zoom: f32, pose: &mu
 /// ligne courte (titre, vers, fin de paragraphe) et avant une liste.
 fn blocs(texte: &str, mise: Mise) -> Vec<String> {
     match mise {
-        Mise::Code | Mise::Markdown => return vec![texte.trim_end().to_owned()],
+        Mise::Code | Mise::Markdown | Mise::Transcription => return vec![texte.trim_end().to_owned()],
         Mise::Paragraphes => return texte.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
         Mise::Coupee => {}
     }

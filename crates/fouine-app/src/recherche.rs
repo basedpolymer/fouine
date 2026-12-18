@@ -324,7 +324,7 @@ impl Etat {
     /// Rien dans les pages : les noms se montrent d'eux-mêmes.
     pub fn rien_trouve(&self) -> bool { let r = &self.rech.reponse; r.requete.is_some() && r.groupes.is_empty() && r.noms.is_empty() }
     pub fn ouvre_ailleurs(&self, i: usize, dossier: bool) {
-        if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier }); }
+        if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier, temps: None }); }
     }
 
     // Le clavier

@@ -19,6 +19,7 @@ mod resultats;
 mod reglages;
 mod surligne;
 mod theme;
+mod transcription;
 mod vue;
 
 use etat::Etat;
