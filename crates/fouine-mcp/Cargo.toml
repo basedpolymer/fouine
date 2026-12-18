@@ -1,0 +1,22 @@
+[package]
+name = "fouine-mcp"
+description = "Le serveur MCP : l'index servi à un assistant, en lecture seule"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fouine-core.workspace = true
+fouine-daemon.workspace = true
+serde_json.workspace = true
+jiff.workspace = true
+rustix = { workspace = true, features = ["stdio"] }
+sha2 = "0.11"
+signal-hook = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true
