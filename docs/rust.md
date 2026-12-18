@@ -98,6 +98,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Une règle d'exclusion changée fait reparcourir toutes les racines, pas seulement la sienne : la
   surveillance se repose, et ce qui bouge pendant ce temps ne doit pas se perdre. Un parcours sans
   changement d'un dossier personnel coûte 0,6 s.
+- `extract.jobs` va jusqu'à 8 (le Swift : 4), toujours 4 d'office (décision 1) : au-delà de 4, seuls
+  les dossiers pleins de sons et de vidéos vont plus vite.
 - Transcription (décision 6) : jamais la musique, c'est-à-dire le dossier Musique (`XDG_MUSIC_DIR`) et
   les pistes qui disent leur album ou leur artiste, sauf genre podcast, livre audio ou parole, et `.m4b`.
 
