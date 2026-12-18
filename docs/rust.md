@@ -34,6 +34,10 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   300 points font pire (0,17 et 0,28 %) ; 1 280 à 2 048 pour la détection, 0,11 % pour un quart de
   temps en plus ; le modèle medium 0,10 % pour 2,4 fois le temps ; des lots de 16 ne vont pas plus
   vite, de 32 échouent sur la carte. Réglages gardés.
+- Dessin des pages pour les scans : en couleurs (RVB), pas en gris ; une image se réduit à 4 096
+  pixels de côté (une page de PDF ou de DjVu à 150 points par pouce et 4 mégapixels, comme le Swift).
+- MacRoman se reconnaît au texte, sans l'attribut étendu du Mac ; titre et auteur d'une vidéo
+  enregistrée par un iPhone se lisent dans ses boîtes 3GPP, que ffprobe rend vides.
 - PDFium se lit CARACTÈRE PAR CARACTÈRE : `text().all()` coupe des fins de ligne. Il suit l'ordre
   du document : une page en colonnes dessinée ligne à ligne en travers se relit colonne par colonne
   d'après la place des lettres (les « segments » de PDFium ne la donnent pas). Des colonnes étroites
