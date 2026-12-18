@@ -95,7 +95,7 @@ impl WorkerPool {
 
     fn ask(&self, path: &Path, ext: &str, task: Task, stop: &(dyn Fn() -> bool + Sync)) -> Result<(Answer, Vec<u8>)> {
         // La phrase du Swift ; l'image et le son relèvent de la reconnaissance.
-        let (what, ocr) = match task { Task::Text | Task::Media => ("reading", false), Task::Image(_) => ("rendering", true), Task::Sound(..) => ("decoding the sound of", true) };
+        let (what, ocr) = match task { Task::Text | Task::Media | Task::Labels(_) => ("reading", false), Task::Image(_) => ("rendering", true), Task::Sound(..) => ("decoding the sound of", true) };
         let limit = self.timeout.unwrap_or_else(|| deadline(path, ext, matches!(task, Task::Image(_))));
         let late = |limit: Duration| {
             let message = format!("deadline exceeded ({} s): {what} {}", shown(limit), crate::tool::name(path));
