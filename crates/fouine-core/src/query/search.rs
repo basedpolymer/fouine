@@ -19,6 +19,9 @@ pub(crate) const FUZZY_VARIANT_CAP: usize = 12;
 /// Trois mots à trois formes : au-delà, la phrase ne se cherche que telle que tapée.
 const PROBE_COMBINATIONS_CAP: usize = 27;
 const PER_DOC: i64 = schema::PAGES_PER_DOC;
+/// Les extraits se partagent entre au plus quatre lecteurs, trois pages au moins chacun.
+const SNIPPET_READERS: usize = 4;
+const SNIPPETS_PER_READER: usize = 3;
 
 type Args = Vec<Value>;
 
@@ -30,7 +33,7 @@ fn list<T: ToString>(v: impl IntoIterator<Item = T>) -> String { v.into_iter().m
 impl Store {
     pub fn search(&self, q: &SearchQuery) -> Result<SearchResults> {
         let start = Instant::now();
-        let mut out = self.read(|c| search(c, q))?;
+        let mut out = self.read(|c| search(self, c, q))?;
         out.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         Ok(out)
     }
@@ -199,18 +202,18 @@ fn applies_morphology(q: &SearchQuery) -> bool { q.morphology && !q.terms.is_emp
 
 // Une recherche
 
-fn search(c: &Connection, q: &SearchQuery) -> Result<SearchResults> {
+fn search(db: &Store, c: &Connection, q: &SearchQuery) -> Result<SearchResults> {
     if q.searches_names_only() { return by_name(c, q) }
-    let exact = search_once(c, q, q)?;
+    let exact = search_once(db, c, q, q)?;
     let name_matches = if q.offset == 0 { documents_matching_name(c, q, 5)? } else { vec![] };
     // Le quorum d'abord : il garde les mots tapés, la tolérance en change l'orthographe.
-    if let Some(r) = quorum_pass(c, q, &exact)? { return Ok(SearchResults { name_matches, ..r }) }
+    if let Some(r) = quorum_pass(db, c, q, &exact)? { return Ok(SearchResults { name_matches, ..r }) }
     // Sur le TOTAL : une tranche vide au-delà du dernier résultat n'est pas une recherche vide.
     let deserves = exact.total_pages == 0 && !q.terms.is_empty() && q.fuzzy != FuzzyMode::Off
         && !(q.fuzzy == FuzzyMode::On && q.fuzzy_scope == FuzzyScope::All);
     if deserves {
         let retry = SearchQuery { fuzzy: FuzzyMode::On, fuzzy_scope: FuzzyScope::All, ..q.clone() };
-        let r = search_once(c, &retry, &retry)?;
+        let r = search_once(db, c, &retry, &retry)?;
         if !r.hits.is_empty() {
             return Ok(SearchResults { fuzzy_fallback: true, name_matches, widened: Some(Box::new(retry)), ..r })
         }
@@ -240,7 +243,7 @@ impl Totals {
 ///
 /// Le score, la diversité et la tranche se calculent ici plutôt qu'en SQL : SQLite rangeait
 /// toutes les pages trouvées par une fonction de fenêtre, des millisecondes par millier.
-fn search_once(c: &Connection, q: &SearchQuery, typed: &SearchQuery) -> Result<SearchResults> {
+fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery) -> Result<SearchResults> {
     if q.fts.trim().is_empty() { return Ok(SearchResults::default()) }
     let fts = morphology::effective(&q.fts, applies_morphology(q));
     let filter = page_filter(q, "page_fts.rowid");
@@ -272,7 +275,7 @@ fn search_once(c: &Connection, q: &SearchQuery, typed: &SearchQuery) -> Result<S
 
     let (rows, tables) = demote_tables_of_contents(c, q, rows)?;
     let keys: Vec<(i64, u32)> = rows.iter().map(|r| (r.doc, r.page)).collect();
-    let (mut snippets, meta, paths) = (snippets(c, q, &rows, &widest)?, page_meta(c, &keys)?, rel_paths(c, &keys)?);
+    let (mut snippets, meta, paths) = (snippets(db, c, q, &rows, &widest)?, page_meta(c, &keys)?, rel_paths(c, &keys)?);
     Ok(SearchResults {
         hits: rows.iter().map(|r| Hit {
             doc_id: r.doc, page: r.page, score: r.r, fuzzy_distance: r.fz,
@@ -342,9 +345,25 @@ fn count(c: &Connection, fts: &str, f: &Filter, at: i64) -> Result<Totals> {
     Ok(Totals::capped(p, d, at))
 }
 
+/// Un extrait coûte un tiers de milliseconde (la page est relue et découpée en mots) : au-delà
+/// de quelques pages, des lecteurs en parallèle se les partagent.
+fn snippets(db: &Store, c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str) -> Result<HashMap<i64, String>> {
+    // Un préfixe rejoue toute l'expression à chaque lecteur (voir `snippets_of`) : un seul.
+    let share = if fts.contains('*') { 1 } else { rows.len().div_ceil(SNIPPETS_PER_READER).min(SNIPPET_READERS) };
+    if share <= 1 { return snippets_of(c, q, rows, fts) }
+    let mut parts = rows.chunks(rows.len().div_ceil(share));
+    let first = parts.next().unwrap_or_default();
+    std::thread::scope(|s| {
+        let others: Vec<_> = parts.map(|part| s.spawn(move || db.read(|c| snippets_of(c, q, part, fts)))).collect();
+        let mut out = snippets_of(c, q, first, fts)?;
+        for h in others { out.extend(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?); }
+        Ok(out)
+    })
+}
+
 /// Par rowid, FTS5 rejoue l'expression pour chaque page : ruineux pour un préfixe (800 ms
 /// contre 30). `+rowid` la joue une seule fois et garde les bonnes pages.
-fn snippets(c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str) -> Result<HashMap<i64, String>> {
+fn snippets_of(c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str) -> Result<HashMap<i64, String>> {
     if rows.is_empty() { return Ok(HashMap::new()) }
     let once = if fts.contains('*') { "+" } else { "" };
     let mut st = c.prepare(&format!("SELECT rowid, snippet(page_fts, 0, ?, ?, '…', {}) FROM page_fts
@@ -390,13 +409,13 @@ fn only_bare_words(q: &SearchQuery) -> bool {
 }
 
 /// Les pages qui portent tous les mots d'abord, puis celles qui en portent la plupart.
-fn quorum_pass(c: &Connection, q: &SearchQuery, strict: &SearchResults) -> Result<Option<SearchResults>> {
+fn quorum_pass(db: &Store, c: &Connection, q: &SearchQuery, strict: &SearchResults) -> Result<Option<SearchResults>> {
     let Some(fts) = quorum_expression(q, strict.total_pages) else { return Ok(None) };
     let trigger = schema::QUORUM_TRIGGER as usize;
     let head = if q.offset == 0 && q.limit >= trigger { strict.hits.clone() }
-               else { search_once(c, &SearchQuery { offset: 0, limit: trigger, ..q.clone() }, q)?.hits };
+               else { search_once(db, c, &SearchQuery { offset: 0, limit: trigger, ..q.clone() }, q)?.hits };
     let wide = SearchQuery { fts, offset: 0, limit: q.offset + q.limit + head.len(), ..q.clone() };
-    let relaxed = search_once(c, &wide, q)?;
+    let relaxed = search_once(db, c, &wide, q)?;
     // À total égal, rien n'a été relâché : ne pas l'annoncer.
     if relaxed.total_pages <= strict.total_pages { return Ok(None) }
     let known: HashSet<(i64, u32)> = head.iter().map(|h| (h.doc_id, h.page)).collect();
