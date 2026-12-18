@@ -14,6 +14,7 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 | `fouine-ocr`, `fouine-speech` | deux programmes à part : lire une image, écouter du son |
 | `fouine-names` | les noms de tous les fichiers de la machine |
 | `fouine-daemon` | le démon `fouined` et sa prise (`docs/demon.md`) |
+| `fouine-mcp` | le serveur d'un assistant, `fouine mcp` (`docs/mcp.md`), et la configuration de ses clients |
 | `fouine-cli` | la commande `fouine` (`docs/cli.md` fait foi) |
 
 ## Décisions
@@ -68,6 +69,25 @@ précédent (`Store::word_times` rend des secondes).
 
 Mesurer : `cargo build --release -p fouine-ocr -p fouine-speech`, puis l'exemple `banc` de `fouine-engine`.
 L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignored`.
+
+## Assistant (`fouine mcp`)
+
+- Une seule caisse : la partie protocole (`protocol`, `wire`) ne connaît pas Fouine, mais une
+  seconde caisse n'aurait servi qu'à elle. Mêmes outils, schémas d'entrée, messages, curseurs
+  (les jetons sont ceux du Swift), plafond de 60 000 caractères, deux révisions du protocole.
+- Ajouts du Rust : un hit porte aussi `page_label` et `chapter` (lus dans l'index, plus dans le
+  PDF), un document `copies` ; une page lue porte `chapters`. `fouine_list_documents` refuse un
+  `folder` inconnu en nommant les vrais, comme `fouine_search` (le Swift rendait une liste vide).
+- Clients sous Linux : Claude Code (`claude mcp`, une entrée périmée est remplacée, le Swift la
+  gardait), Cursor (`~/.cursor/mcp.json`), Codex (`$CODEX_HOME`, sinon `~/.codex`), Antigravity
+  (`~/.gemini/config`, sinon `~/.gemini/antigravity`). Claude Desktop n'a pas de version Linux
+  officielle : `~/.config/Claude` absent, il est sauté. Un fichier de configuration qui est un lien
+  symbolique est suivi ; ses droits sont gardés.
+- Le programme inscrit : le `fouine` du `PATH` quand c'est celui-ci (il survit aux mises à jour),
+  sinon le programme lui-même. L'agent de `fouine_status` est `fouined` : sa prise, son service
+  systemd, son dernier rapport en base.
+- Un lecteur SQLite crée un `-wal` vide à côté d'un index en WAL qui n'en a pas : le `.db`, lui,
+  ne bouge pas d'un octet.
 
 ## Style
 

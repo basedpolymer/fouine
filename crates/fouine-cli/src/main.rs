@@ -4,6 +4,7 @@ mod daemon;
 mod index;
 mod licenses;
 mod maintain;
+mod mcp;
 mod models;
 mod ocr;
 mod names;
@@ -66,6 +67,8 @@ enum Command {
     Maintain(maintain::MaintainArgs),
     /// The licence of Fouine and of the components it ships
     Licenses(licenses::LicensesArgs),
+    /// Serve the index to an MCP client (Claude, Cursor, Codex, Antigravity…)
+    Mcp(mcp::McpArgs),
     /// Print the completion script of a shell
     Completions { shell: clap_complete::Shell },
 }
@@ -101,6 +104,7 @@ fn main() {
         Command::Backup(a) => maintain::backup(a),
         Command::Maintain(a) => maintain::maintain(a),
         Command::Licenses(a) => licenses::licenses(a),
+        Command::Mcp(a) => mcp::mcp(a),
         Command::Completions { shell } => {
             let mut script = vec![];
             clap_complete::generate(shell, &mut Cli::command(), "fouine", &mut script);

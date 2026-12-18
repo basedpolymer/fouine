@@ -62,6 +62,11 @@ automated test checks that sentence on every change to the code (see below).
   sit in that folder on your disk, visible in the Finder, and nothing leaves the
   Mac. Unticking the box deletes the copies and removes the notes from the
   index. Password-locked notes are skipped, because their text is encrypted.
+- **The assistant server reads, nothing more.** `fouine mcp` answers only the
+  program that started it, on its standard input and output. It opens no network
+  connection, never writes to the index, and its log (on standard error) never
+  holds a query, a snippet or a document path. On Linux it also asks `fouined`,
+  over a socket that only your user can open, whether it is running.
 
 This is a design rule, written into [`CONTRIBUTING.md`](../CONTRIBUTING.md):
 adding a network session, a socket or any telemetry would change what the

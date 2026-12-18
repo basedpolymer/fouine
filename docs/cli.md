@@ -1503,6 +1503,12 @@ the command line is inside the application:
   Antigravity 2.0, the IDE and the CLI), or `~/.gemini/antigravity/mcp_config.json`
   when only that older folder exists, in the same `mcpServers` shape.
 
+On Linux the paths change: the `fouine` found on the `PATH` is registered when it
+is the current program; Codex is read in `$CODEX_HOME`; Claude Desktop, which has
+no official Linux version, is looked for in `~/.config/Claude` and usually
+skipped; a Claude Code entry pointing elsewhere is replaced. See [the assistant
+server](mcp.md#on-linux).
+
 A client that is not installed is reported as `skipped` ("Codex is not
 installed"); an entry already written keeps its other keys (an `env` block,
 Antigravity's `disabled`). The report always lists Claude Desktop, Claude Code,
