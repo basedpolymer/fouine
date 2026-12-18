@@ -210,12 +210,14 @@ fn arret(s: &Etat, i: usize) -> bool {
 fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
     let (id, page, ici) = (g.doc, g.page, s.lect.doc.as_ref().is_some_and(|d| d.id == g.doc));
     let ce_doc = matches!(&s.rech.portee, Portee::Document(d, _) if *d == id);
+    let mut long = false;
     let compte: El = if s.rech.reponse.vide {
         mot(if g.n_pages > 1 { tn!(g.n_pages, "{n} page", "{n} pages") } else { g.ext.to_uppercase() }, theme::PETIT, t.doux)
     } else {
         let c = Comptes::decide(g.chargees, g.touchees, ce_doc);
         let nom = c.nom();
         if c.est_geste() {
+            long = true;
             let titre = g.titre.clone();
             lien(format!("tout{id}"), nom, t).focusable(arret).help(c.aide()).on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
         } else { mot(nom, theme::PETIT, t.doux).help(c.aide()) }
@@ -224,8 +226,11 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
     let (chapitre, page_dite) = g.lieu.rsplit_once(", ").map_or((None, g.lieu.as_str()), |(c, p)| (Some(c), p));
     let lieu = if g.source == PageSource::Ocr { t!("{place} · scanned", place = page_dite) } else { page_dite.to_owned() };
     let lieu = match chapitre { Some(c) => format!("{lieu} · {c}"), None => lieu };
-    // Un long chapitre et « 137 sur 312 pages · Toutes les voir » ne tiennent pas côte à côte : le compte passe dessous.
-    let mut ligne = row().w_full().flex_wrap().gap(6.).justify_between().child(mot(lieu, theme::PETIT, t.doux).truncate().shrink().min_w(0.));
+    // Un long chapitre et « 137 sur 312 pages · Toutes les voir » ne tiennent pas côte à côte : ce
+    // compte-là passe dessous ; « 1 p. » reste à droite et le chapitre se tronque.
+    let ligne = row().w_full().gap(6.).justify_between();
+    let ligne = if long { ligne.flex_wrap() } else { ligne };
+    let mut ligne = ligne.child(mot(lieu, theme::PETIT, t.doux).truncate().shrink().min_w(0.));
     if g.distance > 0 {
         ligne = ligne.child(mot(format!("≈{}", g.distance), theme::PETIT, t.doux).help(tn!(g.distance, "Close spelling: {n} letter away from your search", "Close spelling: {n} letters away from your search")));
     }
