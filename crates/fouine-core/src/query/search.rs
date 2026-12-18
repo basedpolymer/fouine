@@ -361,11 +361,14 @@ fn quorum_pass(c: &Connection, q: &SearchQuery, strict: &SearchResults) -> Resul
 // Les bonus de classement
 
 #[derive(Default)]
-struct Probes { phrase: Option<String>, near: Option<String>, name: Option<String>, typed: Option<String> }
+pub(crate) struct Probes {
+    pub(crate) phrase: Option<String>, pub(crate) near: Option<String>, pub(crate) name: Option<String>,
+    pub(crate) typed: Option<String>,
+}
 
 /// Vide au-delà du seuil de comptage : une phrase de mots-outils parcourrait des listes
 /// gigantesques pour départager des pages que personne ne saurait classer.
-fn probes(q: &SearchQuery, matched: i64) -> Probes {
+pub(crate) fn probes(q: &SearchQuery, matched: i64) -> Probes {
     let none = Probes::default();
     if !(q.ranking_boosts || q.typed_form_boost) || q.terms.is_empty() || matched >= q.approximate_threshold
         || !only_bare_words(q) { return none }

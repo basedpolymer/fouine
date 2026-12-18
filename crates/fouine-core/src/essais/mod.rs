@@ -2,6 +2,7 @@
 //! données et les mêmes attentes : la parité se prouve ici. Un nom de test reprend celui du Swift.
 mod query_parser;
 mod quorum;
+mod ranking_boost;
 mod search;
 
 use crate::store::testing;
@@ -37,3 +38,14 @@ pub(crate) fn hit(doc_id: i64, path: &str, page: u32, score: f64) -> Hit {
 }
 
 pub(crate) fn sorted<T: Ord + Clone>(v: &[T]) -> Vec<T> { let mut v = v.to_vec(); v.sort(); v }
+
+pub(crate) fn strings(db: &Store, sql: &str) -> Vec<String> {
+    db.read(|c| Ok(c.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?)).unwrap()
+}
+
+pub(crate) fn ints(db: &Store, sql: &str) -> Vec<i64> {
+    db.read(|c| Ok(c.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?)).unwrap()
+}
+
+/// `"mot mot mot"` : `n` fois le même mot.
+pub(crate) fn repeat(word: &str, n: usize) -> String { vec![word; n].join(" ") }
