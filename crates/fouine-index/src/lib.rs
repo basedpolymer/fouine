@@ -354,5 +354,9 @@ mod tests {
     fn priorites_de_reconnaissance() {
         assert_eq!([ocr_priority("pdf", 20, false), ocr_priority("pdf", 100, false), ocr_priority("cbz", 5, false),
                     ocr_priority("mp3", 2, false), ocr_priority("cbz", 5, true)], [1, 2, 3, 4, 0]);
+        // Épinglé l'emporte sur tout le reste ; plus court, plus urgent ; l'extension seule compte, pas sa casse d'origine.
+        assert!([("pdf", 5_000), ("mp3", 1), ("cbr", 1), ("cb7", 1)].iter().all(|(e, p)| ocr_priority(e, *p, true) == 0));
+        assert!(ocr_priority("pdf", 99, false) < ocr_priority("pdf", 100, false));
+        assert!(ocr_priority("pdf", 99_999, false) < ocr_priority("cbz", 1, false) && ocr_priority("cbz", 1, false) < ocr_priority("m4a", 1, false));
     }
 }
