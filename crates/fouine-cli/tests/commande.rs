@@ -346,6 +346,18 @@ fn le_demon_fait_le_travail_des_commandes() {
     assert_eq!(b.refused(&["names", "--update"]).0, 64);
     b.ok(&["root", "remove", "Cours", "--purge"]);
     assert_eq!(b.json(&["list", "--json"])["total"], 0);
+    // Un démon figé : les sondes rendent la main en une demi-seconde, l'état écrit en base fait foi.
+    let pid = _daemon.0.id().to_string();
+    assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+    let start = std::time::Instant::now();
+    let d = b.json(&["daemon", "status", "--json"]);
+    assert_eq!((&d["running"], &d["answering"]), (&true.into(), &false.into()), "{d}");
+    assert!(b.ok(&["daemon", "status"]).contains("does not answer"));
+    assert!(b.json(&["status", "--json"])["agent"].is_object());
+    assert!(b.json(&["doctor", "--json"])["background_agent"].is_object());
+    let took = start.elapsed();
+    assert!(Command::new("kill").args(["-CONT", &pid]).status().unwrap().success());
+    assert!(took < std::time::Duration::from_secs(6), "{took:?}");
 }
 
 #[test]

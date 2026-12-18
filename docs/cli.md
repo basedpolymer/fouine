@@ -1101,7 +1101,8 @@ it. When the package already installed that unit for the same program, `install`
 `~/.local/state/fouine/fouine.log`.
 
 `status --json` is `{"running": …, "installed": …, "state": {…}}`; `state`, present when it runs,
-is described in `demon.md`.
+is described in `demon.md`. `status`, `fouine status` and `doctor` give it half a second to answer:
+past that, `"answering": false`, and `fouine status` shows what it last wrote in the index.
 
 ## Diagnosis
 

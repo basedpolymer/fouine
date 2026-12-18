@@ -57,8 +57,8 @@ fn phase(p: Phase) -> &'static str {
     }
 }
 
-/// L'état du démon, s'il tourne.
-pub fn state() -> Option<Status> { client()?.ask(&Request::Status).ok() }
+/// L'état du démon, s'il tourne et répond dans la demi-seconde.
+pub fn state() -> Option<Status> { Client::probe(&paths::database())?.ask(&Request::Status).ok() }
 
 pub fn line(s: &Status) -> String {
     let mut parts = vec![phase(s.phase).to_owned()];
@@ -72,13 +72,16 @@ fn status(as_json: bool) -> Result<()> {
     let state = state();
     let unit = unit_path().is_some_and(|p| p.is_file()) || packaged(None).is_some();
     if as_json {
-        let mut v = json!({"running": state.is_some(), "installed": unit});
+        let running = state.is_some() || fouine_daemon::is_running(&paths::database());
+        let mut v = json!({"running": running, "installed": unit});
+        if running && state.is_none() { v["answering"] = false.into(); }
         if let Some(s) = &state { v["state"] = serde_json::to_value(s).expect("un état"); }
         out::json(&v);
         return Ok(());
     }
     let Some(s) = state else {
-        say!("fouined is not running{}", if unit { " (installed: `systemctl --user start fouined`)" } else { " — `fouine daemon install` starts it with your session" });
+        if fouine_daemon::is_running(&paths::database()) { say!("fouined is running but does not answer (busy or stuck) — `systemctl --user restart fouined`"); }
+        else { say!("fouined is not running{}", if unit { " (installed: `systemctl --user start fouined`)" } else { " — `fouine daemon install` starts it with your session" }); }
         return Ok(());
     };
     say!("fouined     {}", line(&s));

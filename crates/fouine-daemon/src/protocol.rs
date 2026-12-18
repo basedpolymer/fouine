@@ -156,12 +156,22 @@ pub(crate) fn same_user(s: &UnixStream) -> bool {
 
 pub struct Client { stream: BufReader<UnixStream> }
 
+/// Une sonde (`status`, `doctor`, l'outil d'état du serveur MCP) n'attend pas un démon bloqué plus
+/// longtemps que celle du Swift n'attendait launchd.
+pub const PROBE: Duration = Duration::from_millis(500);
+
 impl Client {
     /// `None` : aucun démon ne sert cette base. L'index se lit alors directement.
-    pub fn connect(database: &Path) -> Option<Self> {
-        let stream = UnixStream::connect(socket_path(database).ok()?).ok()?;
-        stream.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
-        stream.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
+    pub fn connect(database: &Path) -> Option<Self> { Self::at(&socket_path(database).ok()?, Duration::from_secs(30)) }
+
+    /// Pour savoir où en est le démon, pas pour lui confier un travail : chaque réponse vient en
+    /// [`PROBE`] au plus, ou c'est qu'il ne répond pas.
+    pub fn probe(database: &Path) -> Option<Self> { Self::at(&socket_path(database).ok()?, PROBE) }
+
+    fn at(socket: &Path, wait: Duration) -> Option<Self> {
+        let stream = UnixStream::connect(socket).ok()?;
+        stream.set_read_timeout(Some(wait)).ok()?;
+        stream.set_write_timeout(Some(wait.min(Duration::from_secs(5)))).ok()?;
         same_user(&stream).then(|| Self { stream: BufReader::new(stream) })
     }
 
@@ -207,6 +217,18 @@ mod tests {
         assert_eq!(read(r#"{"do":"index"}"#), Request::Index { roots: vec![], crawl: true, extract: true, only: None });
         assert_eq!(read(r#"{"do":"add_root","path":"/a"}"#), Request::AddRoot { path: "/a".into(), label: None });
         assert!(serde_json::from_str::<Request>(r#"{"do":"rien"}"#).is_err());
+    }
+
+    #[test]
+    fn une_sonde_n_attend_pas_un_demon_bloque() {
+        let d = tempfile::tempdir().unwrap();
+        let socket = d.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // Il prend la demande et n'y répond jamais.
+        let _held = std::thread::spawn(move || { let s = listener.accept(); std::thread::sleep(Duration::from_secs(5)); drop(s) });
+        let start = std::time::Instant::now();
+        let failed = Client::at(&socket, PROBE).unwrap().ask::<Status>(&Request::Status).unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(2) && failed.message.starts_with("fouined does not answer"), "{:?}", start.elapsed());
     }
 
     #[test]
