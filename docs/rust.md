@@ -167,6 +167,9 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   colonne FSEvents de `volumes` n'y est plus. Une v10 (de Linux ou du Mac) se met à jour à la
   première ouverture en écriture (`fouine maintain`, `fouined`), sans relire un document : 45 s
   pour 6,6 millions de mots ; un lecteur la refuse en le disant. Toute autre version se refait.
+- Le score est `fouine_bm25`, une fonction FTS5 écrite en Rust (`store/bm25.rs`, le seul `unsafe`
+  du cœur) : la formule de bm25 au bit près, sans la requête SQL par page qui lisait sa longueur.
+  Les facettes se comptent en Rust ; `Store::counts` en sert plusieurs d'une seule lecture.
 - Un `.db` recopié seul, sans `-wal` ni `-shm`, se lit sans rien créer à côté (le Swift le
   refusait avec le code 3) : il est ouvert immuable tant qu'aucun `-wal` n'apparaît, puis relu
   normalement dès qu'un programme y écrit. La phrase « made without its -wal and -shm » reste pour

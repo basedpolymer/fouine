@@ -560,12 +560,34 @@ reading its text: the fuzzy queries went from 34 to 24 ms (median, six passes).
 serves a single prefix length and costs nearly a copy of the postings), so
 `spectro*` reads the postings of every word it covers, 25 000 to 35 000 pages,
 and bm25 costs 1 to 1.5 µs a page; a common word costs the same. That cost is
-now split: the index is cut into four ranges holding as many pages each; a
-search that has found 2 000 pages stops there and reads what is left of those
-ranges in parallel, a prefix all four at once. bm25 counts its IDF over the
-whole table, so the scores do not change. A lighter search stays one read and
-does not even look up the ranges, which costs a fresh `fouine search` 2 ms. Before → after, same alternated passes: the twelve
-prefix queries of the oracle 38 → 27 ms (median), the heaviest plain queries
-51 → 39 ms, light queries unchanged (4.5 → 4.8 ms). Cutting by rowid quarters
-instead, tried in the first round, gained nothing: 93 % of the pages sit in
-the first quarter.
+now split: the index is cut into sixteen ranges holding as many pages each; a
+search that has found 2 000 pages stops there and its readers (one per core,
+six at most: eight gained nothing) take what is left of those ranges one after
+the other, a prefix one range per reader. A lighter search stays one read and
+does not even look up the ranges, which costs a fresh `fouine search` 2 ms.
+Before → after the first split: the twelve prefix queries of the oracle
+38 → 27 ms (median), the heaviest plain queries 51 → 39 ms, light queries
+unchanged (4.5 → 4.8 ms). Cutting by rowid quarters instead gained nothing:
+93 % of the pages sit in the first quarter.
+
+**bm25, redone.** FTS5's bm25 reads the length of each page with one SQL
+lookup (0.8 µs, more than the rest of the formula) and builds a sorted list of
+every occurrence. `fouine_bm25` (`store/bm25.rs`, an FTS5 function) does the
+same arithmetic in the same order, so every score is equal to the bit
+(`meme_score_que_fts5`), but reads the lengths with a cursor that walks
+`page_fts_docsize` alongside the pages found, and counts each word's
+occurrences on the bytes of its position list. A heavy search no longer waits
+for the IDF (20 ms for two words found everywhere): its ranges store each
+page's frequencies and length while one more reader computes the IDF, and the
+scores are made after. Two words found on most pages (`the of`, 350 000 pages)
+went from 215 to about 80 ms for the first 40 results, two words on 130 000
+pages from 75 to 35 ms; light queries are unchanged. An exact ranking cannot
+stop early: no bound on a page's score is known before its words are counted,
+so every page found is scored.
+
+**Counts.** Each facet sorted every page found in SQL and read its document
+one page at a time, a third of a second per facet for `the of`. The pages are
+now read without scores, in the same parallel ranges, and counted in Rust;
+`Store::counts` serves several facets and the pages per document from one
+read. The six facets and the pages per document of `the of`: 2.4 s → 81 ms.
+Same results on the 159 oracle queries and the frequent words.
