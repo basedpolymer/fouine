@@ -7,15 +7,19 @@ use crate::moteur::{Contenu, Doc, Mise};
 use crate::theme::{self, Theme};
 use crate::textes::nombre;
 use crate::vue::{barre, bouton, marques, message, mot};
+use std::ops::Range;
 use rune::tok::TextStyle;
 use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Span, Tx, col, el, positioned_text, rich, row};
 
 const NOMS: f32 = 168.;
 
 /// Le code en nuances d'encre : la seule couleur de la page reste celle du surligneur.
-fn couleurs(texte: &str, l: &Langage, t: &Theme) -> Vec<Span> {
-    morceaux(texte, l).into_iter().map(|(r, g)| {
-        let s = Span::new(r.start, r.end);
+fn couleurs(texte: &str, l: &Langage, t: &Theme) -> Vec<Span> { teintes(&morceaux(texte, l), 0..texte.len(), t) }
+
+/// Les nuances des morceaux qui tombent dans `ligne`, comptées depuis son début.
+fn teintes(morceaux: &[(Range<usize>, Genre)], ligne: Range<usize>, t: &Theme) -> Vec<Span> {
+    morceaux.iter().filter(|(r, _)| r.start < ligne.end && r.end > ligne.start).map(|(r, g)| {
+        let s = Span::new(r.start.max(ligne.start) - ligne.start, r.end.min(ligne.end) - ligne.start);
         match g {
             Genre::MotCle | Genre::Balise => s.weight(700.),
             Genre::Commentaire => s.color(t.doux).italic(),
@@ -159,12 +163,24 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
         let mut pose = |e: El, morceau: &str| { let m = surligne(morceau); j += 1; lisible(e, j).text_highlights(m) };
         let faits: Vec<El> = markdown::blocs(texte).into_iter().map(|b| bloc_md(b, police, t, s.lect.zoom, &mut pose)).collect();
         f = f.children(faits);
-    } else {
-        f = f.children(blocs(texte, *mise).into_iter().enumerate().map(|(j, b)| {
-            let m = surligne(&b);
-            let e = match &langage { Some(l) => rich(b.clone(), couleurs(&b, l, t)).font(police).color(t.encre), None => mot(b, police, t.encre) };
-            lisible(e, j).text_highlights(m)
+    } else if code {
+        // Une ligne par élément : une ligne trop longue continue sous son propre retrait, deux crans
+        // plus loin. Repartir du bord ferait croire à une ligne moins indentée.
+        let source = texte.trim_end();
+        let genres = langage.as_ref().map(|l| morceaux(source, l)).unwrap_or_default();
+        let avance = rune::text::measure("0000000000", &[], police, None).0 / 10.;
+        let mut debut = 0;
+        f = f.children(source.split('\n').enumerate().map(|(j, ligne)| {
+            let r = debut..debut + ligne.len();
+            debut = r.end + 1;
+            let colonnes: usize = ligne.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
+            let m = surligne(ligne);
+            lisible(rich(ligne.to_owned(), teintes(&genres, r, t)).font(police).color(t.encre), j).text_highlights(m)
+                // Un long appel sans espace se coupe où il faut plutôt que de sortir de la page.
+                .wrap_anywhere().hanging_indent(((colonnes + 8) as f32 * avance).min((l - 2. * marge) * 0.5)).min_h(police.line_height)
         }));
+    } else {
+        f = f.children(blocs(texte, *mise).into_iter().enumerate().map(|(j, b)| { let m = surligne(&b); lisible(mot(b, police, t.encre), j).text_highlights(m) }));
     }
     if d.n > 1 { f = f.child(mot(d.lieu(n), theme::PETIT, t.doux).self_center().pt(16.)); }
     let ligne = IntersectionSpec::new().root("defile").root_margin([-s.lect.zone[1] * 0.3, 0., -s.lect.zone[1] * 0.69, 0.]);

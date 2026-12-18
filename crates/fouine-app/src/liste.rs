@@ -220,8 +220,12 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
             lien(format!("tout{id}"), nom, t).focusable(arret).help(c.aide()).on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
         } else { mot(nom, theme::PETIT, t.doux).help(c.aide()) }
     };
-    let lieu = if g.source == PageSource::Ocr { t!("{place} · scanned", place = g.lieu) } else { g.lieu.clone() };
-    let mut ligne = row().w_full().gap(10.).justify_between().child(mot(lieu, theme::PETIT, t.doux).truncate().shrink().min_w(0.));
+    // La page d'abord, le chapitre ensuite : c'est lui que la troncature mange, pas le numéro.
+    let (chapitre, page_dite) = g.lieu.rsplit_once(", ").map_or((None, g.lieu.as_str()), |(c, p)| (Some(c), p));
+    let lieu = if g.source == PageSource::Ocr { t!("{place} · scanned", place = page_dite) } else { page_dite.to_owned() };
+    let lieu = match chapitre { Some(c) => format!("{lieu} · {c}"), None => lieu };
+    // Un long chapitre et « 137 sur 312 pages · Toutes les voir » ne tiennent pas côte à côte : le compte passe dessous.
+    let mut ligne = row().w_full().flex_wrap().gap(6.).justify_between().child(mot(lieu, theme::PETIT, t.doux).truncate().shrink().min_w(0.));
     if g.distance > 0 {
         ligne = ligne.child(mot(format!("≈{}", g.distance), theme::PETIT, t.doux).help(tn!(g.distance, "Close spelling: {n} letter away from your search", "Close spelling: {n} letters away from your search")));
     }
