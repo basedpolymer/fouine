@@ -191,10 +191,12 @@ fn by_columns(pieces: &[Piece]) -> Option<String> {
     let start = pieces.iter().map(|p| p.edges[0]).fold(f32::MAX, f32::min);
     let end = pieces.iter().map(|p| p.edges[1]).fold(f32::MIN, f32::max);
     if !(start.is_finite() && end.is_finite() && end - start > 2.0 * MIN_COLUMN && end - start < 20_000.0) { return None }
-    // Combien de morceaux couvrent chaque point de la largeur.
+    // Combien de morceaux couvrent chaque point de la largeur : des marches, puis leur somme, pour
+    // qu'une page de cent mille lignes larges ne coûte pas cent mille fois sa largeur.
     let last = (end - start) as usize;
-    let mut cover = vec![0usize; last + 1];
-    for p in pieces { for c in &mut cover[(p.edges[0] - start).max(0.0) as usize..=((p.edges[1] - start) as usize).min(last)] { *c += 1; } }
+    let mut cover = vec![0isize; last + 2];
+    for p in pieces { cover[((p.edges[0] - start).max(0.0) as usize).min(last)] += 1; cover[((p.edges[1] - start) as usize).min(last) + 1] -= 1; }
+    let cover: Vec<usize> = cover.iter().scan(0isize, |n, d| { *n += d; Some((*n).max(0) as usize) }).take(last + 1).collect();
     // Une gouttière : assez large, presque vide (un titre peut la traverser), entre deux colonnes larges.
     let crossing = pieces.len() / 10;
     let (mut gutters, mut from, mut left) = (Vec::new(), None, 0.0);

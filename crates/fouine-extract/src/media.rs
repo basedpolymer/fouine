@@ -60,6 +60,9 @@ fn ffprobe(path: &Path) -> Result<Value> {
 
 /// Les balises 3GPP (`moov/udta/titl`, `perf`…) qu'AVFoundation écrit dans un MP4 : ffmpeg les prend
 /// pour des chaînes QuickTime et les rend vides.
+/// Les boîtes parcourues à chaque niveau, au plus.
+const MAX_BOXES: usize = 4_096;
+
 fn asset_tags(path: &Path) -> Vec<(&'static str, String)> {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else { return Vec::new() };
@@ -67,14 +70,16 @@ fn asset_tags(path: &Path) -> Vec<(&'static str, String)> {
     // La boîte `want` entre deux positions : le début de son contenu et sa fin.
     let mut boxes = |from: u64, to: u64, want: &[u8; 4]| -> Option<(u64, u64)> {
         let mut at = from;
-        while at + 8 <= to {
+        // Des milliers de boîtes vides ne doivent pas faire lire tout un fichier par huit octets.
+        for _ in 0..MAX_BOXES {
+            if at + 8 > to { break }
             let mut h = [0u8; 16];
             f.seek(SeekFrom::Start(at)).ok()?;
             f.read_exact(&mut h[..8]).ok()?;
             let (mut size, mut head) = (u64::from(u32::from_be_bytes(h[..4].try_into().ok()?)), 8);
             if size == 1 { f.read_exact(&mut h[8..]).ok()?; size = u64::from_be_bytes(h[8..].try_into().ok()?); head = 16 }
             if size == 0 { size = to - at }
-            if size < head || at + size > to { return None }
+            if size < head || at.checked_add(size).is_none_or(|e| e > to) { return None }
             if &h[4..8] == want { return Some((at + head, at + size)) }
             at += size;
         }
@@ -162,6 +167,23 @@ pub fn timestamp(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn les_boites_piegees_ne_bloquent_ni_ne_paniquent() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("a.mp4");
+        let boxed = |kind: &[u8], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat();
+        let titl = boxed(b"titl", &[&[0, 0, 0, 0, 0x15, 0xC7][..], b"Le titre\0"].concat());
+        let good = boxed(b"moov", &boxed(b"udta", &titl));
+        // Une taille sur 64 bits qui déborderait l'addition, avant la bonne boîte.
+        let huge = [&1u32.to_be_bytes()[..], b"free", &u64::MAX.to_be_bytes()].concat();
+        std::fs::write(&path, [huge.as_slice(), &good].concat()).unwrap();
+        assert!(asset_tags(&path).is_empty());
+        // Cent mille boîtes vides avant `moov` : on renonce sans lire jusqu'au bout.
+        std::fs::write(&path, [boxed(b"free", b"").repeat(100_000), good.clone()].concat()).unwrap();
+        assert!(asset_tags(&path).is_empty());
+        std::fs::write(&path, &good).unwrap();
+        assert_eq!(asset_tags(&path), [("title", "Le titre".to_string())]);
+    }
     #[test]
     fn ce_qui_s_ecoute() {
         let m = |seconds, audio| to_hear(Media { seconds, audio }, 60);
