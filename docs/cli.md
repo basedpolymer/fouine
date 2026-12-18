@@ -48,22 +48,18 @@ instead of showing an empty one.
 
 ## Installing
 
-In the app, Settings ▸ Advanced ▸ **Install the command line tool…** creates a
-symlink `/usr/local/bin/fouine` pointing at the CLI inside the app. If the
-folder does not exist or is not writable, the app shows the command to paste and
-puts it on the clipboard. It never asks for your administrator password.
+The Linux package (`Packaging/linux/PKGBUILD`, or `Packaging/linux/install.sh`
+under a prefix of your choice) installs `fouine` beside `fouined` and the app,
+with the completions of bash, zsh and fish. From a clone of the repository,
+`cargo build --release` leaves the program in `target/release/fouine`.
+
+### `fouine completions <bash|zsh|fish|elvish|powershell>`
+
+Prints the completion script of a shell, for a `fouine` installed by hand:
 
 ```sh
-sudo mkdir -p /usr/local/bin
-sudo ln -sf /Applications/Fouine.app/Contents/Helpers/fouine /usr/local/bin/fouine
-fouine --version          # 1.0.1
+fouine completions fish > ~/.config/fish/completions/fouine.fish
 ```
-
-It is a link, not a copy: a copy would fall behind at the first app update and
-read the database with an old schema.
-
-From a clone of the repository, the binary is `.build/release/fouine` after
-`make release-cli`.
 
 ---
 
@@ -1425,7 +1421,7 @@ maintenance completed in 2840.1 ms:
 ### `fouine licenses [--full]`
 
 Shows who owns what, without leaving the terminal. It prints the version, the
-holder (Mathis Demory), Fouine's source-available licence, the address of the
+holder (basedpolymer), Fouine's source-available licence, the address of the
 sources, then the components shipped beside the programs or downloaded on
 request (SQLite, PDFium, ONNX Runtime and Dawn, transcribe.cpp, the models) and
 the number of Rust crates linked into them.

@@ -22,7 +22,7 @@ const COMPONENTS: &[(&str, &str, &str)] = &[
 const NOTICES: &str = include_str!("../../../Packaging/linux/THIRD_PARTY_LICENSES.md");
 
 pub fn licenses(a: LicensesArgs) -> Result<()> {
-    say!("Fouine {}\nCopyright (C) 2026 Mathis Demory\nLicence: Fouine Source-Available Licence 1.1 (LicenseRef-Fouine-Source-Available).\n\
+    say!("Fouine {}\nCopyright (C) 2026 basedpolymer\nLicence: Fouine Source-Available Licence 1.1 (LicenseRef-Fouine-Source-Available).\n\
           Source:  https://github.com/basedpolymer/fouine\n", env!("CARGO_PKG_VERSION"));
     say!("This program comes with ABSOLUTELY NO WARRANTY, to the extent permitted by law.\nThe source code is available: you may read, \
           compile and modify it for your\nown personal use, or to propose a contribution. You may not redistribute it.\n");
@@ -37,4 +37,47 @@ pub fn licenses(a: LicensesArgs) -> Result<()> {
     say!("─── LICENSE {}\n\n{}", "─".repeat(40), include_str!("../../../LICENSE"));
     say!("─── THIRD_PARTY_LICENSES.md {}\n\n{NOTICES}", "─".repeat(40));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    use std::collections::{BTreeSet, HashMap};
+
+    /// Décision 4 : les notices nomment exactement les caisses que les programmes livrés lient,
+    /// d'après `Cargo.lock`. En échec : `python3 Tools/rust-licences.py`, puis commiter le fichier.
+    #[test]
+    fn les_notices_suivent_cargo_lock() {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let out = std::process::Command::new(cargo)
+            .args(["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", "x86_64-unknown-linux-gnu"])
+            .current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let meta: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let packages: HashMap<&str, &Value> = meta["packages"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap(), p)).collect();
+        let deps: HashMap<&str, &Value> = meta["resolve"]["nodes"].as_array().unwrap().iter().map(|n| (n["id"].as_str().unwrap(), &n["deps"])).collect();
+        // Comme le script : les dépendances normales des quatre programmes, ni outils de compilation ni essais.
+        let mut todo: Vec<&str> = packages.values().filter(|p| p["source"].is_null()
+            && ["fouine-cli", "fouine-daemon", "fouine-ocr", "fouine-speech"].contains(&p["name"].as_str().unwrap()))
+            .map(|p| p["id"].as_str().unwrap()).collect();
+        let mut seen = BTreeSet::new();
+        while let Some(id) = todo.pop() {
+            if !seen.insert(id) { continue }
+            for d in deps[id].as_array().unwrap() {
+                if d["dep_kinds"].as_array().unwrap().iter().any(|k| k["kind"].is_null()) { todo.push(d["pkg"].as_str().unwrap()); }
+            }
+        }
+        let linked: BTreeSet<(String, String)> = seen.iter().map(|id| packages[id]).filter(|p| !p["source"].is_null())
+            .map(|p| (p["name"].as_str().unwrap().to_owned(), p["version"].as_str().unwrap().to_owned())).collect();
+        let listed: BTreeSet<(String, String)> = super::NOTICES.lines().skip_while(|l| !l.starts_with("| Crate "))
+            .skip(2).take_while(|l| l.starts_with("| ")).map(|l| {
+                let cells: Vec<&str> = l.split('|').map(str::trim).collect();
+                (cells[1].to_owned(), cells[2].to_owned())
+            }).collect();
+        let missing: Vec<_> = linked.difference(&listed).collect();
+        let stale: Vec<_> = listed.difference(&linked).collect();
+        assert!(missing.is_empty() && stale.is_empty(),
+                "Packaging/linux/THIRD_PARTY_LICENSES.md ne suit plus Cargo.lock (python3 Tools/rust-licences.py) — \
+                 absentes : {missing:?} ; en trop : {stale:?}");
+    }
 }
