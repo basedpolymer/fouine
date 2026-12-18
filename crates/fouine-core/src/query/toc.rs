@@ -6,7 +6,7 @@ use std::collections::HashSet;
 pub fn is_table_of_contents(page: &str) -> bool { signs(page).iter().filter(|s| **s).count() >= 2 }
 
 /// Lignes finissant par un numéro ; points de conduite ; allure de liste.
-fn signs(page: &str) -> [bool; 3] {
+pub(crate) fn signs(page: &str) -> [bool; 3] {
     let page = crate::relpath::normalized(page);
     let lines: Vec<&str> = page.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect();
     if lines.is_empty() { return [false; 3] }
@@ -23,7 +23,7 @@ fn signs(page: &str) -> [bool; 3] {
 }
 
 /// Un nombre entier, seul jeton : ni « H2O », ni « 5.0 ».
-fn ends_with_number(line: &str) -> bool {
+pub(crate) fn ends_with_number(line: &str) -> bool {
     let l = line.strip_suffix('.').unwrap_or(line);
     let head = l.trim_end_matches(char::is_numeric);
     head.len() < l.len() && head.chars().next_back().is_none_or(char::is_whitespace)

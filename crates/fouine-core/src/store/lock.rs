@@ -37,7 +37,7 @@ pub struct LockHolder { pub pid: i32, pub role: LockRole, pub since: Timestamp }
 const MAGIC: &str = "fouine-lock";
 
 impl LockHolder {
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         format!("{MAGIC} 1 pid={} role={} since={}\n", self.pid, self.role.name(), iso(self.since))
     }
 
@@ -96,7 +96,8 @@ pub fn inspect(path: &Path) -> LockStatus {
     }
 }
 
-const BUSY: &str = "the index is locked: ";
+/// La phrase entière se suffit : elle ne prend pas le préfixe « database: ».
+const BUSY: &str = "database locked by another process — ";
 
 /// Cette erreur dit-elle « un autre programme écrit » ?
 pub fn is_busy(e: &FouineError) -> bool {
@@ -156,8 +157,10 @@ impl ExclusiveLock {
                 if let (Some(h), Some(say)) = (&holder, &inner.on_wait) { say(h, timeout); }
             }
             if start.elapsed() >= timeout {
-                let who = holder.map_or_else(|| "another program is writing to the database".into(), |h| h.phrase());
-                return Err(FouineError::Database(format!("{BUSY}{who}")));
+                return Err(FouineError::Database(match holder {
+                    Some(h) => format!("{BUSY}{}; try again when that write is finished", h.phrase()),
+                    None => format!("{BUSY}holder not named in {}; try again in a moment", self.path.display()),
+                }));
             }
             std::thread::sleep(Duration::from_millis(50));
         }

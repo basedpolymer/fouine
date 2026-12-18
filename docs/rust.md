@@ -50,6 +50,15 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du
   suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre ;
   `--only` relit aussi un document en échec.
+- Parité prouvée par les essais du Swift, portés fichier par fichier (`fouine-extract/src/parite`,
+  avec les mêmes données et les mêmes attentes). Écarts qu'ils gardent, voulus :
+  - l'UTF-16 sans BOM se lit, reconnu à ses zéros alternés ; le Swift le refusait faute de
+    l'attribut macOS `com.apple.TextEncoding` qui le déclare ;
+  - l'échéance d'une lecture tue tout le processus lecteur et ses outils ; elle croît avec la taille
+    du fichier (deux minutes, plus deux secondes par Mio, trente minutes au plus) et non avec le
+    nombre de pages, que le parent ne connaît pas avant la lecture. `FOUINE_PDF_TIMEOUT`,
+    `FOUINE_RENDER_TIMEOUT` et `FOUINE_READ_TIMEOUT` la forcent ;
+  - un outil qui ignore SIGTERM est tué par SIGKILL d'emblée, sans délai de grâce.
 - Notes d'autres applications : copiées dans `sources/`, à côté de l'index. Anki se lit partout
   (`ANKI_BASE`, `~/.local/share/Anki2`, Flatpak) ; Apple Notes et Bear seulement sous macOS, leur code
   se compile et s'essaie partout.
@@ -101,6 +110,20 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
   `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent
   pas (macOS).
+- Une racine se juge à ce qu'elle se laisse lister ; aucun fichier n'est ouvert (le premier venu
+  peut être un secret). Le Swift lisait un octet du premier fichier parce que TCC laisse lister
+  `~/Documents` et en refuse les fichiers ; sous Linux, un fichier refusé se signale à son tour
+  pendant le parcours. Le motif est la phrase anglaise (`READ_DENIED`, `ROOT_MISSING`), pas un
+  jeton à relire ; le conseil TCC qui suivait un refus est sans objet.
+- Les phrases d'erreur sont celles d'`IndexText` (verrou occupé, volume absent, budget, format,
+  taille, extraction), sauf `Ocr`, sans le préfixe « OCR: » : la variante porte aussi les modèles
+  et les moteurs. Le verrou occupé est déjà la phrase, sans jeton `fouine-lock-busy` : le
+  détenteur se relit par la sonde du verrou.
+- Un `.db` recopié seul, sans `-wal` ni `-shm`, s'ouvre en lecture sous Linux (le Swift le
+  refusait avec le code 3, faute de pouvoir l'ouvrir) : SQLite crée alors `-shm` à côté de la
+  copie. La phrase « made without its -wal and -shm » reste pour une copie que SQLite refuse.
+- Les essais Swift de `Tests/FouineCoreTests` sont portés dans `fouine-core/src/essais`, un module
+  par fichier, mêmes données et mêmes attentes ; un écart voulu y est dit en tête de l'essai.
 
 ## Assistant (`fouine mcp`)
 

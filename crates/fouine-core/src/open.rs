@@ -118,7 +118,13 @@ fn at_place(id: &str, path: &Path, page: Option<u32>, time: Option<u32>) -> Opti
     let exec = exec_line(id).and_then(|e| words(&e)).filter(|w| !w.is_empty());
     let program = reader(id, exec.as_deref().unwrap_or_default());
     let extra: Vec<String> = if let Some(t) = time {
-        match program.as_str() { "mpv" => vec![format!("--start={t}")], "vlc" => vec![format!("--start-time={t}")], _ => return None }
+        match program.as_str() {
+            "mpv" => vec![format!("--start={t}")],
+            "vlc" => vec![format!("--start-time={t}")],
+            // Une fenêtre à part : sinon le fichier remplace ce que Celluloid lit déjà.
+            "celluloid" => vec!["--new-window".into(), format!("--mpv-start={t}")],
+            _ => return None,
+        }
     } else {
         let page = page?;
         match program.as_str() {
@@ -189,5 +195,9 @@ mod tests {
         assert_eq!(filled, ["mpv", "--player-operation-mode=pseudo-gui", "--start=90", "--", "/d/x.mp3"]);
         assert_eq!(reader("okularApplication_pdf.desktop", &w("okular %U")), "okular");
         assert_eq!(reader("org.pwmt.zathura-pdf-mupdf.desktop", &[]), "zathura-pdf-mupdf");
+        assert_eq!(reader("io.github.celluloid_player.Celluloid.desktop", &w("celluloid %U")), "celluloid");
+        let filled: Vec<String> = fill(&w("celluloid %U"), &["--new-window".into(), "--mpv-start=641".into()], "/x/cours.m4a").into_iter()
+            .map(|o| o.into_string().unwrap()).collect();
+        assert_eq!(filled, ["celluloid", "--new-window", "--mpv-start=641", "/x/cours.m4a"]);
     }
 }

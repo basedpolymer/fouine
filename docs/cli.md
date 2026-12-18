@@ -1037,9 +1037,10 @@ header then says `picture 117 in the file`, `printed "xi"` or `at 10:02`.
 `"xi"` for page 12 of a book with roman front matter. It is absent when the two
 agree, for anything but a PDF, and for a book whose number appears only in the
 running head (no `/PageLabels` in the file), so the rank is never passed off as
-a printed number. Reading it opens the PDF, which costs about 140 ms on a
-428-page book and 240 ms on a 1 173-page one: fine for one page, which is why
-`fouine search` does not carry it.
+a printed number. It is stored when the PDF is read, so `fouine search` carries
+it too; for a PDF indexed by the macOS version, which did not store it, `fouine
+read` opens the file to get it, and gives the rank alone when the file is not
+there.
 
 ```
 $ fouine read 1259 12

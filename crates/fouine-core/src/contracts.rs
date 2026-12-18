@@ -156,3 +156,10 @@ impl std::ops::AddAssign for CrawlSummary {
         self.removed += o.removed; self.skipped += o.skipped; self.moved += o.moved;
     }
 }
+
+/// Un nombre publié en JSON, arrondi à `places` décimales ; zéro plutôt que `null` pour NaN ou ±∞.
+pub fn rounded(value: f64, places: i32) -> f64 {
+    if !value.is_finite() { return 0.0 }
+    let unit = 10f64.powi(places);
+    (value * unit).round() / unit
+}

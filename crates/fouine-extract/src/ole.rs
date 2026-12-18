@@ -14,23 +14,24 @@ pub fn u64_at(d: &[u8], at: usize) -> u64 { d.get(at..).and_then(|d| d.first_chu
 pub fn utf16(d: &[u8]) -> String { String::from_utf16_lossy(&d.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect::<Vec<_>>()) }
 
 struct Entry { path: String, start: u32, size: u64 }
-pub struct Ole { data: Vec<u8>, sector: usize, cutoff: u64, fat: Vec<u32>, mini_fat: Vec<u32>, mini: Vec<u8>, entries: Vec<Entry> }
+pub struct Ole { label: String, data: Vec<u8>, sector: usize, cutoff: u64, fat: Vec<u32>, mini_fat: Vec<u32>, mini: Vec<u8>, entries: Vec<Entry> }
 
-fn bad(what: &str) -> FouineError { FouineError::Extraction(format!("unreadable OLE container: {what}")) }
+/// La phrase du Swift, le nom du fichier compris.
+fn bad(label: &str, what: &str) -> FouineError { FouineError::Extraction(format!("unreadable OLE container ({label}): {what}")) }
 
 impl Ole {
     pub fn open(path: &Path) -> Result<Self> {
         let (data, more) = guard::read_up_to(path, MAX_FILE)?;
         if more { return Err(FouineError::FileTooLarge { bytes: std::fs::metadata(path).map_or(0, |m| m.len()) }); }
-        Self::parse(data)
+        Self::parse(data, &crate::tool::name(path))
     }
 
-    fn parse(data: Vec<u8>) -> Result<Self> {
-        if !data.starts_with(SIGNATURE) { return Err(bad("no OLE signature")); }
-        if data.len() < 512 { return Err(bad(&format!("without a full header (truncated: {} bytes)", data.len()))); }
-        let sector = match u16_at(&data, 30) { 9 => 512, 12 => 4096, n => return Err(bad(&format!("unexpected sector size (2^{n})"))) };
+    fn parse(data: Vec<u8>, label: &str) -> Result<Self> {
+        if !data.starts_with(SIGNATURE) { return Err(bad(label, "no OLE signature")); }
+        if data.len() < 512 { return Err(FouineError::Extraction(format!("{label}: OLE container without a full header (truncated: {} bytes)", data.len()))); }
+        let sector = match u16_at(&data, 30) { 9 => 512, 12 => 4096, n => return Err(bad(label, &format!("unexpected sector size (2^{n})"))) };
         let cutoff = match u32_at(&data, 56) { 0 => 4096, n => u64::from(n) };
-        let mut ole = Self { data, sector, cutoff, fat: vec![], mini_fat: vec![], mini: vec![], entries: vec![] };
+        let mut ole = Self { label: label.into(), data, sector, cutoff, fat: vec![], mini_fat: vec![], mini: vec![], entries: vec![] };
 
         let mut tables: Vec<u32> = (0..109).map(|i| u32_at(&ole.data, 76 + i * 4)).collect();
         let (mut next, mut seen) = (u32_at(&ole.data, 68), 0);
@@ -38,17 +39,17 @@ impl Ole {
             tables.extend(words(&block[..block.len().min(sector - 4) & !3]));
             next = u32_at(block, sector - 4);
             seen += 1;
-            if seen > ole.data.len() / sector { return Err(bad("looping DIFAT chain")); }
+            if seen > ole.data.len() / sector { return Err(bad(label, "looping DIFAT chain")); }
         }
         // (Un en-tête menteur ne fait pas lire deux fois le même secteur de table.)
         tables.retain(|t| *t < NONE);
         tables.truncate(ole.data.len() / sector + 1);
         ole.fat = tables.iter().filter_map(|t| ole.block(*t)).flat_map(words).collect();
-        if ole.fat.is_empty() { return Err(bad("empty FAT")); }
+        if ole.fat.is_empty() { return Err(bad(label, "empty FAT")); }
 
         ole.mini_fat = words(&ole.chain(u32_at(&ole.data, 60), u64::MAX)?).collect();
         let directory = ole.chain(u32_at(&ole.data, 48), u64::MAX)?;
-        let Some(root) = directory.as_chunks::<128>().0.iter().find(|e| e[66] == 5) else { return Err(bad("no root entry")) };
+        let Some(root) = directory.as_chunks::<128>().0.iter().find(|e| e[66] == 5) else { return Err(bad(label, "no root entry")) };
         ole.mini = ole.chain(u32_at(root, 116), u64_at(root, 120))?;
         ole.entries = tree(&directory);
         Ok(ole)
@@ -68,7 +69,7 @@ impl Ole {
             out.extend_from_slice(block);
             at = self.fat.get(at as usize).copied().unwrap_or(NONE);
             steps += 1;
-            if steps > self.fat.len() { return Err(bad("looping sector chain")); }
+            if steps > self.fat.len() { return Err(bad(&self.label, &format!("looping sector chain at {at}"))); }
         }
         out.truncate(size.min(usize::MAX as u64) as usize);
         Ok(out)
@@ -202,7 +203,7 @@ mod tests {
     #[test]
     fn flux_et_dossiers() {
         let file = build::ole(&[("Grand", vec![7; 5000]), ("a/b/c", b"profond".to_vec()), ("a/Petit", b"x".to_vec())]);
-        let ole = Ole::parse(file.clone()).unwrap();
+        let ole = Ole::parse(file.clone(), "essai").unwrap();
         assert_eq!(ole.stream("GRAND").unwrap(), vec![7; 5000]);
         assert_eq!(ole.stream("a/b/c").unwrap(), b"profond");
         assert_eq!(ole.stream("petit").unwrap(), b"x");
@@ -213,9 +214,9 @@ mod tests {
             for value in [0, 1, 0xFF] {
                 let mut broken = file.clone();
                 broken[at] = value;
-                if let Ok(ole) = Ole::parse(broken) { for path in ole.paths().map(str::to_string).collect::<Vec<_>>() { ole.stream(&path); } }
+                if let Ok(ole) = Ole::parse(broken, "essai") { for path in ole.paths().map(str::to_string).collect::<Vec<_>>() { ole.stream(&path); } }
             }
         }
-        for n in [0, 8, 511, 512, 600, 1024] { assert!(Ole::parse(file[..n].to_vec()).is_err()); }
+        for n in [0, 8, 511, 512, 600, 1024] { assert!(Ole::parse(file[..n].to_vec(), "essai").is_err()); }
     }
 }
