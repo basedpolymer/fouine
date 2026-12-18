@@ -11,6 +11,7 @@ mod maintenance;
 mod morphology;
 mod name_channel_filter;
 mod name_prefix_search;
+mod ocr_requeue;
 mod p8_real_vocabulary;
 mod path_filter;
 mod query_parser;
