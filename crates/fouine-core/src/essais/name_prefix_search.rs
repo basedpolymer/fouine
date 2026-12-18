@@ -1,7 +1,7 @@
 //! `NamePrefixSearchTests.swift` : `nom:` cherche dans les noms seulement, `texte:` dans les
 //! pages sans que le nom compte.
 use super::*;
-use crate::query::search::{layers, probe_ctes, probes};
+use crate::query::search::probes;
 use std::collections::HashMap;
 
 fn corpus() -> (TempDb, i64, i64, i64) {
@@ -46,12 +46,9 @@ fn name_with_a_page_term_intersects() {
 #[test]
 fn body_prefix_turns_the_name_boost_and_the_banner_off() {
     let (db, _, cours, _) = corpus();
-    assert!(probe_ctes(&probes(&q("rapport azote"), 0)).contains("dn AS"));
+    assert!(probes(&q("rapport azote"), 0).name.is_some());
     let body = probes(&q("texte:rapport azote"), 0);
-    let sql = probe_ctes(&body);
-    assert!(!sql.contains("dn"), "{sql}");
-    let l = layers("m", &body, false);
-    assert!(!l.ctes.contains("dn") && !l.score.contains("dn"));
+    assert!(body.name.is_none() && body.each().all(|p| !p.3), "aucun bonus ne porte sur le document");
     assert!(find(&db, "rapport").name_matches.iter().any(|d| d.id == cours));
     let r = find(&db, "texte:rapport");
     assert!(r.name_matches.is_empty());
