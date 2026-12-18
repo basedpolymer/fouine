@@ -281,6 +281,7 @@ impl Store {
 
     /// Le même, pour des textes qu'on a sous la main. Rend le nombre de mots nouveaux.
     pub fn warm_vocabulary_with(&self, texts: &[String]) -> Result<usize> {
+        if texts.iter().all(|t| t.trim().is_empty()) { return Ok(0) }
         self.write(|c| harvest(c, texts.iter().map(|t| Ok(t.clone()))))
     }
 }
