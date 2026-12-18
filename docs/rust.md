@@ -28,7 +28,20 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Le verrou d'écriture ne bloque jamais une lecture ; une lecture ne crée jamais d'index.
 - Licences : pas de GPL ni d'AGPL liée au binaire (`mupdf`, caisse `pdfium`). PDFium passe par
   `pdfium-render`, sa bibliothèque est chargée à l'exécution.
-- PDFium se lit CARACTÈRE PAR CARACTÈRE : `text().all()` coupe des fins de ligne.
+- Scans (PP-OCRv6 small, exemple `lis` de `fouine-ocr`), 32 pages inventées scannées (rotation,
+  bruit, JPEG), sans compter les blancs : 0,13 % d'erreurs sur les lettres à 150 points par pouce et
+  réduction à 960 pour la détection, 0,9 à 1 s la page sur la carte, 7 s sur le processeur. 200 et
+  300 points font pire (0,17 et 0,28 %) ; 1 280 à 2 048 pour la détection, 0,11 % pour un quart de
+  temps en plus ; le modèle medium 0,10 % pour 2,4 fois le temps ; des lots de 16 ne vont pas plus
+  vite, de 32 échouent sur la carte. Réglages gardés.
+- Dessin des pages pour les scans : en couleurs (RVB), pas en gris ; une image se réduit à 4 096
+  pixels de côté (une page de PDF ou de DjVu à 150 points par pouce et 4 mégapixels, comme le Swift).
+- MacRoman se reconnaît au texte, sans l'attribut étendu du Mac ; titre et auteur d'une vidéo
+  enregistrée par un iPhone se lisent dans ses boîtes 3GPP, que ffprobe rend vides.
+- PDFium se lit CARACTÈRE PAR CARACTÈRE : `text().all()` coupe des fins de ligne. Il suit l'ordre
+  du document : une page en colonnes dessinée ligne à ligne en travers se relit colonne par colonne
+  d'après la place des lettres (les « segments » de PDFium ne la donnent pas). Des colonnes étroites
+  ou à moitié vides restent lues ligne à ligne : c'est un tableau.
 
 - **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet
@@ -40,15 +53,20 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 
 ## Lecture et passe
 
-- Langue : `whatlang` remplace `NLLanguageRecognizer`, avec les mêmes tranches (10, 50, 90 %, ou une
-  par groupe de pages), le même vote et les mêmes seuils. Sur l'index réel, 78 % des documents ont la
-  même langue que sous le Swift ; là où les mots-outils tranchent entre français et anglais, c'est la
-  version Rust qui a raison, dix fois sur onze. Sous 200 caractères, elle dit plus souvent `und`.
+- Langue : cld2 (Compact Language Detector 2, compilé avec la caisse), whatlang quand cld2 ne dit
+  rien, remplace `NLLanguageRecognizer`, avec les mêmes tranches (10, 50, 90 %, ou une par groupe de
+  pages) et le même vote, dès 20 caractères (40 avant). Choisi sur 10 600 textes étiquetés en 30
+  langues (traductions des programmes et pages de manuel du système) : juste à 99,5 % sur 400 à
+  1 500 caractères (whatlang et sa règle 96,0 %, lingua 99,8 %), 90,0 % sur 40 à 150 (69,2 % ;
+  lingua 94,3 %) ; 11 µs par texte, lingua 2,4 ms, 250 Mo de mémoire et 265 Mo de programme en
+  plus. Sur l'index réel, 79,0 % des documents ont la langue du Swift (78,3 % avec whatlang) ; là
+  où les mots-outils tranchent, le Swift n'a raison que 25 fois (50 avec whatlang) contre 467.
   Mesure : exemple `langues` de `fouine-index`.
 - `docs.err` porte les phrases du Swift : `extraction: …` pour un échec, le motif seul pour un refus,
   `file too large (N B)`, `unsupported format`.
 - Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du
-  suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre ;
+  suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre, sauf ses pages
+  sans texte, dessinées par `ddjvu` (lancé à part, jamais lié) pour les scans ;
   `--only` relit aussi un document en échec.
 - Parité prouvée par les essais du Swift, portés fichier par fichier (`fouine-extract/src/parite`,
   avec les mêmes données et les mêmes attentes). Écarts qu'ils gardent, voulus :
@@ -121,8 +139,12 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   que son texte promettait la liste entière).
 - `doctor` : une racine désactivée n'est pas une panne (sortie 0) ; l'agent est `fouined` sous
   systemd, et son journal celui de `journalctl --user -u fouined`.
-- `config set ocr.languages` refuse un code dont la langue n'est pas ISO 639-1 (le Swift
-  demandait à Vision ce que la machine lit).
+- `config set ocr.languages` refuse une langue que Cohere Transcribe 2 n'entend pas : ar, de, el,
+  en, es, fr, it, ja, ko, nl, pl, pt, vi, zh (`stt.cohere_v2.prompt.languages` de ses fichiers ; le
+  Swift demandait à Vision ce que la machine lit). Le modèle reconnaît lui-même la langue de chaque
+  enregistrement : la lui imposer (la première de la liste) n'a rien gagné en français, anglais ou
+  allemand, et a fait passer de 0 à 17,9 % d'erreurs sur des phrases courtes en espagnol (voix de
+  synthèse, exemple `ecoute` de `fouine-speech`).
 - `extract.jobs` plafonne à 4 comme `JobsCap`, avec des processus lecteurs (2 Go chacun au plus).
 - Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
   `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent

@@ -1,4 +1,4 @@
-//! Les outils externes qui ne sont pas toujours là (`bsdtar`, `ffmpeg`, `ffprobe`), et le motif de
+//! Les outils externes qui ne sont pas toujours là (`bsdtar`, `ffmpeg`, `ffprobe`, `ddjvu`), et le motif de
 //! saut qu'on écrit quand l'un manque. Un seul endroit : la lecture refuse sans l'outil, le parcours
 //! doit revenir sur ce refus dès qu'il apparaît, et `doctor` le dit.
 use std::path::{Path, PathBuf};
@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 pub const SEARCH_PATHS: [&str; 3] = ["/usr/bin", "/usr/local/bin", "/bin"];
 
 /// Ceux dont l'absence fait sauter des documents sans que rien d'autre ne le dise.
-pub const OPTIONAL: [(&str, &str); 3] = [
+pub const OPTIONAL: [(&str, &str); 4] = [
     ("bsdtar", "archives other than ZIP (cbr, cb7)"),
     ("ffprobe", "audio and video files"),
     ("ffmpeg", "the speech of recordings, and pictures in HEIC, AVIF or PSD"),
+    ("ddjvu", "DjVu pages without a text layer (djvulibre)"),
 ];
 
 /// `FOUINE_<OUTIL>` : chemin complet, pour une installation hors des dossiers du système.

@@ -16,3 +16,6 @@ fouine-extract.workspace = true
 oar-ocr = { version = "0.11.2", features = ["webgpu"] }
 image = { version = "0.25.10", default-features = false }
 serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
