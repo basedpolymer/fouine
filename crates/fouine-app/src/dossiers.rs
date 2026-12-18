@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 pub struct Dossier {
     pub id: i64, pub nom: String, pub chemin: String, pub docs: i64, pub attente: i64, pub refuses: i64,
-    /// Pourquoi il ne se lit pas en ce moment.
+    /// Pourquoi il ne se lit pas en ce moment : une clé du catalogue.
     pub souci: Option<&'static str>,
     /// Vrai : gardée par Fouine, donc retirable. Faux : écrite dans le `.fouineignore` du dossier.
     pub regles: Vec<(String, bool)>,
@@ -218,8 +218,8 @@ fn liste(s: &Store) -> Result<Vec<Dossier>> {
         let compte = |states| s.count_documents(&DocumentFilter { folder: Some(r.label.clone()), states, ..Default::default() });
         let souci = match parcours.probe(&r) {
             Ok(()) => None,
-            Err(FouineError::VolumeNotMounted { .. }) => Some("Son disque n’est pas branché. Ce qui en a été lu se cherche quand même."),
-            Err(_) => Some("Ce dossier a disparu ou ne se laisse pas lire."),
+            Err(FouineError::VolumeNotMounted { .. }) => Some(cle!("Its disk is not plugged in. What was read from it can still be searched.")),
+            Err(_) => Some(cle!("This folder is gone or cannot be read.")),
         };
         let (gardees, _) = StoredRules::decode(s.ignore_rules_json(r.id)?.as_deref());
         let toutes = IgnoreRules::load(chemin.as_deref().unwrap_or(Path::new("/dev/null")), &gardees);
@@ -235,10 +235,10 @@ fn liste(s: &Store) -> Result<Vec<Dossier>> {
 pub fn permis(p: &Path) -> std::result::Result<PathBuf, String> {
     policy::check(p).map_err(|_| {
         let nom = policy::display(p);
-        if !p.is_dir() { format!("{nom} est introuvable.") }
-        else if exclusions::is_secret_path(p, true) { format!("{nom} contient des clés ou des mots de passe : Fouine ne les lit jamais.") }
-        else if std::fs::read_dir(p).is_err() { format!("{nom} ne se laisse pas lire.") }
-        else { format!("{nom} est un dossier du système, sans documents.") }
+        if !p.is_dir() { t!("{name} cannot be found.", name = nom) }
+        else if exclusions::is_secret_path(p, true) { t!("{name} holds keys or passwords: Fouine never reads them.", name = nom) }
+        else if std::fs::read_dir(p).is_err() { t!("{name} cannot be read.", name = nom) }
+        else { t!("{name} is a system folder, with no documents in it.", name = nom) }
     })
 }
 

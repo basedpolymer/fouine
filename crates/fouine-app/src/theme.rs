@@ -17,7 +17,8 @@ pub struct Theme {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Choix { #[default] Systeme, Clair, Sombre, Noctalia }
 impl Choix {
-    pub const TOUS: [(Self, &'static str); 4] = [(Self::Systeme, "Système"), (Self::Clair, "Clair"), (Self::Sombre, "Sombre"), (Self::Noctalia, "Noctalia")];
+    /// Les noms sont des clés du catalogue.
+    pub const TOUS: [(Self, &'static str); 4] = [(Self::Systeme, cle!("System")), (Self::Clair, cle!("Light")), (Self::Sombre, cle!("Dark")), (Self::Noctalia, cle!("Noctalia colours"))];
     /// À côté de l'index : les essais, qui ont le leur, ne touchent pas au choix de Mathis.
     fn fichier() -> std::path::PathBuf { fouine_core::paths::database().with_extension("app.json") }
     pub fn lu() -> Self {

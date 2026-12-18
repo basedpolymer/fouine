@@ -1,4 +1,6 @@
 //! Fouine, l'application. `fouine-app [requête]`.
+#[macro_use]
+mod textes;
 mod dossiers;
 mod etat;
 mod moteur;

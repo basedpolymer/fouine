@@ -11,6 +11,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `vue.rs`, `reglages.rs` | l'écran ; l'accueil et les réglages |
 | `surligne.rs` | retrouver sur la page les mots que le moteur a marqués |
 | `theme.rs` | couleurs et caractères ; couleurs de Noctalia |
+| `textes.rs` | les textes de l'interface, traduits selon la langue du système |
 
 - **Mise à jour de l'index** : avec `fouined`, l'application ne lit rien elle-même. Dossiers, exclusions,
   passe et arrêt lui sont confiés, et `dossiers::suit` traduit l'état qu'il publie. Sans lui, elle fait
@@ -29,6 +30,16 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`).
 - **Noctalia** : la palette communautaire si c'est elle qui sert, sinon les couleurs que Noctalia
   écrit pour GTK 4, relues à l'ouverture des réglages.
+
+## Langues
+
+Le code écrit l'anglais ; `crates/fouine-app/textes/fr.po` (gettext) le traduit. La langue est celle du
+système, lue comme gettext (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`) ; les nombres suivent la région
+(`LC_NUMERIC`) : « 1 527 » en France même avec une interface anglaise. `LANGUAGE=fr fouine-app` force le
+français. Dans le code : `t!("Settings")`, `t!("Remove {name}?", name = x)`, `tn!(n, "{n} page", "{n} pages")`,
+`cle!("…")` pour une clé rangée dans une table. `cargo test -p fouine-app textes` refuse une clé non traduite,
+une clé morte, un texte affiché sans `t!`, une apostrophe droite ou une espace ordinaire avant « : ; ? ! ».
+Ajouter une langue : son `.po`, une ligne dans `textes.rs`.
 
 ## Voir sans écran
 

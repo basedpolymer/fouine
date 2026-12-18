@@ -1,0 +1,141 @@
+# Fouine, l’application : les textes en français.
+# La clé (msgid) est le texte anglais du code ; t!(), tn!() et cle!() la demandent (src/textes.rs).
+# Voix : tutoiement, comme la maquette. Typographie : ’, espace fine insécable (U+202F) avant : ; ? ! et dans « ».
+# Une section par fichier du code : deux personnes qui ajoutent des textes ne se marchent pas dessus.
+msgid ""
+msgstr ""
+"Project-Id-Version: fouine-app\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+# reglages.rs : premier lancement et réglages
+
+msgid "Never read, even inside a chosen folder: hidden files, caches, project dependencies, keys and passwords."
+msgstr "Jamais lus, même dans un dossier choisi : ce qui est caché, les caches, les dépendances de projets, les clés et les mots de passe."
+
+msgid "Your whole home folder"
+msgstr "Tout le dossier personnel"
+
+msgid "Which folders should Fouine read?"
+msgstr "Quels dossiers lire ?"
+
+msgid "Fouine reads your documents once, then finds any word in them, at the right page. Everything stays on this machine, and none of your files is changed."
+msgstr "Fouine lit tes documents une fois, puis y retrouve n’importe quel mot, à la page. Tout reste sur cette machine, et aucun de tes fichiers n’est modifié."
+
+msgid "Read these folders"
+msgstr "Lire ces dossiers"
+
+msgid "Choose another folder…"
+msgstr "Choisir un autre dossier…"
+
+msgid "Folders read"
+msgstr "Dossiers lus"
+
+msgid "Add a folder…"
+msgstr "Ajouter un dossier…"
+
+msgid "Update now"
+msgstr "Mettre à jour maintenant"
+
+msgid "Appearance"
+msgstr "Apparence"
+
+msgid "Settings"
+msgstr "Réglages"
+
+msgid "Close"
+msgstr "Fermer"
+
+msgid "Automatic updates are on: the index follows your files, even when Fouine is closed."
+msgstr "La mise à jour automatique est en marche : l’index suit tes fichiers, même Fouine fermée."
+
+msgid "Automatic updates are off: the index is updated when Fouine starts. To have it follow your files at all times:"
+msgstr "La mise à jour automatique est arrêtée : l’index se met à jour au lancement de Fouine. Pour qu’il suive tes fichiers en continu :"
+
+msgid "Copy"
+msgstr "Copier"
+
+msgid "Command copied."
+msgstr "Commande copiée."
+
+msgid "{n} document"
+msgid_plural "{n} documents"
+msgstr[0] "{n} document"
+msgstr[1] "{n} documents"
+
+msgid "{n} to read"
+msgid_plural "{n} to read"
+msgstr[0] "{n} à lire"
+msgstr[1] "{n} à lire"
+
+msgid "{n} without readable text"
+msgid_plural "{n} without readable text"
+msgstr[0] "{n} sans texte lisible"
+msgstr[1] "{n} sans texte lisible"
+
+msgid "Exclusions"
+msgstr "Exclusions"
+
+msgid "{n} exclusion"
+msgid_plural "{n} exclusions"
+msgstr[0] "{n} exclusion"
+msgstr[1] "{n} exclusions"
+
+msgid "Remove"
+msgstr "Retirer"
+
+msgid "Fouine forgets this folder; your files stay where they are."
+msgstr "Fouine oublie ce dossier ; tes fichiers restent en place."
+
+msgid "Keep"
+msgstr "Garder"
+
+msgid "Stop excluding {rule}"
+msgstr "Ne plus exclure {rule}"
+
+msgid "New exclusion"
+msgstr "Nouvelle exclusion"
+
+msgid "Archives/   *.log   draft.txt"
+msgstr "Archives/   *.log   brouillon.txt"
+
+msgid "Exclude"
+msgstr "Exclure"
+
+msgid "A folder ends with “/”, and “*” stands for anything. What is excluded leaves the index, not your disk."
+msgstr "Un dossier finit par « / », et « * » remplace n’importe quoi. Ce qui est exclu quitte l’index, pas ton disque."
+
+msgid "System"
+msgstr "Système"
+
+msgid "Light"
+msgstr "Clair"
+
+msgid "Dark"
+msgstr "Sombre"
+
+msgid "Noctalia colours"
+msgstr "Couleurs Noctalia"
+
+# dossiers.rs : les dossiers lus
+
+msgid "Its disk is not plugged in. What was read from it can still be searched."
+msgstr "Son disque n’est pas branché. Ce qui en a été lu se cherche quand même."
+
+msgid "This folder is gone or cannot be read."
+msgstr "Ce dossier a disparu ou ne se laisse pas lire."
+
+msgid "{name} cannot be found."
+msgstr "{name} est introuvable."
+
+msgid "{name} holds keys or passwords: Fouine never reads them."
+msgstr "{name} contient des clés ou des mots de passe : Fouine ne les lit jamais."
+
+msgid "{name} cannot be read."
+msgstr "{name} ne se laisse pas lire."
+
+msgid "{name} is a system folder, with no documents in it."
+msgstr "{name} est un dossier du système, sans documents."
