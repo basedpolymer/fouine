@@ -4,7 +4,7 @@ use crate::{ExtractOptions, date, paginate, tool};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{ffi::OsStr, path::Path};
+use std::{ffi::OsStr, path::{Path, PathBuf}, sync::OnceLock};
 
 pub const EXTENSIONS: &[&str] = &[
     "mp3", "m4a", "m4b", "aac", "wav", "aiff", "aif", "flac", "caf", "ogg", "oga", "opus", "mp4", "m4v", "mov", "avi", "mkv", "wmv", "webm",
@@ -61,7 +61,8 @@ fn ffprobe(path: &Path) -> Result<Value> {
 pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let root = ffprobe(path)?;
     let (text, mut meta) = describe(&root);
-    let to_hear = if o.transcribe_minutes > 0 { to_hear(media(&root), o.transcribe_minutes) } else { Err(String::new()) };
+    let to_hear = if o.transcribe_minutes == 0 { Err(String::new()) }
+        else if let Some(why) = music(path, &root) { Err(why.into()) } else { to_hear(media(&root), o.transcribe_minutes) };
     // Une durée ou l'heure d'une caméra, seules, ne se cherchent pas.
     if let (true, Err(why)) = (text.is_empty(), &to_hear) {
         return Err(FouineError::Skipped(if why.is_empty() { "no metadata".into() } else { format!("no metadata ({why})") }));
@@ -84,12 +85,47 @@ fn to_hear(m: Media, max_minutes: u32) -> std::result::Result<u32, String> {
     Ok(windows(m.seconds))
 }
 
-fn describe(root: &Value) -> (String, DocMeta) {
-    // Ogg range ses balises dans la piste ; la casse des noms varie d'un conteneur à l'autre.
+/// La musique ne s'écoute pas : ce qui est rangé dans le dossier Musique, et les pistes qui disent
+/// leur album ou leur artiste. Un livre audio, un podcast ou un mémo vocal parlent, eux.
+fn music(path: &Path, root: &Value) -> Option<&'static str> {
+    let tag = tags(root);
+    let genre = tag(&["genre"]).unwrap_or_default().to_lowercase();
+    let spoken = ["podcast", "audiobook", "audio book", "livre audio", "speech", "spoken", "voice"].iter().any(|w| genre.contains(w));
+    if spoken || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4b")) { return None }
+    if music_folders().iter().any(|d| path.starts_with(d)) { return Some("music folder") }
+    tag(&["album", "artist", "album_artist"]).map(|_| "music (album or artist)")
+}
+
+/// Le dossier Musique du bureau (`XDG_MUSIC_DIR`, sinon `~/Music`), tel qu'écrit et tel qu'il est.
+fn music_folders() -> &'static [PathBuf] {
+    static FOLDERS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    FOLDERS.get_or_init(|| {
+        let home = fouine_core::paths::home();
+        let config = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map_or_else(|| home.join(".config"), PathBuf::from);
+        let named = std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
+        let dir = user_dir(&named, "MUSIC", &home).unwrap_or_else(|| home.join("Music"));
+        // Un dossier désactivé vaut le dossier personnel : rien n'y serait plus transcrit.
+        if dir == home || dir.parent().is_none() { return vec![] }
+        dir.canonicalize().ok().filter(|real| *real != dir).into_iter().chain([dir]).collect()
+    })
+}
+
+/// `XDG_<KEY>_DIR="$HOME/…"` de `user-dirs.dirs`.
+fn user_dir(named: &str, key: &str, home: &Path) -> Option<PathBuf> {
+    let v = named.lines().find_map(|l| l.trim().strip_prefix("XDG_")?.strip_prefix(key)?.strip_prefix("_DIR="))?.trim().trim_matches('"');
+    Some(match v.strip_prefix("$HOME") { Some(rest) => home.join(rest.trim_start_matches('/')), None => PathBuf::from(v) })
+}
+
+/// Une balise, quel que soit le conteneur : Ogg les range dans la piste, et la casse des noms varie.
+fn tags<'a>(root: &'a Value) -> impl Fn(&[&str]) -> Option<&'a str> {
     let tables: Vec<&Value> = std::iter::once(&root["format"]["tags"]).chain(root["streams"].as_array().into_iter().flatten().map(|s| &s["tags"])).collect();
-    let tag = |names: &[&str]| names.iter().find_map(|name| tables.iter().find_map(|t| t.as_object()?.iter()
+    move |names: &[&str]| names.iter().find_map(|name| tables.iter().find_map(|t| t.as_object()?.iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name) || *name == "lyrics" && k.to_lowercase().starts_with("lyrics-"))
-        .and_then(|(_, v)| v.as_str()).map(str::trim).filter(|v| !v.is_empty())));
+        .and_then(|(_, v)| v.as_str()).map(str::trim).filter(|v| !v.is_empty())))
+}
+
+fn describe(root: &Value) -> (String, DocMeta) {
+    let tag = tags(root);
     let mut lines: Vec<String> = LABELS.iter().filter_map(|(label, names)| Some(format!("{label}: {}", tag(names)?))).collect();
     let chapters: Vec<String> = root["chapters"].as_array().into_iter().flatten()
         .filter_map(|c| Some(format!("[{}] {}", timestamp(seconds(&c["start_time"])?), c["tags"]["title"].as_str().map(str::trim).filter(|t| !t.is_empty())?))).collect();
@@ -116,6 +152,22 @@ mod tests {
         for (s, audio, why) in [(60.0, false, "no audio"), (0.0, true, "unknown"), (3601.0, true, "longer than 60 min"), (0.4, true, "no speech")] {
             assert!(m(s, audio).unwrap_err().starts_with(why));
         }
+    }
+    #[test]
+    fn la_musique_ne_s_ecoute_pas() {
+        let with = |tags: Value| serde_json::json!({ "format": { "tags": tags } });
+        let p = Path::new("/ailleurs/piste.mp3");
+        assert_eq!(music(p, &with(serde_json::json!({ "ALBUM": "Disque" }))), Some("music (album or artist)"));
+        assert_eq!(music(p, &serde_json::json!({ "format": {}, "streams": [{ "tags": { "artist": "Groupe" } }] })), Some("music (album or artist)"));
+        assert_eq!(music(p, &with(serde_json::json!({ "title": "Réunion", "artist": " " }))), None);
+        // Ce qui parle s'écoute, même avec un artiste.
+        assert_eq!(music(p, &with(serde_json::json!({ "artist": "Une radio", "genre": "Podcast" }))), None);
+        assert_eq!(music(Path::new("/ailleurs/livre.M4B"), &with(serde_json::json!({ "album": "Tome 1" }))), None);
+        let named = "# xdg-user-dirs\nXDG_MUSIC_DIR=\"$HOME/Musique\"\nXDG_VIDEOS_DIR=\"/data/films\"\n";
+        let home = Path::new("/home/a");
+        assert_eq!(user_dir(named, "MUSIC", home), Some("/home/a/Musique".into()));
+        assert_eq!(user_dir(named, "VIDEOS", home), Some("/data/films".into()));
+        assert_eq!(user_dir(named, "DOCUMENTS", home), None);
     }
     #[test]
     fn balises_et_chapitres() {
