@@ -23,7 +23,7 @@ while True:
     q = get()
     if q['width'] == 310: put({'Err': 'unreadable image'}); continue
     if q['width'] == 320: os.abort()
-    text = 'Le polymère ' + WORDS[q['height'] - 300] + ' cristallise lentement'
+    text = 'Le polymère ' + WORDS[q['height'] - 300] + ' cristallise lentement dans la solution, et les chercheurs mesurent sa température avec patience.'
     put({'Ok': [{'text': text, 'x': 0.1, 'y': 0.8, 'w': 0.8, 'h': 0.05, 'confidence': 0.9}]})
 ";
 
@@ -177,4 +177,21 @@ fn un_document_seul_et_une_racine_d_abord() {
     assert_eq!(queue(), before.split(' ').filter(|p| !p.starts_with(&format!("{e}/"))).collect::<Vec<_>>().join(" "));
     let s = b.run(&RecognitionOptions { first: Some("nulle-part".into()), ..options() });
     assert_eq!((s.counters.pages, s.left), (2, 0));
+}
+
+/// Un scan sans langue (« und ») dont une page est lue attend la sienne ; elle se rattrape en fin de
+/// passe, pas quand la passe est arrêtée.
+#[test]
+fn la_langue_d_un_scan_se_rattrape() {
+    let b = bench();
+    b.scan("D/a.tif", &[(OK, 300)]);
+    b.scan("E/b.tif", &[(OK, 301)]);
+    assert_eq!(b.doc("D/a.tif").record.lang.as_deref(), Some("und"));
+    let stopped = AtomicUsize::new(0);
+    let one = RecognitionOptions { jobs: 1, only: Some(b.doc("D/a.tif").id), ..options() };
+    let s = b.run_with(&one, &|| stopped.load(Ordering::Relaxed) > 0, &mut |e| if let RecognitionEvent::Done { .. } = e { stopped.fetch_add(1, Ordering::Relaxed); });
+    assert_eq!((s.counters.pages, s.left), (1, 1));
+    assert_eq!(b.doc("D/a.tif").record.lang, None, "arrêtée : la langue attend");
+    b.run(&options());
+    assert_eq!([b.doc("D/a.tif").record.lang, b.doc("E/b.tif").record.lang], [Some("fr".into()), Some("fr".into())]);
 }
