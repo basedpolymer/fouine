@@ -3,6 +3,7 @@ use fouine_core::PageText;
 use whatlang::Lang;
 
 const SAMPLE: usize = 4_000;
+const SLICES: usize = 3;
 const MIN_CHARS: usize = 40;
 const MIN_CONFIDENCE: f64 = 0.5;
 const COMMON: [Lang; 7] = [Lang::Fra, Lang::Eng, Lang::Deu, Lang::Spa, Lang::Ita, Lang::Por, Lang::Nld];
@@ -15,18 +16,8 @@ const HEADER_LINES: usize = 40;
 /// une page de garde ou un en-tête, dans une autre langue que le texte. Une égalité ne
 /// tranche rien.
 pub fn detect_language(pages: &[PageText]) -> String {
-    let mut pages: Vec<&PageText> = pages.iter().collect();
-    pages.sort_by_key(|p| p.page);
-    let Some(first) = pages.first() else { return "und".into() };
-    let head = without_mail_headers(&first.text);
-    let texts: Vec<&str> = std::iter::once(head.as_str()).chain(pages[1..].iter().map(|p| p.text.as_str())).collect();
-    let lengths: Vec<usize> = texts.iter().map(|t| t.chars().count() + 1).collect();
-    let total: usize = lengths.iter().sum();
-    let (starts, want) = if total <= SAMPLE { (vec![0], total) }
-        else if total <= 3 * SAMPLE { (vec![(total - SAMPLE) / 2], SAMPLE) }
-        else { ([1, 5, 9].map(|t| (total * t / 10).min(total - SAMPLE / 3)).to_vec(), SAMPLE / 3) };
     let mut votes: Vec<(&'static str, usize)> = Vec::new();
-    for lang in starts.into_iter().filter_map(|s| hypothesis(&window(&texts, &lengths, s, want, total))) {
+    for lang in sample(pages).iter().filter_map(|s| hypothesis(s)) {
         match votes.iter_mut().find(|v| v.0 == lang) { Some(v) => v.1 += 1, None => votes.push((lang, 1)) }
     }
     let best = votes.iter().map(|v| v.1).max().unwrap_or(0);
@@ -34,25 +25,61 @@ pub fn detect_language(pages: &[PageText]) -> String {
     match (winners.next(), winners.next()) { (Some(v), None) => v.0.into(), _ => "und".into() }
 }
 
-/// `want` caractères à partir de `start`, sans les mots coupés aux bords.
-fn window(texts: &[&str], lengths: &[usize], start: usize, want: usize, total: usize) -> String {
-    let (mut out, mut cursor, end) = (String::new(), 0, start + want);
-    for (text, len) in texts.iter().zip(lengths) {
-        if cursor >= end { break; }
-        if cursor + len > start {
-            out.extend(text.chars().skip(start.saturating_sub(cursor)).take(end - cursor.max(start)));
-            out.push('\n');
-        }
-        cursor += len;
+/// Les tranches qui votent. Des pages en deux ou trois groupes séparés (le rattrapage n'en lit
+/// que trois régions) : une tranche au milieu de chaque groupe. Sinon, sur le texte entier : tout
+/// s'il est court, son milieu s'il est moyen, trois tranches s'il est long.
+fn sample(pages: &[PageText]) -> Vec<String> {
+    let mut pages: Vec<&PageText> = pages.iter().collect();
+    pages.sort_by_key(|p| p.page);
+    let mut groups: Vec<Vec<&str>> = Vec::new();
+    for (i, p) in pages.iter().enumerate() {
+        match groups.last_mut() { Some(g) if pages[i - 1].page + 1 == p.page => g.push(&p.text), _ => groups.push(vec![&p.text]) }
+    }
+    let mut texts: Vec<String> = groups.iter().map(|g| g.join("\n")).collect();
+    let Some(first) = texts.first_mut() else { return vec![] };
+    *first = without_mail_headers(first);
+    let lengths: Vec<usize> = texts.iter().map(|t| t.chars().count()).collect();
+    if (2..=SLICES).contains(&texts.len()) {
+        return texts.iter().zip(&lengths).map(|(t, n)| {
+            let want = (*n).min(SAMPLE / SLICES);
+            window(std::slice::from_ref(t), &[*n], (n - want) / 2, want, *n)
+        }).filter(|s| !s.is_empty()).collect();
+    }
+    // Le « \n » entre deux groupes compte dans les décalages.
+    let total = lengths.iter().sum::<usize>() + lengths.len().saturating_sub(1);
+    if total <= SAMPLE { return Some(window(&texts, &lengths, 0, total, total)).filter(|s| !s.is_empty()).into_iter().collect() }
+    if total <= SLICES * SAMPLE { return vec![window(&texts, &lengths, (total - SAMPLE) / 2, SAMPLE, total)] }
+    let want = SAMPLE / SLICES;
+    [0.10, 0.50, 0.90].iter().map(|r| window(&texts, &lengths, ((total as f64 * r) as usize).min(total - want), want, total))
+        .filter(|s| !s.is_empty()).collect()
+}
+
+/// `want` caractères à partir du décalage `start`, sans traverser d'autres pages que celles
+/// concernées, et sans les mots coupés aux bords.
+fn window(texts: &[String], lengths: &[usize], start: usize, want: usize, total: usize) -> String {
+    if want == 0 { return String::new() }
+    let end = total.min(start + want);
+    let (mut out, mut cursor) = (String::new(), 0);
+    for (text, count) in texts.iter().zip(lengths) {
+        let page = cursor;
+        cursor += count + 1;
+        if page + count <= start { continue }
+        if page >= end { break }
+        let (from, to) = (start.saturating_sub(page), (*count).min(end - page));
+        if from >= to { continue }
+        if !out.is_empty() { out.push('\n'); }
+        out.extend(text.chars().skip(from).take(to - from));
     }
     let mut slice = out.as_str();
-    if start > 0 { slice = slice.split_once(char::is_whitespace).map_or(slice, |(_, r)| r); }
-    if end < total { slice = slice.trim_end().rsplit_once(char::is_whitespace).map_or(slice, |(l, _)| l); }
+    if start > 0 && let Some(n) = slice.find(char::is_whitespace) { slice = &slice[n..]; }
+    if end < total && let Some(n) = slice.rfind(char::is_whitespace) { slice = &slice[..n]; }
     slice.trim().into()
 }
 
 fn hypothesis(sample: &str) -> Option<&'static str> {
-    if sample.chars().filter(|c| c.is_alphabetic()).count() < MIN_CHARS { return None; }
+    let sample: String = sample.chars().take(SAMPLE).collect();
+    let sample = sample.trim();
+    if sample.chars().count() < MIN_CHARS { return None; }
     let info = whatlang::detect(sample)?;
     // Un texte court hésite entre des langues voisines ; il suffit souvent d'écarter les plus rares.
     if info.confidence() < MIN_CONFIDENCE {
@@ -105,6 +132,14 @@ mod tests {
     fn les_en_tetes_ne_votent_pas() {
         let mail = format!("From: John Smith\nSubject: Weekly meeting about the house\nMessage-ID: abc\n\n{FR}");
         assert_eq!(detect_language(&pages(&[mail])), "fr");
+    }
+    #[test]
+    fn trois_groupes_trois_tranches() {
+        let at = |page, t: &str| PageText { page, text: t.repeat(30), source: PageSource::Native };
+        assert_eq!(detect_language(&[at(9, FR), at(10, FR), at(50, EN), at(90, FR)]), "fr");
+        // Deux groupes qui se contredisent : ni l'un ni l'autre, et jamais une troisième langue.
+        assert_eq!(detect_language(&[at(9, FR), at(50, EN)]), "und");
+        assert_eq!(sample(&[at(1, FR), at(7, EN)]).iter().map(|s| s.chars().count() <= SAMPLE / SLICES).collect::<Vec<_>>(), [true, true]);
     }
     #[test]
     fn chaque_langue_a_son_code() { for l in whatlang::Lang::all() { assert!(iso639_1(*l).is_some(), "{l:?}"); } }

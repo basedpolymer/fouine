@@ -568,48 +568,50 @@ fouine config set agent.ocrBudgetMinutes 30
 
 ## Notes from other applications
 
-`fouine sources` reads the notes of Apple Notes and Bear in their local SQLite
-database, strictly read-only (`mode=ro&immutable=1`: never a write, and never
-the app's own write-ahead log), and copies each one as a Markdown file under
-`~/Library/Application Support/Fouine/Sources/<App>/`. That folder becomes an
-ordinary indexed folder ("Notes", "Bear"), walked and indexed by the usual pass:
-there is no second indexing path, and nothing special at search time.
+`fouine sources` copies the flashcards of Anki, and on a Mac the notes of Apple
+Notes and Bear, as Markdown files into `sources/<App>/`, next to the index. That
+folder becomes an ordinary indexed folder ("Anki", "Notes", "Bear"), walked and
+indexed by the usual pass: there is no second indexing path, and nothing special
+at search time. The applications' own databases are never written.
 
-Anki is read the same way, with one difference. Anki keeps its newest cards in
-its write-ahead log for as long as it stays open, so Fouine first copies the
-collection and its log into a temporary folder of its own, then reads the copy.
-Nothing is ever written next to the collection, and Anki can stay open. Each
-profile under `~/Library/Application Support/Anki2/` is read. A deck becomes one
-Markdown file, and each note one page of it, so a search result points at a
-card. Decks nested with `::` become folders (`Chimie::Organique` →
-`Anki/Chimie/Organique.md`), and a deck of more than 2 000 notes is split into
-`Deck.md`, `Deck (2).md`, and so on. The text of each field is copied, with
-cloze deletions resolved to their answer. Hints, field names, tags, sounds and
-image-occlusion masks are not. Pictures are named in the file, one
-`<!-- fouine-image: name -->` line each, so that the app's preview can show them
-from Anki's `collection.media`. Those lines are removed from the indexed text, and no
-text recognition runs on the pictures. A note with no text (a picture alone) has
-nothing to search and is left out.
+Anki keeps its newest cards in its write-ahead log for as long as it stays open,
+so Fouine first copies the collection and its log into a private temporary
+folder, then reads the copy. Nothing is ever written next to the collection, and
+Anki can stay open. Every profile of the `Anki2` folder is read: `$ANKI_BASE`
+when it is set, otherwise `~/.local/share/Anki2`, or the Flatpak one
+(`~/.var/app/net.ankiweb.Anki/data/Anki2`), whichever was used last; on a Mac,
+`~/Library/Application Support/Anki2`. A deck becomes one Markdown file, and
+each note one page of it, so a search result points at a card. Decks nested
+with `::` become folders (`Chimie::Organique` → `Anki/Chimie/Organique.md`), and
+a deck of more than 2 000 notes is split into `Deck.md`, `Deck (2).md`, and so
+on. The text of each field is copied, with cloze deletions resolved to their
+answer. Hints, field names, tags, sounds and image-occlusion masks are not.
+Pictures are named in the file, one `<!-- fouine-image: name -->` line each, so
+that a preview can show them from Anki's `collection.media`. Those lines are
+removed from the indexed text, and no text recognition runs on the pictures. A
+note with no text (a picture alone) has nothing to search and is left out.
+
+Apple Notes and Bear are macOS applications: elsewhere they are listed as not
+available, and cannot be turned on. On a Mac they are read strictly read-only
+(`mode=ro&immutable=1`); Apple Notes needs Full Disk Access, and without it the
+command says what to do rather than reporting zero notes. Notes locked with a
+password are skipped.
 
 Notion and Craft cannot be read locally in a reliable way: export your pages as
-Markdown or HTML and add the export folder with `fouine root add`. Fouine can
-reopen a Notion page from the name of its export file.
-
-**Apple Notes needs Full Disk Access.** Without it, `NoteStore.sqlite` answers
-"authorization denied", and the command reports it with what to do, rather than
-reporting zero notes.
+Markdown or HTML and add the export folder with `fouine root add`.
 
 ### `fouine sources list [--json]`
 
-Each source: installed or not, on or off, access denied where that applies, and
-the number of notes currently copied (counted on disk, since a marker in the
-database could be wrong). For Anki, `notes` counts the notes across all deck
-files, and `store` is the `Anki2` folder that holds the profiles.
+Each source: available on this system or not, installed or not, on or off,
+access denied where that applies, and the number of notes currently copied
+(counted on disk, since a marker in the database could be wrong). For Anki,
+`notes` counts the notes across all deck files, and `store` is the `Anki2`
+folder that holds the profiles. `fouine sources` alone is the same list.
 
 ```json
-{ "sources": [ { "id": "notes", "name": "Apple Notes", "enabled": true,
+{ "sources": [ { "id": "anki", "name": "Anki", "enabled": true, "available": true,
                  "present": true, "access_denied": false, "notes": 128,
-                 "store": "/Users/…/NoteStore.sqlite" } ] }
+                 "store": "/home/…/.local/share/Anki2" } ] }
 ```
 
 ### `fouine sources enable <notes|bear|anki>`
@@ -617,14 +619,14 @@ files, and `store` is the `Anki2` folder that holds the profiles.
 Checks access, then writes the key (`sources.notes`, `sources.bear`,
 `sources.anki`) and copies the notes straight away, so the effect is visible at
 once. Run an indexing pass afterwards so that the written files enter the index
-(the background agent does it by itself).
+(`fouined` does it by itself when it runs).
 
-The order matters. An application that is absent, or that macOS refuses to let
-Fouine read, leaves the setting unchanged, and the command says so:
+The order matters. An application that is absent, unavailable on this system,
+or that cannot be read, leaves the setting unchanged, and the command says so:
 
 ```
-$ fouine sources enable bear ; echo $?
-fouine: Bear: not installed on this Mac (nothing to read). Setting left unchanged.
+$ fouine sources enable anki ; echo $?
+fouine: Anki: not installed on this computer (nothing to read). Setting left unchanged.
 1
 ```
 
@@ -636,8 +638,8 @@ nothing of the notes is left behind.
 ### `fouine sources sync`
 
 Copies the notes of the enabled sources again. The indexing pass already does
-this when it starts; this subcommand forces it without waiting. It prints one
-line per source; Anki counts decks rather than notes:
+this before it walks the folders; this subcommand forces it without waiting. It
+prints one line per source; Anki counts decks rather than notes:
 
 ```
 Anki: 42 deck(s) copied (3 written, 0 removed, 0 skipped)
@@ -648,7 +650,7 @@ read (access denied, unknown schema), with a message that says what to do. An
 unknown source name exits with 64.
 
 ```sh
-fouine sources enable notes && fouine index
+fouine sources enable anki && fouine index
 ```
 
 ---

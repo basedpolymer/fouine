@@ -35,6 +35,8 @@ mod xml;
 pub use date::parse as parse_date;
 pub use pdf::{check_pdfium, pdfium};
 pub use lang::detect_language;
+pub use html::{to_text as html_to_text, unescape as html_unescape};
+pub use plain::copied;
 pub use media::{EXTENSIONS as MEDIA_EXTENSIONS, Media, WINDOW, timestamp, windows};
 pub use paginate::{fold_typography, rejoin};
 pub use render::{Raster, render};

@@ -265,6 +265,7 @@ fn la_file_attend_son_modele_et_s_echange() {
     let (jsonl, png) = (jsonl.to_str().unwrap(), png.to_str().unwrap());
     assert!(b.ok(&["ocr", "export", "--pending", "--out", jsonl, "--render-png", png]).contains("2 PNG"));
     let mut lines: Vec<Value> = fs::read_to_string(jsonl).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["doc_id", "page", "prio", "rel_path", "vol_uuid"], "l'ordre du Swift");
     for (n, l) in lines.iter_mut().enumerate() {
         let line = |t: &str, c: f64| serde_json::json!({"t": t, "x": 0.1, "y": 0.8, "w": 0.5, "h": 0.1, "c": c});
         l["lines"] = serde_json::json!([line("la sublimation de l'iode violet", if n == 0 { 0.9 } else { 0.5 }), line("illisible", 0.1), {"t": "sans place"}]);
@@ -396,4 +397,24 @@ fn ouvrir_a_la_bonne_page() {
     assert_eq!(open("org.kde.okular.desktop", &[]), ["xdg-open", &path]);
     assert_eq!(open("x", &["--folder"])[1], b.home().join("Cours").to_str().unwrap());
     assert_eq!(b.refused(&["open", "/nulle/part"]).0, 64);
+}
+
+#[test]
+fn les_notes_d_autres_applications() {
+    let b = Bench::new();
+    b.put("docs/a.txt", TEXT);
+    b.ok(&["root", "add", b.home().join("docs").to_str().unwrap()]);
+    let list = b.json(&["sources", "list", "--json"]);
+    let ids: Vec<_> = list["sources"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["notes", "bear", "anki"]);
+    assert_eq!((&list["sources"][0]["available"], &list["sources"][2]["present"]), (&false.into(), &false.into()));
+    assert!(b.ok(&["sources"]).contains("not available on this system"));
+    for (name, says) in [("anki", "Anki: not installed on this computer"), ("notes", "Apple Notes: not available on this system")] {
+        let (code, why) = b.refused(&["sources", "enable", name]);
+        assert!(code == 1 && why.contains(says) && why.contains("Setting left unchanged."), "{name}: {code} {why}");
+    }
+    assert_eq!(b.json(&["config", "get", "sources.anki", "--json"])["value"], "false");
+    assert_eq!(b.refused(&["sources", "enable", "evernote"]).0, 64);
+    assert!(b.ok(&["sources", "sync"]).starts_with("no application source enabled"));
+    assert_eq!(b.ok(&["sources", "disable", "anki"]), "Anki: disabled, 0 copied note(s) deleted\n");
 }
