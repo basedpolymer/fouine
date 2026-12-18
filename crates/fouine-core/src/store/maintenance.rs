@@ -191,7 +191,7 @@ impl Store {
         Ok(DeepCheckReport {
             quick_check, page_count, page_size, freelist_count, journal_mode, doc_names,
             fts_integrity: if fts_details.iter().all(|d| d.1 == "ok") { "ok" } else { "failed" }.into(), fts_details,
-            fragmentation_pct: if page_count > 0 { (freelist_count as f64 / page_count as f64 * 1000.0).round() / 10.0 } else { 0.0 },
+            fragmentation_pct: if page_count > 0 { crate::rounded(freelist_count as f64 / page_count as f64 * 100.0, 1) } else { 0.0 },
             fragmentation_bytes: freelist_count * page_size,
             wal_bytes: std::fs::metadata(with_suffix(&self.path, "-wal")).map_or(0, |m| m.len()),
             steps, elapsed_ms: ms(start),

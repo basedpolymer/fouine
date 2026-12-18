@@ -27,6 +27,7 @@ mod typed_form_boost;
 mod search;
 mod settings;
 mod snippet_marker;
+mod status_json;
 mod store;
 
 use crate::store::testing;

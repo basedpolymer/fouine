@@ -131,7 +131,7 @@ impl Page {
         if !self.chapters.is_empty() { out["chapters"] = json!(self.chapters); }
         self.place.add_to(&mut out);
         if self.source != PageSource::Native { out["source"] = source_label(self.source).into(); }
-        if let Some(c) = self.ocr_confidence { out["ocr_confidence"] = ((c * 100.0).round() / 100.0).into(); }
+        if let Some(c) = self.ocr_confidence { out["ocr_confidence"] = crate::rounded(c, 2).into(); }
         if !self.has_text { out["note"] = MISSING.into(); }
         if let Some(n) = self.next_offset() { out["next_offset"] = n.into(); out["total_chars"] = self.total_chars.into(); }
         out
