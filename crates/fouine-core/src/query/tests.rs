@@ -244,3 +244,28 @@ fn le_carnet_survit_a_l_index() {
     assert_eq!(Store::open_read_only(&copy.path().join("copie.db")).unwrap().passages(None).unwrap().len(), 3);
 }
 
+
+/// Le balayage en tranches rend les mêmes pages, dans le même ordre, avec les mêmes scores
+/// (et les mêmes comptes) qu'un balayage d'un seul tenant.
+#[test]
+fn les_tranches_ne_changent_rien() {
+    let db = db();
+    // Le premier document passe le seuil de 500 pages : la lecture s'arrête à la coupe et passe
+    // aux tranches ; sans lui, une recherche reste une seule lecture.
+    db.doc("gros.pdf", &vec!["azote"; 520]);
+    let ids: Vec<i64> = (0..12).map(|i| db.doc(&format!("d{i}.pdf"), &[&"azote ".repeat(i + 1), "azotique carbone", &format!("azoture {}", if i % 3 == 0 { "zinc" } else { "fer" })])).collect();
+    let cut = |at: &[usize]| *db.scan_cuts.lock().unwrap() = Some((std::time::Instant::now(), at.iter().map(|&i| ids[i] * schema::PAGES_PER_DOC).collect()));
+    let seen = |q: &str| {
+        let r = db.search(&SearchQuery { limit: 50, ..query(q).unwrap() }).unwrap();
+        (r.total_pages, r.total_docs, r.hits.iter().map(|h| (h.doc_id, h.page, h.score.to_bits(), h.snippet.clone())).collect::<Vec<_>>())
+    };
+    for q in ["azot*", "azote", "azotique carbone", "azot* -zinc"] {
+        cut(&[]);
+        let whole = seen(q);
+        assert!(whole.0 > 0, "{q}");
+        for at in [&[3, 7, 10][..], &[1, 2, 11], &[6]] {
+            cut(at);
+            assert_eq!(seen(q), whole, "{q} {at:?}");
+        }
+    }
+}

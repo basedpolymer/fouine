@@ -57,6 +57,8 @@ pub struct Store {
     /// Chaque lecteur garde l'état du fichier vu à son ouverture immuable ; `None` : lecteur ordinaire.
     readers: Mutex<Vec<(Connection, Option<Stamp>)>>,
     lock: Arc<ExclusiveLock>,
+    /// Les coupes du balayage parallèle de la recherche, et quand elles ont été faites.
+    pub(crate) scan_cuts: Mutex<Option<(std::time::Instant, Vec<i64>)>>,
 }
 
 impl Store {
@@ -89,7 +91,7 @@ impl Store {
             }
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
-        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
+        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock, scan_cuts: Mutex::default() })
     }
 
     /// Ne crée JAMAIS rien : erreur si l'index n'existe pas. Une copie sans `-wal` ni `-shm` se lit
@@ -127,7 +129,7 @@ impl Store {
                 "{} is not a Fouine index (no schema_version in meta)", path.display())));
         }
         let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
-        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock })
+        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock, scan_cuts: Mutex::default() })
     }
 
     pub fn path(&self) -> &Path { &self.path }
