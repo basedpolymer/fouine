@@ -96,11 +96,29 @@ unsafe fn parts(api: &ffi::Fts5ExtensionApi, fts: *mut ffi::Fts5Context, db: *mu
             let (mut col, mut off) = (0, 0);
             ok(first(fts, i as c_int, &mut it, &mut col, &mut off))?;
             let mut n = 0.0;
-            while col >= 0 { n += 1.0; next(fts, &mut it, &mut col, &mut off); }
+            if col >= 0 && let Some(rest) = positions(it.a, it.b) { n = 1.0 + f64::from(rest) } else {
+                while col >= 0 { n += 1.0; next(fts, &mut it, &mut col, &mut off); }
+            }
             *f = n;
         }
         Ok(length(q, db, (api.xRowid.ok_or(ffi::SQLITE_MISUSE)?)(fts))? as f64)
     }
+}
+
+/// Les positions qui restent après la première : `Fts5PhraseIter` pointe dans la liste telle que
+/// FTS5 la stocke, une varint par position, et toute varint finit par un octet sous 0x80. Compter
+/// ces octets évite un appel par position (un mot présent partout en a des dizaines par page).
+/// `None` si la liste change de colonne (une varint 1) : alors `xPhraseNext`, qui sait la lire.
+unsafe fn positions(a: *const u8, b: *const u8) -> Option<u32> {
+    if a.is_null() || b <= a { return Some(0) }
+    let bytes = unsafe { std::slice::from_raw_parts(a, b.offset_from(a) as usize) };
+    let (mut n, mut start) = (0, true);
+    for &x in bytes {
+        if start && x == 1 { return None }
+        start = x < 0x80;
+        n += u32::from(start);
+    }
+    Some(n)
 }
 
 /// Le nombre de mots de la page : la somme des varints de sa ligne de `page_fts_docsize`, une par
@@ -222,6 +240,10 @@ mod tests {
                 .map(|i| words[(i * (d + 2) + p * 3 + i / 3) % words.len()]).collect::<Vec<_>>().join(" ")).collect();
             db.doc(&format!("d{d}.pdf"), &pages.iter().map(String::as_str).collect::<Vec<_>>());
         }
+        // Des positions loin les unes des autres : des varints de plusieurs octets.
+        let long: Vec<String> = (0..4).map(|k| (0..900).map(|i| if i % (150 + 40 * k) == 0 { "azote sel" } else { "de" })
+            .collect::<Vec<_>>().join(" ")).collect();
+        db.doc("long.pdf", &long.iter().map(String::as_str).collect::<Vec<_>>());
         for q in ["le", "le de", "azote", "\"oxyde de\"", "NEAR(acide base, 3)", "car*", "le NOT sel", "azote OR sel", "de le acide"] {
             let all: Vec<(i64, f64, f64)> = db.read(|c| Ok(c.prepare("SELECT rowid, bm25(page_fts), fouine_bm25(page_fts) FROM page_fts WHERE page_fts MATCH ?")?
                 .query_map([q], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?)).unwrap();
