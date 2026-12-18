@@ -132,8 +132,7 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Les scans s'appellent `ocr` partout : facette `source`, clé `pages_ocr` de `status --json`, ligne
   `pages` de `status` (le Swift disait `ocr_accurate`).
 - Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
-  `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent
-  pas (macOS).
+  `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` n'existent pas (macOS).
 - Une racine se juge à ce qu'elle se laisse lister ; aucun fichier n'est ouvert (le premier venu
   peut être un secret). Le Swift lisait un octet du premier fichier parce que TCC laisse lister
   `~/Documents` et en refuse les fichiers ; sous Linux, un fichier refusé se signale à son tour

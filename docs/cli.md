@@ -495,21 +495,12 @@ A boolean accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, and, for
 compatibility with databases written before the CLI moved to English,
 `oui`/`non` and `vrai`/`faux`.
 
-The `spotlight.*` and `sources.*` keys exist only in the macOS version: Linux
-has no Spotlight, and the notes `fouine sources` copies are those of macOS
-applications. A database brought over from a Mac keeps their rows, unread.
+The macOS version also has `spotlight.*` keys (what it hands to Spotlight's
+index): Linux has no Spotlight, and a database brought over from a Mac keeps
+their rows, unread.
 
-The three `spotlight.*` keys decide what Fouine hands to Spotlight's index:
-`enabled` (hand over or not), `all_documents` (everything, or only what
-Spotlight cannot read by itself) and `text_kb` (limit on the text handed over per
-document, cut on a page boundary). The app does the handover: `fouine index` and
-`fouine ocr` skip it and print `Spotlight: skipped, no bundle`, because a
-terminal command has no bundle identity. A fourth key, `spotlight.synced_at`, is
-in the settings table but not in `config list`: it is an internal marker, not a
-preference.
-
-The three `sources.*` keys turn on copying Apple Notes notes, Bear notes and
-Anki flashcards into Fouine's folder. They are off by default. Writing them by
+The three `sources.*` keys turn on copying Anki flashcards, and on a Mac Apple
+Notes and Bear notes, into Fouine's folder. They are off by default. Writing them by
 hand with `config set` works but copies nothing right away: the copy happens at
 the start of the next indexing pass, whereas the `enable` subcommand copies
 immediately.
