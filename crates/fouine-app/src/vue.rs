@@ -88,9 +88,11 @@ fn bas(s: &Etat, t: &Theme, l: f32) -> El {
 fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
     let boite = |e: El| e.key("panneau").radius(9.).padding(14.).fill(t.papier).border(1., t.trait_).shadow(8., 28., Color::BLACK.alpha(if t.sombre { 0.5 } else { 0.18 }));
     match p {
-        Panneau::Filtres => liste::filtres(s, t, boite(row())),
+        Panneau::Filtres => liste::filtres(s, t, boite(col())),
         Panneau::Citer => page::citer(s, t, boite(col())),
         Panneau::Reglages => reglages::panneau(s, t, boite(col()).padding(0.), fenetre),
+        Panneau::Recherches => liste::recherches(s, t, boite(col())),
+        Panneau::Tri => liste::tri(s, t, boite(col())),
     }
 }
 

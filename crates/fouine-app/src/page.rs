@@ -1,13 +1,30 @@
 //! La grande page : le document, ses pages, le plan du livre, citer.
 use crate::etat::{Etat, Panneau};
 use crate::lecture::ECART;
+use crate::code::{Genre, Langage, morceaux};
+use crate::markdown;
 use crate::moteur::{Contenu, Doc, Mise};
 use crate::theme::{self, Theme};
 use crate::vue::{barre, bouton, marques, message, milliers, mot};
 use rune::tok::TextStyle;
-use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Tx, col, el, positioned_text, row};
+use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Span, Tx, col, el, positioned_text, rich, row};
 
 const NOMS: f32 = 168.;
+
+/// Le code en nuances d'encre : la seule couleur de la page reste celle du surligneur.
+fn couleurs(texte: &str, l: &Langage, t: &Theme) -> Vec<Span> {
+    morceaux(texte, l).into_iter().map(|(r, g)| {
+        let s = Span::new(r.start, r.end);
+        match g {
+            Genre::MotCle | Genre::Balise => s.weight(700.),
+            Genre::Commentaire => s.color(t.doux).italic(),
+            Genre::Chaine => s.color(t.encre.mix(t.doux, 0.55)),
+            Genre::Cle => s.weight(600.),
+            Genre::Variable => s.italic(),
+            Genre::Nombre => s.color(t.encre.mix(t.doux, 0.3)),
+        }
+    }).collect()
+}
 
 pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let Some(d) = &s.lect.doc else { return col().key("droite").grow(1.).h_full() };
@@ -24,6 +41,14 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
         .children(d.chapitre(s.lect.page).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().key("chapitre").role("group")))
         .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu"))));
     if n > 0 { tete = tete.child(row().gap(4.).items_center().child(fleche("avant", "↑", "Passage précédent", -1)).child(mot(rang, theme::CORPS, t.doux)).child(fleche("apres", "↓", "Passage suivant", 1))); }
+    // Le mot cherché sur la page : Ctrl G va au suivant, dans l'ordre où on lit.
+    let (mots, ici) = s.occurrences_page(s.lect.page);
+    if mots > 0 {
+        let dit = format!("mot {} / {}", ici.map_or("–".into(), |k| milliers(k as i64 + 1)), milliers(mots as i64));
+        tete = tete.child(row().key("mots").role("button").label(format!("{dit} sur cette page")).focusable(true).px(6.).h(30.).items_center().radius(6.)
+            .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help("Mot suivant : Ctrl G ; précédent : Maj Ctrl G")
+            .child(mot(dit, theme::PETIT, t.doux)).on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
+    }
     tete = tete.child(bouton("garder", if large { "Garder ce passage" } else { "Garder" }, t).keeps_text_selection().on_press(|s: &mut Etat, tx: &mut Tx| s.garde(tx)))
         .child(bouton("citer", "Citer", t).on_press(|s: &mut Etat| s.bascule(Panneau::Citer)))
         .child(bouton("ouvrir", "Ouvrir", t).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
@@ -62,7 +87,9 @@ fn page_pdf(s: &Etat, i: usize, t: &Theme) -> El {
     if let Some(f) = s.lect.feuilles.get(&(i as u32 + 1)) {
         p = p.pixels(&f.image);
         if let Some(x) = &f.texte {
-            p = p.child(positioned_text(x).key(format!("t{i}")).w_full().h_full().selection_color(Color::srgb(0x3f7fbf).alpha(0.32)).text_highlights(marques(&f.marques, t.surligneur, None))
+            let mut m = marques(&f.marques, t.surligneur, None);
+            if let Some(k) = s.occurrences_page(i as u32 + 1).1 && let Some(o) = f.occurrences().get(k) && let Some(h) = m.get_mut(o.0) { h.ring = Some((Color::BLACK, 2.)); }
+            p = p.child(positioned_text(x).key(format!("t{i}")).w_full().h_full().selection_color(Color::srgb(0x3f7fbf).alpha(0.32)).text_highlights(m)
                 // Comme un feutre : l'encre reste noire sous la couleur.
                 .blend_mode(BlendMode::Multiply));
         }
@@ -77,26 +104,92 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     let (n, l) = (*n, s.largeur());
     let marge = (l * 0.1).clamp(22., 90.);
     let code = *mise == Mise::Code;
+    let langage = code.then(|| Langage::de(&d.ext)).flatten();
     let police = if code { theme::CODE } else { theme::LECTURE };
     let police = TextStyle { size: police.size * s.lect.zoom, line_height: police.line_height * s.lect.zoom, ..police };
     let mut f = papier(l, t).key(format!("f{i}")).px(marge).pt(marge * 0.75).pb(26.).gap(if code { 0. } else { 12. });
-    // Le premier mot touché porte une clé : c'est là que mène un saut vers cette page.
-    let mut cle = Some(format!("m{i}"));
-    f = f.children(blocs(texte, *mise).into_iter().enumerate().map(|(j, b)| {
-        let mut m = marques(&d.formes.dans(&b), t.surligneur, Some(t.sur));
-        if let Some(h) = m.first_mut() && let Some(c) = cle.take() { h.key = Some(c); }
-        mot(b, police, t.encre).key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32)).text_highlights(m)
-    }));
+    // Chaque mot touché porte une clé : c'est là que mènent un saut vers cette page et Ctrl G.
+    let (mut k, ici) = (0, s.occurrences_page(n).1);
+    let mut surligne = |b: &str| {
+        let mut m = marques(&d.formes.dans(b), t.surligneur, Some(t.sur));
+        for h in &mut m {
+            h.key = Some(format!("o{i}-{k}"));
+            if ici == Some(k) { h.ring = Some((t.encre, 2.)); }
+            k += 1;
+        }
+        m
+    };
+    let lisible = |e: El, j: usize| e.key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32));
+    if *mise == Mise::Markdown {
+        let mut j = 0;
+        let mut pose = |e: El, morceau: &str| { let m = surligne(morceau); j += 1; lisible(e, j).text_highlights(m) };
+        let faits: Vec<El> = markdown::blocs(texte).into_iter().map(|b| bloc_md(b, police, t, s.lect.zoom, &mut pose)).collect();
+        f = f.children(faits);
+    } else {
+        f = f.children(blocs(texte, *mise).into_iter().enumerate().map(|(j, b)| {
+            let m = surligne(&b);
+            let e = match &langage { Some(l) => rich(b.clone(), couleurs(&b, l, t)).font(police).color(t.encre), None => mot(b, police, t.encre) };
+            lisible(e, j).text_highlights(m)
+        }));
+    }
     if d.n > 1 { f = f.child(mot(d.lieu(n), theme::PETIT, t.doux).self_center().pt(16.)); }
     let ligne = IntersectionSpec::new().root("defile").root_margin([-s.lect.zone[1] * 0.3, 0., -s.lect.zone[1] * 0.69, 0.]);
     row().w_full().pb(ECART).justify_center().child(f.on_intersection(ligne, move |s: &mut Etat, e, tx| if e.is_intersecting { let t = tx.clock(); s.lit(n, t) }))
+}
+
+/// Un bloc Markdown, dans les caractères du livre ; le code en chasse fixe. `pose` donne à chaque
+/// morceau de texte sa clé et ses mots surlignés, dans l'ordre où `markdown::morceaux` les compte.
+fn bloc_md(b: markdown::Bloc, police: TextStyle, t: &Theme, zoom: f32, pose: &mut impl FnMut(El, &str) -> El) -> El {
+    use markdown::{Sorte, Style};
+    let spans: Vec<Span> = b.styles.iter().map(|(r, st)| {
+        let s = Span::new(r.start, r.end);
+        match st { Style::Gras => s.weight(700.), Style::Italique => s.italic(), Style::Code => s.mono().size(police.size * 0.85), Style::Lien => s.underline(t.doux) }
+    }).collect();
+    let tout = |s: Span| std::iter::once(s).chain(spans.iter().cloned()).collect::<Vec<_>>();
+    let mut texte = |p: TextStyle, spans: Vec<Span>| pose(rich(b.texte.clone(), spans).font(p).color(t.encre), &b.texte);
+    match &b.sorte {
+        Sorte::Titre(n) => {
+            let f = [1.6, 1.35, 1.17, 1.05, 1., 1.][(*n as usize - 1).min(5)];
+            let p = TextStyle { size: police.size * f, line_height: police.line_height * f, ..police };
+            col().w_full().pt(6.).child(texte(p, tout(Span::new(0, b.texte.len()).weight(700.))))
+        }
+        Sorte::Paragraphe => texte(police, spans.clone()),
+        Sorte::Puce(r) | Sorte::Numero(_, r) => {
+            let signe = match &b.sorte { Sorte::Numero(n, _) => format!("{n}."), _ => "•".into() };
+            row().w_full().pl(*r as f32 * 22. * zoom).gap(10. * zoom).child(mot(signe, police, t.doux)).child(col().grow(1.).min_w(0.).child(texte(police, spans.clone())))
+        }
+        Sorte::Citation => row().w_full().gap(14.).child(el().w(3.).self_stretch().radius(1.5).fill(t.trait_))
+            .child(col().grow(1.).min_w(0.).child(texte(police, tout(Span::new(0, b.texte.len()).italic())))),
+        Sorte::Code(langue) => {
+            let fixe = TextStyle { size: theme::CODE.size * zoom, line_height: theme::CODE.line_height * zoom, ..theme::CODE };
+            let gris = Langage::de(markdown::extension(langue)).map(|l| couleurs(&b.texte, &l, t)).unwrap_or_default();
+            col().w_full().padding(12.).radius(6.).fill(t.bureau.alpha(0.6)).child(texte(fixe, gris))
+        }
+        Sorte::Tableau => {
+            // Chaque colonne prend la largeur de sa plus longue case, dans des bornes raisonnables.
+            let rangees: Vec<Vec<&str>> = b.texte.lines().map(|r| r.split('\t').collect()).collect();
+            let n = rangees.iter().map(Vec::len).max().unwrap_or(1);
+            let larges: Vec<f32> = (0..n).map(|c| rangees.iter().filter_map(|r| r.get(c)).map(|x| x.chars().count()).max().unwrap_or(0).clamp(4, 40) as f32).collect();
+            let somme: f32 = larges.iter().sum();
+            let p = TextStyle { size: police.size * 0.9, line_height: police.line_height * 0.9, ..police };
+            col().w_full().children(rangees.iter().enumerate().map(|(r, cases)| {
+                let ligne = row().w_full().children(cases.iter().enumerate().map(|(c, x)| {
+                    let gras = if r == 0 { vec![Span::new(0, x.len()).weight(700.)] } else { vec![] };
+                    col().w_frac(larges[c] / somme).min_w(0.).px(8.).py(5.).child(pose(rich(x.to_string(), gras).font(p).color(t.encre), x))
+                }).collect::<Vec<_>>());
+                let ligne = if r == 0 { ligne.fill(t.bureau.alpha(0.6)) } else { ligne };
+                col().w_full().child(ligne).child(el().w_full().h(1.).fill(t.trait_))
+            }).collect::<Vec<_>>())
+        }
+        Sorte::Regle => el().w_full().h(1.).fill(t.trait_),
+    }
 }
 
 /// Les paragraphes d'une page. Un texte coupé à la largeur d'une page se recolle, sauf après une
 /// ligne courte (titre, vers, fin de paragraphe) et avant une liste.
 fn blocs(texte: &str, mise: Mise) -> Vec<String> {
     match mise {
-        Mise::Code => return vec![texte.trim_end().to_owned()],
+        Mise::Code | Mise::Markdown => return vec![texte.trim_end().to_owned()],
         Mise::Paragraphes => return texte.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
         Mise::Coupee => {}
     }

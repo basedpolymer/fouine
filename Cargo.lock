@@ -917,6 +917,7 @@ dependencies = [
  "fouine-extract",
  "fouine-index",
  "fouine-names",
+ "jiff",
  "pdfium-render",
  "rune",
  "rune-kit-core",

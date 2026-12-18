@@ -1,18 +1,25 @@
 //! Fouine, l'application. `fouine-app [requête]`.
 #[macro_use]
 mod textes;
+mod aide;
 mod apropos;
 mod carte;
+mod code;
 mod contenus;
 mod dossiers;
 mod etat;
+mod export;
 mod lecture;
+mod markdown;
 mod liste;
+mod memoire;
 mod moteur;
+mod occurrences;
 mod page;
 mod pdf;
 mod racines;
 mod recherche;
+mod resultats;
 mod reglages;
 mod sante;
 mod service;

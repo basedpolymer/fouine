@@ -1,48 +1,31 @@
 //! Les fils qui parlent à l'index. La vue poste une demande ; seule la dernière compte.
-use crate::surligne::{Formes, extrait};
+use crate::surligne::Formes;
 use fouine_core::{cite::{self, Reference}, open};
 use fouine_daemon::{Client, Request};
 use fouine_names::{Names, answer, path_for};
 use serde_json::Value;
-use fouine_core::query::{explain, grouping, place::Place};
-use fouine_core::{Chapter, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, OcrLine, Passage, SearchQuery, Store, volumes::Mounts};
+use crate::resultats::{self, Comptes, Demande, Tranche};
+use fouine_core::query::{explain, place::Place};
+use fouine_core::{Chapter, FouineError, OcrLine, Passage, SearchQuery, Store, volumes::Mounts};
+use std::sync::OnceLock;
 use std::collections::HashMap;
-use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Genre { Type, Dossier, Langue, Depuis }
-impl Genre {
-    pub fn nom(self) -> &'static str { match self { Self::Type => "Type", Self::Dossier => "Dossier", Self::Langue => "Langue", Self::Depuis => "Modifié" } }
-}
-pub type Filtre = (Genre, String);
-/// Libellé et âge en jours.
-pub const DEPUIS: [(&str, f64); 4] = [("depuis 7 jours", 7.), ("depuis 30 jours", 30.), ("depuis un an", 365.), ("depuis 5 ans", 1826.)];
-
-pub struct Groupe {
-    pub doc: i64, pub titre: String, pub ext: String, pub page: u32, pub lieu: String,
-    pub extrait: String, pub marques: Vec<Range<usize>>, pub pages: i64, pub copies: Vec<String>,
-}
-#[derive(Default)]
-pub struct Reponse {
-    pub groupes: Vec<Groupe>, pub noms: Vec<DocumentListing>, pub docs: i64, pub pages: i64, pub environ: bool,
-    pub elargie: Option<&'static str>, pub erreur: Option<String>, pub requete: Option<Arc<SearchQuery>>,
-    pub facettes: Vec<(Genre, Vec<(String, i64)>)>, pub ms: f64, pub vide: bool,
-    /// Les mêmes mots cherchés à nouveau parce que l'index a grandi : rien ne doit bouger sous les yeux.
-    pub suite: bool,
-}
 pub struct Ailleurs { pub chemin: PathBuf, pub nom: String, pub dossier: String, pub est_dossier: bool }
 pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec<(u32, Arc<str>)>, mise: Mise } }
 /// Comment les lignes du texte extrait se remettent en page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mise { Code, /// Une ligne, un paragraphe.
-    Paragraphes, /// Lignes coupées à la largeur d'une page.
+    Paragraphes, /// Du Markdown, mis en forme.
+    Markdown, /// Lignes coupées à la largeur d'une page.
     Coupee }
 pub struct Doc {
-    pub id: i64, pub titre: String, pub chemin: Option<PathBuf>, pub n: u32,
+    pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub n: u32,
     pub chapitres: Vec<Chapter>, pub touches: Vec<u32>, pub formes: Formes, pub etiquettes: HashMap<u32, String>,
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
+    /// Pourquoi la page ouverte est dans la liste.
+    pub pourquoi: Option<String>,
 }
 impl Doc {
     pub fn lieu(&self, page: u32) -> String {
@@ -73,17 +56,19 @@ impl<T> Boite<T> {
 }
 
 pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<SearchQuery>>, pub mots: Vec<String>,
+    /// La requête telle que tapée, et l'écart d'orthographe de la page trouvée : de quoi dire pourquoi.
+    pub tape: String, pub distance: u32,
     /// Son image ne se dessine pas : montrer le texte de l'index.
     pub texte: bool }
 pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64) }
-pub enum Nouvelle { Reponse(Reponse), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String),
+pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String),
     /// Des fichiers trouvés par leur nom, hors des documents lus, pour ces mots.
     Ailleurs(String, Vec<Ailleurs>),
     /// Les lignes reconnues d'une page scannée.
     Calque { doc: i64, page: u32, lignes: Vec<OcrLine> } }
 
 #[derive(Clone)]
-pub struct Moteur { recherche: Boite<(String, Vec<Filtre>, bool)>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
+pub struct Moteur { recherche: Boite<Demande>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
     dehors: std::sync::mpsc::Sender<Dehors> }
 
 /// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
@@ -94,7 +79,7 @@ impl Moteur {
         let (tx, rx) = std::sync::mpsc::channel();
         let (dehors, sortants) = std::sync::mpsc::channel::<Dehors>();
         let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
-        let m = Self { recherche: Boite::new(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
+        let m = Self { recherche: Boite::new(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
         let (b, e, d) = (m.noms.clone(), envoie.clone(), base.clone());
         fil("noms", move || {
             let mut noms = Noms::default();
@@ -132,10 +117,27 @@ impl Moteur {
         fil("recherche", move || {
             let mut store = None;
             loop {
-                let (texte, filtres, suite) = b.attend();
-                let r = lecteur(&mut store, &d).and_then(|s| cherche(s, &texte, &filtres, &|| b.perimee()));
-                match r { Ok(Some(r)) => e(Nouvelle::Reponse(Reponse { suite, ..r })), Ok(None) => {}, Err(x) => e(Nouvelle::Reponse(Reponse { erreur: Some(dit(&x)), suite, ..Default::default() })) }
+                let q = b.attend();
+                let perimee = || b.perimee();
+                match lecteur(&mut store, &d).and_then(|s| resultats::cherche(s, &q, &perimee)) {
+                    Ok(Some(t)) => {
+                        let faite = t.requete.clone().filter(|_| q.depart == 0 && !t.vide);
+                        e(Nouvelle::Tranche(t));
+                        // Les valeurs des filtres coûtent plusieurs requêtes : après les pages, jamais avant.
+                        if let Some(f) = faite && let Ok(Some(c)) = lecteur(&mut store, &d).and_then(|s| resultats::comptes(s, &q, &f, &perimee)) { e(Nouvelle::Comptes(c)); }
+                    }
+                    Ok(None) => {}
+                    Err(x) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
+                }
             }
+        });
+        let (v, d) = (m.vocabulaire.clone(), base.clone());
+        // Les mots de l'index, une fois : quelques secondes sur un gros index, puis tout en mémoire.
+        fil("vocabulaire", move || {
+            let mots = Store::open_read_only(&d).and_then(|s| s.top_vocabulary(60_000, 3)).unwrap_or_default();
+            let mut rangs: Vec<(String, usize)> = mots.into_iter().enumerate().map(|(i, m)| (m, i)).collect();
+            rangs.sort();
+            let _ = v.set(rangs);
         });
         let (b, e, d) = (m.ouvre.clone(), envoie.clone(), base.clone());
         fil("document", move || {
@@ -160,7 +162,16 @@ impl Moteur {
         });
         m
     }
-    pub fn cherche(&self, texte: &str, filtres: &[Filtre], suite: bool) { self.recherche.pose((texte.into(), filtres.to_vec(), suite)); }
+    pub fn cherche(&self, d: Demande) { self.recherche.pose(d); }
+    /// Les mots de l'index qui commencent comme `debut`, les plus fréquents d'abord.
+    pub fn suggestions(&self, debut: &str) -> Vec<String> {
+        let debut = fouine_core::text::fold(debut);
+        let Some(v) = self.vocabulaire.get().filter(|_| debut.chars().count() >= 2) else { return vec![] };
+        let i = v.partition_point(|m| m.0 < debut);
+        let mut trouves: Vec<&(String, usize)> = v[i..].iter().take_while(|m| m.0.starts_with(&debut)).filter(|m| m.0 != debut).take(400).collect();
+        trouves.sort_by_key(|m| m.1);
+        trouves.into_iter().take(8).map(|m| m.0.clone()).collect()
+    }
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
     pub fn noms(&self, mots: &str) { self.noms.pose(mots.into()); }
     pub fn dehors(&self, d: Dehors) { let _ = self.dehors.send(d); }
@@ -209,77 +220,6 @@ pub fn titre(rel: &str) -> String {
     nom.rsplit_once('.').filter(|(a, e)| !a.is_empty() && e.len() <= 5).map_or(nom, |x| x.0).replace('_', " ")
 }
 
-fn requete(texte: &str, filtres: &[Filtre]) -> fouine_core::Result<SearchQuery> {
-    let mut q = fouine_core::query(texte).map_err(|e| FouineError::Usage(e.to_string()))?;
-    (q.limit, q.snippet_words) = (120, 30);
-    q.snippet_markers = ("\u{1}".into(), "\u{2}".into());
-    for (g, v) in filtres {
-        match g {
-            Genre::Type => q.exts.push(v.clone()),
-            Genre::Dossier => q.folders.push(v.clone()),
-            Genre::Langue => q.langs.push(v.clone()),
-            Genre::Depuis => q.modified_after = DEPUIS.iter().find(|d| d.0 == v).map(|d| maintenant() - d.1 * 86400.),
-        }
-    }
-    Ok(q)
-}
-fn maintenant() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64()) }
-
-/// `None` : une frappe plus récente attend, celle-ci ne sert plus.
-fn cherche(s: &Store, texte: &str, filtres: &[Filtre], perimee: &dyn Fn() -> bool) -> fouine_core::Result<Option<Reponse>> {
-    if texte.trim().is_empty() { return recents(s, filtres).map(Some) }
-    let q = requete(texte, filtres)?;
-    let mut r = s.search(&q)?;
-    if perimee() { return Ok(None) }
-    let q = r.widened.take().map_or(q, |w| *w);
-    let copies = s.fold_copies(&mut r.hits)?;
-    let mut meilleures = HashMap::new();
-    for h in &r.hits { meilleures.entry(h.doc_id).or_insert(h); }
-    let cles: Vec<(i64, u32)> = meilleures.values().map(|h| (h.doc_id, h.page)).collect();
-    let (chapitres, etiquettes) = (s.chapter_titles(&cles)?, s.page_labels(&cles)?);
-    let comptes = s.matched_page_counts(&q)?;
-    let mut chemins = HashMap::new();
-    for id in copies.values().flatten() { if let Some(d) = s.doc_row(*id)? { chemins.insert(*id, format!("/{}", d.record.rel_path)); } }
-    let groupes = grouping::group(&r.hits).into_iter().map(|g| {
-        let h = meilleures[&g.doc_id];
-        let cle = (h.doc_id, h.page);
-        let ext = g.path.rsplit_once('.').map_or(String::new(), |e| e.1.to_lowercase());
-        let temps = h.source == fouine_core::PageSource::Transcript;
-        let seconde = if temps { fouine_core::query::place::time_in_snippet(&h.snippet, "\u{1}") } else { None };
-        let mut lieu = cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), seconde);
-        if let Some(c) = chapitres.get(&cle) { lieu = format!("{c}, {lieu}"); }
-        let (extrait, marques) = extrait(&h.snippet, '\u{1}', '\u{2}');
-        Groupe { doc: g.doc_id, titre: titre(&g.path), ext, page: h.page, lieu, extrait, marques,
-                 pages: comptes.get(&g.doc_id).copied().unwrap_or(g.hits.len() as i64),
-                 copies: copies.get(&g.doc_id).into_iter().flatten().filter_map(|c| chemins.remove(c)).collect() }
-    }).collect();
-    if perimee() { return Ok(None) }
-    let facettes = [(Genre::Type, FacetKey::Ext), (Genre::Dossier, FacetKey::Folder), (Genre::Langue, FacetKey::Lang)].into_iter()
-        .map(|(g, k)| {
-            // Un filtre posé ne doit pas cacher les autres valeurs de son genre.
-            let mut q = q.clone();
-            match g { Genre::Type => q.exts.clear(), Genre::Dossier => q.folders.clear(), _ => q.langs.clear() }
-            Ok((g, s.facets(&q, k)?.into_iter().filter(|f| !f.0.is_empty() && f.0 != "und").take(9).collect()))
-        }).collect::<fouine_core::Result<_>>()?;
-    Ok(Some(Reponse {
-        groupes, noms: std::mem::take(&mut r.name_matches), docs: r.total_docs, pages: r.total_pages, environ: r.totals_approximate,
-        elargie: if r.fuzzy_fallback { Some("Rien d’exact : voici les mots proches.") } else if r.quorum { Some("Peu de pages ont tous les mots : suivent celles qui en ont la plupart.") } else { None },
-        facettes, ms: r.elapsed_ms, requete: Some(Arc::new(q)), ..Default::default()
-    }))
-}
-
-fn recents(s: &Store, filtres: &[Filtre]) -> fouine_core::Result<Reponse> {
-    let un = |g| filtres.iter().find(|f| f.0 == g).map(|f| f.1.clone());
-    let f = DocumentFilter { folder: un(Genre::Dossier), ext: un(Genre::Type), ..Default::default() };
-    let groupes = s.list_documents(&f, DocumentOrder::Recent, 60, 0)?.into_iter().map(|d| Groupe {
-        doc: d.id, titre: titre(&d.rel_path), page: 1, extrait: String::new(), marques: vec![], pages: 0, copies: vec![],
-        lieu: if d.n_pages > 1 { format!("{}, {} pages", d.top_folder, d.n_pages) } else { d.top_folder.clone() }, ext: d.ext,
-    }).collect();
-    let facettes = vec![(Genre::Type, s.document_extensions(9)?.into_iter().map(|e| (e, 0)).collect()),
-                        (Genre::Dossier, s.roots()?.into_iter().filter_map(|r| r.label.into()).map(|l: String| (l, 0)).collect())];
-    Ok(Reponse { groupes, facettes, docs: s.stats()?.docs_total, vide: true, ..Default::default() })
-}
-
 fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let d = s.doc_row(o.doc)?.ok_or_else(|| FouineError::Usage("ce document n’est plus dans l’index".into()))?.record;
     let touches = match &o.requete { Some(q) => s.matched_pages(q, o.doc)?, None => vec![] };
@@ -299,16 +239,25 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let contenu = if pdf { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
         let e = d.ext.as_str();
-        Contenu::Texte { pages, mise: if CODE.contains(&e) { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
+        Contenu::Texte { pages, mise: if MARKDOWN.contains(&e) { Mise::Markdown } else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
     };
     Ok((Doc {
-        id: o.doc, titre: titre(&d.rel_path), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
+        id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
-        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree,
+        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, pourquoi: pourquoi(s, o, page)?,
     }, page))
 }
+/// Sur le texte entier de la page : sur un extrait, l'absence d'un mot ne prouverait rien.
+fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<String>> {
+    if o.tape.trim().is_empty() || o.requete.is_none() { return Ok(None) }
+    let mots = explain::words_of(&o.tape);
+    let Some((_, texte)) = s.page_texts(o.doc, page, 1)?.into_iter().find(|p| p.0 == page) else { return Ok(None) };
+    Ok(explain::explain(&mots, &texte, o.distance, explain::Evidence::WholePage).map(|e| crate::aide::pourquoi(&e)))
+}
+
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",
     "json", "toml", "yaml", "yml", "xml", "css", "scss", "sql", "ini", "conf", "csv", "tsv"];
+const MARKDOWN: [&str; 4] = ["md", "markdown", "mkd", "mdx"];
 const PARAGRAPHES: [&str; 14] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "xlsx", "xls", "ods", "ipynb"];
 
 /// Les mots tapés, pour surligner même ce que le moteur n'a pas marqué (titre, faute tolérée).

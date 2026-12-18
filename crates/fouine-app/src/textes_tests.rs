@@ -9,7 +9,8 @@ const PO: &str = include_str!("../textes/fr.po");
 /// Fichiers dont les textes ne passent pas encore par le catalogue : à vider au fil de leur traduction.
 /// Ce qui s'affiche tel quel dans toutes les langues.
 const SANS_LANGUE: &[&str] = &["Fouine", "fouine-app --quick", "Copyright © 2026 Mathis Demory"];
-const PAS_ENCORE: &[&str] = &["vue.rs", "etat.rs", "moteur.rs", "pdf.rs", "surligne.rs", "lecture.rs", "liste.rs", "page.rs", "recherche.rs"];
+const PAS_ENCORE: &[&str] = &["vue.rs", "etat.rs", "moteur.rs", "pdf.rs", "surligne.rs", "lecture.rs", "liste.rs", "page.rs", "recherche.rs",
+    "aide.rs", "code.rs", "export.rs", "markdown.rs", "memoire.rs", "occurrences.rs", "resultats.rs"];
 
 fn sources() -> Vec<(PathBuf, String)> {
     fn parcourt(d: &Path, out: &mut Vec<(PathBuf, String)>) {

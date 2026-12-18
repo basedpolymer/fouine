@@ -2,6 +2,7 @@
 use crate::etat::{Etat, Panneau};
 use crate::moteur::{Carnet, Contenu, Dehors, Doc, Mise};
 use crate::pdf::{Rendu, Texte, calque};
+use crate::occurrences::{Occurrence, ordre_de_lecture, pas};
 use crate::surligne::Formes;
 use fouine_core::{OcrLine, cite};
 use rune::{Pixels, PositionedText, Tx};
@@ -13,15 +14,26 @@ pub const ECART: f32 = 18.;
 const LARGEUR: f32 = 860.;
 
 pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub marques: Vec<Range<usize>>,
-    /// Haut de chaque octet du texte, en points depuis le haut de la page.
-    hauts: Vec<(u32, f32)> }
+    /// L'octet où commence chaque caractère visible, et sa boîte en points depuis le haut à gauche.
+    boites: Vec<(u32, [f32; 4])> }
 
 impl Feuille {
     fn pose(&mut self, (s, boites): Texte, taille: (f32, f32), formes: &Formes) {
         if s.is_empty() { return }
         self.marques = formes.dans(&s);
-        self.hauts = s.char_indices().zip(&boites).filter(|(_, b)| b[3] > 0.).map(|((i, _), b)| (i as u32, b[1])).collect();
+        self.boites = s.char_indices().zip(&boites).filter(|(_, b)| b[3] > 0.).map(|((i, _), b)| (i as u32, *b)).collect();
         self.texte = Some(PositionedText::new(s, boites).view_box(taille.0, taille.1));
+    }
+    /// Les mots surlignés dans l'ordre où on les lit : leur rang dans `marques`, et leur haut.
+    pub fn occurrences(&self) -> Vec<(usize, f32)> {
+        let v = self.marques.iter().enumerate().filter_map(|(n, m)| {
+            let b: Vec<&[f32; 4]> = self.boites.iter().filter(|(i, _)| m.contains(&(*i as usize))).map(|x| &x.1).collect();
+            let (x0, y0) = (b.iter().map(|b| b[0]).reduce(f32::min)?, b.iter().map(|b| b[1]).reduce(f32::min)?);
+            let (x1, y1) = (b.iter().map(|b| b[0] + b[2]).fold(x0, f32::max), b.iter().map(|b| b[1] + b[3]).fold(y0, f32::max));
+            // Le curseur compte depuis le bas de la page, comme PDF.
+            Some(Occurrence { rect: [x0 as f64, -y1 as f64, (x1 - x0) as f64, (y1 - y0) as f64], id: n })
+        }).collect();
+        ordre_de_lecture(v, 0).iter().map(|o| (o.id, -(o.rect[1] + o.rect[3]) as f32)).collect()
     }
 }
 /// Formats dont les pages sont celles de leur application.
@@ -42,12 +54,14 @@ pub struct Lecture {
     pub choisi: String,
     /// PDF qui ne se dessinent pas : leur texte les remplace.
     pub sans_image: HashSet<i64>,
+    /// L'occurrence où mène Ctrl G : sa page, et son rang dans l'ordre de lecture.
+    pub occurrence: Option<(u32, usize)>,
 }
 
 impl Default for Lecture {
     fn default() -> Self {
         Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], page: 1, zoom: 1., haut: 0., zone: [800., 700.],
-               echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new() }
+               echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None }
     }
 }
 
@@ -55,6 +69,7 @@ impl Etat {
     pub fn pose_doc(&mut self, d: Doc, page: u32, tx: &mut Tx) {
         let meme = self.lect.doc.as_ref().is_some_and(|a| a.id == d.id && matches!(a.contenu, Contenu::Pdf { .. }) && matches!(d.contenu, Contenu::Attente));
         self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);
+        self.lect.occurrence = None;
         self.lect.choisi.clear();
         if meme {
             // Une nouvelle requête sur le document déjà ouvert : seuls les mots changent.
@@ -92,7 +107,7 @@ impl Etat {
             }
             Rendu::Page { tour, page, largeur, hauteur, rgba, texte } if tour == self.lect.tour => {
                 let Some(Doc { contenu: Contenu::Pdf { tailles }, formes, .. }) = &self.lect.doc else { return };
-                let f = self.lect.feuilles.entry(page).or_insert_with(|| Feuille { image: Pixels::new(), texte: None, marques: vec![], hauts: vec![] });
+                let f = self.lect.feuilles.entry(page).or_insert_with(|| Feuille { image: Pixels::new(), texte: None, marques: vec![], boites: vec![] });
                 f.image.set(largeur, hauteur, rgba);
                 if let Some(t) = texte {
                     // Presque rien d'écrit : c'est sans doute un scan, dont l'index garde les lignes.
@@ -185,7 +200,7 @@ impl Etat {
             Contenu::Texte { pages, mise } => {
                 let i = self.rang(self.lect.page);
                 let loin = passage && pages.get(i).is_some_and(|(_, t)| self.hauteur_avant(t, *mise, &d.formes) > self.lect.zone[1] * 0.75);
-                if loin { tx.scroll_key_to(format!("p{i}/m{i}"), (self.lect.zone[1] * 0.3).round()) } else { tx.scroll_key_to(format!("p{i}"), 0.) }
+                if loin { tx.scroll_key_to(format!("p{i}/o{i}-0"), (self.lect.zone[1] * 0.3).round()) } else { tx.scroll_key_to(format!("p{i}"), 0.) }
             }
         }
     }
@@ -195,7 +210,7 @@ impl Etat {
         let Some(t) = &f.texte else { return };
         self.lect.attendu = None;
         let Some(m) = premiere(t.text(), &f.marques) else { return };
-        let Some(points) = f.hauts.iter().find(|(i, _)| *i as usize >= m.start).map(|x| x.1) else { return };
+        let Some(points) = f.boites.iter().find(|(i, _)| *i as usize >= m.start).map(|x| x.1[1]) else { return };
         let Some(Doc { contenu: Contenu::Pdf { tailles }, .. }) = &self.lect.doc else { return };
         let y = points * self.largeur() / tailles[page as usize - 1].0.max(1.);
         if y < self.lect.zone[1] * 0.75 { return }
@@ -215,6 +230,43 @@ impl Etat {
         // Le saut qu'on vient de demander fait foi tant que la mise en page se pose.
         if self.lect.vise.is_some_and(|v| quand - v.1 < 0.25) { return }
         self.lect.page = page;
+    }
+
+    /// Combien d'occurrences sur une page, et laquelle est la courante.
+    pub fn occurrences_page(&self, page: u32) -> (usize, Option<usize>) {
+        let Some(d) = &self.lect.doc else { return (0, None) };
+        let n = match &d.contenu {
+            Contenu::Pdf { .. } => self.lect.feuilles.get(&page).map_or(0, |f| f.marques.len()),
+            Contenu::Texte { pages, mise } => pages.get(self.rang(page)).filter(|p| p.0 == page).map_or(0, |p| match mise {
+                // Compté comme c'est dessiné : sans les adresses des liens ni les marques.
+                Mise::Markdown => crate::markdown::blocs(&p.1).iter().flat_map(|b| crate::markdown::morceaux(b).into_iter().map(|m| d.formes.dans(m).len()).collect::<Vec<_>>()).sum(),
+                _ => d.formes.dans(&p.1).len(),
+            }),
+            Contenu::Attente => 0,
+        };
+        (n, self.lect.occurrence.filter(|o| o.0 == page && o.1 < n).map(|o| o.1))
+    }
+    /// L'occurrence suivante de la page, dans l'ordre où on la lit ; après la dernière, la première.
+    /// Changer de page reste le rôle des flèches de passage.
+    pub fn occurrence(&mut self, sens: isize, tx: &mut Tx) {
+        let page = self.lect.page;
+        let (n, ici) = self.occurrences_page(page);
+        let Some(k) = pas(n, ici, sens) else { return self.dire("Aucun mot cherché sur cette page.".into(), tx) };
+        self.lect.occurrence = Some((page, k));
+        self.lect.vise = Some((page, tx.clock()));
+        self.lect.immobile = true;
+        let Some(d) = &self.lect.doc else { return };
+        match &d.contenu {
+            Contenu::Pdf { tailles } => {
+                let Some(y) = self.lect.feuilles.get(&page).and_then(|f| f.occurrences().get(k).map(|o| o.1)) else { return };
+                let y = y * self.largeur() / tailles[page as usize - 1].0.max(1.);
+                self.lect.haut = ((0..page as usize - 1).map(|i| self.taille(i)[1] + ECART).sum::<f32>() + y - self.lect.zone[1] * 0.3).max(0.).round();
+                tx.scroll_to_instant("defile", 0., self.lect.haut);
+                self.demande();
+            }
+            Contenu::Texte { .. } => { let i = self.rang(page); tx.scroll_key_to(format!("p{i}/o{i}-{k}"), (self.lect.zone[1] * 0.3).round()) }
+            Contenu::Attente => {}
+        }
     }
 
     pub fn saute(&mut self, pas: isize, tx: &mut Tx) {

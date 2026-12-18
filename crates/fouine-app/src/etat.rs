@@ -10,7 +10,7 @@ use crate::reglages::Reglages;
 use rune::{KeyEvent, Tx};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panneau { Filtres, Citer, Reglages }
+pub enum Panneau { Filtres, Citer, Reglages, Recherches, Tri }
 
 pub struct Etat {
     pub moteur: Moteur, pub pdf: File,

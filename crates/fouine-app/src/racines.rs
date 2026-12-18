@@ -2,7 +2,7 @@
 //! dossier déposé sur la fenêtre.
 use crate::dossiers::{self, Dossier, Ordre};
 use crate::etat::Etat;
-use crate::moteur::Genre;
+use crate::resultats::Genre;
 use crate::reglages::{aide, case, plein, titre};
 use crate::sante::Souci;
 use crate::textes::texte;
