@@ -245,6 +245,12 @@ impl Store {
     }
 }
 
+/// Par la clé primaire de `page_src` : `(doc_id * 100000 + page) IN (…)` la balaierait toute.
+pub(crate) fn page_meta_sql(keys: &[(i64, u32)]) -> String {
+    let values = keys.iter().map(|(d, p)| format!("({d},{p})")).collect::<Vec<_>>().join(",");
+    format!("SELECT doc_id, page, src, engine, conf FROM page_src WHERE (doc_id, page) IN (VALUES {values})")
+}
+
 /// Une page lue ou entendue ; `text` vide : rien à indexer.
 struct Recognized<'a> { text: &'a str, source: PageSource, engine: OcrEngineId, revision: &'a str, confidence: Option<f64>, layout: Vec<u8> }
 
@@ -270,9 +276,7 @@ fn complete(c: &Connection, doc_id: i64, page: u32, r: &Recognized) -> Result<()
 
 pub(crate) fn page_meta(c: &Connection, keys: &[(i64, u32)]) -> Result<HashMap<i64, PageMeta>> {
     if keys.is_empty() { return Ok(HashMap::new()) }
-    let values = keys.iter().map(|(d, p)| format!("({d},{p})")).collect::<Vec<_>>().join(",");
-    let mut st = c.prepare(&format!(
-        "SELECT doc_id, page, src, engine, conf FROM page_src WHERE (doc_id, page) IN (VALUES {values})"))?;
+    let mut st = c.prepare(&page_meta_sql(keys))?;
     let rows = st.query_map([], |r| Ok((schema::rowid(r.get(0)?, r.get(1)?), PageMeta {
         source: PageSource::from_code(r.get(2)?).unwrap_or(PageSource::Native),
         engine: OcrEngineId::from_code(r.get(3)?).unwrap_or(OcrEngineId::None),

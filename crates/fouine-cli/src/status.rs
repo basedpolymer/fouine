@@ -225,7 +225,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
     let tools: Vec<_> = tool::OPTIONAL.iter().map(|(name, purpose)| (*name, tool::find(name), *purpose)).collect();
     // Une racine désactivée n'est pas une panne à réparer.
     let failing = reports.iter().find(|r| r.root.enabled && r.reason.is_some());
-    let denied = |r: &Report| r.reason.as_deref().is_some_and(|w| w.starts_with("read denied"));
+    let denied = |r: &Report| r.reason.as_deref().is_some_and(fouine_core::is_permission_denial);
     let deep = if a.deep {
         let mb = megabytes(s.db_bytes as u64);
         if !a.json {

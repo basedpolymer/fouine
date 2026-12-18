@@ -81,6 +81,13 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
   `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent
   pas (macOS).
+- Une racine se juge à ce qu'elle se laisse lister ; aucun fichier n'est ouvert (le premier venu
+  peut être un secret). Le Swift lisait un octet du premier fichier parce que TCC laisse lister
+  `~/Documents` et en refuse les fichiers ; sous Linux, un fichier refusé se signale à son tour
+  pendant le parcours. Le motif est la phrase anglaise (`READ_DENIED`, `ROOT_MISSING`), pas un
+  jeton à relire.
+- Les essais Swift de `Tests/FouineCoreTests` sont portés dans `fouine-core/src/essais`, un module
+  par fichier, mêmes données et mêmes attentes ; un écart voulu y est dit en tête de l'essai.
 
 ## Style
 

@@ -19,6 +19,9 @@ pub use language::LanguageReport;
 pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder, Stats};
 pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
 pub(crate) use ocr::page_meta;
+#[cfg(test)]
+pub(crate) use {ocr::page_meta_sql, roots::probe_root};
+pub use roots::{READ_DENIED, ROOT_MISSING, is_permission_denial};
 pub use passages::Passage;
 pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step, deep_check_seconds, megabytes};
 pub use ocr::{OcrFilter, OcrPopulation, OcrRequeue, PageMeta, PendingOcr, decode_layout, encode_layout};

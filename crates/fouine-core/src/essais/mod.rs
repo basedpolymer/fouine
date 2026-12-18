@@ -2,6 +2,7 @@
 //! données et les mêmes attentes : la parité se prouve ici. Un nom de test reprend celui du Swift.
 mod diversity_morphology;
 mod filter_values;
+mod fix_regression;
 mod fuzzy;
 mod hit_explanation;
 mod lang_date_filter;
