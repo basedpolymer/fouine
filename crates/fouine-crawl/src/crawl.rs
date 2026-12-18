@@ -6,7 +6,7 @@ use crate::exclusions::is_secret_path;
 use crate::ignore::{IgnoreRules, StoredRules};
 use crate::walk::{Counts, Found, Scan, Walked, mounts_below};
 use fouine_core::{CrawlSummary, DocRecord, DocRelocation, DocRow, DocState, FouineError, OcrState, Result, RootRecord,
-    Store, paths, tool, volumes};
+    Store, paths, relpath, tool, volumes};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -25,6 +25,8 @@ pub struct RootCrawl { pub root: RootRecord, pub result: Result<CrawlSummary>, p
 /// Une racine prête à être parcourue.
 pub(crate) struct Place { pub root: RootRecord, pub path: PathBuf, pub stable_inodes: bool, pub ignore: IgnoreRules,
                           pub others: HashSet<PathBuf>,
+                          /// Le seul dossier parcouru, relatif à la racine.
+                          pub below: Option<String>,
                           /// Un nuage monté à la demande : lire un fichier le téléchargerait. Le nom du service.
                           pub online: Option<String> }
 
@@ -98,7 +100,7 @@ impl<'a> Crawler<'a> {
         // Sous GNOME, chaque service est un dossier de `gvfs` : c'est le chemin de la racine qui le nomme.
         let online = cloud_mount(&volume.fstype, &volume.mount)
             .or_else(|| path.strip_prefix(&volume.mount).ok()?.components().next().and_then(|c| cloud_mount(&volume.fstype, c.as_os_str().as_ref())));
-        Ok((Place { root: root.clone(), path, stable_inodes: volumes::stable_inodes(&volume.fstype), ignore, others, online }, warnings))
+        Ok((Place { root: root.clone(), path, stable_inodes: volumes::stable_inodes(&volume.fstype), ignore, others, below: None, online }, warnings))
     }
 
     /// Cette racine se lit-elle vraiment ?
@@ -116,6 +118,18 @@ impl<'a> Crawler<'a> {
     /// Le même, en disant quelle racine commence : un parcours peut durer, l'application la nomme.
     pub fn crawl_telling(&self, roots: &[RootRecord], stop: &(dyn Fn() -> bool + Sync), starting: &mut dyn FnMut(&RootRecord))
         -> Result<Vec<RootCrawl>> {
+        self.crawl_from(roots, None, stop, starting)
+    }
+
+    /// Le dossier `dir` de `root` et ce qu'il contient, seulement : un fichier enregistré n'attend
+    /// pas le parcours de toute la racine. Un document venu d'un autre dossier y paraît neuf ; la
+    /// surveillance réserve donc ce parcours aux changements d'un seul dossier.
+    pub fn crawl_below(&self, root: &RootRecord, dir: &Path, stop: &(dyn Fn() -> bool + Sync)) -> Result<RootCrawl> {
+        Ok(self.crawl_from(std::slice::from_ref(root), Some(dir), stop, &mut |_| {})?.remove(0))
+    }
+
+    fn crawl_from(&self, roots: &[RootRecord], below: Option<&Path>, stop: &(dyn Fn() -> bool + Sync), starting: &mut dyn FnMut(&RootRecord))
+        -> Result<Vec<RootCrawl>> {
         let all = self.store.roots()?;
         let mut out = vec![];
         let mut walked: Vec<(usize, Place, Walked)> = vec![];
@@ -127,7 +141,14 @@ impl<'a> Crawler<'a> {
                 Err(e @ FouineError::Database(_)) => return Err(e),
                 Err(e) => result = Err(e),
                 Ok(place) => {
-                    let w = place.scan(&self.home, self.extensions).walk(stop);
+                    let scan = place.scan(&self.home, self.extensions);
+                    // Hors de la racine, ou la racine elle-même : toute la racine.
+                    let sub = below.and_then(|d| d.strip_prefix(&place.path).ok()).and_then(Path::to_str).filter(|s| !s.is_empty());
+                    let w = match sub {
+                        Some(sub) => scan.walk_from(place.path.join(sub), relpath::normalized(sub), &|_| {}, stop),
+                        None => scan.walk(stop),
+                    };
+                    let place = Place { below: sub.map(relpath::normalized), ..place };
                     if w.stopped { return Err(FouineError::Cancelled) }
                     counts = w.counts;
                     // Débranché pendant le parcours : la liste est fausse, n'en rien conclure.
@@ -152,8 +173,10 @@ impl<'a> Crawler<'a> {
         let mut known: HashMap<String, DocRow> = HashMap::new();
         let mut by_identity: HashMap<(String, Identity), Vec<i64>> = HashMap::new();
         for (_, place, _) in &walked {
+            let below = place.below.as_ref().map(|sub| if place.root.rel_path.is_empty() { sub.clone() } else { format!("{}/{sub}", place.root.rel_path) });
             for d in self.store.docs_under_root(place.root.id)? {
                 let r = &d.record;
+                if below.as_ref().is_some_and(|b| !under(b, &r.rel_path)) { continue }
                 // Les documents d'une racine plus profonde, ceux d'une racine désactivée : pas à nous.
                 if owner(all, &r.vol_uuid, &r.rel_path).is_some_and(|o| o.id != place.root.id) { continue }
                 if r.inode != 0 {

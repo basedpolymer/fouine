@@ -100,6 +100,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Une règle d'exclusion changée fait reparcourir toutes les racines, pas seulement la sienne : la
   surveillance se repose, et ce qui bouge pendant ce temps ne doit pas se perdre. Un parcours sans
   changement d'un dossier personnel coûte 0,6 s.
+- Un fichier seul enregistré se cherche en moins d'une seconde (le Swift attendait 3 s de calme, puis
+  reparcourait la racine) : 0,15 s de silence, son dossier seul reparcouru, même pendant le repos.
 - `extract.jobs` va jusqu'à 8 (le Swift : 4), toujours 4 d'office (décision 1) : au-delà de 4, seuls
   les dossiers pleins de sons et de vidéos vont plus vite.
 - Transcription (décision 6) : jamais la musique, c'est-à-dire le dossier Musique (`XDG_MUSIC_DIR`) et

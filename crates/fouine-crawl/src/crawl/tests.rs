@@ -139,6 +139,29 @@ fn delta_modification_suppression() {
     assert_eq!(b.names(root), ["D/a.txt"]);
 }
 
+/// Un seul dossier reparcouru : ce qui a changé dessous est vu, le reste de la racine attend.
+#[test]
+fn un_dossier_seul() {
+    let b = Bench::new();
+    let (a1, _) = (b.put("D/A/a1.txt"), b.put("D/A/a2.txt"));
+    b.put("D/B/b1.txt");
+    let root = b.root("D");
+    b.crawl();
+    fs::write(&a1, "un contenu plus long qu'avant").unwrap();
+    fs::remove_file(b.home().join("D/A/a2.txt")).unwrap();
+    for f in ["D/A/a3.txt", "D/A/sous/a4.txt", "D/B/b2.txt", "D/A/.cache.txt"] { b.put(f); }
+    fs::remove_file(b.home().join("D/B/b1.txt")).unwrap();
+    let record = b.store.roots().unwrap().into_iter().find(|r| r.id == root).unwrap();
+    let below = b.crawler().crawl_below(&record, &b.home().join("D/A"), &|| false).unwrap();
+    assert_eq!(below.result.unwrap(), CrawlSummary { seen: 3, added: 2, updated: 1, removed: 1, ..Default::default() });
+    assert_eq!(b.names(root), ["D/A/a1.txt", "D/A/a3.txt", "D/A/sous/a4.txt", "D/B/b1.txt"]);
+    // La racine elle-même, ou un dossier hors d'elle : toute la racine.
+    let whole = b.crawler().crawl_below(&record, &b.home().join("ailleurs"), &|| false).unwrap();
+    let whole = whole.result.unwrap();
+    assert_eq!((whole.added, whole.removed), (1, 1));
+    assert_eq!(b.names(root), ["D/A/a1.txt", "D/A/a3.txt", "D/A/sous/a4.txt", "D/B/b2.txt"]);
+}
+
 #[test]
 fn un_deplacement_garde_le_document() {
     let b = Bench::new();

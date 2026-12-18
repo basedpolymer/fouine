@@ -21,6 +21,8 @@ pub(crate) struct Job {
     pub crawl: bool,
     pub extract: bool,
     pub only: Option<i64>,
+    /// Ce seul dossier de la racine à reparcourir : un fichier vient d'y être enregistré.
+    pub below: Option<PathBuf>,
     /// Ce que les tranches précédentes ont fait.
     pub documents: Documents,
     pub crawled: Vec<RootReport>,
@@ -32,6 +34,9 @@ pub(crate) struct Todo {
     pub jobs: VecDeque<Job>,
     /// Racines où quelque chose a bougé.
     pub moved: BTreeSet<i64>,
+    /// Dossiers où un fichier seul vient d'être enregistré, avec leur racine : ils passent devant
+    /// tout, même le repos, car ils ne coûtent presque rien.
+    pub quick: VecDeque<(i64, PathBuf)>,
     /// Entrées apparues, pour l'index des noms.
     pub paths: BTreeSet<PathBuf>,
     /// Reparcourir la machine.
@@ -88,7 +93,7 @@ impl Daemon {
     pub fn todo(&self) -> MutexGuard<'_, Todo> { lock(&self.todo) }
     pub fn has_work(&self) -> bool {
         let t = self.todo();
-        self.is_quitting() || t.reload || !t.jobs.is_empty() || !t.moved.is_empty()
+        self.is_quitting() || t.reload || !t.jobs.is_empty() || !t.moved.is_empty() || !t.quick.is_empty()
     }
     /// Change ce qui est à faire et réveille les fils.
     pub fn wake<T>(&self, change: impl FnOnce(&mut Todo) -> T) -> T {
@@ -128,7 +133,7 @@ impl Daemon {
 
     /// Arrête la passe et vide la file. Chaque passe abandonnée a quand même son bilan.
     pub fn stop(&self) {
-        let dropped: Vec<Job> = self.wake(|t| { t.moved.clear(); t.jobs.drain(..).collect() });
+        let dropped: Vec<Job> = self.wake(|t| { t.moved.clear(); t.quick.clear(); t.jobs.drain(..).collect() });
         // Une passe en cours verra l'arrêt ; sans elle, il ne doit pas tuer la suivante.
         if let Err(std::sync::TryLockError::WouldBlock) = self.busy.try_lock() { self.cancel.store(true, Ordering::Relaxed); }
         for j in dropped { self.report(crate::protocol::Report { pass: j.number, stopped: true, documents: j.documents, roots: j.crawled, ..Default::default() }); }

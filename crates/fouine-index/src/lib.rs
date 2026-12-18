@@ -130,15 +130,29 @@ impl Pass<'_> {
     /// `Err` : la base, le verrou, ou un volume débranché en cours de lecture. Ce qui ne concerne
     /// qu'un document est dans `docs.err`, ce qui ne concerne qu'une racine dans le bilan.
     pub fn run(&self, roots: &[RootRecord], options: &Options, observe: &mut dyn FnMut(Event)) -> Result<Summary> {
+        self.run_from(roots, None, options, observe)
+    }
+
+    /// Le même, mais le parcours ne voit que le dossier `dir` de `root` : ce qu'un fichier
+    /// enregistré a changé, sans reparcourir toute la racine ([`Crawler::crawl_below`]).
+    pub fn run_below(&self, root: &RootRecord, dir: &Path, options: &Options, observe: &mut dyn FnMut(Event)) -> Result<Summary> {
+        self.run_from(std::slice::from_ref(root), Some(dir), options, observe)
+    }
+
+    fn run_from(&self, roots: &[RootRecord], below: Option<&Path>, options: &Options, observe: &mut dyn FnMut(Event)) -> Result<Summary> {
         let _guard = self.store.write_lock(options.role)?;
         let mut sum = Summary::default();
         let mut failed_roots = HashSet::new();
         if options.crawl {
             // Avant le parcours : les notes recopiées sont lues par CETTE passe.
-            let places = sources::enabled(&Settings::load(Some(self.store)));
+            let places = if below.is_some() { vec![] } else { sources::enabled(&Settings::load(Some(self.store))) };
             if !places.is_empty() { sources::sync(self.store, &places, &sources::directory(), &mut |m| observe(Event::Note(m))); }
             let crawler = Crawler::new(self.store, self.extensions);
-            let crawled = match crawler.crawl_telling(roots, self.stop, &mut |root| observe(Event::Crawling { root })) {
+            let crawled = match below {
+                Some(dir) => crawler.crawl_below(&roots[0], dir, self.stop).map(|c| vec![c]),
+                None => crawler.crawl_telling(roots, self.stop, &mut |root| observe(Event::Crawling { root })),
+            };
+            let crawled = match crawled {
                 Err(FouineError::Cancelled) => { sum.cancelled = true; return Ok(sum) }
                 other => other?,
             };
@@ -154,7 +168,7 @@ impl Pass<'_> {
                 }
             }
         }
-        if options.extract && options.only.is_none() {
+        if options.extract && options.only.is_none() && below.is_none() {
             self.store.refresh_transcription(fouine_extract::MEDIA_EXTENSIONS, self.readers.options().transcribe_minutes)?;
         }
         if options.extract {

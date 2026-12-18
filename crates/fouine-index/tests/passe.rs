@@ -56,6 +56,26 @@ fn premiere_passe_puis_rien() {
     assert_eq!((s.counters.total, consolidated), (0, 1), "rien de neuf : rien à consolider");
 }
 
+/// Un fichier enregistré : son dossier seul est reparcouru, puis lu. Un changement ailleurs dans la
+/// racine attend la passe suivante.
+#[test]
+fn un_dossier_seul_puis_toute_la_racine() {
+    let b = bench();
+    for n in 0..20 { b.put(&format!("A/a{n}.txt"), TEXT); b.put(&format!("B/b{n}.txt"), TEXT); }
+    b.run(&options());
+    b.put("A/neuf.txt", "Le mot cryogénie apparaît.");
+    b.put("B/ailleurs.txt", TEXT);
+    let root = b.store.roots().unwrap().remove(0);
+    let dir = b.dir.path().join("D/A").canonicalize().unwrap();
+    let s = Pass { store: &b.store, extensions: &b.exts, readers: &b.pool, stop: &|| false }
+        .run_below(&root, &dir, &Options { consolidate: false, ..options() }, &mut |_| {}).unwrap();
+    assert_eq!((s.crawl.seen, s.crawl.added, s.counters.extracted), (21, 1, 1));
+    assert_eq!(b.doc("A/neuf.txt").record.state, DocState::Extracted);
+    assert!(!b.docs().iter().any(|d| d.record.rel_path.ends_with("B/ailleurs.txt")));
+    let s = b.run(&options());
+    assert_eq!((s.crawl.added, s.counters.extracted), (1, 1));
+}
+
 #[test]
 fn un_document_qui_echoue_n_arrete_rien() {
     let b = bench();

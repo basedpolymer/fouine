@@ -29,7 +29,11 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
   retarde pas la passe. Si le noyau perd des événements, tout est reparcouru. Si le noyau refuse de tout surveiller, une
   passe toutes les 30 minutes compense.
 - **Contenu** : 3 secondes de calme après un changement, puis une passe sur les racines concernées.
-  Les passes automatiques prennent au plus un dixième du temps. Revue complète toutes les 6 heures.
+  Un fichier seul, écrit puis fermé (ou renommé par-dessus l'ancien, comme le font les éditeurs),
+  n'attend pas : 0,15 s sans autre événement dans sa racine, et seul son dossier est reparcouru, même
+  pendant le repos ; il est cherchable en moins d'une seconde. Pas deux fois de suite à moins de
+  3 s : une suite d'enregistrements attend le calme, comme une rafale. Les passes automatiques
+  prennent au plus un dixième du temps. Revue complète toutes les 6 heures.
   Une longue passe rend la main toutes les 10 minutes à ce qui vient de changer. La fusion de
   l'index attend 500 documents lus, ou une fois par jour.
 - **Noms** : l'index de la veille répond tout de suite, un parcours le remplace. Ensuite, ce qui

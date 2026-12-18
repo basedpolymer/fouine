@@ -74,7 +74,7 @@ pub(crate) fn run(d: &Arc<Daemon>) {
             // Un repos fini n'abrège plus rien : il ferait tourner ce fil sans fin.
             let left = m.rest_until.map(|t| t.saturating_duration_since(Instant::now())).filter(|l| !l.is_zero());
             let resting = left.is_some();
-            d.sleep(left.unwrap_or(poll).min(poll), |t| t.reload || !t.jobs.is_empty() || !resting && !t.moved.is_empty());
+            d.sleep(left.unwrap_or(poll).min(poll), |t| t.reload || !t.jobs.is_empty() || !t.quick.is_empty() || !resting && !t.moved.is_empty());
             continue;
         };
         let number = job.number;
@@ -113,7 +113,14 @@ impl Memory {
         let here: Vec<RootRecord> = places.iter().filter(|p| p.path.is_some()).map(|p| p.root.clone()).collect();
         let hear = d.clone();
         let watcher = Watcher::start(d.store.clone(), extensions.clone(), &here, &elsewhere, LATENCY, move |b| {
-            hear.wake(|t| { t.moved.extend(b.roots); t.paths.extend(b.paths); t.walk |= b.overflow; });
+            hear.wake(|t| {
+                match b.quick {
+                    Some(q) => if !t.quick.contains(&q) { t.quick.push_back(q) },
+                    None => t.moved.extend(b.roots),
+                }
+                t.paths.extend(b.paths);
+                t.walk |= b.overflow;
+            });
         })?;
         // Tout ce qui a pu bouger pendant que personne n'écoutait.
         let moved: Vec<i64> = here.iter().map(|r| r.id).collect();
@@ -157,6 +164,12 @@ impl Memory {
         let resting = self.is_resting();
         let mut moved = {
             let mut t = d.todo();
+            // Même au repos : un dossier se reparcourt en un instant. La passe de toute la racine,
+            // si elle est due, reste due.
+            while let Some((root, dir)) = t.quick.pop_front() {
+                if !self.places.iter().any(|p| p.root.id == root) { continue }
+                return Some(Job { roots: vec![root], below: Some(dir), crawl: true, extract: true, ..Default::default() });
+            }
             if late { t.moved.extend(self.places.iter().filter(|p| p.path.is_some()).map(|p| p.root.id)); }
             // Une suite de longue passe laisse passer ce qui vient de bouger.
             let fresh = t.jobs.front().is_none_or(|j| j.documents.total > 0);
@@ -195,7 +208,7 @@ impl Memory {
             d.wake(|t| if stepped_aside { t.jobs.push_front(job) } else { t.jobs.push_back(job) });
             return Ok(());
         }
-        if !requested {
+        if !requested && job.below.is_none() {
             let rest = (start.elapsed() * REST).min(LONGEST_REST);
             self.rest_until = Some(Instant::now() + rest);
         }
@@ -220,7 +233,8 @@ impl Memory {
         let before = job.documents;
         let mut told = Told::default();
         let mut crawled: HashMap<String, RootReport> = HashMap::new();
-        let sum = Pass { store: &d.store, extensions: &reading.extensions, readers: &readers, stop: &|| d.must_stop() }.run(&roots, &options, &mut |e| match e {
+        let pass = Pass { store: &d.store, extensions: &reading.extensions, readers: &readers, stop: &|| d.must_stop() };
+        let mut observe = |e: Event| match e {
             Event::Crawled { root, summary } => { crawled.insert(root.label.clone(), RootReport::new(&root.label, summary)); }
             Event::RootFailed { root, error } => {
                 crawled.entry(root.label.clone()).or_insert_with(|| RootReport { label: root.label.clone(), ..Default::default() }).error = Some(error.clone().into());
@@ -237,7 +251,11 @@ impl Memory {
             }
             Event::Note(n) => log(n),
             _ => {}
-        })?;
+        };
+        let sum = match (&job.below, roots.first()) {
+            (Some(dir), Some(root)) => pass.run_below(root, dir, &options, &mut observe)?,
+            _ => pass.run(&roots, &options, &mut observe)?,
+        };
         for r in &roots {
             let Some(new) = crawled.remove(&r.label) else { continue };
             match job.crawled.iter_mut().find(|o| o.label == new.label) { Some(old) if old.error.is_none() && new.seen == 0 => old.error = new.error, Some(old) => *old = new, None => job.crawled.push(new) }
@@ -343,5 +361,13 @@ mod tests {
         let asked = d.ask(Job { roots: vec![], crawl: true, extract: true, ..Default::default() });
         assert_eq!(m.next(&d).unwrap().number, asked);
         assert!(d.todo().moved.is_empty(), "une passe de toutes les racines emporte ce qui avait bougé");
+        // Un fichier enregistré passe devant, même au repos : son dossier seul. Une racine inconnue
+        // s'oublie ; la racine entière attend la fin du repos.
+        let saved = dir.path().join("x");
+        d.wake(|t| { t.moved.insert(1); t.quick.push_back((9, dir.path().into())); t.quick.push_back((1, saved.clone())); });
+        let quick = m.next(&d).unwrap();
+        assert_eq!((&quick.roots[..], quick.below.as_deref(), quick.number), (&[1][..], Some(saved.as_path()), 0));
+        assert!(m.next(&d).is_none());
+        assert!(d.todo().moved.contains(&1));
     }
 }
