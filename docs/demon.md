@@ -24,8 +24,9 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
 ## Ce qu'il fait, et quand
 
 - **Surveillance** (inotify, un dossier à la fois) des racines, du dossier personnel et des disques
-  branchés, sans les dossiers cachés, caches et dépendances. Elle se pose AVANT le premier parcours ;
-  si le noyau perd des événements, tout est reparcouru. Si le noyau refuse de tout surveiller, une
+  branchés, sans les dossiers cachés, caches et dépendances. Elle se pose sur les racines AVANT le
+  premier parcours, sur le reste (pour les noms seulement) pendant : un disque externe lent ne
+  retarde pas la passe. Si le noyau perd des événements, tout est reparcouru. Si le noyau refuse de tout surveiller, une
   passe toutes les 30 minutes compense.
 - **Contenu** : 3 secondes de calme après un changement, puis une passe sur les racines concernées.
   Les passes automatiques prennent au plus un dixième du temps. Revue complète toutes les 6 heures.

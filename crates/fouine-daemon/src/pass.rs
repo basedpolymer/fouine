@@ -151,7 +151,8 @@ impl Memory {
     /// Une demande d'abord, puis ce qui a bougé, puis la revue régulière.
     fn next(&mut self, d: &Daemon) -> Option<Job> {
         let complete = self.watcher.as_ref().is_some_and(Watcher::is_complete);
-        d.update(|s| s.watch.complete = complete);
+        let folders = self.watcher.as_ref().map_or(0, Watcher::dirs);
+        d.update(|s| (s.watch.complete, s.watch.folders) = (complete, folders));
         let late = self.reviewed.is_some_and(|t| t.elapsed() > if complete { REVIEW } else { BLIND_REVIEW });
         let resting = self.is_resting();
         let mut moved = {

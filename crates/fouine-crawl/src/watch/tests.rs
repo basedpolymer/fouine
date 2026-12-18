@@ -89,8 +89,12 @@ fn hors_racine_seuls_les_noms_parlent() {
     let home = b.dir.path().canonicalize().unwrap();
     fs::create_dir_all(home.join("ailleurs/.ssh")).unwrap();
     let (send, batches) = channel();
-    let _w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&b.root), std::slice::from_ref(&home),
-                            Duration::from_millis(40), move |b| { let _ = send.send(b); }).unwrap();
+    let w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&b.root), std::slice::from_ref(&home),
+                           Duration::from_millis(40), move |b| { let _ = send.send(b); }).unwrap();
+    // La racine est surveillée au retour ; le reste du dossier personnel, peu après.
+    assert!(w.dirs() >= 2);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while w.dirs() < 4 { assert!(std::time::Instant::now() < end); std::thread::sleep(Duration::from_millis(5)); }
     let next = || batches.recv_timeout(Duration::from_secs(10)).unwrap();
     for f in ["ailleurs/film.mkv", "ailleurs/.cache.txt", "ailleurs/.ssh/cle.txt"] { fs::write(home.join(f), "x").unwrap(); }
     assert_eq!(next(), Batch { paths: [home.join("ailleurs/film.mkv")].into(), ..Default::default() });
