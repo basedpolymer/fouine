@@ -25,8 +25,8 @@ specs! {
          model, ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh.";
     OCR_JOBS = "ocr.jobs", int(1, 4), "4", "FOUINE_OCR_JOBS", "OCR recognition threads (1 to 4).";
     // Quatre, comme le Swift : la lecture est bornée par la mémoire (un lecteur peut prendre 2 Go).
-    EXTRACT_JOBS = "extract.jobs", int(1, 4), "4", "FOUINE_EXTRACT_JOBS",
-        "Reader processes for the command line and the application (1 to 4; up to 2 GB of peaks each).";
+    EXTRACT_JOBS = "extract.jobs", int(1, 8), "4", "FOUINE_EXTRACT_JOBS",
+        "Reader processes for the command line and the application (1 to 8; up to 2 GB of peaks each). Beyond 4, only folders full of audio and video files go faster.";
     EXTRACT_IMAGES = "extract.images", Kind::Bool, "true", "FOUINE_EXTRACT_IMAGES",
         "Index standalone images (photos, scans, Photoshop and camera RAW files) and queue them for OCR (enabled by default).";
     EXTRACT_MEDIA = "extract.media", Kind::Bool, "true", "FOUINE_EXTRACT_MEDIA",

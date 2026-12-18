@@ -290,7 +290,8 @@ nothing attached to them (text, recognition, queue) is redone.
 ### `fouine extract [--jobs N] [--budget-minutes M] [--only <doc>]`
 
 Extracts the text of the documents found. Without `--jobs`, the value comes
-from the `extract.jobs` setting (4 by default, capped at 4).
+from the `extract.jobs` setting (4 by default, capped at 8: beyond 4, only
+folders full of audio and video files go faster).
 `--budget-minutes` stops cleanly after M minutes (exit 4, consistent queue,
 exact resumption). `--only` handles one document, named by its absolute path or
 by its path relative to the folder.
@@ -473,7 +474,7 @@ Erases the row: the value goes back to the default (or to the environment).
 |---|---|---:|---|
 | `ocr.languages` | BCP-47 list | `fr-FR,en-US` | `FOUINE_OCR_LANGUAGES` |
 | `ocr.jobs` | 1–4 | 4 | `FOUINE_OCR_JOBS` |
-| `extract.jobs` | 1–4 | 4 | `FOUINE_EXTRACT_JOBS` |
+| `extract.jobs` | 1–8 | 4 | `FOUINE_EXTRACT_JOBS` |
 | `extract.images` | boolean | `true` | `FOUINE_EXTRACT_IMAGES` |
 | `extract.media` | boolean | `true` | `FOUINE_EXTRACT_MEDIA` |
 | `extract.transcribe` | boolean | `true` | `FOUINE_EXTRACT_TRANSCRIBE` |
