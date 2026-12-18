@@ -1,5 +1,5 @@
 //! L'image d'une page, pour la reconnaissance : la même numérotation que la lecture.
-use crate::{ExtractOptions, archive::Archive, design, guard, images, ooxml, pdf, tool};
+use crate::{ExtractOptions, archive::Archive, design, djvu, guard, images, ooxml, pdf, tool};
 use fouine_core::{FouineError, Result};
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, imageops::FilterType};
 use std::{ffi::OsStr, io::Cursor, path::Path};
@@ -37,6 +37,7 @@ pub fn render(path: &Path, ext: &str, page: u32, options: &ExtractOptions) -> Re
             None if path.is_dir() => pdf::render(&path.join(design::PREVIEW), page),
             None => pdf::render(path, page),
         },
+        "djvu" | "djv" => djvu::render(path, page),
         "cbz" | "cbr" | "cb7" => {
             let mut a = Archive::open(path)?;
             let name = a.images(&[]).into_iter().nth(nth).ok_or_else(|| missing(page))?;
@@ -78,6 +79,9 @@ fn decode(mut data: Vec<u8>, nth: usize) -> Result<Raster> {
         },
     }
 }
+
+/// Une image déjà décodée par un outil (PPM).
+pub fn decoded(data: &[u8]) -> Result<Raster> { load(data).map(raster) }
 
 fn load(data: &[u8]) -> Result<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format().map_err(bad)?;

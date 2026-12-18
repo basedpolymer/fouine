@@ -139,10 +139,13 @@ fn djvu_numeros_de_page_malgre_les_pages_denses_et_les_trous() {
 
 #[test]
 fn djvu_sans_couche_texte() {
+    // Le Swift en faisait un échec ; ici les pages partent aux scans quand `ddjvu` sait les dessiner,
+    // sinon un refus nomme l'outil (`tests/djvu.rs` essaie les deux).
     let d = tmp();
-    match read(&write(d.path(), "scan-nu.djvu", &djvu(&["", ""]))) {
-        Err(FouineError::Extraction(m)) => assert!(m.contains("no text layer"), "{m}"),
-        other => panic!("{other:?}"),
+    let got = read(&write(d.path(), "scan-nu.djvu", &djvu(&["", ""])));
+    match crate::tool::find("ddjvu") {
+        None => assert_eq!(got, Err(FouineError::Skipped("djvu: no text layer, and ddjvu is missing (missing-tool:ddjvu)".into()))),
+        Some(_) => assert_eq!(got.map(|r| r.ocr_candidates), Ok(vec![1, 2])),
     }
 }
 

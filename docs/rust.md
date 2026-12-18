@@ -48,7 +48,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - `docs.err` porte les phrases du Swift : `extraction: …` pour un échec, le motif seul pour un refus,
   `file too large (N B)`, `unsupported format`.
 - Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du
-  suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre ;
+  suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre, sauf ses pages
+  sans texte, dessinées par `ddjvu` (lancé à part, jamais lié) pour les scans ;
   `--only` relit aussi un document en échec.
 - Parité prouvée par les essais du Swift, portés fichier par fichier (`fouine-extract/src/parite`,
   avec les mêmes données et les mêmes attentes). Écarts qu'ils gardent, voulus :
