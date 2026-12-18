@@ -206,7 +206,8 @@ pub fn vue(s: &Etat, t: &Theme, l: f32, brut: &str) -> El {
                 .child(mot(sortie.clone(), theme::PETIT_CODE, t.encre).wrap().w_full().selectable(true)))
             .child(row().child(bouton("copier", "Copier", t).on_press(move |s: &mut Etat, tx: &mut Tx| s.copie(copie.clone(), "Diagnostic copié.", tx)))));
     }
-    col().w_full().grow(1.).min_h(0.).scroll(ScrollSpec { stick_bottom: false }).items_center().py(40.).child(page)
+    let fond = col().w_full().h_full().fill(t.bureau).transition(Transition::none());
+    fond.child(col().w_full().grow(1.).min_h(0.).scroll(ScrollSpec { stick_bottom: false }).items_center().py(40.).child(page))
 }
 
 #[cfg(test)]
