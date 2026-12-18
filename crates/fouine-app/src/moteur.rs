@@ -17,10 +17,11 @@ pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec
 /// Comment les lignes du texte extrait se remettent en page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mise { Code, /// Une ligne, un paragraphe.
-    Paragraphes, /// Lignes coupées à la largeur d'une page.
+    Paragraphes, /// Du Markdown, mis en forme.
+    Markdown, /// Lignes coupées à la largeur d'une page.
     Coupee }
 pub struct Doc {
-    pub id: i64, pub titre: String, pub chemin: Option<PathBuf>, pub n: u32,
+    pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub n: u32,
     pub chapitres: Vec<Chapter>, pub touches: Vec<u32>, pub formes: Formes, pub etiquettes: HashMap<u32, String>,
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
     /// Pourquoi la page ouverte est dans la liste.
@@ -238,10 +239,10 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let contenu = if pdf { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
         let e = d.ext.as_str();
-        Contenu::Texte { pages, mise: if CODE.contains(&e) { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
+        Contenu::Texte { pages, mise: if MARKDOWN.contains(&e) { Mise::Markdown } else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
     };
     Ok((Doc {
-        id: o.doc, titre: titre(&d.rel_path), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
+        id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, pourquoi: pourquoi(s, o, page)?,
     }, page))
@@ -256,6 +257,7 @@ fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<Strin
 
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",
     "json", "toml", "yaml", "yml", "xml", "css", "scss", "sql", "ini", "conf", "csv", "tsv"];
+const MARKDOWN: [&str; 4] = ["md", "markdown", "mkd", "mdx"];
 const PARAGRAPHES: [&str; 14] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "xlsx", "xls", "ods", "ipynb"];
 
 /// Les mots tapés, pour surligner même ce que le moteur n'a pas marqué (titre, faute tolérée).

@@ -71,7 +71,7 @@ impl Comptes {
     }
     pub fn nom(self) -> String {
         match self {
-            Self::Chargees(n) => format!("{} p. chargées", milliers(n)),
+            Self::Chargees(n) => format!("{} p. chargée{}", milliers(n), if n > 1 { "s" } else { "" }),
             Self::Toutes(n) => format!("{} p.", milliers(n)),
             Self::Partie { chargees, touchees } => format!("{} / {} p.", milliers(chargees), milliers(touchees)),
             Self::Geste { chargees, touchees } => format!("{} sur {} pages · Toutes les voir", milliers(chargees), milliers(touchees)),
@@ -153,6 +153,7 @@ mod tests {
         assert!(Comptes::decide(3, Some(40), false).est_geste());
         assert_eq!(Comptes::decide(3, Some(40), true), Comptes::Partie { chargees: 3, touchees: 40 });
         assert_eq!(Comptes::decide(3, Some(1200), false).nom(), "3 sur 1\u{202f}200 pages · Toutes les voir");
+        assert_eq!(Comptes::decide(1, None, false).nom(), "1 p. chargée");
         assert_eq!(noms_trouves(2, "plan"), "2 documents dont le nom contient « plan »");
     }
 }

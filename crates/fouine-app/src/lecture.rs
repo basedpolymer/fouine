@@ -237,7 +237,11 @@ impl Etat {
         let Some(d) = &self.lect.doc else { return (0, None) };
         let n = match &d.contenu {
             Contenu::Pdf { .. } => self.lect.feuilles.get(&page).map_or(0, |f| f.marques.len()),
-            Contenu::Texte { pages, .. } => pages.get(self.rang(page)).filter(|p| p.0 == page).map_or(0, |p| d.formes.dans(&p.1).len()),
+            Contenu::Texte { pages, mise } => pages.get(self.rang(page)).filter(|p| p.0 == page).map_or(0, |p| match mise {
+                // Compté comme c'est dessiné : sans les adresses des liens ni les marques.
+                Mise::Markdown => crate::markdown::blocs(&p.1).iter().flat_map(|b| crate::markdown::morceaux(b).into_iter().map(|m| d.formes.dans(m).len()).collect::<Vec<_>>()).sum(),
+                _ => d.formes.dans(&p.1).len(),
+            }),
             Contenu::Attente => 0,
         };
         (n, self.lect.occurrence.filter(|o| o.0 == page && o.1 < n).map(|o| o.1))
