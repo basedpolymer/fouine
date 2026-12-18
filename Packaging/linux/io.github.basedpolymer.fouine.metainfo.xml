@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.basedpolymer.fouine</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>LicenseRef-proprietary=https://github.com/basedpolymer/fouine/blob/main/LICENSE</project_license>
+  <project_license>LicenseRef-Fouine-Source-Available</project_license>
   <name>Fouine</name>
   <summary>Full-text search in your documents, down to the page</summary>
   <summary xml:lang="fr">Cherche dans le texte de vos documents, jusqu’à la page</summary>
