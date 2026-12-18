@@ -1053,6 +1053,7 @@ dependencies = [
  "fouine-core",
  "fouine-daemon",
  "jiff",
+ "rusqlite",
  "rustix",
  "serde_json",
  "sha2",
