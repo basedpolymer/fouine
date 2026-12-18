@@ -2,15 +2,12 @@
 use fouine_core::{FouineError, Result};
 use std::{ffi::OsStr, io::Read, path::PathBuf, process::{Command, Stdio}};
 
-/// `FOUINE_<OUTIL>` s'il est donné, sinon les dossiers du système : jamais le `PATH` hérité.
-pub fn find(name: &str) -> Option<PathBuf> {
-    let forced = std::env::var_os(format!("FOUINE_{}", name.to_uppercase())).map(PathBuf::from);
-    forced.into_iter().chain(["/usr/bin", "/usr/local/bin", "/bin"].map(|d| PathBuf::from(d).join(name))).find(|p| p.is_file())
-}
+/// Les dossiers du système, puis `FOUINE_<OUTIL>` : jamais le `PATH` hérité.
+pub fn find(name: &str) -> Option<PathBuf> { fouine_core::tool::find(name) }
 
 /// La sortie standard. L'échéance et la mort du lecteur emportent l'outil : il est de son groupe.
 pub fn run<A: AsRef<OsStr>>(name: &str, args: impl IntoIterator<Item = A>, max: usize) -> Result<Vec<u8>> {
-    let program = find(name).ok_or_else(|| FouineError::Skipped(format!("{name} is missing (missing-tool:{name})")))?;
+    let program = find(name).ok_or_else(|| FouineError::Skipped(fouine_core::tool::missing(name)))?;
     let fail = |e: std::io::Error| FouineError::Extraction(format!("cannot run {name}: {e}"));
     let mut child = Command::new(program).args(args).env_clear().env("PATH", "/usr/bin:/bin").env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(fail)?;
