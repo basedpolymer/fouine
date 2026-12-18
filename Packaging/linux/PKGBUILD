@@ -1,3 +1,4 @@
+# Maintainer: basedpolymer
 # Fouine pour Arch Linux et CachyOS, construit depuis ce dépôt :
 #   cd Packaging/linux && makepkg -si
 # `makepkg --printsrcinfo` pour vérifier sans rien construire. La mise à jour passe par le paquet :
