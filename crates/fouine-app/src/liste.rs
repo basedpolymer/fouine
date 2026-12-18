@@ -63,7 +63,7 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
 pub fn gauche(s: &Etat, t: &Theme, l: f32) -> El {
     let onglet = |cle: &str, nom: String, c: Colonne| {
         let ici = s.rech.colonne == c;
-        col().key(cle).role("tab").focusable(true).pb(6.).border_sides([0., 0., 2., 0.], if ici { t.encre } else { t.encre.alpha(0.) }).cursor(Cursor::Pointer)
+        col().key(cle).role("tab").label(crate::aide::a_voix_haute(&nom)).focusable(true).pb(6.).border_sides([0., 0., 2., 0.], if ici { t.encre } else { t.encre.alpha(0.) }).cursor(Cursor::Pointer)
             .child(mot(nom, if ici { theme::FORT } else { theme::CORPS }, if ici { t.encre } else { t.doux }))
             .on_press(move |s: &mut Etat| s.rech.colonne = c)
     };
@@ -138,7 +138,7 @@ fn resultats(s: &Etat, t: &Theme) -> El {
         let auto = r.auto;
         let suite = IntersectionSpec::new().root("liste").root_margin([0., 0., 300., 0.]);
         rangs = rangs.child(row().key("plus").w_full().py(8.).justify_center()
-            .child(bouton("charger", &format!("Charger plus ({} / {})", milliers(r.bruts as i64), milliers(r.total())), t).on_press(|s: &mut Etat| s.charge_plus()))
+            .child(bouton("charger", &format!("Charger plus ({} / {})", milliers(r.bruts as i64), milliers(r.total())), t).label(crate::aide::a_voix_haute(&format!("Charger plus ({} / {})", r.bruts, r.total()))).on_press(|s: &mut Etat| s.charge_plus()))
             .on_intersection(suite, move |s: &mut Etat, e, _| if e.is_intersecting && auto { s.charge_plus() }));
         if !auto && rech.filtres.iter().any(|f| f.0.affichage()) {
             rangs = rangs.child(note("masque", "Le filtre d’affichage masque les dernières pages chargées : la suite se charge à la demande.".into(), t));
@@ -171,7 +171,7 @@ fn parcours(s: &Etat, t: &Theme) -> El {
         e = e.child(lien("tous-docs".into(), "Tous les documents", t).on_press(|s: &mut Etat, tx: &mut Tx| { s.parcourt(s.rech.parcours, false); s.focus_recherche(tx) }));
     } else if n > 0 {
         let nom = format!("{} illisible{}", milliers(n), if n > 1 { "s" } else { "" });
-        e = e.child(lien("illisibles".into(), nom, t).help("Les documents que Fouine n’a pas pu lire, et pourquoi").on_press(|s: &mut Etat, tx: &mut Tx| { s.parcourt(s.rech.parcours, true); s.focus_recherche(tx) }));
+        e = e.child(lien("illisibles".into(), nom.clone(), t).label(crate::aide::a_voix_haute(&nom)).help("Les documents que Fouine n’a pas pu lire, et pourquoi").on_press(|s: &mut Etat, tx: &mut Tx| { s.parcourt(s.rech.parcours, true); s.focus_recherche(tx) }));
     }
     e
 }
@@ -211,7 +211,12 @@ fn groupe(s: &Etat, g: &Groupe, t: &Theme) -> El {
         let lettres = if g.distance > 1 { "lettres" } else { "lettre" };
         ligne = ligne.child(mot(format!("≈{}", g.distance), theme::PETIT, t.doux).help(format!("Orthographe proche : {} {lettres} d’écart avec ta recherche", g.distance)));
     }
-    let mut e = rang(format!("g{id}"), ici, t).on_press(move |s: &mut Etat| s.choisit(id, Some(page)))
+    let origine = (!s.rech.reponse.vide).then(|| crate::resultats::origine(fouine_core::query::place::source_label(g.source)));
+    // Le nom dit d'un coup la ligne entière ; Rune n'a pas de « valeur » où mettre l'extrait.
+    let dit = if g.extrait.is_empty() { crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance) }
+        else { format!("{}, {}", crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance), crate::aide::extrait_dit(&g.extrait)) };
+    let mut e = rang(format!("g{id}"), ici, t).label(if s.rech.reponse.vide { crate::aide::a_voix_haute(&format!("{}, {}", g.titre, g.lieu)) } else { dit })
+        .on_press(move |s: &mut Etat| s.choisit(id, Some(page)))
         .child(mot(g.titre.clone(), theme::FORT, t.encre).max_lines(2).w_full())
         .child(ligne.child(compte));
     if let Some(etat) = &g.etat { e = e.child(mot(etat.clone(), theme::PETIT, t.doux).key(format!("etat{id}")).max_lines(3).w_full()); }

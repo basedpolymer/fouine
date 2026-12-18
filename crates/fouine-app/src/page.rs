@@ -45,7 +45,7 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let (mots, ici) = s.occurrences_page(s.lect.page);
     if mots > 0 {
         let dit = format!("mot {} / {}", ici.map_or("–".into(), |k| milliers(k as i64 + 1)), milliers(mots as i64));
-        tete = tete.child(row().key("mots").role("button").label(format!("{dit} sur cette page")).focusable(true).px(6.).h(30.).items_center().radius(6.)
+        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&format!("{dit} sur cette page"))).focusable(true).px(6.).h(30.).items_center().radius(6.)
             .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help("Mot suivant : Ctrl G ; précédent : Maj Ctrl G")
             .child(mot(dit, theme::PETIT, t.doux)).on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
     }
