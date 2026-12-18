@@ -284,3 +284,63 @@ impl Told {
         d.publish(&AgentStatus { done: s.done as i64, total: s.total as i64, ..AgentStatus::new(AgentPhase::Extract, "") });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::state::tests::daemon;
+
+    /// Un changement de phase s'écrit tout de suite ; la progression, au plus toutes les deux
+    /// secondes : cinquante documents lus d'affilée coûtent une écriture, pas cinquante.
+    #[test]
+    fn l_etat_en_base_suit_les_phases_et_borne_la_progression() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(&dir);
+        let read = || d.store.agent_status().unwrap().unwrap();
+        let mut told = Told::default();
+        d.update(|s| (s.done, s.total) = (0, 50));
+        told.write(&d, true);
+        assert_eq!((read().phase, read().done, read().total), (AgentPhase::Extract, 0, 50));
+        for n in 1..=50 { d.update(|s| s.done = n); told.write(&d, false); }
+        assert_eq!(read().done, 0, "dans les deux secondes : rien d'écrit");
+        told.0 = Some(Instant::now() - Duration::from_secs(3));
+        told.write(&d, false);
+        assert_eq!(read().done, 50);
+        // L'arrêt s'écrit, même juste après une autre écriture.
+        d.publish(&AgentStatus::new(AgentPhase::Stopped, "signal-received(SIGTERM)"));
+        assert_eq!((read().phase, read().detail.as_str()), (AgentPhase::Stopped, "signal-received(SIGTERM)"));
+    }
+
+    /// Une demande passe devant ce qui a bougé ; ce qui a bougé devant la revue ; une suite de
+    /// longue passe laisse passer ce qui vient de bouger.
+    #[test]
+    fn l_ordre_du_travail() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(&dir);
+        let root = |id: i64| Place { root: RootRecord { id, vol_uuid: "V".into(), rel_path: format!("r{id}"), label: format!("R{id}"), enabled: true },
+                                     path: Some(dir.path().into()), rules: None };
+        let mut m = Memory { places: vec![root(1), root(2)], ..Default::default() };
+        assert!(m.next(&d).is_none(), "rien à faire");
+        d.wake(|t| { t.moved.insert(2); t.moved.insert(9); });
+        let asked = d.ask(Job { roots: vec![1], crawl: true, extract: true, ..Default::default() });
+        let first = m.next(&d).unwrap();
+        assert_eq!((first.number, &first.roots[..]), (asked, &[1][..]), "la demande d'abord");
+        let then = m.next(&d).unwrap();
+        assert_eq!((then.number, &then.roots[..]), (0, &[2][..]), "puis ce qui a bougé, sans racine inconnue");
+        assert!(m.next(&d).is_none());
+        // Une longue passe coupée en tranches : ce qui vient de bouger passe entre deux.
+        let mut long = Job { number: 7, crawl: false, extract: true, ..Default::default() };
+        long.documents.total = 1_000;
+        d.wake(|t| { t.jobs.push_back(long); t.moved.insert(1); });
+        assert_eq!(m.next(&d).unwrap().number, 0);
+        assert_eq!(m.next(&d).unwrap().number, 7);
+        // Au repos forcé, une passe automatique attend ; une demande, non.
+        m.rest_until = Some(Instant::now() + Duration::from_secs(60));
+        d.wake(|t| { t.moved.insert(1); });
+        assert!(m.next(&d).is_none());
+        let asked = d.ask(Job { roots: vec![], crawl: true, extract: true, ..Default::default() });
+        assert_eq!(m.next(&d).unwrap().number, asked);
+        assert!(d.todo().moved.is_empty(), "une passe de toutes les racines emporte ce qui avait bougé");
+    }
+}
