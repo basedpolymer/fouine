@@ -40,10 +40,14 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 
 ## Lecture et passe
 
-- Langue : `whatlang` remplace `NLLanguageRecognizer`, avec les mêmes tranches (10, 50, 90 %, ou une
-  par groupe de pages), le même vote et les mêmes seuils. Sur l'index réel, 78 % des documents ont la
-  même langue que sous le Swift ; là où les mots-outils tranchent entre français et anglais, c'est la
-  version Rust qui a raison, dix fois sur onze. Sous 200 caractères, elle dit plus souvent `und`.
+- Langue : cld2 (Compact Language Detector 2, compilé avec la caisse), whatlang quand cld2 ne dit
+  rien, remplace `NLLanguageRecognizer`, avec les mêmes tranches (10, 50, 90 %, ou une par groupe de
+  pages) et le même vote, dès 20 caractères (40 avant). Choisi sur 10 600 textes étiquetés en 30
+  langues (traductions des programmes et pages de manuel du système) : juste à 99,5 % sur 400 à
+  1 500 caractères (whatlang et sa règle 96,0 %, lingua 99,8 %), 90,0 % sur 40 à 150 (69,2 % ;
+  lingua 94,3 %) ; 11 µs par texte, lingua 2,4 ms, 250 Mo de mémoire et 265 Mo de programme en
+  plus. Sur l'index réel, 79,0 % des documents ont la langue du Swift (78,3 % avec whatlang) ; là
+  où les mots-outils tranchent, le Swift n'a raison que 25 fois (50 avec whatlang) contre 467.
   Mesure : exemple `langues` de `fouine-index`.
 - `docs.err` porte les phrases du Swift : `extraction: …` pour un échec, le motif seul pour un refus,
   `file too large (N B)`, `unsupported format`.
