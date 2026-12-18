@@ -635,7 +635,11 @@ fn facets(c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String,
         GROUP BY k ORDER BY n DESC, k"))?;
     let rows = st.query_map(params_from_iter(args), |r| {
         let k = match r.get(0)? {
-            Value::Integer(n) => place::source_label(PageSource::from_code(n).unwrap_or(PageSource::Native)).to_owned(),
+            // Le mot de la facette du Swift, que les scripts lisent : `ocr_accurate`, pas `ocr`.
+            Value::Integer(n) => match PageSource::from_code(n) {
+                Some(PageSource::Ocr) => "ocr_accurate".to_owned(),
+                s => place::source_label(s.unwrap_or(PageSource::Native)).to_owned(),
+            },
             Value::Text(t) => t,
             _ => String::new(),
         };

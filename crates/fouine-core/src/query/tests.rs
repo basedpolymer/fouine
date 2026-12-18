@@ -113,7 +113,7 @@ fn filtres() {
     let mut lang = db.facets(&q, FacetKey::Lang).unwrap();
     lang.sort();
     assert_eq!(lang, [("fr".to_owned(), 1), ("und".to_owned(), 2)]);
-    assert_eq!(db.facets(&q, FacetKey::Source).unwrap(), [("native".to_owned(), 2), ("ocr".to_owned(), 1)]);
+    assert_eq!(db.facets(&q, FacetKey::Source).unwrap(), [("native".to_owned(), 2), ("ocr_accurate".to_owned(), 1)]);
 }
 
 #[test]
@@ -246,4 +246,69 @@ fn un_index_sans_les_tables_ajoutees_se_lit() {
     assert_eq!(cite::bibtex(&ro.references(&[a]).unwrap()), "@misc{a,\n  title = {{a}},\n}\n".replace("misc{a,", "misc{document,"));
     let again = Store::open(db.path()).unwrap();
     again.keep_passage(a, 1, "azote", None).unwrap();
+}
+
+/// Un document à la main : dossier, date, langue et pages choisis.
+fn placed(db: &TempDb, rel: &str, folder: &str, mtime: f64, lang: &str, pages: &[(u32, &str, PageSource)]) -> i64 {
+    let id = db.upsert_doc(&DocRecord { top_folder: folder.into(), mtime, ..record(rel) }).unwrap();
+    let typed: Vec<_> = pages.iter().filter(|p| p.2 != PageSource::Ocr).map(|p| PageText { page: p.0, text: p.1.into(), source: p.2 }).collect();
+    db.replace_pages(id, &typed).unwrap();
+    for p in pages.iter().filter(|p| p.2 == PageSource::Ocr) { db.complete_ocr(id, p.0, &ocr_page(p.1, 0.9)).unwrap(); }
+    db.set_doc_language(id, Some(lang)).unwrap();
+    id
+}
+
+#[test]
+fn nom_seul_une_ligne_par_document() {
+    let db = db();
+    let annuel = placed(&db, "Livres/rapport-annuel.pdf", "Livres", 1.6e9, "fr",
+                        &[(3, "Le bilan de l'azote dans le sol.", PageSource::Native), (4, "Conclusion du rapport.", PageSource::Native)]);
+    let cours = placed(&db, "Cours/Rapports.docx", "Cours", 1.7e9, "fr", &[(1, "Azote et reduction, rapport de TP.", PageSource::Native)]);
+    let chimie = placed(&db, "Livres/chimie.pdf", "Livres", 1.7e9, "fr", &[(1, "Le rapport stoechiometrique de l'azote.", PageSource::Native)]);
+    let r = find(&db, "nom:rapport");
+    let mut found = docs(&r);
+    found.sort();
+    assert_eq!((found, r.hits.len(), r.total_pages, r.total_docs), (vec![annuel, cours], 2, 2, 2), "chimie porte le mot dans ses pages");
+    assert!(r.name_matches.is_empty());
+    let first = r.hits.iter().find(|h| h.doc_id == annuel).unwrap();
+    assert_eq!((first.page, first.snippet.as_str()), (3, "rapport-annuel.pdf"), "la première page qui porte du texte");
+    assert_eq!(docs(&find(&db, "nom:rapport ext:docx")), [cours]);
+    let mut by_folder = db.facets(&query("nom:rapport").unwrap(), FacetKey::Folder).unwrap();
+    by_folder.sort();
+    assert_eq!(by_folder, [("Cours".to_owned(), 1), ("Livres".to_owned(), 1)]);
+    let scanned = SearchQuery { sources: vec![PageSource::Ocr], ..query("nom:rapport").unwrap() };
+    assert!(db.search(&scanned).unwrap().total_docs == 0 && db.facets(&scanned, FacetKey::Folder).unwrap().is_empty());
+    let typed = SearchQuery { sources: vec![PageSource::Native], ..query("nom:rapport").unwrap() };
+    assert_eq!(db.search(&typed).unwrap().hits.iter().find(|h| h.doc_id == annuel).map(|h| h.page), Some(3));
+    // Avec un mot de page, l'intersection.
+    assert!(docs(&find(&db, "azote")).contains(&chimie));
+    let r = find(&db, "nom:rapport azote");
+    assert_eq!((r.total_pages, r.hits.iter().all(|h| h.doc_id != chimie)), (2, true));
+    // `texte:` éteint le bandeau des noms, pas les pages.
+    assert!(find(&db, "rapport").name_matches.iter().any(|d| d.id == cours));
+    let r = find(&db, "texte:rapport");
+    assert!(r.name_matches.is_empty() && r.total_pages == 3);
+}
+
+#[test]
+fn le_bandeau_des_noms_suit_les_filtres() {
+    let db = db();
+    let pdf = placed(&db, "Livres/examen-2025.pdf", "Livres", 1.7e9, "fr", &[(1, "enonce de l examen de chimie", PageSource::Native)]);
+    let video = placed(&db, "M2SU/examen filme.mp4", "M2SU", 1.7e9, "en", &[(1, "[00:01] consignes de l examen filme", PageSource::Transcript)]);
+    let vieux = placed(&db, "Livres/examen ancien.pdf", "Livres", 1.5e9, "fr", &[(1, "enonce de l examen de chimie", PageSource::Native)]);
+    let named = |f: &dyn Fn(&mut SearchQuery)| {
+        let mut q = query("examen").unwrap();
+        f(&mut q);
+        let mut ids: Vec<_> = db.search(&q).unwrap().name_matches.iter().map(|d| d.id).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(named(&|_| {}), [pdf, video, vieux]);
+    assert_eq!(named(&|q| q.sources = vec![PageSource::Transcript]), [video], "rien que des transcriptions");
+    assert_eq!(named(&|q| q.sources = vec![PageSource::Native]), [pdf, vieux]);
+    assert_eq!(named(&|q| q.langs = vec!["en".into()]), [video]);
+    assert_eq!(named(&|q| q.modified_after = Some(1.6e9)), [pdf, video]);
+    assert_eq!(named(&|q| q.in_doc_ids = vec![vieux]), [vieux]);
+    assert_eq!(named(&|q| q.folders = vec!["M2SU".into()]), [video]);
+    assert_eq!(named(&|q| q.sources = PageSource::ALL.to_vec()), [pdf, video, vieux]);
 }

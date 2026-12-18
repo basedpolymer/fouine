@@ -23,8 +23,9 @@ specs! {
     OCR_LANGUAGES = "ocr.languages", Kind::List, "fr-FR,en-US", "FOUINE_OCR_LANGUAGES",
         "OCR recognition languages, in order of preference (BCP-47 codes, separated by commas).";
     OCR_JOBS = "ocr.jobs", int(1, 4), "4", "FOUINE_OCR_JOBS", "OCR recognition threads (1 to 4).";
-    EXTRACT_JOBS = "extract.jobs", int(1, 32), "4", "FOUINE_EXTRACT_JOBS",
-        "Reader processes for the command line and the application (1 to 32).";
+    // Quatre, comme le Swift : la lecture est bornée par la mémoire (un lecteur peut prendre 2 Go).
+    EXTRACT_JOBS = "extract.jobs", int(1, 4), "4", "FOUINE_EXTRACT_JOBS",
+        "Reader processes for the command line and the application (1 to 4; up to 2 GB of peaks each).";
     EXTRACT_IMAGES = "extract.images", Kind::Bool, "true", "FOUINE_EXTRACT_IMAGES",
         "Index standalone images (photos, scans, Photoshop and camera RAW files) and queue them for OCR (enabled by default).";
     EXTRACT_MEDIA = "extract.media", Kind::Bool, "true", "FOUINE_EXTRACT_MEDIA",
@@ -33,8 +34,8 @@ specs! {
         "Transcribe the speech of audio and video files on this computer (enabled by default; needs `extract.media`; nothing is ever sent out).";
     TRANSCRIBE_MAX_MINUTES = "transcribe.max_minutes", int(1, 600), "120", "FOUINE_TRANSCRIBE_MAX_MINUTES",
         "Longest recording that will be transcribed, in minutes. Beyond it, only the metadata is indexed.";
-    AGENT_EXTRACT_JOBS = "agent.extractJobs", int(1, 32), "2", "FOUINE_AGENT_JOBS",
-        "Reader processes of the background agent (2 by default: it shares the machine with you).";
+    AGENT_EXTRACT_JOBS = "agent.extractJobs", int(1, 4), "2", "FOUINE_AGENT_JOBS",
+        "Reader processes of the background agent (2 by default, not 4: it shares the machine with you).";
     AGENT_OCR_BUDGET_MINUTES = "agent.ocrBudgetMinutes", int(1, 120), "10", "FOUINE_AGENT_OCR_BUDGET_MINUTES",
         "Length of one OCR batch of the agent, in minutes. Its conditions are checked again before every batch.";
     AGENT_POLL_SECONDS = "agent.pollSeconds", int(5, 3600), "60", "FOUINE_AGENT_POLL_SECONDS",

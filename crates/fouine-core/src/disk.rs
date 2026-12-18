@@ -40,6 +40,10 @@ mod tests {
     #[test]
     fn tailles() {
         assert_eq!([12_345, 50_000_000, 2_800_000_000].map(human), ["12 kB", "50 MB", "2.8 GB"]);
+        assert_eq!([2_833_777_480, 3_000_000_000, 3_200_000_000, 274_992, 800_000_000].map(human),
+                   ["2.83 GB", "3 GB", "3.2 GB", "275 kB", "800 MB"]);
+        assert_eq!([5_000_000_000, 4_999_999_999, 1_000_000_000, 999_999_999].map(level), [Level::Ok, Level::Low, Level::Low, Level::Tight]);
+        assert_eq!(warning(3_200_000_000, 2_830_000_000).unwrap(), "3.2 GB left on the index's disk; the index uses 2.83 GB");
         assert!(warning(6_000_000_000, 1).is_none() && warning(900_000_000, 1).unwrap().starts_with("only 900 MB"));
         assert!(free_bytes(Path::new("/")).is_some() && free_bytes(Path::new("/nulle/part")).is_none());
     }

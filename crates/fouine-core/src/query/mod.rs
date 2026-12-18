@@ -174,6 +174,9 @@ mod relevance {
     fn pertinence() {
         assert_eq!(relevance_percentages(&[-8.0, -4.0, -2.0, 0.0]), [100, 50, 25, 0]);
         assert_eq!(relevance_percentages(&[0.0, 0.0]), [100, 100]);
+        assert_eq!(relevance_percentages(&[-10.0, -8.6, -8.1, -5.0]), [100, 86, 81, 50]);
+        // Un score de l'autre côté de zéro ne se compare pas : 100, comme le Swift.
+        assert_eq!(relevance_percentages(&[-10.0, 0.0, 3.0]), [100, 0, 100]);
         assert!(relevance_percentages(&[]).is_empty());
     }
 }
