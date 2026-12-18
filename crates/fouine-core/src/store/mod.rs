@@ -57,6 +57,31 @@ pub struct Store {
     /// Chaque lecteur garde l'état du fichier vu à son ouverture immuable ; `None` : lecteur ordinaire.
     readers: Mutex<Vec<(Connection, Option<Stamp>)>>,
     lock: Arc<ExclusiveLock>,
+    reads: ReadInterrupt,
+}
+
+/// Interrompt, depuis un autre fil, les lectures en cours d'un `Store` (`sqlite3_interrupt`) : une
+/// recherche que la frappe a dépassée rend la main tout de suite, en erreur. Une lecture qui commence
+/// après n'est pas touchée.
+#[derive(Clone, Default)]
+pub struct ReadInterrupt(Arc<Mutex<Reading>>);
+
+/// Les lectures en cours, chacune avec son numéro, et le dernier numéro donné.
+#[derive(Default)]
+struct Reading { last: u64, open: Vec<(u64, rusqlite::InterruptHandle)> }
+
+impl ReadInterrupt {
+    pub fn interrupt(&self) {
+        for (_, h) in &self.0.lock().unwrap_or_else(PoisonError::into_inner).open { h.interrupt(); }
+    }
+    fn enter(&self, c: &Connection) -> u64 {
+        let mut g = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        g.last += 1;
+        let id = g.last;
+        g.open.push((id, c.get_interrupt_handle()));
+        id
+    }
+    fn leave(&self, id: u64) { self.0.lock().unwrap_or_else(PoisonError::into_inner).open.retain(|x| x.0 != id); }
 }
 
 impl Store {
@@ -89,7 +114,7 @@ impl Store {
             tx.commit()?;
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
-        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
+        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock, reads: ReadInterrupt::default() })
     }
 
     /// Ne crée JAMAIS rien : erreur si l'index n'existe pas. Une copie sans `-wal` ni `-shm` se lit
@@ -127,7 +152,7 @@ impl Store {
                 "{} is not a Fouine index (no schema_version in meta)", path.display())));
         }
         let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
-        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock })
+        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock, reads: ReadInterrupt::default() })
     }
 
     pub fn path(&self) -> &Path { &self.path }
@@ -148,6 +173,9 @@ impl Store {
     }
     pub fn on_lock_log(&self, f: impl Fn(&str) + Send + 'static) { self.lock.set_log(Box::new(f)); }
     pub fn lock_status(&self) -> LockStatus { lock::inspect(self.lock.path()) }
+
+    /// De quoi interrompre ses lectures en cours depuis un autre fil.
+    pub fn read_interrupt(&self) -> ReadInterrupt { self.reads.clone() }
 
     /// Base, journal et mémoire partagée.
     pub fn database_bytes(&self) -> u64 {
@@ -175,7 +203,9 @@ impl Store {
                 Some((c, _)) => c,
                 None => connect(&self.path, if mode.is_some() { Access::Immutable } else { Access::Read })?,
             };
-            let out = { let tx = c.transaction()?; f(&tx) };
+            let id = self.reads.enter(&c);
+            let out = c.transaction().map_err(FouineError::from).and_then(|tx| f(&tx));
+            self.reads.leave(id);
             if mode.is_some() && self.mode() != mode { continue }
             let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
             if idle.len() < IDLE_READERS { idle.push((c, mode)); }

@@ -78,7 +78,10 @@ pub fn branche(app: rune::App<Etat>, d: &Demande, ecran: bool) -> rune::App<Etat
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Page { doc: i64, page: u32, /// La page demandée n'existe pas : la première à la place.
-        manquante: Option<u32> },
+        manquante: Option<u32>,
+        /// Le moment d'un enregistrement, que « Écouter » reprend. Il ne suit pas une page manquante :
+        /// il ferait écouter un autre passage que celui annoncé.
+        temps: Option<u32> },
     Document(i64), Cherche(String),
     /// Pas dans l'index. `ouvrable` : un document, dans un dossier lu, qui peut s'ouvrir tel quel.
     Inconnu { chemin: String, ouvrable: bool },
@@ -90,19 +93,31 @@ pub fn action(lien: &str, trouve: &dyn Fn(&Target) -> Option<i64>, pages: &dyn F
     let Some(l) = DeepLink::parse(lien) else { return Action::Invalide };
     match l {
         DeepLink::Search { query } => Action::Cherche(query),
-        DeepLink::Open { target, page, .. } => {
+        DeepLink::Open { target, page, time, .. } => {
             let Some(doc) = trouve(&target) else {
                 let Target::Path(p) = target else { return Action::Inconnu { chemin: String::new(), ouvrable: false } };
-                let ouvrable = Path::new(&p).is_file() && racines.iter().any(|r| Path::new(&p).starts_with(r));
+                let ouvrable = ouvrable(Path::new(&p), racines);
                 return Action::Inconnu { chemin: p, ouvrable }
             };
             match page {
                 None => Action::Document(doc),
-                Some(p) if pages(doc).is_some_and(|n| n > 0 && p > n) => Action::Page { doc, page: 1, manquante: Some(p) },
-                Some(page) => Action::Page { doc, page, manquante: None },
+                Some(p) if pages(doc).is_some_and(|n| n > 0 && p > n) => Action::Page { doc, page: 1, manquante: Some(p), temps: None },
+                Some(page) => Action::Page { doc, page, manquante: None, temps: time },
             }
         }
     }
+}
+
+/// Un fichier hors de l'index qu'un lien peut faire ouvrir : un fichier ordinaire, sous un dossier
+/// lu (le vrai chemin, liens symboliques suivis), ni exécutable ni lanceur. Une page web qui appelle
+/// `fouine://open?path=…` ne doit rien pouvoir lancer.
+fn ouvrable(p: &Path, racines: &[PathBuf]) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(vrai) = p.canonicalize() else { return false };
+    let Ok(m) = std::fs::metadata(&vrai) else { return false };
+    let lanceur = vrai.extension().is_some_and(|e| e.eq_ignore_ascii_case("desktop"));
+    m.is_file() && m.permissions().mode() & 0o111 == 0 && !lanceur
+        && racines.iter().any(|r| vrai.starts_with(r.canonicalize().as_ref().unwrap_or(r)))
 }
 
 impl Etat {
@@ -120,8 +135,9 @@ impl Etat {
             // Le lien dit toute la recherche : un filtre resté posé cacherait ce qu'elle trouve.
             Action::Cherche(q) => { (self.rech.filtres, self.rech.portee) = (vec![], crate::resultats::Portee::Tout); self.remplace(&q) }
             Action::Document(d) => self.ouvre(d, None),
-            Action::Page { doc, page, manquante } => {
+            Action::Page { doc, page, manquante, temps } => {
                 self.ouvre(doc, Some(page));
+                self.lect.moment = temps.map(|t| (doc, page, t));
                 if let Some(p) = manquante { self.dire(t!("This document has no page {page}: here is its first page.", page = p), tx); }
             }
             Action::Inconnu { chemin, ouvrable: true } => {
@@ -355,9 +371,17 @@ mod tests {
     fn les_liens() {
         let r: Vec<PathBuf> = vec![std::env::temp_dir()];
         assert_eq!(action("fouine://search?q=chimie%20organique", &trouve, &pages, &r), Action::Cherche("chimie organique".into()));
-        assert_eq!(action("fouine://open?doc=3&page=4", &trouve, &pages, &r), Action::Page { doc: 3, page: 4, manquante: None });
+        assert_eq!(action("fouine://open?doc=3&page=4", &trouve, &pages, &r), Action::Page { doc: 3, page: 4, manquante: None, temps: None });
         // Une page au-delà de la dernière : la première, et on le dit.
-        assert_eq!(action("fouine://open?doc=3&page=40", &trouve, &pages, &r), Action::Page { doc: 3, page: 1, manquante: Some(40) });
+        assert_eq!(action("fouine://open?doc=3&page=40", &trouve, &pages, &r), Action::Page { doc: 3, page: 1, manquante: Some(40), temps: None });
+        // La dernière page est dans le document ; un nombre de pages inconnu ne borne rien.
+        assert_eq!(action("fouine://open?doc=3&page=12", &trouve, &pages, &r), Action::Page { doc: 3, page: 12, manquante: None, temps: None });
+        assert_eq!(action("fouine://open?doc=3&page=99999", &trouve, &|_| None, &r), Action::Page { doc: 3, page: 99999, manquante: None, temps: None });
+        assert_eq!(action("fouine://open?doc=3&page=99999", &trouve, &|_| Some(0), &r), Action::Page { doc: 3, page: 99999, manquante: None, temps: None });
+        // Le moment d'un enregistrement suit sa page, pas une page qui n'existe plus.
+        assert_eq!(action("fouine://open?doc=3&page=2&t=760", &trouve, &pages, &r), Action::Page { doc: 3, page: 2, manquante: None, temps: Some(760) });
+        assert_eq!(action("fouine://open?doc=3&page=99&t=760", &trouve, &pages, &r), Action::Page { doc: 3, page: 1, manquante: Some(99), temps: None });
+        assert_eq!(action("fouine://open?page=4", &trouve, &pages, &r), Action::Invalide);
         assert_eq!(action("fouine://open?path=/a/connu.pdf", &trouve, &pages, &r), Action::Document(7));
         assert_eq!(action("fouine://open?doc=300", &trouve, &pages, &r), Action::Inconnu { chemin: String::new(), ouvrable: false });
         assert_eq!(action("http://ailleurs", &trouve, &pages, &r), Action::Invalide);
@@ -373,6 +397,51 @@ mod tests {
         assert_eq!(action(&lien, &trouve, &pages, &[d.path().into()]), Action::Inconnu { chemin: f.to_string_lossy().into(), ouvrable: true });
         // Hors des dossiers lus, ou un dossier : on ne l'ouvre pas.
         assert_eq!(action(&lien, &trouve, &pages, &[PathBuf::from("/ailleurs")]), Action::Inconnu { chemin: f.to_string_lossy().into(), ouvrable: false });
+    }
+
+    #[test]
+    fn la_zone_dit_l_etat_puis_ses_trois_gestes() {
+        use crate::sante::{Activite, Attention};
+        for statut in [Statut::Verification, Statut::AucunDossier, Statut::Repos { auto: true, scans: 0, derniere: None },
+                       Statut::Attention(Attention::Introuvable("Livres".into())),
+                       Statut::Travail { activite: Activite::MiseAJour, progres: None, detail: None, arretable: true }] {
+            let m = menu(&statut);
+            // L'état, chercher, ouvrir, quitter : rien d'autre, ni progression ni interrupteur.
+            let ids: Vec<&str> = m.iter().filter_map(|i| match i { TrayItem::Action { id, .. } => Some(id.as_str()), TrayItem::Separator => None, _ => Some("?") }).collect();
+            assert_eq!(ids, ["etat", "chercher", "ouvrir", "quitter"]);
+            // La même phrase que la carte de l'index, et pas un geste.
+            assert!(matches!(&m[0], TrayItem::Action { label, enabled: false, .. } if *label == sante::titre(&statut)));
+        }
+        // Trois symboles, un par famille.
+        let icones: std::collections::HashSet<_> = [Famille::Calme, Famille::Travail, Famille::Attention].map(icone).into();
+        assert_eq!(icones.len(), 3);
+        for t in [t!("Search…"), t!("Open Fouine"), t!("Quit Fouine")] {
+            for mot in ["agent", "ocr", "lock", "verrou", "pid", "systemd", "daemon", "démon"] { assert!(!t.to_lowercase().contains(mot), "{t}"); }
+        }
+    }
+
+    #[test]
+    fn un_lien_ne_lance_jamais_rien() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let racine = d.path().join("Docs");
+        std::fs::create_dir_all(racine.join("sous-dossier")).unwrap();
+        let ecrit = |nom: &str, mode: u32| { let p = racine.join(nom); std::fs::write(&p, "x").unwrap(); std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap(); p };
+        let (note, script, lanceur) = (ecrit("note.txt", 0o644), ecrit("piege.sh", 0o755), ecrit("piege.desktop", 0o644));
+        let r = [racine.clone()];
+        assert!(super::ouvrable(&note, &r));
+        for p in [&script, &lanceur, &racine.join("sous-dossier"), &racine.join("absent.pdf")] { assert!(!super::ouvrable(p, &r), "{}", p.display()); }
+        // Le préfixe trompeur : `Docs2` n'est pas sous `Docs`.
+        std::fs::create_dir_all(d.path().join("Docs2")).unwrap();
+        let voisin = d.path().join("Docs2/a.pdf");
+        std::fs::write(&voisin, "x").unwrap();
+        assert!(!super::ouvrable(&voisin, &r));
+        // Un lien symbolique sous la racine vers un fichier hors d'elle : c'est la cible qui compte.
+        let lien = racine.join("raccourci.pdf");
+        std::os::unix::fs::symlink(&voisin, &lien).unwrap();
+        assert!(!super::ouvrable(&lien, &r));
+        // Sans dossier lu, rien ne s'ouvre.
+        assert!(!super::ouvrable(&note, &[]));
     }
 
     #[test]

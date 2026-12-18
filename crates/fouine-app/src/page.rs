@@ -7,6 +7,7 @@ use crate::moteur::{Contenu, Doc, Mise};
 use crate::theme::{self, Theme};
 use crate::textes::nombre;
 use crate::vue::{barre, bouton, marques, message, mot};
+use std::collections::HashMap;
 use std::ops::Range;
 use rune::tok::TextStyle;
 use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Span, Tx, col, el, positioned_text, rich, row};
@@ -36,27 +37,34 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let large = l >= 1250.;
     let n = d.touches.len();
     let i = d.touches.partition_point(|p| *p < s.lect.page);
-    let rang = if d.touches.get(i) == Some(&s.lect.page) { format!("{} / {}", nombre(i as i64 + 1), nombre(n as i64)) } else { format!("– / {}", nombre(n as i64)) };
+    // Sur une page touchée, son rang ; ailleurs, combien il y en a : jamais de tiret à deviner.
+    let rang = if d.touches.get(i) == Some(&s.lect.page) { t!("{current} of {total}", current = nombre(i as i64 + 1), total = nombre(n as i64)) }
+        else { tn!(n as i64, "{n} passage", "{n} passages") };
     let fleche = |cle: &str, f: &str, dit: &str, pas: isize| row().key(cle).role("button").label(dit).focusable(true).size(30., 30.).center().radius(6.).hover(t.encre.alpha(0.08))
         .cursor(Cursor::Pointer).keeps_text_selection().child(mot(f, theme::CORPS, t.encre)).on_press(move |s: &mut Etat, tx: &mut Tx| s.saute(pas, tx));
     let mut tete = row().key("tete").w_full().h(50.).px(16.).gap(14.).items_center().child(row().grow(1.).min_w(0.).gap(12.).items_center()
-        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre")
-            // Un long nom de chapitre cède la place au titre.
-            .min_w((d.titre.chars().count() as f32 * 8.5).min(150.)))
+        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre").help(sous_titre(&d.dossier, d.date))
+            // Un long nom de chapitre cède la place au titre ; étroite, la barre le tronque plus tôt (la
+            // liste le montre en entier), pour que les compteurs et le lieu gardent leur place.
+            .min_w((d.titre.chars().count() as f32 * 8.5).min(if l >= 1100. { 150. } else { 64. })))
         // Étroite, la barre n'a pas la place d'un chapitre lisible : le plan à droite le montre.
         .children(d.chapitre(s.lect.page).filter(|_| l >= 1100.).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().min_w(90.).key("chapitre").role("group")))
-        .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu"))));
+        .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu").shrink_by(0.))));
     if n > 0 {
         tete = tete.child(row().gap(4.).items_center()
             .child(fleche("avant", "↑", t!("Previous passage"), -1).shortcut_hint("Shift+Return").help(t!("Previous passage (Shift Return)")))
-            .child(mot(rang, theme::CORPS, t.doux))
+            .child(mot(rang, theme::CORPS, t.doux).key("rang").help(t!("The pages where your search appears; Return goes to the next one")))
             .child(fleche("apres", "↓", t!("Next passage"), 1).shortcut_hint("Return").help(t!("Next passage (Return)"))));
     }
     // Le mot cherché sur la page : Ctrl G va au suivant, dans l'ordre où on lit.
     let (mots, ici) = s.occurrences_page(s.lect.page);
     if mots > 0 {
-        let dit = t!("word {current} / {total}", current = ici.map_or("–".into(), |k| nombre(k as i64 + 1)), total = nombre(mots as i64));
-        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&t!("{words} on this page", words = dit))).focusable(true).px(6.).h(30.).items_center().radius(6.)
+        let (dit, voix) = match ici {
+            Some(k) => (t!("occurrence {current} of {total}", current = nombre(k as i64 + 1), total = nombre(mots as i64)),
+                        t!("Occurrence {current} of {total} on this page", current = nombre(k as i64 + 1), total = nombre(mots as i64))),
+            None => (tn!(mots as i64, "{n} occurrence", "{n} occurrences"), tn!(mots as i64, "{n} occurrence on this page", "{n} occurrences on this page")),
+        };
+        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&voix)).focusable(true).px(6.).h(30.).items_center().radius(6.)
             .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).shortcut_hint("Ctrl+G").help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
             .child(mot(dit, theme::PETIT, t.doux)).on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
     }
@@ -154,7 +162,7 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
             col().w_full().gap(4.)
                 .child(row().key(format!("t{i}-{j}")).role("button").label(t!("Listen from {time}", time = quand)).focusable(true).self_start().px(6.).py(2.).gap(6.).radius(5.)
                     .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Opens the recording at this moment"))
-                    .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT_CODE, t.doux))
+                    .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT, t.doux))
                     .on_press(move |s: &mut Etat, tx: &mut Tx| s.ecoute(sec, tx)))
                 .child(corps)
         }));
@@ -260,6 +268,44 @@ fn blocs(texte: &str, mise: Mise) -> Vec<String> {
 }
 
 /// Le livre entier sur un côté : ses chapitres, et un trait par page touchée.
+const LARGEUR_BANDE: f32 = 30.;
+
+/// Le dossier, et la date que porte le document (le Swift : `PreviewModel.subtitle`).
+pub fn sous_titre(dossier: &str, date: Option<f64>) -> String {
+    match date.and_then(date_dite) {
+        Some(d) if dossier.is_empty() => d,
+        Some(d) => format!("{dossier} · {d}"),
+        None => dossier.to_owned(),
+    }
+}
+
+/// « daté du 12 avril 2003 », ou « daté de 2003 » : une année seule s'écrit au 1er janvier, et ce
+/// jour-là dit donc l'année, pour ne pas inventer une précision qu'on citerait de bonne foi. Le jour
+/// se lit en UTC, comme il est écrit.
+fn date_dite(secondes: f64) -> Option<String> {
+    const MOIS: [&str; 12] = [cle!("January"), cle!("February"), cle!("March"), cle!("April"), cle!("May"), cle!("June"),
+        cle!("July"), cle!("August"), cle!("September"), cle!("October"), cle!("November"), cle!("December")];
+    let jour = fouine_core::query::dates::day(secondes);
+    let mut p = jour.split('-').map(|x| x.parse::<u32>().ok());
+    let (Some(Some(an)), Some(Some(m)), Some(Some(j))) = (p.next(), p.next(), p.next()) else { return None };
+    if an == 0 || !(1..=12).contains(&m) { return None }
+    if (m, j) == (1, 1) { return Some(t!("dated {year}", year = an)) }
+    Some(t!("dated {month} {day}, {year}", month = crate::textes::texte(MOIS[m as usize - 1]), day = j, year = an))
+}
+
+/// Les occurrences par page, moyennées sur une fenêtre d'un soixantième du livre : le trait d'une
+/// page dit où le sujet se concentre, pas le hasard d'une page. À dix pages, chaque page compte seule.
+fn lissee(comptes: &HashMap<u32, u32>, n: u32) -> Vec<f32> {
+    let r = (n / 120) as usize;
+    let mut cumul = vec![0u64; n as usize + 2];
+    for p in 1..=n as usize { cumul[p] = cumul[p - 1] + u64::from(comptes.get(&(p as u32)).copied().unwrap_or(0)); }
+    (0..=n as usize).map(|p| {
+        if p == 0 { return 0. }
+        let (a, b) = (p.saturating_sub(r).max(1), (p + r).min(n as usize));
+        (cumul[b] - cumul[a - 1]) as f32 / (b + 1 - a) as f32
+    }).collect()
+}
+
 fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
     let n = d.n.max(1) as f32;
     let y = |p: u32| (p.saturating_sub(1)) as f32 / n;
@@ -270,13 +316,21 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
         let fin = bornes.get(i + 1).copied().unwrap_or(d.n + 1);
         el().absolute(0., y(*p) * h).w_full().h(((y(fin) - y(*p)) * h - 2.).max(1.)).radius(2.).fill(t.papier)
     });
-    // Au plus un trait par pixel : un gros livre en aurait des milliers.
-    let mut derniere = -9.;
     let epais = (h / n - 2.).clamp(2., 14.);
-    let traits = d.touches.iter().filter_map(|p| { let v = (y(*p) * h).round(); (v - derniere >= 1.).then(|| { derniere = v; v }) }).collect::<Vec<_>>().into_iter()
-        .map(|v| el().absolute(0., v).w_full().h(epais).fill(t.surligneur));
+    let densite = lissee(&d.densite, d.n);
+    // Au plus un trait par pixel, le plus dense de ses pages : un gros livre en aurait des milliers.
+    let mut seaux: Vec<(f32, f32)> = vec![];
+    for p in &d.touches {
+        let (v, c) = ((y(*p) * h).round(), densite.get(*p as usize).copied().unwrap_or(0.));
+        match seaux.last_mut() { Some((w, k)) if v - *w < 1. => *k = k.max(c), _ => seaux.push((v, c)) }
+    }
+    let plus = seaux.iter().map(|x| x.1).fold(0., f32::max);
+    // Chaque page touchée garde son trait ; sa longueur dit la densité autour d'elle. Avant que le
+    // compte n'arrive, tous les traits sont pleins.
+    let longueur = move |c: f32| if plus <= 0. { LARGEUR_BANDE } else { 5. + (LARGEUR_BANDE - 5.) * c / plus };
+    let traits = seaux.into_iter().map(|(v, c)| el().absolute(0., v).w(longueur(c)).h(epais).fill(t.surligneur));
     // À la souris seulement : le clavier a déjà Page précédente, Page suivante et Entrée.
-    let bande = el().key("bande").role("group").label(t!("Document outline: page {page} of {count}", page = s.lect.page, count = d.n)).w(30.).h(h).cursor(Cursor::Pointer).children(segments)
+    let bande = el().key("bande").role("group").label(t!("Document outline: page {page} of {count}", page = s.lect.page, count = d.n)).w(LARGEUR_BANDE).h(h).cursor(Cursor::Pointer).children(segments)
         .child(el().key("ici").absolute(-5., y(s.lect.page) * h - 1.).w(40.).h(3.).radius(1.5).fill(t.encre))
         // Par-dessus le repère : on voit que la page courante est touchée.
         .children(traits)
@@ -322,6 +376,32 @@ pub fn citer(s: &Etat, t: &Theme, boite: El) -> El {
 #[cfg(test)]
 mod tests {
     use super::Mise;
+    use std::collections::HashMap;
+    #[test]
+    fn le_titre_dit_son_dossier_et_sa_date() {
+        use super::sous_titre;
+        let jour = |s: &str| fouine_core::query::dates::start_of_day(s).unwrap() + 43_200.;
+        assert_eq!(sous_titre("Livres/Chimie", None), "Livres/Chimie");
+        let s = sous_titre("Livres/Chimie", Some(jour("2003-04-12")));
+        assert!(s.starts_with("Livres/Chimie · ") && s.contains("2003") && s.contains("12"), "{s}");
+        // Une année seule : ni jour ni mois inventés.
+        let s = sous_titre("Livres", Some(jour("2003-01-01")));
+        assert!(s.contains("2003") && !s.contains('1'), "{s}");
+        assert_ne!(sous_titre("Livres", Some(jour("2003-04-01"))), "Livres");
+    }
+
+    #[test]
+    fn la_densite_se_lisse_sur_un_gros_livre_pas_sur_un_petit() {
+        let petit: HashMap<u32, u32> = [(2, 4), (5, 1)].into();
+        assert_eq!(super::lissee(&petit, 10)[1..].to_vec(), [0., 4., 0., 0., 1., 0., 0., 0., 0., 0.]);
+        // Un chapitre dense au milieu d'un livre de 1 200 pages : une occurrence par page partout,
+        // dix dans les pages 500 à 599. Le profil monte au chapitre, et reste plat ailleurs.
+        let gros: HashMap<u32, u32> = (1..=1200).map(|p| (p, if (500..600).contains(&p) { 10 } else { 1 })).collect();
+        let l = super::lissee(&gros, 1200);
+        assert_eq!((l[100], l[550], l[1100]), (1., 10., 1.));
+        assert!(l[495] > 1. && l[495] < 10.);
+    }
+
     #[test]
     fn paragraphes_recolles_mais_pas_les_vers() {
         let long = "une ligne assez longue pour venir d’un paragraphe coupé au bord de la page";

@@ -1111,9 +1111,6 @@ msgstr "Une référence et son lien par page chargée"
 msgid "References copied."
 msgstr "Références copiées."
 
-msgid "Within these results"
-msgstr "Dans ces résultats"
-
 msgid "Limits the next searches to the documents in the list"
 msgstr "Limite les recherches suivantes aux documents de la liste"
 
@@ -1408,12 +1405,6 @@ msgstr "Passage précédent"
 msgid "Next passage"
 msgstr "Passage suivant"
 
-msgid "word {current} / {total}"
-msgstr "mot {current} / {total}"
-
-msgid "{words} on this page"
-msgstr "{words} sur cette page"
-
 msgid "Next word: Ctrl G; previous: Shift Ctrl G"
 msgstr "Mot suivant : Ctrl G ; précédent : Maj Ctrl G"
 
@@ -1702,3 +1693,86 @@ msgstr "Éteint, la recherche part quand tu appuies sur Entrée."
 
 msgid "The file is not there (is its disk plugged in?): here is the text Fouine kept."
 msgstr "Le fichier n’est pas là (son disque est-il branché ?) : voici le texte que Fouine a gardé."
+
+# page.rs : les compteurs de l'en-tête
+
+msgid "{current} of {total}"
+msgstr "{current} sur {total}"
+
+msgid "{n} passage"
+msgid_plural "{n} passages"
+msgstr[0] "{n} passage"
+msgstr[1] "{n} passages"
+
+msgid "The pages where your search appears; Return goes to the next one"
+msgstr "Les pages où paraît ta recherche ; Entrée va à la suivante"
+
+msgid "occurrence {current} of {total}"
+msgstr "occurrence {current} sur {total}"
+
+msgid "Occurrence {current} of {total} on this page"
+msgstr "Occurrence {current} sur {total} dans cette page"
+
+msgid "{n} occurrence"
+msgid_plural "{n} occurrences"
+msgstr[0] "{n} occurrence"
+msgstr[1] "{n} occurrences"
+
+msgid "{n} occurrence on this page"
+msgid_plural "{n} occurrences on this page"
+msgstr[0] "{n} occurrence dans cette page"
+msgstr[1] "{n} occurrences dans cette page"
+
+# liste.rs : le menu des résultats
+
+msgid "Actions…"
+msgstr "Actions…"
+
+msgid "Export, copy the references, search within these results"
+msgstr "Exporter, copier les références, chercher dans ces résultats"
+
+# liste.rs : le menu des résultats
+
+msgid "Search within these results"
+msgstr "Chercher dans ces résultats"
+
+# page.rs : la date que porte le document
+
+msgid "dated {month} {day}, {year}"
+msgstr "daté du {day} {month} {year}"
+
+msgid "January"
+msgstr "janvier"
+
+msgid "February"
+msgstr "février"
+
+msgid "March"
+msgstr "mars"
+
+msgid "April"
+msgstr "avril"
+
+msgid "May"
+msgstr "mai"
+
+msgid "June"
+msgstr "juin"
+
+msgid "July"
+msgstr "juillet"
+
+msgid "August"
+msgstr "août"
+
+msgid "September"
+msgstr "septembre"
+
+msgid "October"
+msgstr "octobre"
+
+msgid "November"
+msgstr "novembre"
+
+msgid "December"
+msgstr "décembre"

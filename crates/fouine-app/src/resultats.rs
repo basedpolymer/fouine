@@ -95,6 +95,9 @@ impl Tri {
 /// Une tranche de pages par requête. Au plus `PLAFOND_TRI` pour trier autrement que par pertinence :
 /// les 2 000 meilleures contiennent déjà le document le plus récent dans tous les cas mesurés.
 pub const TRANCHE: usize = 200;
+/// La première tranche d'une recherche : de quoi remplir l'écran, deux fois plus vite que
+/// `TRANCHE` sur un mot courant. Le moteur demande le reste aussitôt après.
+pub const PREMIERE: usize = 40;
 pub const PLAFOND_TRI: usize = 2_000;
 
 /// Où chercher.
@@ -213,7 +216,8 @@ impl Reponse {
         for (id, i) in t.infos { self.infos.entry(id).or_insert(i); }
         self.touches.extend(t.touches.into_iter().filter(|h| self.infos.get(&h.doc).is_none_or(|i| !replies.contains(&format!("/{}", i.rel)))));
         self.bruts += t.bruts;
-        (self.pages, self.docs, self.environ, self.ms) = (t.pages, t.docs, t.environ, t.ms);
+        // Le temps affiché reste celui des premiers résultats, ceux qu'on a attendus.
+        (self.pages, self.docs, self.environ) = (t.pages, t.docs, t.environ);
     }
     pub fn plus(&self) -> bool {
         if self.erreur.is_some() || self.bruts == 0 { return false }
@@ -353,6 +357,7 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
         let mut lieu = seconde.map_or_else(|| cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), None), crate::transcription::moment);
         if let Some(c) = chapitres.get(&cle) { lieu = format!("{c}, {lieu}"); }
         let (extrait, marques) = extrait(&h.snippet, '\u{1}', '\u{2}');
+        let (extrait, marques) = if h.source == PageSource::Transcript { crate::transcription::sans_reperes(&extrait, &marques) } else { (extrait, marques) };
         Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu }
     }).collect();
     let exclus = parser::parse(&d.texte).map(|p| p.nodes.into_iter().filter_map(|n| match n { parser::Node::Not(t) => Some(t), _ => None }).collect()).unwrap_or_default();

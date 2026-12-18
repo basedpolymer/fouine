@@ -103,13 +103,17 @@ avec le nom que lira un lecteur d'écran (`label`). Le
 presse-papiers est alors en mémoire, « Ouvrir » écrit la commande au lieu de la lancer, et un sélecteur de dossiers se répond par
 `{"type": "file-dialog", "paths": ["/…"]}`. Toujours avec `FOUINE_DB` : la passe du lancement écrit.
 
-Polices sous licence OFL, dans `polices/`.
+Polices sous licence OFL, dans `polices/`. Le zéro d'Atkinson Hyperlegible Next (`interface.ttf`) a perdu sa
+barre : les deux morceaux de son compteur sont réunis en un ovale, pour chaque graisse. L'OFL le permet,
+la police ne réserve pas son nom ; le code garde le zéro barré de la chasse fixe.
 
 ## Mesurer
 
 `cargo build --release -p fouine-app --features fouine-app/mesure`, puis `FOUINE_IMAGES=images.txt` :
 une ligne par image dessinée (heure en ms, construction et envoi en ms) ; `RUNE_FRAME_LOG=détail.jsonl`
-ajoute le détail de Rune (mise en page, formes des textes, envoi à la carte graphique). Ce qui doit
-rester vrai : la liste ne construit que ses lignes à l'écran, les pages d'un PDF se dessinent hors du
+ajoute le détail de Rune (mise en page, formes des textes, envoi à la carte graphique) ;
+`FOUINE_MARQUES=marques.txt` écrit les étapes du lancement, celles de Rune et celles de Fouine
+(`fouine.*`), en ms depuis le début du processus. Ce qui doit rester vrai : l'index s'ouvre et la
+première recherche part avant la boucle de Rune, la liste ne construit que ses lignes à l'écran, les pages d'un PDF se dessinent hors du
 fil de la fenêtre (un processus à part) et reprennent l'image d'une page partie, une recherche dépassée
 par la frappe n'est pas montrée.

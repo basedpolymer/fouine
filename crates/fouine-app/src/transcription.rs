@@ -3,6 +3,8 @@
 //! « [00:41] la réticulation… ». Les moments comptent depuis le début de l'enregistrement : un clic
 //! sur l'un ouvre le lecteur à cet instant.
 
+use std::ops::Range;
+
 /// Une page de média vaut une fenêtre de dix minutes (la fenêtre de l'extracteur).
 pub const FENETRE: u32 = 600;
 /// « [999:59:59] » fait neuf caractères : au-delà, ce n'est pas un repère.
@@ -65,6 +67,27 @@ pub fn tete(texte: &str, premier_mot: Option<usize>, debut: u32) -> u32 {
     premier_mot.and_then(|m| r.iter().rfind(|x| x.1.start <= m)).map_or(premier.0, |x| x.0)
 }
 
+/// L'extrait d'une page transcrite sans ses repères : la ligne de résultat dit déjà le moment.
+/// Les marques des mots trouvés suivent le texte qui se resserre.
+pub fn sans_reperes(texte: &str, marques: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
+    let mut otes: Vec<Range<usize>> = reperes(texte).into_iter().map(|(_, r)| r).collect();
+    // Le blanc qui suit un repère part avec lui.
+    for r in &mut otes { if texte[r.end..].starts_with(' ') { r.end += 1; } }
+    let avant = |i: usize| otes.iter().map(|r| if r.end <= i { r.len() } else { i.saturating_sub(r.start) }).sum::<usize>();
+    let mut sortie = String::with_capacity(texte.len());
+    let mut i = 0;
+    for r in &otes { sortie.push_str(&texte[i..r.start]); i = r.end; }
+    sortie.push_str(&texte[i..]);
+    let marques = marques.iter().map(|m| m.start - avant(m.start)..m.end - avant(m.end)).filter(|m| !m.is_empty()).collect();
+    (sortie, marques)
+}
+
+/// Ce moment tombe-t-il dans cette page ? Un moment venu d'ailleurs (un lien) n'y vaut que s'il
+/// est entre son premier repère et la fin de sa fenêtre.
+pub fn couvre(texte: &str, secondes: u32) -> bool {
+    reperes(texte).first().is_some_and(|(debut, _)| secondes >= *debut && secondes < debut + FENETRE)
+}
+
 /// Le moment écrit comme dans la transcription : « 00:41 », « 1:02:40 ».
 pub fn moment(s: u32) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }
@@ -102,5 +125,29 @@ mod tests {
         assert_eq!(tete("[05:00] bonjour", None, 0), 300);
         assert_eq!(tete("Title: Cours", None, 42), 42);
         assert_eq!((moment(0), moment(760), moment(3760)), ("00:00".into(), "12:40".into(), "1:02:40".into()));
+    }
+
+    #[test]
+    fn un_moment_ne_vaut_que_dans_sa_page() {
+        let page = "[10:00] bonjour\n\n[10:41] la suite";
+        assert!(couvre(page, 600) && couvre(page, 1_100));
+        assert!(!couvre(page, 1_200) && !couvre(page, 0));
+        assert!(!couvre("sans repère", 0));
+    }
+
+    #[test]
+    fn l_extrait_perd_ses_reperes_et_garde_ses_marques() {
+        let t = "[00:00] Le polymère cristallise";
+        let (e, m) = sans_reperes(t, &[8..10, 11..20]);
+        assert_eq!(e, "Le polymère cristallise");
+        assert_eq!(m.iter().map(|r| &e[r.clone()]).collect::<Vec<_>>(), ["Le", "polymère"]);
+        let t = "…lentement. [12:40] la réticulation…";
+        let r = t.find("réticulation").unwrap();
+        let mot = r..r + "réticulation".len();
+        let (e, m) = sans_reperes(t, std::slice::from_ref(&mot));
+        assert_eq!(e, "…lentement. la réticulation…");
+        assert_eq!(&e[m[0].clone()], "réticulation");
+        let debut = 0..4;
+        assert_eq!(sans_reperes("sans repère", std::slice::from_ref(&debut)), ("sans repère".into(), vec![debut]));
     }
 }
