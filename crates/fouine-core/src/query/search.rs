@@ -419,11 +419,11 @@ pub(crate) fn probe_ctes(p: &Probes) -> String {
 }
 fn probe_args(p: &Probes) -> impl Iterator<Item = Value> { p.each().map(|e| Value::Text(e.1.clone())) }
 
-struct Layers { ctes: String, source: &'static str, score: String }
+pub(crate) struct Layers { pub(crate) ctes: String, source: &'static str, pub(crate) score: String }
 
 /// Les bonus multiplient un score NÉGATIF : plus grand, plus haut. Puis la diversité : les
 /// pages d'un même document au-delà de la troisième perdent la moitié de leur score.
-fn layers(base: &'static str, p: &Probes, diversity: bool) -> Layers {
+pub(crate) fn layers(base: &'static str, p: &Probes, diversity: bool) -> Layers {
     let mut l = Layers { ctes: String::new(), source: base, score: "r".into() };
     let terms: String = p.each().map(|(t, _, weight, doc)| {
         let id = if doc { "doc_id".into() } else { format!("(doc_id * {PER_DOC} + page)") };
@@ -513,7 +513,7 @@ fn name_carries(forms: &[Vec<String>], rel_path: &str) -> bool {
     forms.iter().all(|list| list.iter().any(|f| name.contains(f.as_str())))
 }
 
-fn documents_matching_name(c: &Connection, q: &SearchQuery, limit: usize) -> Result<Vec<DocumentListing>> {
+pub(crate) fn documents_matching_name(c: &Connection, q: &SearchQuery, limit: usize) -> Result<Vec<DocumentListing>> {
     if !q.name_boost || !q.terms.iter().any(|t| text::char_count(t) >= 3) { return Ok(vec![]) }
     let forms = term_forms(q);
     if forms.iter().any(|f| f.iter().all(String::is_empty)) { return Ok(vec![]) }

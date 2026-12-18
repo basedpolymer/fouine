@@ -3,6 +3,8 @@
 mod diversity_morphology;
 mod fuzzy;
 mod morphology;
+mod name_channel_filter;
+mod name_prefix_search;
 mod query_parser;
 mod quorum;
 mod ranking_boost;
