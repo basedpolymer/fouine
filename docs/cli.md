@@ -1051,8 +1051,9 @@ the message gives the real number of pages of the document.
 Finds files and folders by their name, on the whole computer, whether Fouine reads
 them or not. Words come in any order, case and accents do not matter, `foo bar` finds
 `foo_bar`, and a word may come from a folder that contains the file. Under three answers,
-close spellings are added, marked `approximate`. Names inside folders of keys, passwords and
-browser profiles are never listed.
+close spellings are added, marked `approximate`. Keys and passwords are never listed: neither
+the files (`id_rsa`, `.pem`, `.kdbx`, a `.key` that is not a Keynote presentation…) nor what
+folders of keys, passwords and browser profiles hold.
 
 ```json
 {"files": [{"path": "/home/…/Facture_EDF 2025.pdf", "name": "Facture_EDF 2025.pdf", "folder": "/home/…",
@@ -1064,7 +1065,8 @@ This shape is a contract, like that of `search`. `approximate: true` is present 
 applies. `--limit` goes from 1 to 1000 (20 by default).
 
 The list is a file next to the index (`fouine.names`, mode 0600). `fouined` keeps it up to date;
-without it, `fouine names --update` walks the disks again, in about a second. A file deleted
+without it, `fouine names --update` walks the disks again, in one to a few seconds (1.5
+million entries: 1.2 s, 7 s while the machine is busy; 340 MB at most, given back). A file deleted
 since the last walk is never returned; a new one waits for the next walk. With no list yet:
 exit 3.
 
