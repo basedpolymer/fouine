@@ -14,13 +14,14 @@ pub enum Diagnostic { Abime, Occupe(String), PlusRecent, TropAncien, Plein, Inac
 
 /// L'ordre va du plus étroit au plus large : « malformed database schema » est une corruption,
 /// pas un désaccord de version ; « full-text » n'est pas un disque plein. Les motifs sont ceux que
-/// SQLite et le cœur écrivent vraiment.
-pub fn diagnostique(erreur: &str, verrou: &LockStatus) -> Diagnostic {
+/// SQLite et le cœur écrivent vraiment. Qu'un autre programme écrive se sait par le verrou et par le
+/// type d'erreur du cœur (`occupe` : `store::is_busy`), jamais par une phrase.
+pub fn diagnostique(erreur: &str, verrou: &LockStatus, occupe: bool) -> Diagnostic {
     let e = erreur.to_lowercase();
     let un = |v: &[&str]| v.iter().any(|m| e.contains(m));
     if un(&["malformed", "not a database", "corrupt"]) { return Diagnostic::Abime }
     if let LockStatus::Held(h) = verrou { return Diagnostic::Occupe(qui(h)) }
-    if un(&["the index is locked", "database is locked"]) { return Diagnostic::Occupe(t!("another program").into()) }
+    if occupe { return Diagnostic::Occupe(t!("another program").into()) }
     if e.contains("newer version") { return Diagnostic::PlusRecent }
     if un(&["too old", "predates 1.0.0"]) { return Diagnostic::TropAncien }
     if un(&["database or disk is full", "no space left", "enospc"]) { return Diagnostic::Plein }
@@ -165,7 +166,7 @@ fn nom(p: &Path) -> String { p.file_name().map_or_else(|| p.display().to_string(
 /// L'écran entier : la phrase qui dit le geste, puis les gestes.
 pub fn vue(s: &Etat, t: &Theme, l: f32, brut: &str) -> El {
     let base = fouine_core::paths::database();
-    let d = diagnostique(brut, &inspect_lock(&fouine_core::paths::lock(&base)));
+    let d = diagnostique(brut, &inspect_lock(&fouine_core::paths::lock(&base)), s.rech.reponse.occupe);
     let p = &s.rech.panne;
     let mut page = col().key("panne").role("alert").label(t!("Cannot open the index")).w((l - 48.).min(640.)).fill(t.papier).radius(3.)
         .shadow(1., 3., Color::BLACK.alpha(0.16)).px(44.).py(38.).gap(16.)
@@ -214,7 +215,7 @@ pub fn vue(s: &Etat, t: &Theme, l: f32, brut: &str) -> El {
 mod tests {
     use super::*;
 
-    fn d(e: &str) -> Diagnostic { diagnostique(e, &LockStatus::Free) }
+    fn d(e: &str) -> Diagnostic { diagnostique(e, &LockStatus::Free, false) }
 
     #[test]
     fn la_corruption_passe_avant_le_schema() {
@@ -227,11 +228,14 @@ mod tests {
     #[test]
     fn un_verrou_tenu_dit_qui_sans_pid() {
         let h = LockHolder { pid: 4321, role: LockRole::Daemon, since: jiff::Timestamp::now() };
-        let Diagnostic::Occupe(qui) = diagnostique("database is locked", &LockStatus::Held(h)) else { panic!() };
+        let Diagnostic::Occupe(qui) = diagnostique("database is locked", &LockStatus::Held(h), false) else { panic!() };
         assert!(qui.starts_with(t!("automatic index updates")), "{qui}");
         assert!(!qui.contains("4321"));
-        assert_eq!(d("the index is locked: the agent"), Diagnostic::Occupe(t!("another program").into()));
-        assert_eq!(d("SQLite error 5: database is locked"), Diagnostic::Occupe(t!("another program").into()));
+        // Sans verrou visible, c'est le type d'erreur du cœur qui le dit, pas la phrase.
+        let occupe = fouine_core::store::busy("the daemon");
+        assert!(fouine_core::store::is_busy(&occupe));
+        assert_eq!(diagnostique(&occupe.to_string(), &LockStatus::Free, true), Diagnostic::Occupe(t!("another program").into()));
+        assert_eq!(d("the index is locked: the agent"), Diagnostic::Autre("the index is locked: the agent".into()));
     }
 
     #[test]

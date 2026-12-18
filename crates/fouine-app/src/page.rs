@@ -43,7 +43,9 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let fleche = |cle: &str, f: &str, dit: &str, pas: isize| row().key(cle).role("button").label(dit).focusable(true).size(30., 30.).center().radius(6.).hover(t.encre.alpha(0.08))
         .cursor(Cursor::Pointer).keeps_text_selection().child(mot(f, theme::CORPS, t.encre)).on_press(move |s: &mut Etat, tx: &mut Tx| s.saute(pas, tx));
     let mut tete = row().key("tete").w_full().h(50.).px(16.).gap(14.).items_center().child(row().grow(1.).min_w(0.).gap(12.).items_center()
-        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre").help(sous_titre(&d.dossier, d.date))
+        .child(mot(d.titre.clone(), theme::FORT, t.encre).truncate().key("titre")
+            // L'info-bulle à la souris, la même phrase au lecteur d'écran.
+            .help(sous_titre(&d.dossier, d.date)).description(sous_titre(&d.dossier, d.date))
             // Un long nom de chapitre cède la place au titre ; étroite, la barre le tronque plus tôt (la
             // liste le montre en entier), pour que les compteurs et le lieu gardent leur place.
             .min_w((d.titre.chars().count() as f32 * 8.5).min(if l >= 1100. { 150. } else { 64. })))

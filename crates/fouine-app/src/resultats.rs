@@ -163,6 +163,8 @@ pub struct Tranche {
     pub vide: bool, pub facettes: Vec<(Genre, Vec<(String, i64)>)>,
     /// L'erreur vient de l'ouverture de l'index, pas de la requête.
     pub panne: bool,
+    /// Le cœur dit qu'un autre programme écrit (`store::is_busy`).
+    pub occupe: bool,
     /// Documents que Fouine n'a pas pu lire, dans tout l'index.
     pub illisibles: i64,
 }
@@ -188,7 +190,7 @@ pub struct Reponse {
     pub touches: Vec<Touche>, pub infos: HashMap<i64, InfoDoc>, pub groupes: Vec<Groupe>, pub bruts: usize,
     pub pages: i64, pub docs: i64, pub environ: bool, pub flou: bool, pub quorum: bool, pub ms: f64,
     pub noms: Vec<(DocumentListing, String)>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
-    pub vide: bool, pub panne: bool, pub illisibles: i64,
+    pub vide: bool, pub panne: bool, pub occupe: bool, pub illisibles: i64,
     /// Valeurs de chaque filtre, et combien il y en a en tout.
     pub facettes: Vec<Facette>,
     pub touchees: HashMap<i64, i64>,
@@ -205,7 +207,7 @@ impl Reponse {
     pub fn de(t: Tranche) -> Self {
         let facettes = t.facettes.into_iter().map(|(g, v)| { let n = v.len(); (g, v.into_iter().take(VALEURS).collect(), n) }).collect();
         Self { touches: t.touches, infos: t.infos, bruts: t.bruts, pages: t.pages, docs: t.docs, environ: t.environ, flou: t.flou,
-               quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne, illisibles: t.illisibles,
+               quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne, occupe: t.occupe, illisibles: t.illisibles,
                facettes, ..Default::default() }
     }
     /// La tranche suivante s'ajoute ; une copie déjà repliée sous un document reste repliée.
@@ -356,7 +358,10 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
         // Le moment s'écrit comme dans la transcription, « 00:41 ».
         let mut lieu = seconde.map_or_else(|| cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), None), crate::transcription::moment);
         if let Some(c) = chapitres.get(&cle) { lieu = format!("{c}, {lieu}"); }
-        let (extrait, marques) = extrait(&h.snippet, '\u{1}', '\u{2}');
+        // Un extrait de Markdown se lit sans son balisage.
+        let md = infos.get(&h.doc_id).is_some_and(|i| crate::moteur::markdown(&i.ext));
+        let brut = if md { std::borrow::Cow::Owned(crate::markdown::en_clair(&h.snippet)) } else { std::borrow::Cow::Borrowed(h.snippet.as_str()) };
+        let (extrait, marques) = extrait(&brut, '\u{1}', '\u{2}');
         let (extrait, marques) = if h.source == PageSource::Transcript { crate::transcription::sans_reperes(&extrait, &marques) } else { (extrait, marques) };
         Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu }
     }).collect();

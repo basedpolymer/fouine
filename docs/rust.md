@@ -196,6 +196,9 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   sa cible réelle comprise : ni exécutable ni lanceur `.desktop` (le Swift refusait les `.app`).
 - La liste demande d'abord 40 pages, puis le reste aussitôt ; une recherche que la frappe dépasse
   s'interrompt dans SQLite.
+- Rune, au lancement : la pose de l'accessibilité suit la première image et tient le fil de la
+  fenêtre 8 à 11 ms ; les premiers résultats, prêts avant, l'attendent (51 ms au lieu d'environ 42).
+  La poser au premier repos, ou hors du fil, les montrerait une image plus tôt.
 
 ## Style
 

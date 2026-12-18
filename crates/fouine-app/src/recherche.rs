@@ -184,6 +184,8 @@ impl Etat {
                 let r = &self.rech.reponse;
                 if r.erreur.is_none() && !r.vide && r.groupes.is_empty() { self.ferme_doc(); }
                 let garde = self.rech.reponse.erreur.is_some() || self.rech.reponse.vide && self.lect.doc.is_some();
+                // Le champ vidé : la page reste, sans les mots d'une recherche qui n'est plus.
+                if self.rech.reponse.vide { self.sans_mots(); }
                 match self.rech.reprise.take() {
                     Some((doc, page)) if self.rech.reponse.groupes.iter().any(|g| g.doc == doc) => self.ouvre(doc, Some(page)),
                     _ => if !garde && let Some(g) = self.rech.reponse.groupes.first() { let id = g.doc; self.montre(id); },

@@ -86,6 +86,15 @@ impl Default for Lecture {
 }
 
 impl Etat {
+    /// Plus de recherche : la page ouverte ne surligne plus rien, sa carte ne marque plus rien.
+    pub fn sans_mots(&mut self) {
+        let Some(d) = self.lect.doc.as_mut() else { return };
+        d.formes = crate::surligne::Formes::default();
+        (d.touches, d.densite, d.pourquoi) = (vec![], HashMap::new(), None);
+        for f in self.lect.feuilles.values_mut() { f.marques.clear(); }
+        self.lect.occurrence = None;
+    }
+
     pub fn pose_doc(&mut self, d: Doc, page: u32, tx: &mut Tx) {
         let meme = self.lect.doc.as_ref().is_some_and(|a| a.id == d.id && matches!(a.contenu, Contenu::Pdf { .. }) && matches!(d.contenu, Contenu::Attente));
         self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);

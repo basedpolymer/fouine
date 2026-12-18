@@ -191,7 +191,7 @@ impl Moteur {
                     Ok(None) => {}
                     // Interrompue : une autre attend déjà.
                     Err(_) if perimee() => {}
-                    Err((x, panne)) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), panne, generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
+                    Err((x, panne)) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), panne, occupe: fouine_core::store::is_busy(&x), generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
                 }
             }
         });
@@ -358,6 +358,7 @@ fn mise(ext: &str, duree: bool) -> Mise {
     else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code }
     else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee }
 }
+pub fn markdown(ext: &str) -> bool { MARKDOWN.contains(&ext.to_lowercase().as_str()) }
 const MARKDOWN: [&str; 4] = ["md", "markdown", "mkd", "mdx"];
 const PARAGRAPHES: [&str; 14] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "xlsx", "xls", "ods", "ipynb"];
 
