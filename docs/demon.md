@@ -12,8 +12,14 @@ fouine daemon uninstall
 ```
 
 Une autre base se désigne par `FOUINE_DB`, pour le démon comme pour la commande : chaque base a sa
-prise, une copie ne parle jamais au démon de l'index réel. Le journal est celui de systemd
-(`journalctl --user -u fouined`) ; il ne porte aucun nom de document.
+prise, une copie ne parle jamais au démon de l'index réel. Le journal est `~/.local/state/fouine/fouine.log`
+(`$XDG_STATE_HOME`, ou `FOUINE_AGENT_LOG`), en 0600, remplacé par `fouine.log.1` à 10 Mio ; ses lignes
+passent aussi dans celui de systemd (`journalctl --user -u fouined`). Il ne porte aucun nom de document.
+Au démarrage, il dit les réglages, ceux qu'impose l'environnement, et l'état des conditions ci-dessous.
+
+Un seul démon par base. Au signal d'arrêt, l'état « arrêté » s'écrit tout de suite, la page en cours a
+15 s pour finir (`FOUINE_AGENT_GRACE_SECONDS`), puis il s'en va : une page est une transaction, celle
+qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd le relance.
 
 ## Ce qu'il fait, et quand
 
@@ -32,7 +38,31 @@ prise, une copie ne parle jamais au démon de l'index réel. Le journal est celu
 - **Priorité** : les deux fils de fond et leurs lecteurs sont à `nice 19`, disque en classe « idle ».
   Les réponses, elles, gardent la priorité normale. Au repos, un tour par minute
   (`agent.pollSeconds`) relit les réglages, les racines et les montages.
-- **Scans et parole** : pas encore. L'endroit où les brancher, et son contrat : `crates/fouine-daemon/src/idle.rs`.
+- **Scans et parole**, au repos seulement (`idle.rs`) : quand il n'y a plus rien à indexer, un lot
+  d'`agent.ocrBudgetMinutes` (10 min) lit les scans en file. Un fichier qui change, une demande, ou
+  quelqu'un qui revient au clavier l'arrête à la page près. Les enregistrements ne sont écoutés que si
+  `agent.transcribe` est vrai (faux d'office : de la musique serait transcrite) ; `fouine ocr` les
+  écoute toujours. Avant chaque lot, et à chaque tour, toutes ces conditions doivent tenir, sinon
+  l'état est `waiting` et dit pourquoi, une fois dans le journal :
+
+  | Condition | Lue dans | Réglage qui la désarme |
+  |---|---|---|
+  | sur secteur (aucune batterie de la machine qui se vide) | `/sys/class/power_supply` | `agent.requireAC` |
+  | pas en économie d'énergie | power-profiles-daemon (D-Bus), sinon `platform_profile` | `agent.pauseOnLowPower` |
+  | vitesse permise au processeur ≥ 70 % | `scaling_max_freq` / `cpuinfo_max_freq`, refroidissement `Processor` | `agent.pauseOnThermal` |
+  | aucune puce « serious » ni « critical » (à sa limite, ou à 10 °C de la critique) | `/sys/class/thermal`, hwmon du processeur et de la carte | `agent.pauseOnThermal` |
+  | verrou d'écriture libre | `fouine.lock` | aucun |
+  | chaque racine branchée lisible (un disque débranché ne bloque pas) | | aucun |
+  | personne au clavier depuis 2 min, pas de vidéo | compositeur (`ext-idle-notify-v1`), sinon `IdleHint` de logind | `agent.pauseWhileInUse` |
+  | charge de la minute sous un par processeur | `/proc/loadavg` | `agent.pauseWhileInUse` |
+
+  Une sonde illisible ne bloque rien. Sans le modèle de ce qui attend, aucun lot ne part : l'état dit
+  quelle commande `fouine models install` lancer. Pendant le lot, le garde-fou thermique relève toutes les 30 s :
+  sous 70 % ou « serious », deux pages préparées à la fois ; sous 50 % ou « critical » deux fois de
+  suite, pause jusqu'au retour. Le verrou d'écriture n'est pris que le temps de ranger chaque page :
+  la commande et l'application écrivent pendant ce temps. Une seule passe de reconnaissance par
+  index (`fouine.ocr.lock`). File vidée et `notifications.onQueueDrained` vrai : une notification du
+  bureau.
 
 `maintain`, `doctor --deep` et `config set` écrivent toujours eux-mêmes ; le verrou de l'index les
 sépare du démon, qui attend son tour (phase `waiting`).
@@ -83,10 +113,20 @@ elle-même : c'est la même réponse, sans la mise en forme.
  "ocr_queue":0}
 ```
 
-- `phase` : `starting`, `idle`, `crawl`, `extract`, `optimize`, `waiting` (un autre programme écrit), `stopped`.
-  D'autres viendront avec les scans : un client affiche une phase inconnue telle quelle.
+- `phase` : `starting`, `idle`, `crawl`, `extract`, `optimize`, `ocr` (`done` et `total` comptent des
+  pages), `waiting` (un autre programme écrit, ou une condition de la reconnaissance manque : `detail`
+  dit laquelle), `stopped`. Un client affiche une phase inconnue telle quelle.
 - `detail` : le document en cours. `done` et `total` comptent les documents de la passe.
 - `pass` : le numéro de la passe demandée en cours ; `null` pendant une passe automatique.
 - `reports` : les huit derniers bilans. Pour attendre une passe : `follow`, jusqu'à ce que son numéro y
   paraisse. Le numéro 0 est celui des passes automatiques. `queued`, dans `documents` : des pages mises
   en file de reconnaissance.
+
+## Installation
+
+Le paquet (`Packaging/linux/PKGBUILD`, Arch et CachyOS) range `fouine`, `fouined` et `fouine-app` dans
+`/usr/bin`, les moteurs, Dawn et PDFium dans `/usr/lib/fouine`, l'unité dans `/usr/lib/systemd/user`,
+et de quoi apparaître dans le menu (`.desktop`, icônes, AppStream). `fouine open` y reçoit les liens
+`fouine://`. Rien ne démarre seul : `fouine daemon install` (ou `systemctl --user enable --now fouined`).
+Sans paquet : `make linux-install DESTDIR=…` range le même arbre, `make linux-dist` en fait une archive.
+Les mises à jour sont celles du paquet : Fouine ne cherche jamais lui-même une version plus récente.

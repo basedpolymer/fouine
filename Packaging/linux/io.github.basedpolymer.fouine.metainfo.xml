@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.basedpolymer.fouine</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-Fouine-Source-Available</project_license>
+  <name>Fouine</name>
+  <summary>Full-text search in your documents, down to the page</summary>
+  <summary xml:lang="fr">Cherche dans le texte de vos documents, jusqu’à la page</summary>
+  <developer id="io.github.basedpolymer">
+    <name>Mathis Demory</name>
+  </developer>
+  <description>
+    <p>
+      Fouine reads the documents of the folders you choose (PDF, office files, e-books, mail, notes, scans and
+      recordings) and finds a passage in them by its words, at the right page.
+    </p>
+    <ul>
+      <li>Everything stays on this computer: no account, no network while reading a document.</li>
+      <li>Scanned pages are read and recordings written down when the computer is idle and plugged in.</li>
+      <li>A background service keeps the index up to date as files change.</li>
+      <li>The fouine command searches from a terminal, and opens a document at its page in your reader.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.basedpolymer.fouine.desktop</launchable>
+  <url type="homepage">https://github.com/basedpolymer/fouine</url>
+  <url type="bugtracker">https://github.com/basedpolymer/fouine/issues</url>
+  <provides>
+    <binary>fouine</binary>
+    <binary>fouined</binary>
+    <binary>fouine-app</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>search</keyword>
+    <keyword>PDF</keyword>
+    <keyword>OCR</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

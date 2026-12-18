@@ -1,7 +1,7 @@
 //! Les noms, tels que le reste de Fouine les demande.
 use crate::index::Index;
 use crate::search::{Found, Query};
-use crate::walk::{Plan, Report};
+use crate::walk::{Plan, Report, is_key};
 use fouine_core::{FouineError, Result, Store, parse, query::dates};
 use fouine_crawl::exclusions;
 use serde_json::{Value, json};
@@ -101,7 +101,8 @@ impl Names {
             if path.to_str().is_none() || out.iter().any(|h| h.path == path) { continue }
             let Ok(m) = path.symlink_metadata() else { continue };
             // Un fichier renommé en secret depuis le parcours, ou un index d'avant une règle.
-            if exclusions::is_secret_path(&path, m.is_dir()) || !keep(&path) { continue }
+            let lower = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if exclusions::is_secret_path(&path, m.is_dir()) || is_key(&path, &lower, m.is_dir()) || !keep(&path) { continue }
             out.push(NameHit { is_dir: m.is_dir(), size: m.len(), modified: m.mtime(), approximate: f.approximate, path });
         }
         out
@@ -175,7 +176,7 @@ mod tests {
     #[test]
     fn jamais_un_secret_ni_un_dossier_ferme() {
         let (d, mut n) = machine(&["zone/.ssh/zeta.txt", "zone/zeta.kdbx", "zone/.env", "profil/key4.db", "profil/logins.json", "profil/zeta.js",
-                                   "ferme/zeta.txt", "zone/zeta.txt", "depot/.snapshots/1/zeta.txt"]);
+                                   "ferme/zeta.txt", "zone/zeta.txt", "depot/.snapshots/1/zeta.txt", "zone/zeta.key"]);
         assert_eq!(found(&n, "zeta"), ["zeta.txt"]);
         assert!(found(&n, "ssh").is_empty() && found(&n, "logins").is_empty() && found(&n, "env").is_empty());
         let root = d.path().canonicalize().unwrap();
@@ -194,6 +195,23 @@ mod tests {
         assert_eq!(found(&n, "zeta"), ["zeta neuf.txt"]);
         n.note([root.join("autre")]);
         assert_eq!(found(&n, "zeta"), ["zeta neuf.txt"]);
+    }
+
+    #[test]
+    fn une_cle_mais_pas_une_presentation() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        fs::write(root.join("serveur.key"), "-----BEGIN PRIVATE KEY-----\n").unwrap();
+        fs::write(root.join("vide.key"), "").unwrap();
+        fs::write(root.join("Exposé serveur.key"), b"PK\x03\x04 Keynote").unwrap();
+        let plan = Plan { starts: vec![root.clone()], home: root.clone(), ..Default::default() };
+        let mut walked = Names::walk_plan(plan, 1, &|| false).unwrap().0;
+        assert_eq!(found(&walked, "serveur"), ["Exposé serveur.key"]);
+        // Écrite depuis le parcours, ou devenue une clé : la réponse la tait aussi.
+        fs::write(root.join("neuve.key"), [0x30, 0x82, 1, 2]).unwrap();
+        walked.note([root.join("neuve.key")]);
+        fs::write(root.join("Exposé serveur.key"), "-----BEGIN EC PRIVATE KEY-----\n").unwrap();
+        assert!(found(&walked, "key").is_empty() && found(&walked, "neuve").is_empty());
     }
 
     #[test]

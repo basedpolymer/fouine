@@ -7,6 +7,8 @@ Type=exec
 ExecStart=@FOUINED@
 Restart=on-failure
 RestartSec=30
+# fouined gives the page in progress 15 s, then leaves by itself.
+TimeoutStopSec=20
 # The indexing threads already run at the lowest priority; answers to searches do not.
 Slice=background.slice
 NoNewPrivileges=yes

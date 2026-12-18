@@ -1,14 +1,15 @@
 //! Le fil qui indexe : poser la surveillance, puis parcourir, puis lire.
 use crate::protocol::{Failure, Phase, Report, RootReport, Watch};
 use crate::state::{Daemon, Job};
-use crate::{give_memory_back, idle, log, lower_priority};
+use crate::idle::{Rest, Scans};
+use crate::{give_memory_back, journal, log, lower_priority};
 use fouine_core::settings::{self, Settings};
 use fouine_core::{AgentPhase, AgentStatus, FouineError, LockRole, Result, RootRecord, is_busy, volumes};
 use fouine_crawl::Watcher;
 use fouine_extract::WorkerPool;
 use fouine_index::{Event, Options, Pass, Reading};
 use fouine_names::Names;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -45,6 +46,9 @@ struct Memory {
     optimized: Option<Instant>,
     /// Documents lus depuis la dernière fusion.
     read: usize,
+    scans: Scans,
+    /// Pourquoi une racine ne se lit pas, dit au journal quand ça change. `None` : pas encore regardé.
+    unreachable: Option<BTreeMap<i64, String>>,
 }
 
 pub(crate) fn run(d: &Arc<Daemon>) {
@@ -61,8 +65,12 @@ pub(crate) fn run(d: &Arc<Daemon>) {
         }
         let Some(job) = m.next(d) else {
             if m.optimize_is_due() && m.optimize(d) { continue }
-            if idle::work(d, &|| d.has_work()) { continue }
-            m.rest(d);
+            match m.scans.work(d, &d.presence) {
+                Rest::More => continue,
+                Rest::Waiting => {}
+                Rest::Idle => m.rest(d),
+            }
+            journal::enforce_rotation();
             // Un repos fini n'abrège plus rien : il ferait tourner ce fil sans fin.
             let left = m.rest_until.map(|t| t.saturating_duration_since(Instant::now())).filter(|l| !l.is_zero());
             let resting = left.is_some();
@@ -95,6 +103,7 @@ impl Memory {
         let places: Vec<Place> = d.store.roots()?.into_iter().filter(|r| r.enabled).map(|root| Place {
             path: volumes::absolute(&root.vol_uuid, &root.rel_path).ok().filter(|p| p.is_dir()), rules: rules.get(&root.id).cloned(), root,
         }).collect();
+        self.tell_unreachable(&places);
         let extensions = Reading::load(&d.store, &settings::AGENT_EXTRACT_JOBS).extensions;
         let elsewhere = Names::places_to_watch();
         if self.watcher.is_some() && (&self.places, &self.extensions, &self.elsewhere) == (&places, &extensions, &elsewhere) { return Ok(()) }
@@ -116,6 +125,25 @@ impl Memory {
         (self.places, self.extensions, self.elsewhere) = (places, extensions, elsewhere);
         self.rest_until = None;
         Ok(())
+    }
+
+    /// Une racine qui ne se lit plus, ou de nouveau : au démarrage, puis à chaque changement.
+    fn tell_unreachable(&mut self, places: &[Place]) {
+        let now: BTreeMap<i64, String> = places.iter().filter_map(|p| {
+            let why = match &p.path {
+                None => "its disk is not connected, or the folder is gone: its documents stay in the index".to_owned(),
+                Some(path) => std::fs::read_dir(path).err()?.kind().to_string(),
+            };
+            Some((p.root.id, why))
+        }).collect();
+        let before = self.unreachable.replace(now.clone()).unwrap_or_default();
+        let label = |id: &i64| places.iter().find(|p| p.root.id == *id).map_or_else(|| id.to_string(), |p| p.root.label.clone());
+        for (id, why) in now.iter().filter(|(id, why)| before.get(id) != Some(why)) {
+            journal::warn(&format!("root “{}” IGNORED — {why}", label(id)));
+        }
+        for id in before.keys().filter(|id| !now.contains_key(id) && places.iter().any(|p| p.root.id == **id)) {
+            journal::info(&format!("root “{}” readable again", label(id)));
+        }
     }
 
     fn is_resting(&self) -> bool { self.rest_until.is_some_and(|t| Instant::now() < t) }
@@ -235,12 +263,13 @@ impl Memory {
         done.is_ok()
     }
 
-    /// Plus rien à faire.
+    /// Plus rien à faire. L'état s'écrit en base à chaque tour : c'est le battement qui distingue
+    /// un démon au repos d'un démon mort.
     fn rest(&self, d: &Daemon) {
-        if d.status().phase == Phase::Idle { return }
+        if d.is_quitting() { return }
         let queue = d.store.ocr_queue_length().unwrap_or(0);
         d.update(|s| { (s.phase, s.pass, s.done, s.total, s.ocr_queue) = (Phase::Idle, None, 0, 0, queue); s.detail.clear(); });
-        let _ = d.store.write_agent_status(&AgentStatus::new(AgentPhase::Idle, ""));
+        d.publish(&AgentStatus::new(AgentPhase::Idle, if queue == 0 { "queue-drained" } else { "" }));
     }
 }
 
@@ -252,6 +281,6 @@ impl Told {
         if !now && self.0.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) { return }
         self.0 = Some(Instant::now());
         let s = d.status();
-        let _ = d.store.write_agent_status(&AgentStatus { done: s.done as i64, total: s.total as i64, ..AgentStatus::new(AgentPhase::Extract, "") });
+        d.publish(&AgentStatus { done: s.done as i64, total: s.total as i64, ..AgentStatus::new(AgentPhase::Extract, "") });
     }
 }

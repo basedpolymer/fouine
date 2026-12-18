@@ -2,6 +2,7 @@
 pub mod advice;
 pub mod digest;
 pub mod dates;
+pub mod entry;
 pub mod explain;
 pub mod folders;
 pub mod fuzzy;
@@ -9,7 +10,7 @@ pub mod grouping;
 pub mod morphology;
 pub mod parser;
 pub mod place;
-mod search;
+pub(crate) mod search;
 pub mod toc;
 
 use crate::{DocumentListing, PageSource, schema};

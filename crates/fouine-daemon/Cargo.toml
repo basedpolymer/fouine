@@ -12,11 +12,13 @@ workspace = true
 [dependencies]
 fouine-core.workspace = true
 fouine-crawl.workspace = true
+fouine-engine.workspace = true
 fouine-extract.workspace = true
 fouine-index.workspace = true
 fouine-names.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+jiff.workspace = true
 rustix = { workspace = true, features = ["fs", "net", "process", "event"] }
 signal-hook = "0.4"
 libc = "0.2"

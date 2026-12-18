@@ -86,6 +86,8 @@ pub fn run(store: &Store, asked: Option<usize>, budget_minutes: Option<u64>, fir
     let end = Recognition { store, readers: &readers, stop: &stop }.run(&options, &mut |e| match e {
         RecognitionEvent::Ready { what, device } => { progress.clear(); say!("{what} on the {device}"); }
         RecognitionEvent::Warning(w) => { progress.clear(); out::warn(w); }
+        RecognitionEvent::Thermal(t) => { progress.clear(); say!("{t}"); }
+        RecognitionEvent::Waiting(w) => { progress.clear(); out::warn(w); }
         RecognitionEvent::Done { counters: c, .. } => progress.show(|| format!("{} of {total} page(s)", c.pages + c.recordings)),
         RecognitionEvent::Failed { page, why, .. } => {
             progress.clear();
@@ -103,6 +105,7 @@ pub fn run(store: &Store, asked: Option<usize>, budget_minutes: Option<u64>, fir
              c.sound / c.listening.as_secs_f64().max(0.001));
     }
     if c.pages + c.recordings + c.failed > 0 { say!("{} characters · {} failure(s) · {} page(s) left", c.characters, c.failed, sum.left); }
+    if sum.paused >= Duration::from_secs(1) { say!("thermal pause: {:.0} s", sum.paused.as_secs_f64()); }
     if sum.cancelled {
         eprintln!("fouine: stopped — {} page(s) left, run again to resume", sum.left);
         exit(130);

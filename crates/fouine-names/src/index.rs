@@ -11,7 +11,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Change avec le format ou les règles d'exclusion : un fichier d'une autre version est refait.
-const MAGIC: u32 = 0xF0_01_4E_02;
+const MAGIC: u32 = 0xF0_01_4E_03;
 const HEADER: usize = 8;
 pub(crate) const NO_PARENT: u32 = u32::MAX;
 
@@ -61,11 +61,12 @@ impl Builder {
     }
 
     pub fn finish(mut self, built_at: u64) -> Index {
+        drop(std::mem::take(&mut self.known));
         let (n, names) = (self.parent.len(), self.raw_at.len());
         self.raw_at.push(self.raw.len() as u32);
         self.fold_at.push(self.fold.len() as u32);
         let mut vocab = vec![0u8];
-        for w in &self.vocab { vocab.extend_from_slice(w); vocab.push(0); }
+        for w in std::mem::take(&mut self.vocab) { vocab.extend_from_slice(&w); vocab.push(0); }
         let (raw_len, fold_len, vocab_len) = (self.raw.len(), self.fold.len(), vocab.len());
         let mut d: Vec<u32> = Vec::with_capacity(HEADER + 3 * n + 2 * names + 2 + (n + raw_len + fold_len + vocab_len) / 4 + 4);
         d.extend([MAGIC, n as u32, names as u32, raw_len as u32, fold_len as u32, vocab_len as u32, built_at as u32, (built_at >> 32) as u32]);

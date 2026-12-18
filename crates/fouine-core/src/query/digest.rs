@@ -214,7 +214,7 @@ impl Digest {
         if self.truncated { out["truncated"] = true.into(); }
         if let Some(n) = self.next_offset { out["next_offset"] = n.into(); }
         if let Some(c) = &self.cursor { out["next_cursor"] = c.as_str().into(); }
-        if self.timed { out["elapsed_ms"] = ((r.elapsed_ms * 100.0).round() / 100.0).into(); }
+        if self.timed { out["elapsed_ms"] = crate::rounded(r.elapsed_ms, 2).into(); }
         out
     }
 

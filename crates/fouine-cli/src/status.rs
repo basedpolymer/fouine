@@ -15,7 +15,6 @@ pub struct StatusArgs { /// JSON output
     #[arg(long)] unreadable: bool }
 
 const UNREADABLE_LIMIT: usize = 500;
-fn disk_json(free: Option<u64>) -> Value { free.map_or(Value::Null, |f| json!({"free_bytes": f, "level": disk::level(f)})) }
 
 fn agent_json(a: Option<&AgentStatus>) -> Value {
     let Some(a) = a else { return json!({"known": false, "report_published": false}) };
@@ -74,7 +73,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
     if a.json {
         let mut out = serde_json::to_value(s).expect("des nombres");
         out["bytes_per_page"] = per_page.into();
-        out["disk_space"] = disk_json(free);
+        out["disk_space"] = disk::json(free);
         out["db_path"] = store.path().to_string_lossy().into();
         out["write_lock"] = lock_json(&store.lock_status());
         out["roots"] = reports.iter().map(Report::json).collect();
@@ -208,6 +207,7 @@ fn last_log_line() -> Option<String> {
 fn agent_phase(p: Phase) -> AgentPhase {
     match p {
         Phase::Idle => AgentPhase::Idle, Phase::Crawl => AgentPhase::Crawl, Phase::Extract | Phase::Optimize => AgentPhase::Extract,
+        Phase::Ocr => AgentPhase::Ocr,
         Phase::Starting | Phase::Waiting => AgentPhase::Waiting, Phase::Stopped => AgentPhase::Stopped,
     }
 }
@@ -225,7 +225,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
     let tools: Vec<_> = tool::OPTIONAL.iter().map(|(name, purpose)| (*name, tool::find(name), *purpose)).collect();
     // Une racine désactivée n'est pas une panne à réparer.
     let failing = reports.iter().find(|r| r.root.enabled && r.reason.is_some());
-    let denied = |r: &Report| r.reason.as_deref().is_some_and(|w| w.starts_with("read denied"));
+    let denied = |r: &Report| r.reason.as_deref().is_some_and(fouine_core::is_permission_denial);
     let deep = if a.deep {
         let mb = megabytes(s.db_bytes as u64);
         if !a.json {
@@ -237,7 +237,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
     let sound = deep.as_ref().is_none_or(DeepCheckReport::sound);
     if a.json {
         let mut out = json!({"ok": failing.is_none() && pdfium.is_ok() && sound, "context": CONTEXT, "db_path": store.path().to_string_lossy(),
-            "db_bytes": s.db_bytes, "ocr_queue_len": s.ocr_queue_len, "write_lock": lock_json(&lock), "disk_space": disk_json(free),
+            "db_bytes": s.db_bytes, "ocr_queue_len": s.ocr_queue_len, "write_lock": lock_json(&lock), "disk_space": disk::json(free),
             "pdfium": pdfium.as_ref().map_or_else(|e| e.to_string(), |_| "available".into()),
             "external_tools": tools.iter().map(|(n, p, _)| (n.to_string(), json!(p))).collect::<serde_json::Map<_, _>>(),
             "recognition": {"ocr": recognizer("fouine-ocr", models::OCR.installed(&models::dir())), "speech": recognizer("fouine-speech", models::speech(&models::dir(), true).is_some())},

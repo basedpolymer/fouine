@@ -88,6 +88,8 @@ impl Plan {
             (i as u32, b.push(NO_PARENT, p.as_os_str().as_bytes(), fold.as_bytes(), 0, flags(true, self.class(p), 0)), 1)
         }).collect();
         let report = assemble(&mut b, &parts, next.into_inner(), starts);
+        // Le fichier s'écrit à côté de ce qui a servi à le faire : autant le libérer d'abord.
+        drop(parts);
         Some((b.finish(built_at), report))
     }
 
@@ -108,6 +110,7 @@ impl Plan {
         let (first, mut children) = (part.entries.len(), vec![]);
         for (e, is_dir, name, lower) in seen {
             let Some(class) = classify(&lower, is_dir, &parent, markers, here) else { part.report.secrets += 1; continue };
+            if is_key(&e.path(), &lower, is_dir) { part.report.secrets += 1; continue }
             let Ok(m) = e.metadata() else { continue };
             let mut child = NO_PARENT;
             if is_dir {
@@ -178,6 +181,7 @@ impl Plan {
                 let here = if verdict.is_some() { Class::Cache } else { place.class };
                 let around = up.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
                 let class = classify(&lower, m.is_dir(), &around, markers, here)?;
+                if is_key(path, &lower, m.is_dir()) { return None }
                 (place.id, if class == Class::System { self.class(path) } else { class })
             }
         };
@@ -206,6 +210,15 @@ fn classify(lower: &str, is_dir: bool, parent: &str, markers: Markers, here: Cla
         None if is_dir && markers.is_build(lower) => Class::Cache,
         None => here,
     })
+}
+
+/// « .key » : une clé (PEM, DER, hexadécimal…), ou une présentation Keynote, qui est un zip. Seul
+/// le début du fichier les distingue ; un fichier illisible passe pour une clé.
+pub(crate) fn is_key(path: &Path, lower: &str, is_dir: bool) -> bool {
+    use std::io::Read;
+    if is_dir || !lower.ends_with(".key") { return false }
+    let mut start = [0; 4];
+    File::open(path).and_then(|mut f| f.read_exact(&mut start)).map_or(true, |()| start != *b"PK\x03\x04")
 }
 
 fn stamp(m: &std::fs::Metadata) -> u32 { m.mtime().clamp(0, u32::MAX as i64) as u32 }

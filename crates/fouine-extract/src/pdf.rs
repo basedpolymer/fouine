@@ -82,8 +82,7 @@ fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractO
     for index in 0..count {
         let number = index + 1;
         let page = document.pages().get(index as i32);
-        let label = page.as_ref().ok().and_then(|p| p.label()).map(|l| l.trim().chars().take(MAX_LABEL).collect::<String>());
-        if let Some(label) = label.filter(|l| !l.is_empty() && *l != number.to_string()) { labels.push((number, label)); }
+        if let Some(label) = page.as_ref().ok().and_then(|p| printed(p, number)) { labels.push((number, label)); }
         let raw = page.and_then(|p| p.text().map(|t| page_text(&t))).unwrap_or_default();
         if raw.trim().chars().count() < o.limits.ocr_threshold_chars { out.ocr_candidates.push(number); continue; }
         let text = budget.take(paginate::rejoin(&raw));
@@ -95,6 +94,21 @@ fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractO
 }
 
 const MAX_LABEL: usize = 20;
+
+/// Le numéro imprimé, quand il dit autre chose que le rang.
+fn printed(page: &PdfPage, number: u32) -> Option<String> {
+    let label = page.label()?.trim().chars().take(MAX_LABEL).collect::<String>();
+    (!label.is_empty() && label != number.to_string()).then_some(label)
+}
+
+/// Les numéros imprimés de quelques pages, sans lire le texte : pour un index qui ne les a pas
+/// rangés (venu du Mac). Une page hors du document n'en a pas.
+pub fn labels(path: &Path, pages: &[u32]) -> Result<Vec<(u32, String)>> {
+    let document = opened(pdfium()?.load_pdf_from_file(path, None))?;
+    let count = document.pages().len() as u32;
+    Ok(pages.iter().filter(|n| (1..=count).contains(*n))
+        .filter_map(|&n| Some((n, printed(&document.pages().get(n as i32 - 1).ok()?, n)?))).collect())
+}
 /// Des signets qui se suivent en rond ne doivent pas tourner sans fin.
 const MAX_BOOKMARKS: usize = 5_000;
 
