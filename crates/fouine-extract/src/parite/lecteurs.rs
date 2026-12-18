@@ -103,7 +103,7 @@ fn office_binaire_lu_et_non_refuse_d_emblee() {
 }
 
 /// Un DjVu de plusieurs pages, couche texte en clair (TXTa) : le Swift passait par djvulibre.
-fn djvu(pages: &[&str]) -> Vec<u8> {
+pub fn djvu(pages: &[&str]) -> Vec<u8> {
     fn chunk(id: &[u8], body: &[u8]) -> Vec<u8> {
         let mut out = id.to_vec();
         out.extend((body.len() as u32).to_be_bytes());

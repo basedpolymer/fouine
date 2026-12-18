@@ -68,6 +68,10 @@ fn legacy(data: &[u8], declared: Option<&str>) -> Option<String> {
     if let Some(text) = declared.and_then(|l| Encoding::for_label(l.trim().as_bytes())).filter(|e| *e != UTF_8).and_then(strict) {
         return Some(text);
     }
+    // Des caractères de commande en nombre : du bruit, que l'alphabet cyrillique ou grec ferait
+    // passer pour des lettres. Le Swift le refusait au même titre (CP1252 strict, puis Latin-1).
+    let controls = data.iter().filter(|b| matches!(b, 0x01..=0x08 | 0x0B | 0x0E..=0x1F)).count();
+    if controls * 50 > data.len() { return None; }
     if mac_roman(data) && let Some(text) = strict(MACINTOSH) { return Some(text); }
     let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
     detector.feed(&data[..data.len().min(1 << 20)], true);

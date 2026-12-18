@@ -14,6 +14,7 @@ mod cesures;
 mod corpus;
 mod dessin;
 mod echeances;
+mod gardes;
 mod lecteurs;
 
 pub fn tmp() -> tempfile::TempDir { tempfile::tempdir().unwrap() }

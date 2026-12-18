@@ -50,6 +50,15 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du
   suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre ;
   `--only` relit aussi un document en échec.
+- Parité prouvée par les essais du Swift, portés fichier par fichier (`fouine-extract/src/parite`,
+  avec les mêmes données et les mêmes attentes). Écarts qu'ils gardent, voulus :
+  - l'UTF-16 sans BOM se lit, reconnu à ses zéros alternés ; le Swift le refusait faute de
+    l'attribut macOS `com.apple.TextEncoding` qui le déclare ;
+  - l'échéance d'une lecture tue tout le processus lecteur et ses outils ; elle croît avec la taille
+    du fichier (deux minutes, plus deux secondes par Mio, trente minutes au plus) et non avec le
+    nombre de pages, que le parent ne connaît pas avant la lecture. `FOUINE_PDF_TIMEOUT`,
+    `FOUINE_RENDER_TIMEOUT` et `FOUINE_READ_TIMEOUT` la forcent ;
+  - un outil qui ignore SIGTERM est tué par SIGKILL d'emblée, sans délai de grâce.
 - Notes d'autres applications : copiées dans `sources/`, à côté de l'index. Anki se lit partout
   (`ANKI_BASE`, `~/.local/share/Anki2`, Flatpak) ; Apple Notes et Bear seulement sous macOS, leur code
   se compile et s'essaie partout.

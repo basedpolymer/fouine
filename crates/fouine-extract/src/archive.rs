@@ -7,7 +7,7 @@ use std::{collections::HashMap, fs::File, io::{BufReader, Read}, path::{Path, Pa
 pub const MAX_BYTES: u64 = 128 << 20;
 pub const MAX_ENTRIES: usize = 100_000;
 
-pub struct Archive { inner: Inner, left: u64, names: Vec<String>, file: String }
+pub struct Archive { inner: Inner, left: u64, cap: u64, names: Vec<String>, file: String }
 
 enum Inner {
     Zip(Box<zip::ZipArchive<BufReader<File>>>, HashMap<String, usize>),
@@ -33,7 +33,7 @@ impl Archive {
             let list = tool::run("bsdtar", &file, [std::ffi::OsStr::new("-tf"), path.as_os_str(), "--".as_ref()], max_listing)?;
             let names: Vec<String> = String::from_utf8_lossy(&list).lines().map(Into::into).collect();
             if names.len() > max_entries { return Err(refused(names.len())); }
-            return Ok(Self { inner: Inner::Other(path.into()), left: MAX_BYTES, names, file });
+            return Ok(Self { inner: Inner::Other(path.into()), left: MAX_BYTES, cap: MAX_BYTES, names, file });
         }
         let zip = zip::ZipArchive::new(BufReader::new(handle)).map_err(|e| bad(&e))?;
         if zip.len() > max_entries { return Err(refused(zip.len())); }
@@ -49,15 +49,19 @@ impl Archive {
         // Ce que `bsdtar -tf` écrirait : le même plafond, que le ZIP soit lu ici ou non.
         let listing: usize = names.iter().map(|n| n.len() + 1).sum();
         if listing > max_listing { return Err(FouineError::Extraction(format!("output too large ({file}): the listing went past {} MiB", max_listing >> 20))); }
-        Ok(Self { inner: Inner::Zip(Box::new(zip), index), left: MAX_BYTES, names, file })
+        Ok(Self { inner: Inner::Zip(Box::new(zip), index), left: MAX_BYTES, cap: MAX_BYTES, names, file })
     }
 
     pub fn names(&self) -> &[String] { &self.names }
+
+    /// Un autre plafond de décompression que celui d'un document.
+    pub fn with_budget(mut self, bytes: u64) -> Self { (self.left, self.cap) = (bytes, bytes); self }
     pub fn has(&self, name: &str) -> bool { self.names.iter().any(|n| n == name) }
 
     pub fn read(&mut self, name: &str) -> Result<Vec<u8>> {
         let file = &self.file;
-        let too_large = |mib: u64| FouineError::Extraction(format!("uncompressed entry too large ({file}): {mib} MiB to read, cap {} MiB", MAX_BYTES >> 20));
+        let cap = self.cap;
+        let too_large = |mib: u64| FouineError::Extraction(format!("uncompressed entry too large ({file}): {mib} MiB to read, cap {} MiB", cap >> 20));
         let mut out = Vec::new();
         match &mut self.inner {
             Inner::Zip(zip, index) => {
