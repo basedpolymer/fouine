@@ -462,36 +462,36 @@ impl Probes {
 
 // La tolérance aux fautes
 
-/// Une requête FTS qui rend `id, r` (rowid et score) ; ses pages sont à la distance `fz`.
-struct Branch { sql: String, args: Args, fz: u32 }
+/// Une requête FTS : `rowid` et `score` lus sur `from` ; ses pages sont à la distance `fz`.
+struct Branch { rowid: &'static str, score: String, from: String, args: Args, fz: u32 }
 
 impl Branch {
     fn exact(fts: &str, filter: &Filter) -> Self {
-        let sql = format!("SELECT page_fts.rowid AS id, bm25(page_fts) AS r FROM page_fts{} WHERE page_fts MATCH ?{}", filter.join, filter.sql);
-        Self { sql, args: std::iter::once(Value::Text(fts.into())).chain(filter.args.iter().cloned()).collect(), fz: 0 }
+        Self { rowid: "page_fts.rowid", score: "bm25(page_fts)".into(), fz: 0,
+               from: format!("FROM page_fts{} WHERE page_fts MATCH ?{}", filter.join, filter.sql),
+               args: std::iter::once(Value::Text(fts.into())).chain(filter.args.iter().cloned()).collect() }
     }
     /// Dans l'ordre des rowid, celui de FTS5.
     fn rows(&self, c: &Connection) -> Result<Vec<Row>> {
-        Ok(c.prepare(&self.sql)?.query_map(params_from_iter(&self.args), |r| {
+        let mut st = c.prepare(&format!("SELECT {}, {} {}", self.rowid, self.score, self.from))?;
+        Ok(st.query_map(params_from_iter(&self.args), |r| {
             let rowid: i64 = r.get(0)?;
             Ok(Row { doc: rowid / PER_DOC, page: (rowid % PER_DOC) as u32, r: r.get(1)?, fz: self.fz })
         })?.collect::<Result<_, _>>()?)
     }
-    /// Les colonnes de `u` pour les comptes en SQL.
-    fn columns(&self) -> String {
-        format!("SELECT id / {PER_DOC} AS doc_id, id % {PER_DOC} AS page, r, {} AS fz FROM ({})", self.fz, self.sql)
-    }
+    /// Les pages seules, pour les comptes en SQL.
+    fn pages(&self) -> String { format!("SELECT {0} / {PER_DOC} AS doc_id, {0} % {PER_DOC} AS page {1}", self.rowid, self.from) }
 }
 
 struct FuzzyPlan { exact: Branch, branches: Vec<Branch>, widest: String }
 
 impl FuzzyPlan {
-    /// `WITH … u AS (doc_id, page, r, fz)` : toutes les branches, pour les comptes en SQL.
+    /// `WITH … u AS (doc_id, page)` : toutes les branches, pour les comptes en SQL.
     fn prelude(self) -> (String, Args) {
-        let mut sql = format!("WITH ex AS ({})", self.exact.columns());
+        let mut sql = format!("WITH ex AS ({})", self.exact.pages());
         let (mut args, mut union) = (self.exact.args, String::from("SELECT * FROM ex"));
         for (i, b) in self.branches.into_iter().enumerate() {
-            sql += &format!(", fz{i} AS ({})", b.columns());
+            sql += &format!(", fz{i} AS ({})", b.pages());
             union += &format!(" UNION ALL SELECT * FROM fz{i}");
             args.extend(b.args);
         }
@@ -517,10 +517,11 @@ fn fuzzy_plan(c: &Connection, q: &SearchQuery, exact: &str, filter: &Filter, mat
         }
         let expanded = morphology::substitute(&q.fts, &table);
         if expanded == exact || expanded == widest { continue }
-        let sql = format!("SELECT f.rowid AS id, bm25(page_fts) / {}.0 AS r FROM page_fts f {join}{} WHERE page_fts MATCH ?{clause}{}",
-                          1 + d, f.join, f.sql);
-        let args = std::iter::once(Value::Text(expanded.clone())).chain(f.args.iter().cloned()).collect();
-        branches.push(Branch { sql, args, fz: d as u32 });
+        branches.push(Branch {
+            rowid: "f.rowid", score: format!("bm25(page_fts) / {}.0", 1 + d), fz: d as u32,
+            from: format!("FROM page_fts f {join}{} WHERE page_fts MATCH ?{clause}{}", f.join, f.sql),
+            args: std::iter::once(Value::Text(expanded.clone())).chain(f.args.iter().cloned()).collect(),
+        });
         widest = expanded;
     }
     if widest == exact { return Ok(None) }
