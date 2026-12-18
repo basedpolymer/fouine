@@ -5,6 +5,7 @@ mod fuzzy;
 mod morphology;
 mod name_channel_filter;
 mod name_prefix_search;
+mod path_filter;
 mod query_parser;
 mod quorum;
 mod ranking_boost;

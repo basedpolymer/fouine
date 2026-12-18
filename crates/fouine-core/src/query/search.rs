@@ -65,6 +65,18 @@ impl Store {
 }
 
 impl Store {
+    /// Les documents que laissent passer les filtres de `q`, ses mots mis à part : de quoi
+    /// restreindre ce qui ne passe pas par `page_fts` (le périmètre d'un serveur MCP).
+    /// `None` : aucun filtre, tous les documents.
+    pub fn doc_ids_matching_filters(&self, q: &SearchQuery) -> Result<Option<Vec<i64>>> {
+        if !q.filters_documents() && negative(q, false).is_none() { return Ok(None) }
+        let (from, args) = name_candidates(q);
+        self.read(|c| {
+            let mut st = c.prepare(&format!("SELECT d.id {from} ORDER BY d.id"))?;
+            Ok(Some(st.query_map(params_from_iter(args), |r| r.get(0))?.collect::<Result<_, _>>()?))
+        })
+    }
+
     /// Les mots de ce document que la requête a trouvés, tels qu'ils sont écrits (déclinaisons
     /// comprises) : de quoi les surligner sur la page elle-même. `pages` borne la lecture.
     pub fn marked_forms(&self, q: &SearchQuery, doc_id: i64, pages: &[u32]) -> Result<Vec<String>> {
@@ -94,7 +106,7 @@ fn language_sql(column: &str) -> String {
 }
 
 /// Ce qui se juge sur la ligne de `docs`. `a` : préfixe de colonne, « d. » ou rien.
-fn doc_clauses(q: &SearchQuery, a: &str) -> (Vec<String>, Args) {
+pub(crate) fn doc_clauses(q: &SearchQuery, a: &str) -> (Vec<String>, Args) {
     let (mut sql, mut args) = (Vec::new(), Args::new());
     if !q.folders.is_empty() { sql.push(format!("{a}top_folder IN ({})", marks(q.folders.len()))); args.extend(text_args(&q.folders)); }
     if !q.exts.is_empty() { sql.push(format!("{a}ext IN ({})", marks(q.exts.len()))); args.extend(lower_args(&q.exts)); }
@@ -127,7 +139,7 @@ fn name_match(q: &SearchQuery) -> Option<String> {
     }).collect::<Vec<_>>().join(" AND "))
 }
 
-fn name_exclude(q: &SearchQuery) -> Option<String> {
+pub(crate) fn name_exclude(q: &SearchQuery) -> Option<String> {
     (!q.name_excludes.is_empty()).then(|| q.name_excludes.iter().map(|v| quote(v)).collect::<Vec<_>>().join(" OR "))
 }
 
@@ -152,10 +164,10 @@ fn source_filter(q: &SearchQuery, rowid: &str) -> (String, String) {
     } else { (format!(" JOIN page_src pf ON {on}"), format!(" AND pf.src IN ({codes})")) }
 }
 
-struct Filter { join: String, sql: String, args: Args }
+pub(crate) struct Filter { pub(crate) join: String, pub(crate) sql: String, pub(crate) args: Args }
 
 /// Tous les filtres, sur les pages d'une table FTS désignée par son rowid.
-fn page_filter(q: &SearchQuery, rowid: &str) -> Filter {
+pub(crate) fn page_filter(q: &SearchQuery, rowid: &str) -> Filter {
     let doc = format!("({rowid} / {PER_DOC})");
     let (join, mut sql) = source_filter(q, rowid);
     let (clauses, mut args) = doc_clauses(q, "");
