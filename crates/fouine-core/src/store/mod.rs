@@ -17,7 +17,7 @@ pub use agent::{AgentPhase, AgentStatus};
 pub use extras::{DocInfo, chapter_path};
 pub use language::LanguageReport;
 pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder, Stats};
-pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
+pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, busy, inspect as inspect_lock, is_busy};
 pub(crate) use ocr::page_meta;
 #[cfg(test)]
 pub(crate) use {maintenance::verify_backup, ocr::page_meta_sql, roots::probe_root};

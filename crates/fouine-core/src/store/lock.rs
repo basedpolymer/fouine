@@ -104,6 +104,10 @@ pub fn is_busy(e: &FouineError) -> bool {
     matches!(e, FouineError::Database(m) if m.starts_with(BUSY))
 }
 
+/// « Un autre programme écrit » pour un verrou qui n'est pas celui-ci (la passe de reconnaissance) :
+/// qui sait attendre l'un attend l'autre.
+pub fn busy(what: &str) -> FouineError { FouineError::Database(format!("{BUSY}{what}")) }
+
 type WaitHandler = Box<dyn Fn(&LockHolder, Duration) + Send>;
 type LogHandler = Box<dyn Fn(&str) + Send>;
 
@@ -157,9 +161,9 @@ impl ExclusiveLock {
                 if let (Some(h), Some(say)) = (&holder, &inner.on_wait) { say(h, timeout); }
             }
             if start.elapsed() >= timeout {
-                return Err(FouineError::Database(match holder {
-                    Some(h) => format!("{BUSY}{}; try again when that write is finished", h.phrase()),
-                    None => format!("{BUSY}holder not named in {}; try again in a moment", self.path.display()),
+                return Err(busy(&match holder {
+                    Some(h) => format!("{}; try again when that write is finished", h.phrase()),
+                    None => format!("holder not named in {}; try again in a moment", self.path.display()),
                 }));
             }
             std::thread::sleep(Duration::from_millis(50));
