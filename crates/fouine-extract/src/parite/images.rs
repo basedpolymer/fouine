@@ -4,7 +4,7 @@ use fouine_core::FouineError;
 use image::{GrayImage, ImageFormat, Luma};
 
 /// `makePNG` : du bruit ou du blanc, avec un bandeau blanc et des traits noirs à la place du texte.
-fn gray(width: u32, height: u32, noise: bool, text: bool) -> GrayImage {
+pub(super) fn gray(width: u32, height: u32, noise: bool, text: bool) -> GrayImage {
     let mut seed = 0x2545_F491_4F6C_DD1Du64 ^ u64::from(width * 31 + height);
     let mut img = GrayImage::from_fn(width, height, |_, _| {
         if !noise { return Luma([255]) }
@@ -20,7 +20,7 @@ fn gray(width: u32, height: u32, noise: bool, text: bool) -> GrayImage {
     img
 }
 
-fn encode(img: &GrayImage, format: ImageFormat) -> Vec<u8> {
+pub(super) fn encode(img: &GrayImage, format: ImageFormat) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageLuma8(img.clone()).to_rgb8().write_to(&mut out, format).unwrap();
     out.into_inner()

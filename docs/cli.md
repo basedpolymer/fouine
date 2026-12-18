@@ -451,14 +451,15 @@ ocr.jobs = 4 (99 is outside 1–4)
 Two kinds of value are refused with 64, and nothing is written, because they
 would name nothing on this machine: a `roots.pinned` whose identifier matches no
 folder (the message lists the folders), and an `ocr.languages` that contains a
-code no engine reads: a BCP-47 code whose language is not an ISO 639-1 code. The
+language the speech model does not know: Cohere Transcribe 2 hears ar, de, el,
+en, es, fr, it, ja, ko, nl, pl, pt, vi and zh (scans do not depend on it). The
 language is checked at `set`, not at the next recognition pass, which may come
 days later, and what is kept is the canonical form, so "fr-fr" typed by hand
 becomes "fr-FR".
 
 ```
-$ fouine config set ocr.languages zz-ZZ ; echo $?
-fouine: OCR language(s) unknown: zz-ZZ — write BCP-47 codes such as fr-FR, en-US, de (nothing was written)
+$ fouine config set ocr.languages ru-RU ; echo $?
+fouine: language(s) unknown to the speech model: ru-RU — choose among ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh (nothing was written)
 64
 ```
 

@@ -7,19 +7,29 @@ use std::{io::Write, path::{Path, PathBuf}};
 #[path = "../../tests/aide/pdf.rs"]
 mod pdf;
 #[allow(unused_imports)]
-pub use pdf::{filler, pdf};
+pub use pdf::{filler, pdf, placed};
 
 mod ancien_office;
 mod archives;
+mod cellules;
 mod cesures;
 mod corpus;
 mod courriels;
+mod dates;
 mod dessin;
 mod echeances;
+mod encodages;
 mod gardes;
 mod images;
 mod lecteurs;
+mod medias;
+mod pdfs;
 mod recopies;
+mod rendus;
+mod silence;
+mod sous_titres;
+mod techniques;
+mod textes;
 
 pub fn tmp() -> tempfile::TempDir { tempfile::tempdir().unwrap() }
 

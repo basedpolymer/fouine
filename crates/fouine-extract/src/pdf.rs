@@ -83,7 +83,7 @@ fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractO
         let number = index + 1;
         let page = document.pages().get(index as i32);
         if let Some(label) = page.as_ref().ok().and_then(|p| printed(p, number)) { labels.push((number, label)); }
-        let raw = page.and_then(|p| p.text().map(|t| page_text(&t))).unwrap_or_default();
+        let raw = page.and_then(|p| p.text().map(|t| { let (plain, pieces) = page_text(&t); by_columns(&pieces).unwrap_or(plain) })).unwrap_or_default();
         if raw.trim().chars().count() < o.limits.ocr_threshold_chars { out.ocr_candidates.push(number); continue; }
         let text = budget.take(paginate::rejoin(&raw));
         if !text.trim().is_empty() { out.pages.push(PageText { page: number, text, source: PageSource::Native }); }
@@ -127,21 +127,122 @@ fn chapters(document: &PdfDocument, meta: &mut DocMeta) {
     }
 }
 
-/// Caractère par caractère : `all()` perd des fins de ligne.
-fn page_text(text: &PdfPageText) -> String {
-    let mut out = String::new();
-    for c in text.chars().iter().filter_map(|c| c.unicode_char()) {
-        match c {
+
+/// Le blanc vertical le plus étroit qui sépare deux colonnes, en points.
+const GUTTER: f32 = 8.0;
+/// Une colonne de texte plus étroite serait plutôt une colonne de tableau, lue ligne à ligne.
+const MIN_COLUMN: f32 = 120.0;
+
+/// Un morceau de ligne : ses bords (gauche, droite, bas, haut) et son texte.
+struct Piece { edges: [f32; 4], text: String }
+
+/// Caractère par caractère (`all()` perd des fins de ligne) : le texte dans l'ordre du document, et
+/// ses morceaux de ligne. Un saut de ligne, un retour vers la gauche, un grand blanc ou un changement
+/// de hauteur commence un autre morceau.
+fn page_text(text: &PdfPageText) -> (String, Vec<Piece>) {
+    let (mut plain, mut out) = (String::new(), Vec::<Piece>::new());
+    let mut open = false;
+    for c in text.chars().iter() {
+        let Some(u) = c.unicode_char() else { continue };
+        match u {
             // Le trait d'union d'une fin de ligne, que PDFium signale au lieu de l'écrire.
-            '\u{2}' | '\u{FFFE}' => out.push_str("-\n"),
+            '\u{2}' | '\u{FFFE}' => plain.push_str("-\n"),
             '\r' => {}
-            '\n' if out.ends_with("-\n") => {}
-            '\n' | '\t' => out.push(c),
-            c if c.is_control() || c == '\u{FFFF}' => {}
-            c => out.push(c),
+            '\n' if plain.ends_with("-\n") => {}
+            '\n' | '\t' => plain.push(u),
+            u if u.is_control() || u == '\u{FFFF}' => {}
+            u => plain.push(u),
+        }
+        if u.is_control() || c.is_generated().unwrap_or(true) {
+            match u {
+                '\u{2}' | '\u{FFFE}' => { if let Some(p) = out.last_mut().filter(|_| open) { p.text.push('-'); } open = false }
+                '\n' | '\r' => open = false,
+                ' ' => if let Some(p) = out.last_mut().filter(|_| open) { p.text.push(' ') },
+                _ => {}
+            }
+            continue
+        }
+        let Ok(b) = c.loose_bounds() else { continue };
+        let e = [b.left().value, b.right().value, b.bottom().value, b.top().value];
+        let height = (e[3] - e[2]).max(1.0);
+        let next = out.last().filter(|_| open).is_none_or(|p| {
+            e[0] > p.edges[1] + 2.0 * height || e[1] < p.edges[0] || (e[2] - p.edges[2]).abs() > height / 2.0
+        });
+        if next { out.push(Piece { edges: e, text: String::new() }); open = true; }
+        let p = out.last_mut().expect("ouvert");
+        p.edges = [p.edges[0].min(e[0]), p.edges[1].max(e[1]), p.edges[2].min(e[2]), p.edges[3].max(e[3])];
+        if u != '\u{FFFF}' { p.text.push(u); }
+    }
+    (plain, out)
+}
+
+/// Une page en colonnes : son texte colonne par colonne, et de haut en bas entre deux morceaux qui
+/// les traversent (un titre). Des documents dessinent ligne à ligne en travers des colonnes, et
+/// PDFium suit leur ordre. `None` sans colonnes, ou quand elles ressemblent à un tableau.
+fn by_columns(pieces: &[Piece]) -> Option<String> {
+    if pieces.len() < 8 { return None }
+    let start = pieces.iter().map(|p| p.edges[0]).fold(f32::MAX, f32::min);
+    let end = pieces.iter().map(|p| p.edges[1]).fold(f32::MIN, f32::max);
+    if !(start.is_finite() && end.is_finite() && end - start > 2.0 * MIN_COLUMN && end - start < 20_000.0) { return None }
+    // Combien de morceaux couvrent chaque point de la largeur : des marches, puis leur somme, pour
+    // qu'une page de cent mille lignes larges ne coûte pas cent mille fois sa largeur.
+    let last = (end - start) as usize;
+    let mut cover = vec![0isize; last + 2];
+    for p in pieces { cover[((p.edges[0] - start).max(0.0) as usize).min(last)] += 1; cover[((p.edges[1] - start) as usize).min(last) + 1] -= 1; }
+    let cover: Vec<usize> = cover.iter().scan(0isize, |n, d| { *n += d; Some((*n).max(0) as usize) }).take(last + 1).collect();
+    // Une gouttière : assez large, presque vide (un titre peut la traverser), entre deux colonnes larges.
+    let crossing = pieces.len() / 10;
+    let (mut gutters, mut from, mut left) = (Vec::new(), None, 0.0);
+    for (x, c) in cover.iter().enumerate() {
+        let x = x as f32;
+        match (*c <= crossing, from) {
+            (true, None) => from = Some(x),
+            (false, Some(f)) => {
+                if x - f >= GUTTER && f - left >= MIN_COLUMN { gutters.push((f + start, x + start)); left = x; }
+                from = None;
+            }
+            _ => {}
         }
     }
-    out
+    if gutters.is_empty() || end - gutters.last()?.1 < MIN_COLUMN { return None }
+    // La colonne de chaque morceau ; `None` s'il traverse une gouttière.
+    let columns: Vec<Option<usize>> = pieces.iter().map(|p| {
+        if gutters.iter().any(|g| p.edges[0] < g.0 && p.edges[1] > g.1) { return None }
+        Some(gutters.iter().filter(|g| g.1 <= (p.edges[0] + p.edges[1]) / 2.0).count())
+    }).collect();
+    // Des lignes de prose remplissent presque leur colonne ; les cellules d'un tableau, non.
+    for c in 0..=gutters.len() {
+        let mut widths: Vec<f32> = pieces.iter().zip(&columns).filter(|(_, k)| **k == Some(c)).map(|(p, _)| p.edges[1] - p.edges[0]).collect();
+        let widest = widths.iter().copied().reduce(f32::max)?;
+        widths.sort_by(f32::total_cmp);
+        if widths[widths.len() / 2] < 0.6 * widest { return None }
+    }
+    let top = |i: usize| pieces[i].edges[3];
+    let mut order: Vec<usize> = (0..pieces.len()).collect();
+    order.sort_by(|a, b| top(*b).total_cmp(&top(*a)));
+    // Entre deux morceaux qui traversent, une bande : ses colonnes l'une après l'autre.
+    let (mut out, mut band) = (String::new(), Vec::new());
+    let flush = |band: &mut Vec<usize>, out: &mut String| {
+        band.sort_by(|a, b| columns[*a].cmp(&columns[*b]).then(top(*b).total_cmp(&top(*a))));
+        let mut last: Option<usize> = None;
+        for &i in band.iter() {
+            // À peu près le même haut dans la même colonne : la suite de la même ligne.
+            let e = pieces[i].edges;
+            let same = last.is_some_and(|l| columns[l] == columns[i] && (top(l) - e[3]).abs() < (e[3] - e[2]) / 2.0);
+            if !out.is_empty() { out.push(if same { ' ' } else { '\n' }); }
+            out.push_str(pieces[i].text.trim_end());
+            last = Some(i);
+        }
+        band.clear();
+    };
+    for i in order {
+        if columns[i].is_some() { band.push(i); continue }
+        flush(&mut band, &mut out);
+        if !out.is_empty() { out.push('\n'); }
+        out.push_str(pieces[i].text.trim_end());
+    }
+    flush(&mut band, &mut out);
+    Some(out)
 }
 
 /// Des outils écrivent de l'UTF-8 là où le format attend un octet par lettre : « FrÃ©dÃ©ric ».

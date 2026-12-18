@@ -21,7 +21,8 @@ const fn int(min: i64, max: i64) -> Kind { Kind::Int { min, max } }
 
 specs! {
     OCR_LANGUAGES = "ocr.languages", Kind::List, "fr-FR,en-US", "FOUINE_OCR_LANGUAGES",
-        "OCR recognition languages, in order of preference (BCP-47 codes, separated by commas).";
+        "Languages spoken in recordings, in order of preference (BCP-47 codes, separated by commas): those of the speech \
+         model, ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh.";
     OCR_JOBS = "ocr.jobs", int(1, 4), "4", "FOUINE_OCR_JOBS", "OCR recognition threads (1 to 4).";
     // Quatre, comme le Swift : la lecture est bornée par la mémoire (un lecteur peut prendre 2 Go).
     EXTRACT_JOBS = "extract.jobs", int(1, 4), "4", "FOUINE_EXTRACT_JOBS",
@@ -89,15 +90,12 @@ impl Spec {
     }
 }
 
-/// Les codes ISO 639-1 : une langue qui n'y est pas ne sera reconnue par aucun moteur.
-const ISO_639_1: &str = "aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee \
-    el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj \
-    kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om \
-    or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw \
-    ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu";
+/// Les langues de Cohere Transcribe 2, grand et petit modèle (`stt.cohere_v2.prompt.languages` de
+/// leurs fichiers) : une autre ne serait entendue par rien. Les scans ne dépendent d'aucune langue.
+pub const SPEECH_LANGUAGES: [&str; 14] = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"];
 
-/// `ocr.languages` sous sa forme canonique (`fr-fr` → `fr-FR`), ou les codes qu'aucun moteur ne
-/// lirait. Vérifié à l'écriture, pas des jours plus tard à la passe suivante.
+/// `ocr.languages` sous sa forme canonique (`fr-fr` → `fr-FR`), ou les codes que le modèle de la
+/// parole ne connaît pas. Vérifié à l'écriture, pas des jours plus tard à la passe suivante.
 pub fn canonical_languages(value: &str) -> std::result::Result<String, Vec<String>> {
     let (mut kept, mut unknown) = (Vec::new(), Vec::new());
     for token in tokens(value) {
@@ -109,7 +107,7 @@ pub fn canonical_languages(value: &str) -> std::result::Result<String, Vec<Strin
             4 if p.chars().all(|c| c.is_ascii_alphabetic()) => Some(p[..1].to_uppercase() + &p[1..].to_lowercase()),
             _ => None,
         }).collect();
-        match rest.filter(|r| r.len() <= 2 && ISO_639_1.split_whitespace().any(|c| c == lang)) {
+        match rest.filter(|r| r.len() <= 2 && SPEECH_LANGUAGES.contains(&lang.as_str())) {
             Some(r) => kept.push(std::iter::once(lang).chain(r).collect::<Vec<_>>().join("-")),
             None => unknown.push(token.to_owned()),
         }
@@ -210,6 +208,9 @@ mod tests {
     fn langues() {
         assert_eq!(canonical_languages(" fr-fr, EN_us ,zh-hant-tw,de").unwrap(), "fr-FR,en-US,zh-Hant-TW,de");
         assert_eq!(canonical_languages("zz-ZZ,fr,en-USA,x").unwrap_err(), ["zz-ZZ", "en-USA", "x"]);
+        // Une vraie langue que le modèle n'entend pas : refusée aussi.
+        assert_eq!(canonical_languages("ru-RU,fr,sv").unwrap_err(), ["ru-RU", "sv"]);
+        assert_eq!(canonical_languages(&SPEECH_LANGUAGES.join(",")).unwrap(), SPEECH_LANGUAGES.join(","));
         assert_eq!(canonical_languages(OCR_LANGUAGES.default).unwrap(), OCR_LANGUAGES.default);
     }
     #[test]
