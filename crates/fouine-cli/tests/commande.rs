@@ -197,7 +197,7 @@ fn budget_verrou_et_echec_de_racine() {
     b.ok(&["root", "add", "home/D"]);
     b.ok(&["root", "add", "home/E"]);
     let (code, why) = b.refused(&["index", "--budget-minutes", "0"]);
-    assert!(code == 4 && why.contains("2 left"), "{why}");
+    assert!(code == 4 && why.contains("budget exhausted, 2 item(s) left in the queue"), "{why}");
     // Une racine disparue n'empêche pas l'autre, et le code le dit.
     fs::rename(b.home().join("D"), b.home().join("D2")).unwrap();
     let (code, why) = b.refused(&["index"]);
@@ -208,7 +208,7 @@ fn budget_verrou_et_echec_de_racine() {
     let store = fouine_core::Store::open(&b.db()).unwrap();
     let _held = store.write_lock(fouine_core::LockRole::App).unwrap();
     let (code, why) = b.refused(&["index"]);
-    assert!(code == 3 && why.contains("the app (pid"), "{why}");
+    assert!(code == 3 && why.contains("fouine: database locked by another process — the database is being written by the app (pid"), "{why}");
     assert_eq!(b.json(&["search", "azote", "--json"])["total_docs"], 1);
     assert_eq!(b.json(&["status", "--json"])["write_lock"]["role"], "app");
 }
