@@ -41,10 +41,11 @@ demandes, ou à chaque ouverture de Fouine si tu le choisis dans Général.
 
 ## Dossiers
 
-L’onglet Dossiers liste ce que Fouine lit. Pour chaque dossier : le montrer dans le gestionnaire de
-fichiers, le retirer (tes fichiers restent où ils sont), lire d’abord ses pages scannées, et dire quoi
-sauter : un nom de fichier, un genre de fichier (`*.log`) ou un dossier (`Archives/`). Un fichier
-`.fouineignore` posé dans un dossier est suivi lui aussi.
+L’onglet Dossiers liste ce que Fouine lit. Pour chaque dossier : le renommer (c’est le nom que donnent
+les résultats et le filtre `dossier:`), le montrer dans le gestionnaire de fichiers, le retirer (tes
+fichiers restent où ils sont), lire d’abord ses pages scannées, et dire quoi sauter : un nom de
+fichier, un genre de fichier (`*.log`) ou un dossier (`Archives/`). Un fichier `.fouineignore` posé
+dans un dossier est suivi lui aussi.
 
 ## Lecture
 

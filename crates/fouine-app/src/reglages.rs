@@ -67,6 +67,8 @@ pub struct Reglages {
     pub deplie: Option<i64>, pub a_retirer: Option<i64>, pub regle: TextEdit,
     /// Des dossiers déposés sur la fenêtre, hors des dossiers lus : on demande avant de les lire.
     pub deposes: Vec<PathBuf>,
+    /// Le dossier qu'on renomme, et son nouveau nom en cours.
+    pub renomme: Option<i64>, pub nom: TextEdit,
     /// L'arrêt de la passe est demandé, elle finit son document.
     pub arret: bool,
     /// Quand l'application a allumé la mise à jour automatique, et ce qu'a répondu le dernier geste.
@@ -87,7 +89,7 @@ impl Reglages {
         let prefs = Preferences::lues();
         Self { prefs, apparence: prefs.apparence, noctalia: theme::noctalia().map(|n| surligneur(n, prefs.accent)), dossiers: None, avancement: None, ecrit,
                proposes: dossiers::proposes(), demon: false, etat_demon: None, comptes: None, base: None, onglet: Onglet::General,
-               deplie: None, a_retirer: None, regle: TextEdit::new(""), deposes: vec![], arret: false, allumee_a: None, reponse_service: None, service_en_cours: false,
+               deplie: None, a_retirer: None, regle: TextEdit::new(""), deposes: vec![], renomme: None, nom: TextEdit::new(""), arret: false, allumee_a: None, reponse_service: None, service_en_cours: false,
                a_la_connexion: None, notifications: systeme::Notifications::default(), modele: contenus::Installation::default(),
                zone: None, fenetre_rapide: None, fenetre_guide: None, licence: false, bureau: !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script")) }
     }
@@ -174,6 +176,7 @@ impl Etat {
             return Some(true)
         }
         match (&e.key, e.mods.cmd) {
+            (Key::Escape, _) if self.reg.renomme.is_some() => self.reg.renomme = None,
             (Key::Command(','), _) | (Key::Escape, _) if !self.accueil() => {
                 if self.reg.a_retirer.take().is_none() { self.ferme_reglages(tx); }
             }
@@ -198,6 +201,7 @@ impl Etat {
     pub fn ferme_reglages(&mut self, tx: &mut Tx) {
         (self.panneau, self.reg.deplie, self.reg.a_retirer) = (None, None, None);
         self.reg.deposes.clear();
+        self.reg.renomme = None;
         self.focus_recherche(tx);
     }
 }

@@ -54,7 +54,8 @@ pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le 
     Automatique(bool), Relance, /// Relire les comptes et l'état des dossiers.
     Recompte, /// Un réglage de l'index.
     Reglage(&'static Spec, String), /// Chercher le document d'un lien `fouine://`.
-    Lien(String) }
+    Lien(String), /// Une nouvelle étiquette pour un dossier lu (celle du filtre `dossier:`).
+    Renomme(i64, String) }
 
 #[derive(Clone)]
 pub struct Dossiers { ordres: Sender<Ordre>, attente: Arc<AtomicUsize> }
@@ -265,6 +266,8 @@ fn confie(c: &mut Client, s: &Store, o: &Ordre) -> std::result::Result<(), Failu
         Ordre::Veille | Ordre::Automatique(_) | Ordre::Relance | Ordre::Recompte | Ordre::Lien(_) => Ok(()),
         // Le réglage s'écrit dans la base ; le démon le relit aussitôt au lieu d'attendre son tour.
         Ordre::Reglage(spec, v) => { s.set_setting(spec.key, v)?; c.ask::<serde_json::Value>(&Request::Reload).map(drop) }
+        // Le démon n'a pas de demande pour cela : l'étiquette s'écrit dans la base, entre deux de ses écritures.
+        Ordre::Renomme(id, nom) => s.set_root_label(*id, nom).map(drop).map_err(Into::into),
         Ordre::Passe => c.ask::<serde_json::Value>(&Request::Index { roots: vec![], crawl: true, extract: true, only: None }).map(drop),
         Ordre::Arret => c.ask::<serde_json::Value>(&Request::Stop).map(drop),
         Ordre::Ajoute(v) => v.iter().try_for_each(|p| c.ask::<Added>(&Request::AddRoot { path: p.clone(), label: None }).map(drop)),
@@ -280,6 +283,7 @@ fn execute(s: &Store, o: Ordre) -> Result<()> {
         Ordre::Reglage(spec, v) => s.set_setting(spec.key, &v).map(drop),
         Ordre::Ajoute(v) => v.iter().try_for_each(|p| s.add_root(p, None).map(|_| ())),
         Ordre::Retire(id) => s.remove_root(id),
+        Ordre::Renomme(id, nom) => s.set_root_label(id, &nom).map(drop),
         Ordre::Exclus(id, r) => regles(s, id, |g| g.add(&r).map_err(FouineError::Usage)),
         Ordre::Inclus(id, r) => regles(s, id, |g| Ok(g.remove(&r))),
     }

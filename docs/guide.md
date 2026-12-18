@@ -40,9 +40,10 @@ updated when you ask, or each time Fouine opens if you choose so in General.
 
 ## Folders
 
-The Folders tab lists what Fouine reads. For each folder: show it in the file manager, remove it (your
-files stay where they are), read its scanned pages first, and say what to skip: a file name, a kind of
-file (`*.log`) or a folder (`Archives/`). A `.fouineignore` file in a folder is obeyed too.
+The Folders tab lists what Fouine reads. For each folder: rename it (the name the results and the
+`folder:` filter use), show it in the file manager, remove it (your files stay where they are), read
+its scanned pages first, and say what to skip: a file name, a kind of file (`*.log`) or a folder
+(`Archives/`). A `.fouineignore` file in a folder is obeyed too.
 
 ## Reading
 

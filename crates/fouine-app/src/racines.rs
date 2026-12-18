@@ -195,9 +195,18 @@ fn dossier(s: &Etat, d: &Dossier, t: &Theme) -> El {
     let exclusions = if nb == 0 { t!("What Fouine skips…").into() } else { tn!(nb, "{n} exclusion", "{n} exclusions") };
     let epingle = s.reg.base.as_ref().is_some_and(|b| b.ids(&fouine_core::settings::PINNED_ROOTS).contains(&id));
     let reel = d.reel.clone();
+    // Le nom est celui du filtre « dossier: » et des résultats : il se change ici.
+    let (en_cours, ancien) = (s.reg.renomme == Some(id), d.nom.clone());
+    let nom = if en_cours {
+        row().h(30.).px(8.).items_center().radius(5.).fill(t.papier).border(1., t.trait_)
+            .child(text_input(&s.reg.nom, theme::FORT).key("nouveau-nom").label(t!("New name")).grow(1.).min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+                .on_edit(|s: &mut Etat| &mut s.reg.nom).on_submit(|s: &mut Etat, tx| s.renomme_dossier(tx)))
+    } else { mot(d.nom.clone(), theme::FORT, t.encre).truncate() };
     let mut e = col().key(format!("dossier{id}")).w_full().px(14.).py(12.).gap(6.).radius(7.).border(1., t.trait_)
         .child(row().w_full().gap(14.).items_center()
-            .child(col().grow(1.).min_w(0.).child(mot(d.nom.clone(), theme::FORT, t.encre).truncate()).child(mot(d.chemin.clone(), theme::PETIT, t.doux).truncate_middle()))
+            .child(col().grow(1.).min_w(0.).child(nom).child(mot(d.chemin.clone(), theme::PETIT, t.doux).truncate_middle()))
+            .child(if en_cours { lien(format!("garde-nom{id}"), t!("Cancel"), t).on_press(|s: &mut Etat| s.reg.renomme = None) }
+                   else { lien(format!("renomme{id}"), t!("Rename"), t).on_press(move |s: &mut Etat| s.commence_renommer(id, &ancien)) })
             .child(lien(format!("montre{id}"), t!("Show"), t).on_press(move |s: &mut Etat, tx: &mut Tx| { if rune::reveal_path(&reel).is_err() { s.dire(t!("The file manager does not open.").into(), tx); } }))
             .child(lien(format!("retire{id}"), t!("Remove"), t).on_press(move |s: &mut Etat| s.reg.a_retirer = Some(id))))
         .child(mot(etat.join(", "), theme::PETIT, t.doux));
@@ -237,6 +246,18 @@ fn exclusions_de(s: &Etat, d: &Dossier, t: &Theme) -> El {
 }
 
 impl Etat {
+    fn commence_renommer(&mut self, id: i64, ancien: &str) {
+        self.reg.renomme = Some(id);
+        self.reg.nom = TextEdit::new(ancien);
+        self.reg.nom.focused = true;
+    }
+    fn renomme_dossier(&mut self, tx: &mut Tx) {
+        let Some(id) = self.reg.renomme else { return };
+        let nom = self.reg.nom.text.trim().to_owned();
+        if nom.is_empty() { return self.dire(t!("A folder needs a name.").into(), tx) }
+        self.reg.renomme = None;
+        self.ordonne(Ordre::Renomme(id, nom));
+    }
     /// Ses pages scannées passent devant celles des autres dossiers.
     fn epingle(&mut self, id: i64, oui: bool) {
         let spec = &fouine_core::settings::PINNED_ROOTS;

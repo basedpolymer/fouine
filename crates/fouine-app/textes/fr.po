@@ -321,6 +321,9 @@ msgstr "Il reste {free} sur ton disque ; ton index occupe {index}."
 msgid "Your disk has only {free} left and your index uses {index}: Fouine may run out of room to finish it. Free up some space, or remove a folder you no longer need."
 msgstr "Il ne reste que {free} sur ton disque et ton index occupe {index} : Fouine risque de manquer de place pour le terminer. Libère de la place, ou retire un dossier dont tu n’as plus besoin."
 
+msgid "Automatic index updates read them while the computer is idle; without them, the command “fouine ocr” reads them."
+msgstr "La mise à jour automatique les lit quand l’ordinateur est au repos ; sans elle, la commande « fouine ocr » les lit."
+
 # textes.rs : les unités
 
 msgid "kB"
@@ -414,6 +417,15 @@ msgstr "Lire"
 
 msgid "Cancel"
 msgstr "Annuler"
+
+msgid "Rename"
+msgstr "Renommer"
+
+msgid "New name"
+msgstr "Nouveau nom"
+
+msgid "A folder needs a name."
+msgstr "Un dossier a besoin d’un nom."
 
 # carte.rs : l'onglet Index et la ligne du bas
 
