@@ -18,6 +18,9 @@ const COMPONENTS: &[(&str, &str, &str)] = &[
     ("Cohere Transcribe 2 models (downloaded on request)", "Apache-2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0"),
 ];
 
+/// Les licences sous lesquelles chaque caisse liée peut se prendre ; un essai le vérifie.
+const FAMILIES: &[&str] = &["MIT", "Apache-2.0", "BSD", "ISC", "Zlib", "BSL", "Unicode", "CC0", "Unlicense", "CDLA-Permissive"];
+
 /// Écrit par `Tools/rust-licences.py` depuis `Cargo.lock`.
 const NOTICES: &str = include_str!("../../../Packaging/linux/THIRD_PARTY_LICENSES.md");
 
@@ -29,7 +32,7 @@ pub fn licenses(a: LicensesArgs) -> Result<()> {
     say!("Redistributed third-party components:\n");
     for (name, licence, url) in COMPONENTS { say!("  {name} — {licence}\n    {url}"); }
     let crates = NOTICES.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| Crate ")).count();
-    say!("  {crates} Rust crates, linked — permissive licences only (MIT, Apache-2.0, BSD, ISC, Zlib, BSL, Unicode, CC0)\n");
+    say!("  {crates} Rust crates, linked — permissive licences only ({})\n", FAMILIES.join(", "));
     if !a.full {
         say!("Full licence texts: `fouine licenses --full`, or Packaging/linux/THIRD_PARTY_LICENSES.md in the sources.");
         return Ok(());
@@ -75,9 +78,45 @@ mod tests {
                 (cells[1].to_owned(), cells[2].to_owned())
             }).collect();
         let missing: Vec<_> = linked.difference(&listed).collect();
+        let unlisted: Vec<_> = super::NOTICES.lines().skip_while(|l| !l.starts_with("| Crate ")).skip(2).take_while(|l| l.starts_with("| "))
+            .map(|l| l.split('|').map(str::trim).collect::<Vec<_>>()).filter(|c| !usable(c[3])).map(|c| format!("{} ({})", c[1], c[3])).collect();
+        assert!(unlisted.is_empty(), "caisses qu'aucune licence de FAMILIES ne couvre : {unlisted:?}");
         let stale: Vec<_> = listed.difference(&linked).collect();
         assert!(missing.is_empty() && stale.is_empty(),
                 "Packaging/linux/THIRD_PARTY_LICENSES.md ne suit plus Cargo.lock (python3 Tools/rust-licences.py) — \
                  absentes : {missing:?} ; en trop : {stale:?}");
+    }
+
+    /// Une expression SPDX (`/` vaut OR) est satisfaite si une alternative ne demande que des
+    /// licences de la liste imprimée.
+    fn usable(expression: &str) -> bool {
+        let spaced = expression.replace('/', " OR ").replace('(', " ( ").replace(')', " ) ");
+        let tokens: Vec<&str> = spaced.split_whitespace().collect();
+        fn any(t: &[&str], i: &mut usize) -> bool {
+            let mut ok = all(t, i);
+            while t.get(*i) == Some(&"OR") { *i += 1; ok |= all(t, i); }
+            ok
+        }
+        fn all(t: &[&str], i: &mut usize) -> bool {
+            let mut ok = one(t, i);
+            while t.get(*i) == Some(&"AND") { *i += 1; ok &= one(t, i); }
+            ok
+        }
+        fn one(t: &[&str], i: &mut usize) -> bool {
+            let id = t.get(*i).copied().unwrap_or("");
+            *i += 1;
+            if id == "(" { let ok = any(t, i); *i += 1; return ok }
+            if t.get(*i) == Some(&"WITH") { *i += 2; }
+            super::FAMILIES.iter().any(|f| id.starts_with(f))
+        }
+        let mut i = 0;
+        any(&tokens, &mut i) && i == tokens.len()
+    }
+
+    #[test]
+    fn une_expression_spdx_se_lit() {
+        assert!(usable("MIT") && usable("Unlicense/MIT") && usable("(MIT OR Apache-2.0) AND Unicode-3.0"));
+        assert!(usable("Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT") && usable("0BSD OR MIT"));
+        assert!(!usable("GPL-3.0") && !usable("MIT AND GPL-2.0") && !usable("see its files") && !usable("MPL-2.0"));
     }
 }
