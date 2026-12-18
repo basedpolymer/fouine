@@ -50,7 +50,7 @@ pub fn run(database: &Path, program: PathBuf) -> Result<()> {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|e| fail("cannot protect the socket", e))?;
 
     let d = Arc::new(Daemon::new(store, program, presence::Presence::start()));
-    let _ = d.store.write_agent_status(&AgentStatus::new(AgentPhase::Idle, "starting"));
+    d.publish(&AgentStatus::new(AgentPhase::Idle, "starting"));
     let thread = |name: &str, f: fn(&Arc<Daemon>)| {
         let d = d.clone();
         std::thread::Builder::new().name(name.into()).spawn(move || f(&d)).map_err(|e| fail("cannot start a thread", e))
@@ -68,7 +68,7 @@ pub fn run(database: &Path, program: PathBuf) -> Result<()> {
     log(&format!("{name} received — shutting down"));
     // Tout de suite : l'application doit lire « arrêté » à la seconde, pas au bout de cinq minutes.
     let stopped = AgentStatus::new(AgentPhase::Stopped, format!("signal-received({name})"));
-    let _ = d.store.write_agent_status(&stopped);
+    d.publish(&stopped);
     d.quit();
     // Une page en cours a le temps de finir ; au-delà, on sort quand même : une page est une
     // transaction, celle qui est coupée sera reprise.
@@ -83,7 +83,7 @@ pub fn run(database: &Path, program: PathBuf) -> Result<()> {
     }
     let _ = std::fs::remove_file(&path);
     // Et encore à la fin : un fil qui finissait son tour a pu écrire par-dessus.
-    let _ = d.store.write_agent_status(&stopped);
+    d.publish(&stopped);
     log("stopped");
     Ok(())
 }

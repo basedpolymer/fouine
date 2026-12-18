@@ -56,6 +56,16 @@ fn la_file_attend_son_modele_et_le_journal_le_dit() {
     assert_eq!(text.matches("OCR waiting — ").count(), 1, "une attente se dit une fois\n{text}");
     assert!(!text.contains("a.bmp") && !text.contains("/scans"), "aucun nom de document\n{text}");
 
+    // Une racine qu'on ne peut plus lire arrête la reconnaissance, et le journal le dit une fois.
+    fs::create_dir_all(root.join("home/Vrac")).unwrap();
+    let _: Added = client().ask(&Request::AddRoot { path: root.join("home/Vrac"), label: None }).unwrap();
+    fs::set_permissions(root.join("home/Vrac"), fs::Permissions::from_mode(0o000)).unwrap();
+    let blocked = client().follow(|s| s.detail.contains("unreadable root(s): Vrac").then_some(s)).unwrap();
+    fs::set_permissions(root.join("home/Vrac"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(blocked.phase, Phase::Waiting);
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(text.matches("root “Vrac” IGNORED — permission denied").count(), 1, "{text}");
+
     rustix::process::kill_process(rustix::process::Pid::from_child(&child), rustix::process::Signal::TERM).unwrap();
     assert!(child.wait().unwrap().success());
     let told = store.agent_status().unwrap().unwrap();

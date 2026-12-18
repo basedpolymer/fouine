@@ -11,7 +11,7 @@ use fouine_core::store::{OcrFilter, PendingOcr};
 use fouine_core::volumes::{self, Mounts};
 use fouine_core::{FouineError, LockHolder, LockRole, LockStatus, MIN_INDEXED_CHARS, OcrPage, Result, Store, is_busy, paths, relpath};
 use fouine_engine::machine::Governor;
-use fouine_engine::{Answered, Ocr, Speech, paragraphs, quietest};
+use fouine_engine::{Answered, Ocr, Speech, canonical_language, paragraphs, quietest};
 use fouine_extract::{MEDIA_EXTENSIONS, Raster, WINDOW, WorkerPool, detect_language, windows};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
@@ -254,8 +254,14 @@ impl Recognition<'_> {
             *kept = Some(engine);
         }
         let engine = kept.as_mut().expect("chargé");
-        let mut languages: Vec<String> = options.languages.iter().filter_map(|l| l.split(['-', '_']).next()).map(str::to_lowercase).collect();
+        let mut languages: Vec<String> = options.languages.iter().filter_map(|l| canonical_language(l))
+            .filter_map(|l| l.split('-').next().map(str::to_owned)).collect();
         languages.dedup();
+        // Une liste où rien n'est une langue ne doit pas laisser le modèle deviner seul.
+        if languages.is_empty() {
+            observe(RecognitionEvent::Warning(&format!("no language of “{}” is known: fr-FR, en-US are used instead", options.languages.join(","))));
+            languages = vec!["fr".into(), "en".into()];
+        }
         // Un morceau d'avance suffit, et chacun pèse quarante mégaoctets.
         self.each(pages, 1, run, sum, observe, |p, path, stop| self.sound(p, path, stop), |p, sound: Sound, sum, observe| {
             let started = Instant::now();

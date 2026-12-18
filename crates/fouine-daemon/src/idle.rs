@@ -75,7 +75,7 @@ impl Scans {
             st.detail = format!("OCR waiting — {reason}");
         });
         // Le battement : un état qui ne bouge plus depuis cinq minutes passe pour arrêté.
-        let _ = d.store.write_agent_status(&AgentStatus { total: total as i64, ..AgentStatus::new(AgentPhase::Waiting, reason) });
+        d.publish(&AgentStatus { total: total as i64, ..AgentStatus::new(AgentPhase::Waiting, reason) });
     }
 
     fn batch(&mut self, d: &Daemon, s: &Settings, policy: &Policy, presence: &Presence, total: usize) -> Result<RecognitionSummary> {
@@ -91,7 +91,7 @@ impl Scans {
         let busy = d.begin();
         journal::info(&format!("OCR: batch of {minutes} min at {} job(s), {total} page(s) waiting", options.jobs));
         d.update(|st| { (st.phase, st.pass, st.done, st.total) = (Phase::Ocr, None, 0, total); st.detail.clear(); });
-        let _ = d.store.write_agent_status(&AgentStatus { total: total as i64, ..AgentStatus::new(AgentPhase::Ocr, format!("pages-queued({total})")) });
+        d.publish(&AgentStatus { total: total as i64, ..AgentStatus::new(AgentPhase::Ocr, format!("pages-queued({total})")) });
         // Qui revient au clavier reprend la machine à la page près ; une demande aussi.
         let stop = || d.must_stop() || d.has_work() || policy.pause_while_in_use && presence.in_use() == Some(true);
         let mut told = Instant::now();
@@ -106,7 +106,7 @@ impl Scans {
                 if told.elapsed() >= Duration::from_secs(2) {
                     told = Instant::now();
                     let left = total.saturating_sub(done);
-                    let _ = d.store.write_agent_status(&AgentStatus { done: done as i64, total: total as i64,
+                    d.publish(&AgentStatus { done: done as i64, total: total as i64,
                                                                       ..AgentStatus::new(AgentPhase::Ocr, format!("pages-left({left})")) });
                 }
             }

@@ -51,6 +51,31 @@ impl Speech {
     pub fn notices(&mut self) -> Vec<String> { self.link.notices() }
 }
 
+/// Les langues ISO 639-1 : celles qu'un modèle de parole peut connaître.
+const ISO_639_1: &str = "aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo \
+    es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr \
+    ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu rm \
+    rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi \
+    yo za zh zu";
+
+/// `fr-fr` → `fr-FR`, `zh_hant_tw` → `zh-Hant-TW`. `None` : pas une langue.
+pub fn canonical_language(tag: &str) -> Option<String> {
+    let mut parts = tag.trim().split(['-', '_']);
+    let language = parts.next()?.to_ascii_lowercase();
+    if !ISO_639_1.split_whitespace().any(|l| l == language) { return None }
+    let mut out = language;
+    for p in parts {
+        let shaped = match p.len() {
+            4 if p.chars().all(|c| c.is_ascii_alphabetic()) => p[..1].to_ascii_uppercase() + &p[1..].to_ascii_lowercase(),
+            2 if p.chars().all(|c| c.is_ascii_alphabetic()) => p.to_ascii_uppercase(),
+            3 if p.chars().all(|c| c.is_ascii_digit()) => p.to_owned(),
+            _ => return None,
+        };
+        out = out + "-" + &shaped;
+    }
+    Some(out)
+}
+
 /// Assez pour se lire, assez court pour que l'instant qui précède reste utile.
 const PARAGRAPH: f64 = 40.0;
 const LONGEST: f64 = 60.0;
@@ -105,6 +130,16 @@ mod tests {
         assert_eq!(times, [3591.0, 3629.0, 3632.0, 3670.0, 3691.0, 3693.0]);
         assert_eq!(paragraphs(&[], 0.0), (String::new(), vec![]));
     }
+    #[test]
+    fn langues_reconnues_et_ecrites_comme_il_faut() {
+        assert_eq!(canonical_language(" fr-fr ").as_deref(), Some("fr-FR"));
+        assert_eq!(canonical_language("EN_us").as_deref(), Some("en-US"));
+        assert_eq!(canonical_language("zh-hant-tw").as_deref(), Some("zh-Hant-TW"));
+        assert_eq!(canonical_language("es-419").as_deref(), Some("es-419"));
+        assert_eq!(canonical_language("de").as_deref(), Some("de"));
+        for bad in ["zz-ZZ", "", "fr-", "français", "fr-FRANCE"] { assert_eq!(canonical_language(bad), None, "{bad}"); }
+    }
+
     #[test]
     fn couper_dans_un_silence() {
         // Dix secondes de bruit, une pause de 2 à 3 s, une autre, moins calme, au milieu.

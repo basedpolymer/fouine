@@ -145,3 +145,31 @@ fn volume_absent_les_autres_racines_passent() {
     assert_eq!(s.counters.extracted, 1);
     assert!(matches!(&s.root_failures[..], [(l, FouineError::VolumeNotMounted { .. })] if l == "Livres"));
 }
+
+/// Une seconde passe de reconnaissance refuse tout de suite, sans toucher à la file ; une écriture
+/// tenue ailleurs aussi, avant de charger quoi que ce soit.
+#[test]
+fn une_seule_passe_de_reconnaissance() {
+    use fouine_index::{Recognition, RecognitionOptions};
+    let b = bench();
+    b.put("a.txt", TEXT);
+    b.run(&options());
+    let id = b.doc("a.txt").id;
+    b.store.enqueue_ocr(id, &[1], 1).unwrap();
+    let options = RecognitionOptions { only: None, first: None, jobs: 1, threads: 1, deadline: None, languages: vec![], transcribe: false, role: LockRole::Cli };
+    let run = || Recognition { store: &b.store, readers: &b.pool, stop: &|| false }.run(&options, &mut |_| {});
+
+    let held = fs::File::create(b.dir.path().join("base.ocr.lock")).unwrap();
+    held.try_lock().unwrap();
+    fs::write(b.dir.path().join("base.ocr.lock"), format!("fouine-lock 1 pid={} role=agent\n", std::process::id())).unwrap();
+    let e = run().unwrap_err();
+    assert!(fouine_core::is_busy(&e) && e.exit_code() == 3 && e.to_string().contains("the agent (pid"), "{e}");
+    drop(held);
+
+    let other = Store::open(b.store.path()).unwrap();
+    let guard = other.write_lock(LockRole::App).unwrap();
+    assert!(fouine_core::is_busy(&run().unwrap_err()));
+    drop(guard);
+    assert_eq!(b.store.ocr_queue_length().unwrap(), 1, "la file est intacte");
+    assert!(b.store.ocr_queued(id, 1).unwrap() && !b.store.ocr_queued(id, 2).unwrap());
+}
