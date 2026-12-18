@@ -15,7 +15,7 @@ use std::time::Instant;
 
 /// En mode `auto`, les orthographes proches n'entrent que sous ce nombre de pages exactes.
 const AUTO_FUZZY_THRESHOLD: i64 = 20;
-const FUZZY_VARIANT_CAP: usize = 12;
+pub(crate) const FUZZY_VARIANT_CAP: usize = 12;
 /// Trois mots à trois formes : au-delà, la phrase ne se cherche que telle que tapée.
 const PROBE_COMBINATIONS_CAP: usize = 27;
 const PER_DOC: i64 = schema::PAGES_PER_DOC;
