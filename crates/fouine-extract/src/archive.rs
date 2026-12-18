@@ -55,6 +55,7 @@ impl Archive {
     pub fn names(&self) -> &[String] { &self.names }
 
     /// Un autre plafond de décompression que celui d'un document.
+    #[cfg(test)]
     pub fn with_budget(mut self, bytes: u64) -> Self { (self.left, self.cap) = (bytes, bytes); self }
     pub fn has(&self, name: &str) -> bool { self.names.iter().any(|n| n == name) }
 
