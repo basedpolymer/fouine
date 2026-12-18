@@ -5,9 +5,9 @@ Tout reste sur cet ordinateur, et aucun de tes fichiers n’est modifié.
 
 ## Premier lancement
 
-Coche les dossiers que Fouine doit lire, choisis-en un autre, ou dépose des dossiers sur la fenêtre. Ce
-qui est caché, les caches, les dépendances de projets, les clés et les mots de passe ne sont jamais lus,
-même dans un dossier choisi.
+Ton dossier personnel est coché d’office ; décoche-le pour ne lire que tes documents, choisis un autre
+dossier, ou dépose des dossiers sur la fenêtre. Ce qui est caché, les caches, les dépendances de
+projets, les clés et les mots de passe ne sont jamais lus, même dans un dossier choisi.
 
 ## Chercher
 
@@ -17,14 +17,24 @@ passage ; la page elle-même s’ouvre à droite, les mots surlignés.
 | Touche | Ce qu’elle fait |
 |---|---|
 | ↑ ↓ | document précédent ou suivant |
-| Entrée | passage suivant dans la page |
-| Ctrl D | garder la page dans le carnet |
+| Tab | contrôle suivant ; la liste des documents n’est qu’un arrêt, celui du document ouvert |
+| Entrée | passage suivant (Maj Entrée : le précédent) |
+| Page préc., Page suiv. | page précédente ou suivante |
+| Ctrl G | mot surligné suivant dans la page (Maj Ctrl G : le précédent) |
+| Ctrl D | garder la phrase choisie, ou le passage, dans le carnet |
 | Ctrl B | montrer le carnet |
-| Échap | effacer la recherche |
+| Ctrl I | la référence de la page, pour citer |
+| Ctrl O | ouvrir le document à cette page dans son application |
+| Ctrl E | exporter les résultats |
+| Ctrl F | revenir au champ de recherche |
+| Ctrl + , Ctrl - , Ctrl 0 | agrandir, réduire, revenir à la taille normale |
+| Échap | effacer la recherche ; sur un champ vide, retirer les filtres |
 | Ctrl , | réglages |
 | Ctrl W | fermer la fenêtre |
 | Ctrl Q | quitter Fouine |
 | F1 | ce guide |
+
+Fouine cherche pendant que tu tapes ; dans Général, il peut attendre Entrée.
 
 Dépose sur la fenêtre un dossier que Fouine lit déjà : la recherche s’y restreint. Un dossier qu’il ne
 lit pas : Fouine demande avant de le lire.
@@ -37,14 +47,15 @@ Index des réglages, qui dit ce que fait Fouine et ce que contient l’index.
 
 **Mise à jour automatique.** Cochée, un petit service (`fouined`, lancé avec ta session) suit tes
 dossiers même quand Fouine est fermé, en dernière priorité. Décochée, l’index se met à jour quand tu le
-demandes, ou à chaque ouverture de Fouine si tu le choisis dans Général.
+demandes et à chaque ouverture de Fouine (Général permet de l’éviter).
 
 ## Dossiers
 
-L’onglet Dossiers liste ce que Fouine lit. Pour chaque dossier : le montrer dans le gestionnaire de
-fichiers, le retirer (tes fichiers restent où ils sont), lire d’abord ses pages scannées, et dire quoi
-sauter : un nom de fichier, un genre de fichier (`*.log`) ou un dossier (`Archives/`). Un fichier
-`.fouineignore` posé dans un dossier est suivi lui aussi.
+L’onglet Dossiers liste ce que Fouine lit. Pour chaque dossier : le renommer (c’est le nom que donnent
+les résultats et le filtre `dossier:`), le montrer dans le gestionnaire de fichiers, le retirer (tes
+fichiers restent où ils sont), lire d’abord ses pages scannées, et dire quoi sauter : un nom de
+fichier, un genre de fichier (`*.log`) ou un dossier (`Archives/`). Un fichier `.fouineignore` posé
+dans un dossier est suivi lui aussi.
 
 ## Lecture
 

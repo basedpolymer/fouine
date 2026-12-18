@@ -35,6 +35,8 @@ pub struct Recherche {
     pub panne: crate::ouverture::Panne,
     /// Sans mots, tous les documents : leur ordre, et seulement les illisibles.
     pub parcours: Parcours, pub illisibles: bool,
+    /// Le document demandé, avant même qu'il arrive : les flèches et le focus partent de lui.
+    pub vise: Option<i64>,
 }
 
 impl Recherche {
@@ -45,7 +47,7 @@ impl Recherche {
             copies: HashSet::new(), passages: vec![], ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
-            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false,
+            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false, vise: None,
         };
         // Reprendre où on en était : la dernière recherche validée, ses filtres, sa page.
         if depart.trim().is_empty() && let Some(s) = r.memoire.session.clone().filter(|s| !s.texte.trim().is_empty()) {
@@ -82,7 +84,7 @@ impl Etat {
         let dernier = r.tape.rsplit(' ').next().unwrap_or("");
         r.suggestions = self.moteur.suggestions(dernier).into_iter().filter(|m| !r.tape.split_whitespace().any(|t| t == m)).collect();
     }
-    pub fn saisie_changee(&mut self) { if *self.rech.saisie.text != *self.rech.tape { self.relance(); } }
+    pub fn saisie_changee(&mut self) { if self.reg.prefs.frappe && *self.rech.saisie.text != *self.rech.tape { self.relance(); } }
     pub fn remplace(&mut self, texte: &str) { self.rech.saisie = TextEdit::new(texte); self.rech.saisie.focused = true; self.relance(); }
 
     // Les filtres
@@ -175,6 +177,9 @@ impl Etat {
                 self.rech.reponse = Reponse::de(t);
                 self.regroupe();
                 tx.scroll_to_instant("liste", 0., 0.);
+                // Rien trouvé : la page d'une recherche passée, surlignée de ses mots, tromperait.
+                let r = &self.rech.reponse;
+                if r.erreur.is_none() && !r.vide && r.groupes.is_empty() { self.ferme_doc(); }
                 let garde = self.rech.reponse.erreur.is_some() || self.rech.reponse.vide && self.lect.doc.is_some();
                 match self.rech.reprise.take() {
                     Some((doc, page)) if self.rech.reponse.groupes.iter().any(|g| g.doc == doc) => self.ouvre(doc, Some(page)),
@@ -210,19 +215,29 @@ impl Etat {
         let page = self.rech.reponse.groupes.iter().find(|g| g.doc == doc).map(|g| g.page);
         self.ouvre(doc, page);
     }
-    pub fn ouvre(&self, doc: i64, page: Option<u32>) {
+    pub fn ouvre(&mut self, doc: i64, page: Option<u32>) {
+        self.rech.vise = Some(doc);
         let distance = self.rech.reponse.groupes.iter().find(|g| g.doc == doc && Some(g.page) == page).map_or(0, |g| g.distance);
         self.moteur.ouvre(Ouvre { doc, page, requete: self.rech.reponse.requete.clone(), mots: mots_tapes(&self.rech.tape), texte: self.lect.sans_image.contains(&doc),
                                   tape: self.rech.tape.clone(), distance });
     }
     /// Un document choisi dans la liste : la recherche a servi, elle est retenue.
     pub fn choisit(&mut self, doc: i64, page: Option<u32>) { self.valide(); self.ouvre(doc, page); }
+    /// Le document choisi : celui qu'on a demandé, sinon celui qui est ouvert.
+    pub fn choisi(&self) -> Option<i64> { self.rech.vise.or(self.lect.doc.as_ref().map(|d| d.id)) }
     /// Le document voisin dans la liste.
     pub fn voisin(&mut self, pas: isize, tx: &mut Tx) {
         let g = &self.rech.reponse.groupes;
-        let ici = self.lect.doc.as_ref().and_then(|d| g.iter().position(|x| x.doc == d.id));
+        let ici = self.choisi().and_then(|d| g.iter().position(|x| x.doc == d));
         let n = ici.map_or(0, |i| i.saturating_add_signed(pas).min(g.len().saturating_sub(1)));
-        if let Some(x) = g.get(n) { let id = x.doc; tx.scroll_into_view(format!("g{id}")); self.montre(id); }
+        // Le focus suit le document s'il était dans la liste : le lecteur d'écran dit le nouveau.
+        let suit = tx.focused().and_then(|k| k.strip_prefix('g')).is_some_and(|k| k.trim_end_matches("-doc").parse::<i64>().is_ok());
+        if let Some(x) = g.get(n) {
+            let id = x.doc;
+            tx.scroll_into_view(format!("g{id}"));
+            if suit { tx.focus(format!("g{id}"), true); }
+            self.montre(id);
+        }
     }
 
     // Ce que la recherche retient
@@ -277,7 +292,7 @@ impl Etat {
         if requete.trim().is_empty() { return }
         self.rech.memoire.enregistre(&nom.text, &requete);
         self.retient_memoire();
-        self.dire("Recherche enregistrée.".into(), tx);
+        self.dire(t!("Search saved.").into(), tx);
     }
     pub fn oublie(&mut self, requete: &str) { self.rech.memoire.oublie(requete); self.retient_memoire(); }
     pub fn deplace(&mut self, de: usize, vers: usize) { self.rech.memoire.deplace(de, vers); self.retient_memoire(); }
@@ -295,7 +310,7 @@ impl Etat {
         if self.rech.reponse.groupes.is_empty() { return }
         let requete = self.rech.tape.trim().to_owned();
         let o = FileDialogOptions {
-            title: "Exporter les résultats chargés".into(), confirm_label: Some("Exporter".into()), file_name: Some(export::nom_propose(&requete, Format::Csv)),
+            title: t!("Export the loaded results").into(), confirm_label: Some(t!("Export").into()), file_name: Some(export::nom_propose(&requete, Format::Csv)),
             filters: Format::TOUS.iter().map(|f| (f.nom().into(), vec![f.extension().into()])).collect(), ..Default::default()
         };
         tx.save_file_with_filter(o, move |s: &mut Self, r, tx| match r {
@@ -307,16 +322,16 @@ impl Etat {
                 let lignes = s.rech.reponse.lignes();
                 match std::fs::write(&chemin, export::donnees(&lignes, format, &requete)) {
                     Ok(()) => s.dire(export::resume(lignes.len(), s.rech.reponse.pages, s.rech.reponse.bruts, s.rech.filtres.iter().any(|f| f.0.affichage())), tx),
-                    Err(e) => s.dire(format!("L’export n’a pas pu s’écrire : {e}"), tx),
+                    Err(e) => s.dire(t!("The export could not be written: {error}", error = e), tx),
                 }
             }
             Ok(None) => {}
-            Err(e) => s.dire(format!("Le sélecteur de fichier ne s’ouvre pas : {e}"), tx),
+            Err(e) => s.dire(t!("The file chooser does not open: {error}", error = e), tx),
         });
     }
     /// Une référence par page chargée, chacune suivie de son lien.
     pub fn references(&self) -> String {
-        self.rech.reponse.lignes().iter().map(|l| reference(l.chemin.rsplit('/').next().unwrap_or(&l.chemin), &format!("page {}", l.page), &l.lien)).collect::<Vec<_>>().join("\n")
+        self.rech.reponse.lignes().iter().map(|l| reference(l.chemin.rsplit('/').next().unwrap_or(&l.chemin), &t!("page {page}", page = l.page), &l.lien)).collect::<Vec<_>>().join("\n")
     }
 
     // Les noms d'ailleurs
@@ -346,6 +361,8 @@ impl Etat {
             (Key::Up, false, false) if r.colonne == Colonne::Resultats => self.voisin(-1, tx),
             (Key::Down, false, false) if r.colonne == Colonne::Resultats => self.voisin(1, tx),
             (Key::Enter, false, _) if tx.focused() == Some("q") && self.rien_trouve() && !r.ailleurs.is_empty() => self.ouvre_ailleurs(0, false),
+            // Sans recherche pendant la frappe, Entrée cherche ce qui est tapé ; ensuite, va au passage suivant.
+            (Key::Enter, false, _) if tx.focused() == Some("q") && *r.saisie.text != *r.tape => self.relance(),
             (Key::Enter, false, s) if tx.focused() == Some("q") => { self.valide(); self.saute(if s { -1 } else { 1 }, tx) }
             (Key::PageDown, false, _) => self.va_en_haut(l.page + 1, tx),
             (Key::PageUp, false, _) => self.va_en_haut(l.page.saturating_sub(1), tx),
@@ -354,8 +371,15 @@ impl Etat {
                 self.relance();
             }
             (Key::Escape, ..) => {
+                // Le champ déjà vide : Échap retire aussi les filtres.
+                let filtres = r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout);
                 if self.rech.nom.take().is_some() { return true }
-                if self.panneau.take().is_none() { self.oublie_session(); self.remplace(""); tx.focus("q", false); }
+                if self.panneau.take().is_some() { return true }
+                if filtres {
+                    (self.rech.filtres, self.rech.portee) = (vec![], Portee::Tout);
+                    self.relance();
+                } else { self.oublie_session(); self.remplace(""); }
+                tx.focus("q", false);
             }
             _ => return false,
         }

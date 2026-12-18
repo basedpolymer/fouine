@@ -1,7 +1,7 @@
 //! `TypedFormBoostTests.swift` : la page qui porte le mot TAPÉ passe devant sa déclinaison, et
 //! rien d'autre ne bouge.
 use super::*;
-use crate::query::{morphology, search::{probe_ctes, probes}};
+use crate::query::{morphology, search::probes};
 
 type Ranks = Vec<(i64, u32)>;
 
@@ -11,7 +11,8 @@ fn ranks(db: &Store, query: SearchQuery) -> (Ranks, Ranks) {
     (run(false), run(true))
 }
 fn pages(r: &Ranks) -> Vec<u32> { r.iter().map(|x| x.1).collect() }
-fn probe_sql(q: &SearchQuery) -> String { probe_ctes(&probes(q, 0)) }
+/// Les sondes armées : `tf` est celle de la forme tapée.
+fn armed(q: &SearchQuery) -> Vec<&'static str> { probes(q, 0).each().map(|p| p.0).collect() }
 
 fn singular_and_plural(db: &Store) {
     let doc = add(db, "Users/alice/Cours/notes.pdf");
@@ -53,20 +54,20 @@ fn no_probe_when_morphology_added_nothing() {
     set_pages(&db, doc, &[(1, "le gaz est parfait")]);
     assert!(morphology::variants("gaz").is_empty());
     assert_eq!(probes(&q("gaz"), 0).typed, None);
-    assert!(!probe_sql(&q("gaz")).contains("tf AS"));
+    assert!(!armed(&q("gaz")).contains(&"tf"));
 }
 
 #[test]
 fn both_switches_silence_the_probe() {
     let mut query = q("polymere");
-    assert!(probe_sql(&query).contains("tf AS"));
+    assert!(armed(&query).contains(&"tf"));
     query.typed_form_boost = false;
-    assert!(!probe_sql(&query).contains("tf AS"));
+    assert!(!armed(&query).contains(&"tf"));
     query.typed_form_boost = true;
     query.morphology = false;
-    assert!(!probe_sql(&query).contains("tf AS"));
+    assert!(!armed(&query).contains(&"tf"));
     let raw = SearchQuery { fts: "polymere".into(), fuzzy: FuzzyMode::Off, ..Default::default() };
-    assert_eq!(probe_sql(&raw), "");
+    assert!(armed(&raw).is_empty());
 }
 
 #[test]
@@ -74,7 +75,7 @@ fn the_probe_is_disarmed_above_the_counting_threshold() {
     let db = db();
     singular_and_plural(&db);
     let query = SearchQuery { approximate_threshold: 1, ..q("polymere") };
-    assert_eq!(probe_ctes(&probes(&query, 1)), "");
+    assert_eq!(probes(&query, 1).each().count(), 0);
     assert_eq!(pages_of(&db.search(&query).unwrap()), [1, 2]);
 }
 

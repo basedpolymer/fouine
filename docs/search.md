@@ -522,3 +522,32 @@ The demotion pays off most on prefix queries, +0.101, the clearest case being
 ten, and the four pages about the subject move up. Its one real loss is
 `chromato*` (−0.103): the IUPAC Compendium glossary, with short entries,
 cross-references and trailing page numbers, has the shape of an index.
+
+### Speed of the Linux build (18/12/2026)
+
+The 159 queries of the oracle (49 default, 49 without options, 15 second pages,
+10 fuzzy, 36 facets), answered by the macOS build on a 2.8 GB index, replayed by
+`crates/fouine-core/examples/oracle.rs` against a copy of that index: release
+build, each query timed five times in one process and its median kept, five
+passes alternated with the previous build on a Ryzen 5 2600 shared with other
+compilations. The Swift row is the oracle's own run, on the Mac.
+
+| Build | median | p95 | total |
+|---|---:|---:|---:|
+| Swift (Mac) | 45.8 ms | 319 ms | 13.9 s |
+| Rust, before this work | 17.0 ms | 109 ms | 4.6 s |
+| Rust, now | **11.5 ms** | **69 ms** | **3.1 s** |
+
+All 159 answers stay identical to the Swift ones (same pages in the same order,
+same totals and facets): the ranking did not move, so the judged figures above
+still hold. The ratings were not on the measuring machine and were not rerun.
+
+What paid: one pass over FTS5, then score, document diversity and the slice
+computed in Rust (SQLite ranked every matching page with a window function);
+trigram neighbours read as a stream; no bm25 for the counts of a widened search;
+snippets, contents-page detection and the neighbours of each fuzzy word spread
+over pooled readers. Measured without gain and dropped: `mmap_size` and
+`cache_size`, the FTS5 scan cut into four document ranges read in parallel, the
+two fuzzy branches scanned in parallel. Not done: keeping each word's length in
+the rowid of the trigram vocabulary halves the neighbour lookups (1.5 to 2.8
+times faster on their own) but needs a new schema version.

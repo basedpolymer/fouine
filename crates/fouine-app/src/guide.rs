@@ -21,7 +21,7 @@ impl Etat {
 }
 
 fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
-    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref());
+    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);
     let blocs = crate::markdown::blocs(source(langue())).into_iter().map(|b| crate::page::bloc_md(b, theme::CORPS, &t, 1., &mut |e, _| e));
     barre(col().key("guide").scroll(ScrollSpec { stick_bottom: false }).w_full().h_full().fill(t.papier)
         .child(col().w_full().max_w(720.).px(36.).py(30.).gap(12.).children(blocs)), &t).w_full().h_full()

@@ -9,7 +9,7 @@ pub enum Format { Csv, Json, Markdown }
 impl Format {
     pub const TOUS: [Self; 3] = [Self::Csv, Self::Json, Self::Markdown];
     pub fn extension(self) -> &'static str { match self { Self::Csv => "csv", Self::Json => "json", Self::Markdown => "md" } }
-    pub fn nom(self) -> &'static str { match self { Self::Csv => "CSV (tableur)", Self::Json => "JSON (script)", Self::Markdown => "Markdown (notes)" } }
+    pub fn nom(self) -> &'static str { match self { Self::Csv => t!("CSV (spreadsheet)"), Self::Json => t!("JSON (script)"), Self::Markdown => t!("Markdown (notes)") } }
 }
 
 /// Une page trouvée.
@@ -69,11 +69,11 @@ fn json_de(lignes: &[Ligne], requete: &str, quand: &str) -> Value {
 }
 
 fn markdown(lignes: &[Ligne], requete: &str) -> String {
-    let n = lignes.len();
-    let mut s = format!("# Fouine — {requete} ({n} résultat{})\n\n", if n > 1 { "s" } else { "" });
+    // Une note qu'on relira, pas une donnée : le titre suit la langue, comme le Swift.
+    let mut s = t!("# Fouine — {query} ({count})", query = requete, count = tn!(lignes.len(), "{n} result", "{n} results")) + "\n\n";
     for l in lignes {
         let nom = l.chemin.rsplit('/').next().unwrap_or(&l.chemin);
-        let reference = format!("{nom}, page {}", l.page).replace('[', "\\[").replace(']', "\\]");
+        let reference = t!("{name}, page {page}", name = nom, page = l.page).replace('[', "\\[").replace(']', "\\]");
         s += &format!("- [{reference}]({})", lien_seul(&l.lien));
         if !l.extrait.is_empty() {
             let e: String = l.extrait.chars().take(EXTRAIT_MD).collect();
@@ -92,7 +92,8 @@ pub fn lien_seul(lien: &str) -> String { lien.replace('(', "%28").replace(')', "
 /// `fouine-alpha-beta.md` : les six premiers mots de la requête.
 pub fn nom_propose(requete: &str, format: Format) -> String {
     let mots: Vec<&str> = requete.split(|c: char| !c.is_alphanumeric()).filter(|m| !m.is_empty()).take(6).collect();
-    format!("fouine-{}.{}", if mots.is_empty() { "resultats".into() } else { mots.join("-") }, format.extension())
+    // Le nom de repli suit la langue : un anglophone ne se voit pas proposer « resultats ».
+    format!("fouine-{}.{}", if mots.is_empty() { t!("results").into() } else { mots.join("-") }, format.extension())
 }
 
 /// L'extrait du moteur sans ses marques ni ses retours à la ligne.
@@ -102,10 +103,13 @@ pub fn extrait_brut(s: &str, marques: (char, char)) -> String {
 
 /// Ce que l'export a écrit, en une phrase.
 pub fn resume(lignes: usize, trouvees: i64, chargees: usize, affichage: bool) -> String {
-    let mut s = format!("{} {} — les résultats chargés", crate::vue::milliers(lignes as i64), if lignes > 1 { "lignes exportées" } else { "ligne exportée" });
-    if trouvees > chargees as i64 { s += &format!(", sur {} pages trouvées", crate::vue::milliers(trouvees)); }
-    if affichage { s += ", filtres d’affichage appliqués"; }
-    s + "."
+    let lignes = tn!(lignes, "{n} line exported", "{n} lines exported");
+    match (trouvees > chargees as i64, affichage) {
+        (false, false) => t!("{lines}: the loaded results.", lines = lignes),
+        (true, false) => t!("{lines}: the loaded results, out of {total} pages found.", lines = lignes, total = crate::textes::nombre(trouvees)),
+        (false, true) => t!("{lines}: the loaded results, with the display filters.", lines = lignes),
+        (true, true) => t!("{lines}: the loaded results, out of {total} pages found, with the display filters.", lines = lignes, total = crate::textes::nombre(trouvees)),
+    }
 }
 
 #[cfg(test)]
@@ -122,8 +126,10 @@ mod tests {
                  ligne("home/essai/b.txt", 9, "", "fouine://open?doc=2&page=9")];
         let s = String::from_utf8(donnees(&v, Format::Markdown, "alpha")).unwrap();
         let l: Vec<&str> = s.split('\n').collect();
-        assert_eq!(l[..5], ["# Fouine — alpha (3 résultats)", "", "- [a.txt, page 1](fouine://open?doc=1&page=1) — premier extrait",
-                            "- [b.txt, page 7](fouine://open?doc=2&page=7) — deuxième extrait", "- [b.txt, page 9](fouine://open?doc=2&page=9)"]);
+        let r = |n: &str, p: u32| t!("{name}, page {page}", name = n, page = p);
+        assert_eq!(l[..5], [t!("# Fouine — {query} ({count})", query = "alpha", count = tn!(3, "{n} result", "{n} results")), String::new(),
+                            format!("- [{}](fouine://open?doc=1&page=1) — premier extrait", r("a.txt", 1)),
+                            format!("- [{}](fouine://open?doc=2&page=7) — deuxième extrait", r("b.txt", 7)), format!("- [{}](fouine://open?doc=2&page=9)", r("b.txt", 9))]);
         assert_eq!(l.last(), Some(&""));
         let long = "a".repeat(500);
         let s = String::from_utf8(donnees(&[ligne("a.txt", 1, &long, "x")], Format::Markdown, "a")).unwrap();
@@ -136,9 +142,9 @@ mod tests {
         let v = [ligne("home/essai/cristallographie (2003).pdf", 12, "extrait", "fouine://open?path=/home/essai/cristallographie (2003).pdf&page=12")];
         let s = String::from_utf8(donnees(&v, Format::Markdown, "cristal")).unwrap();
         let l = s.lines().nth(2).unwrap();
-        assert!(l.starts_with("- [cristallographie (2003).pdf, page 12](") && l.contains("%282003%29"), "{l}");
+        assert!(l.starts_with(&format!("- [{}](", t!("{name}, page {page}", name = "cristallographie (2003).pdf", page = 12))) && l.contains("%282003%29"), "{l}");
         assert_eq!(nom_propose("alpha beta", Format::Markdown), "fouine-alpha-beta.md");
-        assert_eq!(nom_propose("«»", Format::Csv), "fouine-resultats.csv");
+        assert_eq!(nom_propose("«»", Format::Csv), format!("fouine-{}.csv", t!("results")));
     }
 
     #[test]

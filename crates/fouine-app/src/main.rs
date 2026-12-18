@@ -51,12 +51,14 @@ fn main() {
     // Une seule Fouine par index : une seconde lui passe sa demande et s'en va.
     let demande = systeme::demande(args.iter().map(String::as_str));
     let ecran = !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script"));
+    // Le nom du paquet : le bureau y rattache la fenêtre, son icône et son lanceur.
+    rune::set_app_id(systeme::ID);
     rune::url_schemes(["fouine"]);
     if ecran && !rune::single_instance(&systeme::identifiant()) { return }
     let spec = AppSpec {
         fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),
         poll: Some(|s: &mut Etat, t, _| s.horloge(t)),
-        ..AppSpec::new("Fouine", (1400., 900.), || unreachable!("App::init donne l'état"), vue::vue)
+        ..AppSpec::new("Fouine", (1400., 900.), || unreachable!("App::init builds the state"), vue::vue)
     };
     let app = App::new(spec);
     let h = app.handle();
@@ -69,7 +71,26 @@ fn main() {
         let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
         let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
         Etat::new(moteur, file, dossiers, &depart)
-    }).app_id("fouine").on_key_capture(Etat::touche);
+    }).on_key_capture(Etat::touche);
     let app = systeme::branche(app, &demande, ecran);
+    #[cfg(feature = "mesure")]
+    let app = mesure(app);
     app.run();
+}
+
+/// `FOUINE_IMAGES=fichier` : une ligne par image dessinée (l'heure en ms depuis 1970, la durée de
+/// la construction et de l'encodage en ms), pour mesurer le défilement. Pas dans le paquet.
+#[cfg(feature = "mesure")]
+fn mesure(app: App<Etat>) -> App<Etat> {
+    use std::io::Write;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+    let Some(chemin) = std::env::var_os("FOUINE_IMAGES") else { return app };
+    let Ok(f) = std::fs::File::create(chemin) else { return app };
+    let mut f = std::io::LineWriter::new(f);
+    app.on_frame_encoded(move |e| {
+        if e.outcome() != rune::FrameOutcome::Drawn { return }
+        let heure = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().saturating_sub(Instant::now().saturating_duration_since(e.at()));
+        let ms = |d: Option<f64>| d.unwrap_or(0.);
+        let _ = writeln!(f, "{:.3} {:.3} {:.3}", heure.as_secs_f64() * 1000., ms(e.update_ms()), ms(e.encode_ms()));
+    })
 }

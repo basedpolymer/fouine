@@ -83,7 +83,7 @@ impl Server {
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Starting => "starting up", Phase::Idle => "idle", Phase::Crawl => "walking the folders", Phase::Extract => "extracting text",
-        Phase::Optimize => "optimizing the index", Phase::Ocr => "reading scans", Phase::Waiting => "waiting", Phase::Stopped => "stopped",
+        Phase::Optimize => "optimizing the index", Phase::Ocr => "text recognition (OCR)", Phase::Waiting => "waiting", Phase::Stopped => "stopped",
     }
 }
 

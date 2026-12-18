@@ -1,7 +1,7 @@
 //! `OpenDiagnosisTests.swift` : ce que dit une ouverture en lecture qui échoue.
 //!
-//! Écart voulu (docs/rust.md) : le `.db` recopié seul, après un point de reprise, s'ouvre en
-//! lecture sous Linux, là où GRDB refusait ; la phrase « made without its -wal and -shm » reste
+//! Écart voulu (docs/rust.md) : le `.db` recopié seul, après un point de reprise, se lit sans
+//! rien créer à côté, là où GRDB refusait ; la phrase « made without its -wal and -shm » reste
 //! pour le cas où SQLite refuse vraiment. L'essai le prouve, et que la copie se lit.
 use super::*;
 
@@ -33,8 +33,20 @@ fn a_plain_copy_of_the_database_reads() {
     std::fs::copy(&source, &copy).unwrap();
     assert!(!dir.path().join("copie.db-wal").exists());
     assert_eq!(failure(&copy), None);
-    assert_eq!(Store::open_read_only(&copy).unwrap().agent_status().unwrap().map(|a| a.phase), Some(AgentPhase::Idle));
-    drop(Store::open(&copy).unwrap());
+    let reader = Store::open_read_only(&copy).unwrap();
+    assert_eq!(reader.agent_status().unwrap().map(|a| a.phase), Some(AgentPhase::Idle));
+    let companions = || ["-wal", "-shm"].map(|s| dir.path().join(format!("copie.db{s}")).exists());
+    assert_eq!(companions(), [false, false], "décision 5 : rien n'est créé à côté de la copie");
+    // Un programme écrit puis ferme entre deux lectures : son journal est fondu dans le fichier,
+    // et le lecteur relit le fichier.
+    Store::open(&copy).unwrap().write_agent_status(&AgentStatus::new(AgentPhase::Ocr, "")).unwrap();
+    assert_eq!(companions(), [false, false]);
+    assert_eq!(reader.agent_status().unwrap().map(|a| a.phase), Some(AgentPhase::Ocr));
+    // Un programme qui écrit en ce moment : le lecteur suit son journal.
+    let writer = Store::open(&copy).unwrap();
+    writer.write_agent_status(&AgentStatus::new(AgentPhase::Idle, "")).unwrap();
+    assert_eq!(reader.agent_status().unwrap().map(|a| a.phase), Some(AgentPhase::Idle));
+    drop((writer, reader));
     assert_eq!(failure(&copy), None, "après une ouverture en écriture, la copie se lit");
 }
 

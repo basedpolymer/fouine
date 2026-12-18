@@ -7,17 +7,28 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub struct Fixture { pub documents: usize, pub pages: usize, pub page_chars: usize, pub failed: usize, pub skipped: usize }
+/// La base jetable de `MCPTestSupport.swift` (`TempIndex`), aux mêmes valeurs par défaut.
+pub struct Fixture {
+    pub documents: usize, pub pages: usize, pub page_chars: usize, pub failed: usize, pub skipped: usize,
+    /// Étiquettes de racine posées par SQL, comme le Swift : pas de dossier réel derrière.
+    pub roots: Vec<&'static str>,
+    /// La langue du n-ième document.
+    pub languages: Vec<&'static str>,
+    pub agent: Option<fouine_core::AgentStatus>,
+}
 
 impl Default for Fixture {
-    fn default() -> Self { Self { documents: 2, pages: 3, page_chars: 0, failed: 0, skipped: 0 } }
+    fn default() -> Self {
+        Self { documents: 2, pages: 3, page_chars: 0, failed: 0, skipped: 0, roots: vec![], languages: vec![], agent: None }
+    }
 }
 
 pub struct Bench { pub dir: tempfile::TempDir }
 
 pub fn record(rel_path: &str, folder: &str, size: i64, pages: i64, state: DocState, err: Option<&str>) -> DocRecord {
     DocRecord { vol_uuid: "TEST-VOL".into(), rel_path: rel_path.into(), ext: rel_path.rsplit_once('.').map_or("", |x| x.1).into(),
-                top_folder: folder.into(), size, mtime: 1_700_000_000.0 + if state == DocState::Extracted { 0.0 } else { 100.0 },
+                top_folder: folder.into(), size,
+                mtime: 1_700_000_000.0 + match state { DocState::Failed => 100.0, DocState::Skipped => 200.0, _ => 0.0 },
                 n_pages: pages, state, ocr_state: OcrState::NotNeeded, lang: None, err: err.map(str::to_owned), inode: 0, doc_date: None }
 }
 
@@ -37,6 +48,7 @@ impl Bench {
                 PageText { page: p, text, source: PageSource::Native }
             }).collect();
             store.replace_pages(id, &pages).unwrap();
+            if let Some(lang) = f.languages.get(n - 1) { store.set_doc_language(id, Some(lang)).unwrap(); }
         }
         for n in 1..=f.failed {
             store.upsert_doc(&record(&format!("Users/essai/Livres/casse-{n}.pdf"), "Livres", 4_096, 0, DocState::Failed,
@@ -45,6 +57,16 @@ impl Bench {
         for n in 1..=f.skipped {
             store.upsert_doc(&record(&format!("Users/essai/Cours/enorme-{n}.zip"), "Cours", 3 << 30, 0, DocState::Skipped,
                                      Some("file too large (3.0 GiB)"))).unwrap();
+        }
+        if let Some(a) = &f.agent { store.write_agent_status(a).unwrap(); }
+        drop(store);
+        if !f.roots.is_empty() {
+            let c = rusqlite::Connection::open(b.db()).unwrap();
+            c.execute("INSERT INTO volumes(uuid, label, last_seen, fsevent_id) VALUES ('TEST-VOL', 'Test', 0, 0) ON CONFLICT(uuid) DO NOTHING", []).unwrap();
+            for label in &f.roots {
+                c.execute("INSERT INTO roots(vol_uuid, rel_path, label, enabled) VALUES ('TEST-VOL', ?1, ?2, 1)",
+                          (format!("Users/essai/{label}"), label)).unwrap();
+            }
         }
         b
     }
@@ -74,6 +96,17 @@ impl Bench {
 
 /// La réponse entière à une ligne.
 pub fn ask(s: &mut Server, line: &str) -> Value { serde_json::from_str(&s.handle(line.as_bytes()).expect("une réponse")).unwrap() }
+
+/// Un appel d'outil : la réponse entière et la longueur de la ligne qui traverse le tuyau.
+pub fn on_the_wire(s: &mut Server, tool: &str, args: Value) -> (Value, usize) {
+    let line = s.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}).to_string().as_bytes()).unwrap();
+    (serde_json::from_str(&line).unwrap(), line.chars().count())
+}
+
+/// La réponse JSON-RPC entière à un appel d'outil, erreur comprise.
+pub fn raw_call(s: &mut Server, tool: &str, args: Value) -> Value {
+    ask(s, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}).to_string())
+}
 
 /// Le `result` d'un appel d'outil, sans erreur JSON-RPC.
 pub fn call(s: &mut Server, tool: &str, args: Value) -> Value {

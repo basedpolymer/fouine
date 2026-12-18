@@ -33,7 +33,7 @@ pub fn dessinateur() -> ! {
             ouvert = None;
             match ouvre(Path::new(&chemin)) { Ok((doc, t)) => { ouvert = Some(doc); (Reponse::Ouvert(t), vec![]) } Err(e) => (Reponse::Echec(e), vec![]) }
         }
-        Demande::Page { page, largeur, texte } => match ouvert.as_ref().ok_or("aucun document".to_owned()).and_then(|d| dessine(d, page, largeur, texte)) {
+        Demande::Page { page, largeur, texte } => match ouvert.as_ref().ok_or("no document open".to_owned()).and_then(|d| dessine(d, page, largeur, texte)) {
             Ok(r) => r,
             Err(e) => (Reponse::Echec(e), vec![]),
         },
@@ -43,7 +43,7 @@ pub fn dessinateur() -> ! {
 fn ouvre(chemin: &Path) -> Result<(PdfDocument<'static>, Vec<(f32, f32)>), String> {
     let doc = fouine_extract::pdfium().map_err(|e| e.to_string())?.load_pdf_from_file(chemin, None).map_err(|e| e.to_string())?;
     let t: Vec<_> = doc.pages().page_sizes().map_err(|e| e.to_string())?.iter().map(|r| (r.width().value, r.height().value)).collect();
-    if t.is_empty() { return Err("aucune page".into()) }
+    if t.is_empty() { return Err("no page".into()) }
     Ok((doc, t))
 }
 fn dessine(doc: &PdfDocument, page: u32, largeur: u32, texte: bool) -> Result<(Reponse, Vec<u8>), String> {
@@ -119,8 +119,8 @@ impl File {
         match p.ask(d, &[], PATIENCE, &|| self.verrou().tour != tour) {
             Ok(r) => { *enfant = Some(p); Ok(Some(r)) }
             Err(Failure::Cancelled) => Ok(None),
-            Err(Failure::Late(_)) => Err("trop long à dessiner".into()),
-            Err(Failure::Died(m)) => Err(format!("le dessin a planté : {m}")),
+            Err(Failure::Late(_)) => Err("drawing took too long".into()),
+            Err(Failure::Died(m)) => Err(format!("the drawing process died: {m}")),
         }
     }
 

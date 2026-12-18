@@ -164,6 +164,20 @@ fn exact_matches_come_first_and_pages_are_never_duplicated() {
     assert!((r.hits[1].score - raw / 2.0).abs() < 1e-9);
 }
 
+/// Les comptes (facettes, pages par document, carte du livre) voient les pages élargies.
+#[test]
+fn counts_follow_the_widened_pages() {
+    let db = db();
+    let doc = add_doc(&db, "Users/alice/Cours/ocr.pdf", "pdf", "Cours", 1_700_000_000.0, None);
+    db.complete_ocr(doc, 1, &ocr_page("le polymere et les polymrre forment une chaine macromoleculaire", 0.9)).unwrap();
+    db.complete_ocr(doc, 2, &ocr_page("les polymrre thermodurcissables et leur reticulation chimique", 0.9)).unwrap();
+    db.warm_vocabulary().unwrap();
+    assert_eq!(db.facets(&on("polymere"), FacetKey::Source).unwrap(), [("ocr".to_owned(), 2)]);
+    assert_eq!(db.matched_page_counts(&on("polymere")).unwrap(), std::collections::HashMap::from([(doc, 2)]));
+    assert_eq!(db.matched_pages(&on("polymere"), doc).unwrap(), [1, 2]);
+    assert_eq!(db.matched_pages(&SearchQuery { fuzzy: FuzzyMode::Off, ..q("polymere") }, doc).unwrap(), [1]);
+}
+
 #[test]
 fn fuzzy_hit_with_better_score_beats_weaker_exact_hit() {
     let db = db();

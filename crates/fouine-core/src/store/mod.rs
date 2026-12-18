@@ -43,15 +43,20 @@ use std::time::Duration;
 pub const DOUBTFUL_CONFIDENCE: f64 = 0.60;
 /// Sous cette longueur, une page reconnue n'entre pas dans l'index.
 pub const MIN_INDEXED_CHARS: usize = 20;
-/// Lecteurs gardés ouverts ; au-delà, une connexion est ouverte puis refermée.
-const IDLE_READERS: usize = 4;
+/// Lecteurs gardés ouverts (une recherche en tient jusqu'à cinq) ; au-delà, une connexion est
+/// ouverte puis refermée.
+const IDLE_READERS: usize = 6;
 
 /// Partageable entre fils (`Arc<Store>`).
 pub struct Store {
     path: PathBuf,
     immutable: bool,
+    /// Le `-wal` d'un index ouvert sans ses journaux : tant qu'il n'existe pas, personne n'écrit,
+    /// et l'index se lit immuable, sans rien créer à côté.
+    copy_wal: Option<PathBuf>,
     writer: Option<Mutex<Connection>>,
-    readers: Mutex<Vec<Connection>>,
+    /// Chaque lecteur garde l'état du fichier vu à son ouverture immuable ; `None` : lecteur ordinaire.
+    readers: Mutex<Vec<(Connection, Option<Stamp>)>>,
     lock: Arc<ExclusiveLock>,
 }
 
@@ -85,10 +90,11 @@ impl Store {
             tx.commit()?;
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
-        Ok(Self { path: path.into(), immutable: false, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
+        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock })
     }
 
-    /// Ne crée JAMAIS rien : erreur si l'index n'existe pas.
+    /// Ne crée JAMAIS rien : erreur si l'index n'existe pas. Une copie sans `-wal` ni `-shm` se lit
+    /// immuable, sans en créer, jusqu'à ce qu'un programme y écrive.
     pub fn open_read_only(path: &Path) -> Result<Self> { Self::open_reader(path, false) }
 
     /// Pour une copie à laquelle personne n'écrit : ni `-wal` ni `-shm` ne sont lus ou créés.
@@ -101,7 +107,11 @@ impl Store {
                 path.display())));
         }
         if path.is_dir() { return Err(not_an_index(path)) }
-        let c = connect(path, if immutable { Access::Immutable } else { Access::Read })?;
+        let (wal, shm) = (with_suffix(path, "-wal"), with_suffix(path, "-shm"));
+        let copy_wal = (!immutable && !wal.exists() && !shm.exists()).then_some(wal);
+        let frozen = immutable || copy_wal.is_some();
+        let c = connect(path, if frozen { Access::Immutable } else { Access::Read })?;
+        let stamp = if frozen { stamp(path, immutable) } else { None };
         let version = check_version(&c).map_err(|e| {
             if !matches!(&e, FouineError::Database(m) if m.contains("unable to open")) { return e }
             let why = if with_suffix(path, "-wal").exists() {
@@ -118,7 +128,7 @@ impl Store {
                 "{} is not a Fouine index (no schema_version in meta)", path.display())));
         }
         let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
-        Ok(Self { path: path.into(), immutable, writer: None, readers: Mutex::new(vec![c]), lock })
+        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock })
     }
 
     pub fn path(&self) -> &Path { &self.path }
@@ -162,14 +172,34 @@ impl Store {
         self.write(|c| Ok(c.execute_batch("INSERT INTO page_fts(page_fts) VALUES('optimize')")?))
     }
 
-    /// Une lecture, sur un instantané cohérent.
-    pub(crate) fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let pooled = self.readers.lock().unwrap_or_else(PoisonError::into_inner).pop();
-        let mut c = match pooled { Some(c) => c, None => connect(&self.path, if self.immutable { Access::Immutable } else { Access::Read })? };
-        let out = { let tx = c.transaction()?; f(&tx) };
-        let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
-        if idle.len() < IDLE_READERS { idle.push(c); }
-        out
+    /// Une lecture, sur un instantané cohérent. Un index ouvert sans journaux se relit dès que le
+    /// fichier change (un programme y a écrit puis l'a fermé) et en lecteur ordinaire tant qu'un
+    /// `-wal` dit qu'on y écrit ; une lecture pendant laquelle le fichier a changé est refaite.
+    pub(crate) fn read<T>(&self, mut f: impl FnMut(&Connection) -> Result<T>) -> Result<T> {
+        loop {
+            let mode = self.mode();
+            let pooled = {
+                let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
+                idle.retain(|r| r.1 == mode);
+                idle.pop()
+            };
+            let mut c = match pooled {
+                Some((c, _)) => c,
+                None => connect(&self.path, if mode.is_some() { Access::Immutable } else { Access::Read })?,
+            };
+            let out = { let tx = c.transaction()?; f(&tx) };
+            if mode.is_some() && self.mode() != mode { continue }
+            let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
+            if idle.len() < IDLE_READERS { idle.push((c, mode)); }
+            return out
+        }
+    }
+
+    /// `Some` : lire immuable, sur le fichier tel qu'il est maintenant.
+    fn mode(&self) -> Option<Stamp> {
+        if self.immutable { return stamp(&self.path, true) }
+        let wal = self.copy_wal.as_ref()?;
+        if wal.exists() { None } else { stamp(&self.path, false) }
     }
 
     /// Une écriture d'indexation : verrou nommé, puis transaction.
@@ -197,6 +227,15 @@ impl Store {
 
 const BULK_CACHE_KIB: i64 = 64 << 10;
 const DEFAULT_CACHE_KIB: i64 = 2_000;
+
+/// Taille et date du fichier : un programme qui écrit puis ferme l'index y fond son journal et
+/// les change. `fixed` : une copie déclarée immuable, jamais revue.
+type Stamp = (u64, std::time::SystemTime);
+
+fn stamp(path: &Path, fixed: bool) -> Option<Stamp> {
+    if fixed { return Some((0, std::time::UNIX_EPOCH)) }
+    std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)))
+}
 
 pub(crate) fn now() -> f64 { jiff::Timestamp::now().as_millisecond() as f64 / 1000.0 }
 

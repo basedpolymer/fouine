@@ -10,13 +10,26 @@ use fouine_engine::models::{self, Model};
 use rune::{El, Tx, col, el, row};
 use std::time::Duration;
 
-/// Les langues proposées pour la parole ; une langue déjà réglée et absente d'ici s'y ajoute.
-const LANGUES: [&str; 14] = ["fr-FR", "en-US", "en-GB", "de-DE", "es-ES", "it-IT", "pt-PT", "pt-BR", "nl-NL", "pl-PL", "ru-RU", "ja-JP", "zh-Hans", "ar-SA"];
+/// Les langues proposées pour la parole : celles que le modèle connaît, dites par le cœur ; une langue
+/// déjà réglée avec sa région s'y ajoute.
+const LANGUES: [&str; 14] = settings::SPEECH_LANGUAGES;
+
+/// Une langue déjà réglée avec sa région (fr-FR) prend la place de la langue seule : deux cases
+/// « Français » et « Français (France) » ne diraient pas laquelle compte.
+fn proposees(choisies: &[String]) -> Vec<String> {
+    let de = |c: &str| c.split(['-', '_']).next().unwrap_or_default().to_lowercase();
+    let mut codes: Vec<String> = LANGUES.iter().flat_map(|l| {
+        let reglees: Vec<String> = choisies.iter().filter(|c| de(c) == *l).cloned().collect();
+        if reglees.is_empty() { vec![l.to_string()] } else { reglees }
+    }).collect();
+    codes.extend(choisies.iter().filter(|c| !LANGUES.contains(&de(c).as_str())).cloned());
+    codes
+}
 
 fn langue(code: &str) -> Option<&'static str> {
     Some(match code {
         "fr" => cle!("French"), "en" => cle!("English"), "de" => cle!("German"), "es" => cle!("Spanish"), "it" => cle!("Italian"),
-        "pt" => cle!("Portuguese"), "nl" => cle!("Dutch"), "pl" => cle!("Polish"), "ru" => cle!("Russian"), "ja" => cle!("Japanese"),
+        "pt" => cle!("Portuguese"), "nl" => cle!("Dutch"), "pl" => cle!("Polish"), "el" => cle!("Greek"), "ja" => cle!("Japanese"),
         "zh" => cle!("Chinese"), "ar" => cle!("Arabic"), "ko" => cle!("Korean"), "vi" => cle!("Vietnamese"),
         _ => return None,
     })
@@ -25,7 +38,7 @@ fn region(code: &str) -> Option<&'static str> {
     Some(match code {
         "FR" => cle!("France"), "US" => cle!("United States"), "GB" => cle!("United Kingdom"), "DE" => cle!("Germany"), "ES" => cle!("Spain"),
         "IT" => cle!("Italy"), "PT" => cle!("Portugal"), "BR" => cle!("Brazil"), "NL" => cle!("Netherlands"), "PL" => cle!("Poland"),
-        "RU" => cle!("Russia"), "JP" => cle!("Japan"), "SA" => cle!("Saudi Arabia"), "KR" => cle!("South Korea"), "CA" => cle!("Canada"),
+        "JP" => cle!("Japan"), "SA" => cle!("Saudi Arabia"), "KR" => cle!("South Korea"), "CA" => cle!("Canada"),
         "BE" => cle!("Belgium"), "CH" => cle!("Switzerland"), "Hans" => cle!("Simplified"), "Hant" => cle!("Traditional"),
         _ => return None,
     })
@@ -130,8 +143,7 @@ fn pas_a_pas(s: &Etat, cle: &str, nom: &str, spec: &'static Spec, pas: i64, acti
 fn langues(s: &Etat, t: &Theme) -> El {
     let spec = &settings::OCR_LANGUAGES;
     let choisies = s.reg.base.as_ref().map(|b| b.list(spec)).unwrap_or_default();
-    let mut codes: Vec<String> = LANGUES.iter().map(|c| c.to_string()).collect();
-    codes.extend(choisies.iter().filter(|c| !LANGUES.contains(&c.as_str())).cloned());
+    let mut codes = proposees(&choisies);
     // L'ordre des noms, pas celui des codes.
     codes.sort_by_key(|c| nom_langue(c).to_lowercase());
     let libre = !impose(s, spec);
@@ -194,6 +206,11 @@ mod tests {
         // Une région inconnue laisse la langue seule ; un code inconnu reste tel quel.
         assert_eq!(nom_langue("vi-VT"), texte("Vietnamese"));
         assert_eq!(nom_langue("xx-YY"), "xx-YY");
+        let p = super::proposees(&["fr-FR".into(), "xx".into()]);
+        assert!(p.contains(&"fr-FR".to_owned()) && !p.contains(&"fr".to_owned()) && p.contains(&"de".to_owned()) && p.contains(&"xx".to_owned()));
+        assert_eq!(p.len(), super::LANGUES.len() + 1);
+        // Chaque langue que la parole connaît a un nom.
+        assert!(super::LANGUES.iter().all(|c| langue(c).is_some()), "{:?}", super::LANGUES);
         assert_eq!(Langue::Francais.texte("German"), "Allemand");
         assert_eq!(Langue::Francais.texte("Simplified"), "simplifié");
     }

@@ -25,6 +25,10 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fc
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fcfa4eafec70ff7c6366f", default-features = false }
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"] }
 
+[features]
+# `FOUINE_IMAGES=fichier` écrit le temps de chaque image, `RUNE_FRAME_LOG=fichier` le détail : pour mesurer, jamais dans le paquet.
+mesure = ["rune/frame-profile"]
+
 [dev-dependencies]
 tempfile.workspace = true
 

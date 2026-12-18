@@ -146,9 +146,10 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   allemand, et a fait passer de 0 à 17,9 % d'erreurs sur des phrases courtes en espagnol (voix de
   synthèse, exemple `ecoute` de `fouine-speech`).
 - `extract.jobs` plafonne à 4 comme `JobsCap`, avec des processus lecteurs (2 Go chacun au plus).
+- Les scans s'appellent `ocr` partout : facette `source`, clé `pages_ocr` de `status --json`, ligne
+  `pages` de `status` (le Swift disait `ocr_accurate`).
 - Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
-  `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent
-  pas (macOS).
+  `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` n'existent pas (macOS).
 - Une racine se juge à ce qu'elle se laisse lister ; aucun fichier n'est ouvert (le premier venu
   peut être un secret). Le Swift lisait un octet du premier fichier parce que TCC laisse lister
   `~/Documents` et en refuse les fichiers ; sous Linux, un fichier refusé se signale à son tour
@@ -158,9 +159,10 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   taille, extraction), sauf `Ocr`, sans le préfixe « OCR: » : la variante porte aussi les modèles
   et les moteurs. Le verrou occupé est déjà la phrase, sans jeton `fouine-lock-busy` : le
   détenteur se relit par la sonde du verrou.
-- Un `.db` recopié seul, sans `-wal` ni `-shm`, s'ouvre en lecture sous Linux (le Swift le
-  refusait avec le code 3, faute de pouvoir l'ouvrir) : SQLite crée alors `-shm` à côté de la
-  copie. La phrase « made without its -wal and -shm » reste pour une copie que SQLite refuse.
+- Un `.db` recopié seul, sans `-wal` ni `-shm`, se lit sans rien créer à côté (le Swift le
+  refusait avec le code 3) : il est ouvert immuable tant qu'aucun `-wal` n'apparaît, puis relu
+  normalement dès qu'un programme y écrit. La phrase « made without its -wal and -shm » reste pour
+  une copie que SQLite refuse.
 - Les essais Swift de `Tests/FouineCoreTests` sont portés dans `fouine-core/src/essais`, un module
   par fichier, mêmes données et mêmes attentes ; un écart voulu y est dit en tête de l'essai.
 
@@ -180,8 +182,14 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Le programme inscrit : le `fouine` du `PATH` quand c'est celui-ci (il survit aux mises à jour),
   sinon le programme lui-même. L'agent de `fouine_status` est `fouined` : sa prise, son service
   systemd, son dernier rapport en base.
-- Un lecteur SQLite crée un `-wal` vide à côté d'un index en WAL qui n'en a pas : le `.db`, lui,
-  ne bouge pas d'un octet.
+
+## Application : écarts voulus avec le Swift
+
+- Sans `fouined`, la fenêtre met l'index à jour à son ouverture, d'office (le Swift attendait qu'on le
+  demande) ; avec lui, jamais : il le tient déjà à jour.
+- Premier lancement : le dossier personnel est coché d'office (le Swift ne cochait rien).
+- Le surligneur reste jaune sous toutes les couleurs ; l'accent de Noctalia sur demande.
+- Textes : anglais dans le code, français par `fr.po` (gettext) ; la voix française tutoie.
 
 ## Style
 
