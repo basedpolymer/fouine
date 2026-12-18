@@ -62,6 +62,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Notes d'autres applications : copiées dans `sources/`, à côté de l'index. Anki se lit partout
   (`ANKI_BASE`, `~/.local/share/Anki2`, Flatpak) ; Apple Notes et Bear seulement sous macOS, leur code
   se compile et s'essaie partout.
+- `Pods`, `Carthage`, `build`, `target`… ne sont écartés qu'à côté d'un projet (`package.json`, `Cargo.toml`…) :
+  le Swift écartait `Pods` et `Carthage` partout, un cours sur Carthage compris.
 - Jamais ouvert, faute de contenu sur le disque : un fichier creux (une taille, aucun bloc, 64 Kio
   au moins) et tout fichier d'un nuage monté à la demande (rclone, onedriver…). Un partage réseau
   (NFS, SMB, SSH) se lit, comme un disque réseau sur le Mac.

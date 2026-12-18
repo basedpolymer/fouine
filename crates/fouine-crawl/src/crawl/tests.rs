@@ -325,3 +325,274 @@ fn les_nuages_montes_se_reconnaissent() {
         assert_eq!(cloud_mount(fstype, &at(mount)), None, "{fstype}");
     }
 }
+
+/// Ce que la base voit d'un autre programme : un numéro qui change à chaque écriture validée.
+fn data_version(b: &Bench) -> i64 {
+    rusqlite::Connection::open(b.store.path()).unwrap().query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap()
+}
+/// `PRAGMA data_version` ne bouge que pour les écritures d'une AUTRE connexion : on la garde ouverte.
+struct Watch(rusqlite::Connection);
+impl Watch {
+    fn new(b: &Bench) -> Self { Self(rusqlite::Connection::open(b.store.path()).unwrap()) }
+    fn version(&self) -> i64 { self.0.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap() }
+}
+
+fn by_name(b: &Bench, root: i64, end: &str) -> DocRow {
+    b.docs(root).into_iter().find(|d| d.record.rel_path.ends_with(end)).unwrap_or_else(|| panic!("{end} absent"))
+}
+
+#[test]
+fn l_enregistrement_suit_le_schema() {
+    let b = Bench::new();
+    let f = b.put("D/Chimie/Arnaud.PDF");
+    let when = std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, 123_456_789);
+    fs::File::options().write(true).open(&f).unwrap().set_modified(when).unwrap();
+    fs::create_dir_all(b.home().join("D")).unwrap();
+    let root = b.store.add_root(&b.home().join("D"), Some("Cours")).unwrap();
+    b.crawl();
+    let d = b.docs(root).remove(0).record;
+    let home = volumes::resolve(&b.home()).unwrap().rel_path;
+    // Le libellé de la racine, jamais le premier segment du chemin ; le chemin, relatif au VOLUME.
+    assert_eq!((d.top_folder.as_str(), d.rel_path.clone()), ("Cours", format!("{home}/D/Chimie/Arnaud.PDF")));
+    assert!(!d.rel_path.starts_with('/'));
+    assert_eq!((d.ext.as_str(), d.size, d.state), ("pdf", fs::metadata(&f).unwrap().len() as i64, DocState::Discovered));
+    assert_eq!(d.mtime, 1_700_000_000.0 + 123_456_789.0 / 1e9, "la fraction de seconde survit");
+    assert_eq!(d.inode, fs::metadata(&f).unwrap().ino() as i64);
+}
+
+/// Une seconde passe ne fait rien, et ne l'écrit pas : un `upsert` sans effet coûterait quand même
+/// une transaction, en concurrence avec la reconnaissance.
+#[test]
+fn une_seconde_passe_n_ecrit_rien() {
+    let b = Bench::new();
+    b.put("D/a.pdf");
+    b.put("D/b/c.txt");
+    let stable = b.put("D/stable.txt");
+    let touched = b.put("D/bouge.txt");
+    let root = b.root("D");
+    assert_eq!(b.crawl().added, 4);
+    let watch = Watch::new(&b);
+    let before = watch.version();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 4, ..Default::default() });
+    assert_eq!(watch.version(), before, "aucune écriture");
+    let stable_mtime = by_name(&b, root, "stable.txt").record.mtime;
+    fs::write(&touched, "après, plus long qu'avant").unwrap();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 4, updated: 1, ..Default::default() });
+    assert_eq!(by_name(&b, root, "bouge.txt").record.size, fs::metadata(&touched).unwrap().len() as i64);
+    assert_eq!(by_name(&b, root, "stable.txt").record.mtime, stable_mtime);
+    assert_eq!(fs::metadata(&stable).unwrap().len() as i64, by_name(&b, root, "stable.txt").record.size);
+    assert!(data_version(&b) >= 1);
+}
+
+/// Un dossier renommé : n documents déplacés, chacun garde son identifiant (ses pages, son OCR).
+#[test]
+fn un_dossier_renomme_garde_ses_documents() {
+    let b = Bench::new();
+    for n in ["a.pdf", "b.txt", "c.md"] { b.put(&format!("D/M2SU/{n}")); }
+    let root = b.root("D");
+    b.crawl();
+    let ids: HashMap<String, i64> = b.docs(root).into_iter().map(|d| (d.record.rel_path.rsplit('/').next().unwrap().to_owned(), d.id)).collect();
+    fs::rename(b.home().join("D/M2SU"), b.home().join("D/M2 Sorbonne 2026")).unwrap();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 3, moved: 3, ..Default::default() });
+    for d in b.docs(root) {
+        assert!(d.record.rel_path.contains("/M2 Sorbonne 2026/"), "{}", d.record.rel_path);
+        assert_eq!(ids[d.record.rel_path.rsplit('/').next().unwrap()], d.id);
+    }
+    // Un fichier renommé seul, dans la même racine.
+    fs::rename(b.home().join("D/M2 Sorbonne 2026/a.pdf"), b.home().join("D/M2 Sorbonne 2026/après.pdf")).unwrap();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 3, moved: 1, ..Default::default() });
+    assert_eq!(by_name(&b, root, "après.pdf").id, ids["a.pdf"]);
+}
+
+/// Renommé ET modifié : l'identité ne correspond plus, on ne devine pas.
+#[test]
+fn renomme_et_modifie_est_relu() {
+    let b = Bench::new();
+    let f = b.put("D/brouillon.md");
+    let root = b.root("D");
+    b.crawl();
+    fs::rename(&f, b.home().join("D/final.md")).unwrap();
+    fs::write(b.home().join("D/final.md"), "beaucoup plus long qu'avant").unwrap();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 1, added: 1, removed: 1, ..Default::default() });
+    assert_eq!(b.names(root), ["D/final.md"]);
+}
+
+/// Un AUTRE fichier sous le même nom porte un autre inode et un autre contenu : relu, même ligne.
+#[test]
+fn remplace_sous_le_meme_nom_est_relu() {
+    let b = Bench::new();
+    let f = b.put("D/cours.pdf");
+    let root = b.root("D");
+    b.crawl();
+    let before = b.docs(root).remove(0);
+    let tmp = b.home().join("D/.remplacant.tmp");
+    fs::write(&tmp, "seconde version, plus longue").unwrap();
+    fs::rename(&tmp, &f).unwrap();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 1, updated: 1, ..Default::default() });
+    let after = b.docs(root).remove(0);
+    assert_eq!(after.id, before.id);
+    assert_ne!(after.record.inode, before.record.inode);
+}
+
+/// Une ligne sans inode (un index d'ailleurs) le reçoit sans être relue, une seule fois ; et un
+/// fichier qui bouge avant qu'elle l'ait reçu redevient un document neuf : on ne rapproche que ce
+/// qu'on peut prouver.
+#[test]
+fn une_ligne_sans_inode() {
+    let b = Bench::new();
+    let f = b.put("D/ancien.pdf");
+    b.put("D/autre.pdf");
+    let root = b.root("D");
+    b.crawl();
+    let db = rusqlite::Connection::open(b.store.path()).unwrap();
+    db.execute("UPDATE docs SET inode = 0", []).unwrap();
+    let id = by_name(&b, root, "ancien.pdf").id;
+    b.store.set_doc_state(id, DocState::Extracted, None).unwrap();
+    fs::rename(b.home().join("D/autre.pdf"), b.home().join("D/ailleurs.pdf")).unwrap();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 2, added: 1, removed: 1, ..Default::default() });
+    let d = by_name(&b, root, "ancien.pdf");
+    assert_eq!((d.id, d.record.state, d.record.inode), (id, DocState::Extracted, fs::metadata(&f).unwrap().ino() as i64));
+    let watch = Watch::new(&b);
+    let before = watch.version();
+    b.crawl();
+    assert_eq!(watch.version(), before, "renseigné une fois pour toutes");
+}
+
+/// Un dossier qui porte le nom d'un document se parcourt ; un document en paquet (`.pages`) est un
+/// document ; une application, rien.
+#[test]
+fn dossiers_et_paquets() {
+    let b = Bench::new();
+    b.put("D/rapport.pdf/annexe.pdf");
+    b.put("D/Exposé.pages/Index/Document.iwa");
+    b.put("D/Outil.app/Contents/Info.txt");
+    b.put("D/.cache/a.txt");
+    let root = b.root("D");
+    let one = b.crawl_all().remove(0);
+    assert_eq!(b.names(root), ["D/Exposé.pages", "D/rapport.pdf/annexe.pdf"]);
+    assert_eq!(one.counts.get(Rule::Package), 1);
+    assert_eq!(by_name(&b, root, "Exposé.pages").record.ext, "pages");
+}
+
+/// Un document déjà lu dont le contenu quitte le disque garde son texte et son état : il reste juste.
+#[test]
+fn un_document_lu_puis_evince_reste_lu() {
+    let b = Bench::new();
+    let f = b.home().join("D/livre.pdf");
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(&f, vec![b'x'; 1 << 20]).unwrap();
+    let root = b.root("D");
+    b.crawl();
+    let id = b.docs(root)[0].id;
+    b.store.set_doc_state(id, DocState::Extracted, None).unwrap();
+    let mtime = fs::metadata(&f).unwrap().modified().unwrap();
+    fs::remove_file(&f).unwrap();
+    let hollow = fs::File::create(&f).unwrap();
+    hollow.set_len(1 << 20).unwrap();
+    hollow.set_modified(mtime).unwrap();
+    drop(hollow);
+    let s = b.crawl();
+    assert_eq!((s.removed, s.updated, s.skipped), (0, 0, 1));
+    let d = b.docs(root).remove(0);
+    assert_eq!((d.id, d.record.state, d.record.err), (id, DocState::Extracted, None));
+}
+
+/// La sonde LIT un octet : elle n'ouvre donc pas un fichier creux, qui se téléchargerait.
+#[test]
+fn la_sonde_n_ouvre_pas_un_fichier_creux() {
+    if rustix_is_root() { return }
+    let b = Bench::new();
+    let root = b.root("D");
+    let hollow = b.home().join("D/nuage.pdf");
+    fs::File::create(&hollow).unwrap().set_len(1 << 20).unwrap();
+    fs::set_permissions(&hollow, fs::Permissions::from_mode(0o000)).unwrap();
+    let r = b.store.roots().unwrap().remove(0);
+    assert!(b.crawler().probe(&r).is_ok(), "un fichier creux illisible ne fait pas échouer la sonde");
+    let closed = b.put("D/ferme.pdf");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(matches!(b.crawler().probe(&r), Err(FouineError::RootUnreadable { reason, .. }) if reason.contains("read denied")));
+    assert!(b.docs(root).is_empty());
+}
+
+/// Éteindre un format laisse ses documents ; un fichier vraiment disparu sort, quel que soit le réglage.
+#[test]
+fn eteint_ou_disparu() {
+    let mut b = Bench::new();
+    for f in ["D/parti.txt", "D/note.md", "D/reste.txt"] { b.put(f); }
+    let root = b.root("D");
+    b.crawl();
+    fs::remove_file(b.home().join("D/parti.txt")).unwrap();
+    b.exts.remove("md");
+    assert_eq!(b.crawl().removed, 1);
+    assert_eq!(b.names(root), ["D/note.md", "D/reste.txt"]);
+    b.exts.insert("md");
+    fs::remove_file(b.home().join("D/note.md")).unwrap();
+    assert_eq!(b.crawl().removed, 1);
+    assert_eq!(b.names(root), ["D/reste.txt"]);
+}
+
+/// Le parcours ne laisse rien sous la racine : ni fichier, ni date changée.
+#[test]
+fn le_parcours_n_ecrit_rien_sous_la_racine() {
+    let b = Bench::new();
+    for f in ["D/a.txt", "D/sous/b.md", "D/.fouineignore"] { b.put(f); }
+    b.root("D");
+    let snapshot = || {
+        let mut v = vec![];
+        let mut stack = vec![b.home().join("D")];
+        while let Some(dir) = stack.pop() {
+            for e in fs::read_dir(&dir).unwrap().flatten() {
+                let m = e.metadata().unwrap();
+                v.push((e.path(), m.len(), m.modified().unwrap()));
+                if m.is_dir() { stack.push(e.path()); }
+            }
+        }
+        v.sort();
+        v
+    };
+    let before = (snapshot(), fs::metadata(b.home().join("D")).unwrap().modified().unwrap());
+    b.crawl();
+    b.crawl();
+    assert_eq!((snapshot(), fs::metadata(b.home().join("D")).unwrap().modified().unwrap()), before);
+}
+
+/// Une règle levée rend ses documents ; une racine entièrement exclue est vide, pas illisible ; le
+/// fichier de règles lui-même n'est jamais un document.
+#[test]
+fn une_regle_levee_rend_les_documents() {
+    let b = Bench::new();
+    for f in ["D/Santé/bilan.txt", "D/a.txt"] { b.put(f); }
+    let root = b.root("D");
+    b.crawl();
+    fs::write(b.home().join("D/.fouineignore"), "Santé/\n").unwrap();
+    assert_eq!(b.crawl().removed, 1);
+    let ignore = IgnoreRules::load_file(&b.home().join("D")).unwrap();
+    assert_eq!(ignore.count_matching(&b.docs(root), &volumes::resolve(&b.home().join("D")).unwrap().rel_path), 0);
+    fs::remove_file(b.home().join("D/.fouineignore")).unwrap();
+    assert_eq!(b.crawl().added, 1);
+    assert_eq!(b.names(root), ["D/Santé/bilan.txt", "D/a.txt"]);
+    // Ce qu'une règle retirerait, compté avant de l'écrire.
+    let rel = volumes::resolve(&b.home().join("D")).unwrap().rel_path;
+    assert_eq!(IgnoreRules::parse("santé/").count_matching(&b.docs(root), &rel), 1);
+    assert_eq!(IgnoreRules::parse("*.TXT").count_matching(&b.docs(root), &rel), 2);
+    // Tout exclu : la sonde passe, le parcours vide la racine sans échouer.
+    b.store.set_ignore_rules_json(root, Some(r#"["*.txt"]"#)).unwrap();
+    let one = b.crawl_all().remove(0);
+    assert_eq!(one.result.unwrap().removed, 2);
+    assert!(b.docs(root).is_empty());
+}
+
+/// Compter ce qu'une règle retirerait sur deux mille documents ne coûte rien (le Swift le bornait
+/// à 50 ms ; l'application le fait à chaque frappe).
+#[test]
+fn compter_deux_mille_documents_est_immediat() {
+    let rows: Vec<DocRow> = (0..2_000).map(|n| DocRow { id: n, record: DocRecord { vol_uuid: "V".into(),
+        rel_path: format!("home/a/D/{}/doc{n}.{}", if n % 3 == 0 { "Santé" } else { "Cours" }, if n % 2 == 0 { "pdf" } else { "md" }),
+        ext: if n % 2 == 0 { "pdf" } else { "md" }.into(), top_folder: "D".into(), size: 1, mtime: 1.0, n_pages: 0,
+        state: DocState::Extracted, ocr_state: OcrState::NotNeeded, lang: None, err: None, inode: 0, doc_date: None } }).collect();
+    let rules = IgnoreRules::parse("Sante/\n*.md\n");
+    let started = std::time::Instant::now();
+    let n = rules.count_matching(&rows, "home/a/D");
+    assert!(started.elapsed() < std::time::Duration::from_millis(50), "{:?}", started.elapsed());
+    assert_eq!(n, 667 + 1_000 - 333, "Santé, plus les .md, sans compter deux fois les .md de Santé");
+}

@@ -102,3 +102,48 @@ fn hors_racine_seuls_les_noms_parlent() {
     let got = next();
     assert!(got.roots.contains(&b.root.id) && got.paths == [home.join("D/note.txt")].into());
 }
+
+/// Le noyau a perdu des événements : toutes les racines sont à revoir, et la surveillance se repose
+/// (des dossiers ont pu naître sans qu'on le sache).
+#[test]
+fn des_evenements_perdus_font_tout_revoir() {
+    let b = bench();
+    b.store.add_root(&b.dir.path().join("D/sous"), Some("Sous")).unwrap();
+    let roots = b.store.roots().unwrap();
+    let (send, batches) = channel();
+    let w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), &roots, &[], Duration::from_millis(40),
+                           move |b| { let _ = send.send(b); }).unwrap();
+    fs::create_dir(b.d("ne-pendant-la-perte")).unwrap();
+    while batches.recv_timeout(Duration::from_millis(300)).is_ok() {}
+    w.send.send(Message::Event(Err(notify::Error::generic("queue overflow")))).unwrap();
+    let got = batches.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(got.overflow && got.roots == roots.iter().map(|r| r.id).collect(), "{got:?}");
+    fs::write(b.d("ne-pendant-la-perte/a.txt"), "x").unwrap();
+    assert!(batches.recv_timeout(Duration::from_secs(10)).unwrap().roots.contains(&roots[0].id));
+}
+
+/// Cinquante départs et arrêts, des événements en route : rien ne fuit, rien ne se bloque.
+#[test]
+fn cinquante_departs_et_arrets() {
+    let b = bench();
+    let started = Instant::now();
+    for n in 0..50 {
+        let w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&b.root), &[], Duration::from_millis(5), |_| {}).unwrap();
+        fs::write(b.d(&format!("sous/{n}.txt")), "x").unwrap();
+        drop(w);
+    }
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    let fds = fs::read_dir("/proc/self/fd").unwrap().count();
+    assert!(fds < 200, "{fds} descripteurs ouverts");
+}
+
+/// Sans aucune racine ni dossier de noms, la surveillance démarre et ne dit rien.
+#[test]
+fn sans_racine_rien_a_dire() {
+    let b = bench();
+    let (send, batches) = channel();
+    let w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), &[], &[], Duration::from_millis(20), move |b| { let _ = send.send(b); }).unwrap();
+    assert_eq!(w.dirs(), 0);
+    fs::write(b.d("sous/a.txt"), "x").unwrap();
+    assert!(batches.recv_timeout(Duration::from_millis(500)).is_err());
+}
