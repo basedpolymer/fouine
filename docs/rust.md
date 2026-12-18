@@ -111,7 +111,16 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   que des pixels ou des échantillons. Un seul tourne à la fois ; le quitter rend la mémoire de la carte.
   Carte absente, pleine ou en panne : le processeur prend le relais, et c'est dit.
 - Les deux programmes, et `libwebgpu_dawn.so`, se rangent à côté de `fouine` ou dans `../lib/fouine`.
-- `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié.
+- `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié. Les balises
+  et la durée des WAV, FLAC, Ogg (Vorbis, Opus), MP3 et MP4 se lisent sans eux (`probe.rs`, même JSON
+  que ffprobe 9) : 60 ms par fichier avant, moins d'une milliseconde après ; 600 sons inventés en 41 s
+  puis 0,9 s avec un lecteur, mêmes réponses de bout en bout (balises, musique, morceaux à écouter).
+  Chapitres, débit variable sans en-tête Xing, MP4 fragmenté, flux chaînés, autres codecs : ffprobe.
+- Écarts voulus avec ffprobe : les chaînes RIFF (`INFO`, `bext`) qui ne sont pas de l'UTF-8 se lisent en
+  Windows-1252 (« Café », pas « Caf� ») ; la pochette n'ajoute plus « Comment: Cover (front) » ni son
+  titre ; un commentaire ID3 marqué d'une langue (`comment-fra`, ffmpeg 9) se lit comme `comment`.
+- La durée d'une piste MP4 vient de sa liste d'éditions et de son `mdhd`, à la microseconde comme
+  ffprobe ; un décalage d'édition (piste qui commence plus tard) renvoie à ffprobe.
 - Modèles : `fouine models install <ocr|speech|speech-small>`, seule commande qui va sur le réseau (par
   `curl`). L'empreinte est vérifiée à l'arrivée, puis avant chaque chargement.
 - Langues : le lecteur de scans les connaît toutes à la fois ; `ocr.languages` ne sert qu'à la parole.
