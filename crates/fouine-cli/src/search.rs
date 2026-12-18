@@ -2,8 +2,8 @@
 use crate::{names, open_reader, out, say, usage};
 use clap::{Args, ValueEnum};
 use fouine_core::query::{AGENT_SNIPPET_WORDS, UNDETERMINED_LANGUAGE, dates, digest::DigestOptions, explain, folders};
-use fouine_core::{DocState, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FuzzyMode, FuzzyScope, PageSource, Result,
-    SearchQuery, Store, parse, schema, volumes::Mounts};
+use fouine_core::{DocState, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FuzzyMode, FuzzyScope, PageSource, QueryError,
+    Result, SearchQuery, Store, parse, schema, volumes::Mounts};
 use serde_json::{Value, json};
 
 const SYNTAX: &str = "\
@@ -84,7 +84,7 @@ const LIVE: (&str, &str) = ("\u{E0F1}", "\u{E0F2}");
 pub fn search(a: SearchArgs) -> Result<()> {
     // Une requête refusée l'est avant d'ouvrir l'index.
     let mut q = if a.raw_fts { SearchQuery { fts: a.query.clone(), morphology: false, ..Default::default() } }
-                else { parse(&a.query)?.into_query() };
+                else { parse(&a.query).unwrap_or_else(|e| refuse(e)).into_query() };
     let store = open_reader()?;
     check_filters(&store, &mut q, &a)?;
     let live = out::fancy() && !a.json;
@@ -125,6 +125,16 @@ pub fn search(a: SearchArgs) -> Result<()> {
         for f in files { say!("{}", names::line(f)); }
     }
     Ok(())
+}
+
+/// Une requête que l'analyseur refuse est une faute d'argument : dite comme les autres, avec l'usage.
+fn refuse(e: QueryError) -> ! {
+    use clap::CommandFactory;
+    let mut fouine = crate::Cli::command();
+    fouine.build();
+    let search = fouine.find_subcommand_mut("search").expect("la sous-commande search");
+    let _ = search.error(clap::error::ErrorKind::ValueValidation, e).print();
+    std::process::exit(64)
 }
 
 /// Une valeur que l'index contredit rendrait zéro résultat, comme un corpus muet sur le sujet.

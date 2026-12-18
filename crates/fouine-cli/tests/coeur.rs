@@ -264,6 +264,8 @@ fn ce_que_la_recherche_refuse() {
 fn les_licences_sans_index() {
     let b = Bench::new();
     let text = b.ok(&["licenses"]);
-    assert!(text.contains("Fouine Source-Available Licence") && text.contains("Third-party components"), "{text}");
+    assert!(text.contains("Fouine Source-Available Licence 1.1") && text.contains("Rust crates, linked"), "{text}");
+    let full = b.ok(&["licenses", "--full"]);
+    assert!(full.contains("FOUINE SOURCE-AVAILABLE LICENCE") && full.contains("| serde_json |") && full.contains("Permission is hereby granted"));
     assert!(!b.db().exists());
 }

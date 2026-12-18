@@ -445,13 +445,14 @@ ocr.jobs = 4 (99 is outside 1–4)
 Two kinds of value are refused with 64, and nothing is written, because they
 would name nothing on this machine: a `roots.pinned` whose identifier matches no
 folder (the message lists the folders), and an `ocr.languages` that contains a
-language Vision does not know on this machine. The language is checked at
-`set`, not at the next recognition pass, which may come days later, and what is
-kept is the machine's canonical form, so "fr-fr" typed by hand becomes "fr-FR".
+code no engine reads: a BCP-47 code whose language is not an ISO 639-1 code. The
+language is checked at `set`, not at the next recognition pass, which may come
+days later, and what is kept is the canonical form, so "fr-fr" typed by hand
+becomes "fr-FR".
 
 ```
 $ fouine config set ocr.languages zz-ZZ ; echo $?
-fouine: OCR language(s) unknown to this Mac: zz-ZZ — Vision reads: en-US, fr-FR, … (nothing was written)
+fouine: OCR language(s) unknown: zz-ZZ — write BCP-47 codes such as fr-FR, en-US, de (nothing was written)
 64
 ```
 
@@ -488,6 +489,10 @@ Erases the row: the value goes back to the default (or to the environment).
 A boolean accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, and, for
 compatibility with databases written before the CLI moved to English,
 `oui`/`non` and `vrai`/`faux`.
+
+The `spotlight.*` and `sources.*` keys exist only in the macOS version: Linux
+has no Spotlight, and the notes `fouine sources` copies are those of macOS
+applications. A database brought over from a Mac keeps their rows, unread.
 
 The three `spotlight.*` keys decide what Fouine hands to Spotlight's index:
 `enabled` (hand over or not), `all_documents` (everything, or only what
@@ -1089,22 +1094,27 @@ first are marked with a `★`.
 
 It also gives:
 
-- the state of the background agent: phase (`idle`, `walking the folders`,
-  `extracting text`, `text recognition (OCR)`, `waiting`, `stopped`), current
-  document or waiting condition, progress, pid, and how long the status has not
-  changed. A status whose process has disappeared, or which has not changed for
-  five minutes, is marked **PROCESS GONE** or **STALE STATUS**, because a
-  progress bar frozen for two days would mislead more than it informs;
+- the state of the background agent: what `fouined` answers when it runs,
+  otherwise what an agent left in the index (one from the Mac, for instance):
+  phase (`idle`, `walking the folders`, `extracting text`, `text recognition
+  (OCR)`, `waiting`, `stopped`), current document or waiting condition,
+  progress, pid, and how long the status has not changed. A status whose
+  process has disappeared, or which has not changed for five minutes, is marked
+  **PROCESS GONE** or **STALE STATUS**, because a progress bar frozen for two
+  days would mislead more than it informs. In JSON, `agent.alive` says whether
+  the process still exists;
+- the list of the computer's file names (`fouine names`), and its date;
 - the effective settings and where they come from (see `fouine config`).
 
 ```
 $ fouine status
-documents   total 1 · extracted 1 · failed 0 · skipped 0 · language unknown 0
-pages       indexed 1 · native 1 · ocr_accurate 0
+documents   total 1 · extracted 1 · failed 0 · skipped 0 · waiting 0 · language unknown 0
+pages       indexed 1 · native 1 · ocr_accurate 0 · transcript 0
 OCR pages   doubtful 0 (0 < conf < 0.6) · no recognised line 0
 OCR queue   0 page(s)
-database    274992 bytes (275 kB · 5.0 KiB/page) — /Users/…/fouine.db
+database    274992 bytes (275 kB · 5.0 KiB/page) — /home/…/fouine.db
 agent       no report published yet — run `fouine doctor` to check background agent status
+names       705000 · listed on 2026-12-18
 roots:
   [1] Corpus  /Users/…/corpus
         enabled=true mounted=true readable=true
@@ -1181,54 +1191,37 @@ documents not read (3):
 
 In JSON, two keys are present only with the option: `unreadable`, an array of
 `{path, ext, reason, status, doc_id}` (`status` uses the same vocabulary as
-`fouine_list_documents`: `failed`, `skipped`), and `unreadable_total`, the real
-count. Without the option, the output of `status` is unchanged.
+`fouine_list_documents`: `failed`, `skipped`), every document and not only the
+first 500, and `unreadable_total`, the real count. Without the option, the
+output of `status` is unchanged.
 
 ### `fouine doctor [--json] [--deep]`
 
 Run it first when in doubt. It returns:
 
-- the context tested: the CLI inherits the permissions of the terminal that runs
-  it, while the app has its own, so `doctor` can succeed in Terminal while the app
-  is refused, and the reverse;
+- the context tested: the CLI reads with the permissions of the user who runs
+  it, like `fouined` (`context` in JSON);
 - the path and size of the database, and the length of the recognition queue;
 - the state of the write lock, probed without waiting: `free`, `held by <role>
   pid N since <date>` or `stale (…)`. A name left by a killed process answers
   `free`, and the file is cleaned up along the way; otherwise a recycled pid
   could keep "the index is being written" on screen forever. In JSON: the
   `write_lock` object. A `stale` lock does not invalidate `ok`;
-- the presence of djvulibre, with what to do when it is missing;
-- the state of the background agent, from the status table and `launchctl
-  print`: registration, service state, failure to launch (`spawn failed
-  (EX_CONFIG)`) or prolonged silence, with the matching fix. In JSON: the
-  `background_agent` object. When the service is not running and the database
-  holds a status more than an hour old, the line gives how long it has been
-  silent:
-
-  ```
-  background agent : not registered — has not run since 2026-09-05T23:13:07+02:00 (3 d 10 h) — turn “Keep the index up to date automatically” back on in Fouine.app
-  log            : 2026-09-05 23:13:07 stopped (SIGTERM)
-  ```
-
-  In JSON, `background_agent` then gains `last_run`, `idle_seconds` and
-  `guidance`. `ok` stays `true`: a Mac switched off for three days is not broken.
-  The `log_last_line` key is always present (`null` with no log): it is the last
-  line of `~/Library/Logs/Fouine/fouine.log`, the only place where an incident
-  shows;
-- the copies of `Fouine.app` known to LaunchServices (line `application`). With
-  one copy, in `/Applications`, it prints the path and nothing more. With several
-  copies, or one outside `/Applications`, it prints the count, the copy macOS
-  would open, the others, and what to do. That is the cause, invisible everywhere
-  else, of a registered agent failing with `EX_CONFIG`. In JSON: `app_copies`
-  (always present, empty when the app is not installed), `app_default` and
-  `app_copies_guidance` when there is something to do. These keys do not
-  invalidate `ok`: a missing app is the normal case for a CLI built from the
-  repository. LaunchServices answers only for the current identifier, so an app
-  with another identifier is invisible to it; `doctor` therefore also reads the
-  `Info.plist` at the expected location on disk and publishes it as
-  `app_at_expected_path` (always present: `null` if there is nothing in
-  `/Applications`, otherwise `{path, identifier, version}`);
-- for each folder: volume mounted or not, and the effective read of a file. It
+- the PDF reader (PDFium), and the external tools whose absence leaves
+  documents `skipped` without a word elsewhere: `bsdtar` (archives other than
+  ZIP), `ffprobe` (audio and video), `ffmpeg` (speech, HEIC/AVIF/PSD pictures).
+  They are looked for in `/usr/bin`, `/usr/local/bin` and `/bin`, then in
+  `FOUINE_<TOOL>`, never in the inherited `PATH`. In JSON: `external_tools`
+  (a path or `null` each) and `external_tools_guidance` when one is missing;
+- the recognition programs and their models (`recognition`);
+- the background service `fouined` ([`demon.md`](demon.md)): `running` with
+  what it does, `installed, not running`, or `not installed`, with the command
+  to type, and the last line it wrote in the journal (`journalctl --user -u
+  fouined`). In JSON: `background_agent`, with `registered`, `status`
+  (`running`, `not_running`, `not_registered`), `guidance` and `log_last_line`
+  (always present, `null` with no journal). None of this sets `ok` to `false`:
+  a computer where the service is off is not broken;
+- for each folder: mounted or not, and the effective read of a file. It
   opens a file rather than doing a `stat`.
 
 `--deep` adds a thorough check of the database. It runs `PRAGMA quick_check`,
@@ -1266,18 +1259,21 @@ index`. Without `--deep`, `doctor` takes no lock at all.
 
 ```
 $ fouine doctor
-context tested : CLI — inherits the permissions of the terminal that runs it (the SMAppService agent, for its part, can show no privacy prompt at all)
-database       : /Users/…/fouine.db (200808 bytes)
+context tested : CLI — reads with the permissions of the user who runs it, like fouined
+database       : /home/…/.local/share/fouine/fouine.db (200808 bytes)
 write lock     : free
 OCR queue      : 0 page(s)
-text-layer probe : available
-djvulibre      : /usr/local/bin/djvused
-background agent : not registered
-application    : /Applications/Fouine.app
+PDF reader     : available
+bsdtar         : /usr/bin/bsdtar
+ffprobe        : /usr/bin/ffprobe
+ffmpeg         : /usr/bin/ffmpeg
+scans          : available
+speech         : no model installed (see `fouine models`)
+background agent : not installed — `fouine daemon install` keeps the index up to date on its own
 
 root [1] Corpus
-  path    /Users/…/corpus
-  volume  75F6E680-A01E-49E2-A130-1800826B45AA — mounted
+  path    /home/…/corpus
+  volume  75f6e680-… — mounted
   effective read of a file: OK
 ```
 
@@ -1293,12 +1289,13 @@ With more room, `doctor` prints nothing about it. That line never sets `ok` to
 object as `status --json`) is always present, and `disk_space_guidance` carries
 the sentence when there is one.
 
-The command exits with code 5 if a folder is unreadable, naming it and giving
-what to do: "effective read of a file: FAILED — read denied (privacy settings or
-file permissions)", followed by "what to do: System Settings ▸ Privacy & Security
-▸ Files and Folders ▸ Fouine ▸ Documents Folder". That advice comes only with a
-read refusal: a folder that has disappeared gives "folder not found (moved,
-renamed or deleted)", without mentioning privacy.
+The command exits with code 5 if an enabled folder is unreadable, naming it and
+giving what to do: "effective read of a file: FAILED — read denied (file
+permissions)", followed by "what to do: give your user the right to read this
+folder" (`permission_guidance` in JSON). That advice comes only with a read
+refusal: a folder that has disappeared gives "folder not found (moved, renamed
+or deleted)". A disabled folder is not a failure. When `--deep` finds damage,
+the command exits with 1, after the folders have had their say.
 
 ---
 
@@ -1317,11 +1314,15 @@ Hot online backup through the SQLite backup API.
   free space on the destination volume is less than 1.2 times the size of the
   database. After the copy it checks the integrity of the copy (`PRAGMA
   quick_check`, FTS5 integrity check on each table); on failure the corrupt copy
-  is deleted at once and the command fails (code 1). The file it creates is
-  restricted to `0600`.
+  is deleted at once and the command fails (code 1), as does every refusal. The
+  copy is written under a temporary name and takes its own only once checked,
+  so `--force` never replaces a good backup with a bad one. The file it creates
+  is restricted to `0600`.
+- The notebook of kept passages (`carnet.db`, next to the index) is copied next
+  to the backup (`<name>.carnet.db`), under the same guards.
 - Output: destination path, size, duration, results of the two checks. In
   `--json`: `{ "destination", "bytes", "elapsed_ms", "quick_check",
-  "fts_integrity" }`.
+  "fts_integrity" }`, and `notebook` when there is one.
 
 ```
 $ fouine backup /Volumes/Backup/fouine-backup.db
@@ -1394,19 +1395,16 @@ maintenance completed in 2840.1 ms:
 
 Shows who owns what, without leaving the terminal. It prints the version, the
 holder (Mathis Demory), Fouine's source-available licence, the address of the
-sources, then one notice per redistributed component: GRDB.swift (MIT),
-swift-argument-parser (Apache-2.0) and Sparkle (MIT, plus the licences of its
-own components).
+sources, then the components shipped beside the programs or downloaded on
+request (SQLite, PDFium, ONNX Runtime and Dawn, transcribe.cpp, the models) and
+the number of Rust crates linked into them.
 
-Whether the full text follows depends on where the binary runs from:
-
-- from the app (`Fouine.app/Contents/Helpers/fouine`, the `/usr/local/bin/fouine`
-  symlink included): the complete text, read from
-  `Contents/Resources/THIRD_PARTY_LICENSES.md`. That covers someone who only has
-  the disk image, for whom a path inside a signed package would be useless;
-- outside the app (a clone, `.build/release/fouine`): the notices, then the path
-  of `THIRD_PARTY_LICENSES.md` in the repository. `--full` forces the complete
-  text there too.
+`--full` prints the complete texts: Fouine's licence, then
+`Packaging/linux/THIRD_PARTY_LICENSES.md`, built into the binary, so that
+someone who only has the program has the notices too. That file lists every
+crate linked into `fouine`, `fouined`, `fouine-ocr` and `fouine-speech`, with
+its licence and each notice text once; `Tools/rust-licences.py` writes it again
+from `Cargo.lock` after a dependency changes.
 
 This command does not open the database, so it works even when the index is
 locked or absent. `fouine --version` is unchanged: it prints the number alone,
