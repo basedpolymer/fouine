@@ -20,7 +20,7 @@ pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder
 pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
 pub(crate) use ocr::page_meta;
 #[cfg(test)]
-pub(crate) use {ocr::page_meta_sql, roots::probe_root};
+pub(crate) use {maintenance::verify_backup, ocr::page_meta_sql, roots::probe_root};
 pub use roots::{READ_DENIED, ROOT_MISSING, is_permission_denial};
 pub use passages::Passage;
 pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step, deep_check_seconds, megabytes};

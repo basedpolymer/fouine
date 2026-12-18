@@ -80,7 +80,10 @@ const CHECKS: [(&str, &str); 2] = [("page_fts", "INSERT INTO page_fts(page_fts) 
 impl Store {
     /// Copie cohérente, vérifiée AVANT de prendre son nom : une sauvegarde existante n'est
     /// remplacée que par une bonne.
-    pub fn backup(&self, destination: &Path, force: bool) -> Result<BackupReport> {
+    pub fn backup(&self, destination: &Path, force: bool) -> Result<BackupReport> { self.backup_with(destination, force, disk::free_bytes) }
+
+    /// `free` : la place libre d'un dossier, remplaçable par les essais.
+    pub(crate) fn backup_with(&self, destination: &Path, force: bool, free: impl Fn(&Path) -> Option<u64>) -> Result<BackupReport> {
         let start = Instant::now();
         let io = |e: std::io::Error| fail(format!("backup failed: {e}"));
         let name = destination.file_name().ok_or_else(|| fail(format!("not a file path: {}", destination.display())))?;
@@ -100,7 +103,7 @@ impl Store {
         }
         let size = self.database_bytes();
         let required = (size.max(4096) * 6).div_ceil(5);
-        if let Some(free) = disk::free_bytes(&parent).filter(|f| *f < required) {
+        if let Some(free) = free(&parent).filter(|f| *f < required) {
             return Err(fail(format!("insufficient disk space at destination: {free} bytes available, {required} bytes required \
                                      (1.2x database size of {size} bytes)")));
         }
@@ -112,11 +115,7 @@ impl Store {
             let mut to = Connection::open(&partial).map_err(failed)?;
             restrict(&partial, 0o600);
             self.read(|from| Backup::new(from, &mut to).and_then(|b| b.run_to_completion(4096, Duration::ZERO, None)).map_err(failed))?;
-            let check: String = pragma(&to, "quick_check").map_err(|e| fail(format!("backup failed: {e}")))?;
-            if !check.eq_ignore_ascii_case("ok") {
-                return Err(fail(format!("backup integrity verification failed: PRAGMA quick_check returned '{check}'")))
-            }
-            for (_, sql) in CHECKS { to.execute_batch(sql).map_err(|e| fail(format!("backup FTS5 integrity-check failed: {e}")))?; }
+            verify_backup(&to)?;
             to.close().map_err(|e| failed(e.1))
         };
         let done = copy().and_then(|()| {
@@ -199,7 +198,9 @@ impl Store {
         })
     }
 
-    pub fn maintain(&self, o: MaintainOptions, say: impl Fn(&str)) -> Result<MaintainReport> {
+    pub fn maintain(&self, o: MaintainOptions, say: impl Fn(&str)) -> Result<MaintainReport> { self.maintain_with(o, say, disk::free_bytes) }
+
+    pub(crate) fn maintain_with(&self, o: MaintainOptions, say: impl Fn(&str), free: impl Fn(&Path) -> Option<u64>) -> Result<MaintainReport> {
         let _guard = self.write_lock(LockRole::Cli)?;
         let start = Instant::now();
         let bytes_before = self.database_bytes();
@@ -230,7 +231,7 @@ impl Store {
         if o.vacuum {
             let required = bytes_before * 2;
             let dir = self.path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            if let Some(free) = disk::free_bytes(dir).filter(|f| *f < required) {
+            if let Some(free) = free(dir).filter(|f| *f < required) {
                 return Err(fail(format!("insufficient disk space for VACUUM: {free} bytes available, {required} bytes required \
                                          (2x database size of {bytes_before} bytes)")));
             }
@@ -282,6 +283,16 @@ impl Store {
     pub fn warm_vocabulary_with(&self, texts: &[String]) -> Result<usize> {
         self.write(|c| harvest(c, texts.iter().map(|t| Ok(t.clone()))))
     }
+}
+
+/// La copie est-elle saine ? `quick_check`, puis le contrôle des deux tables FTS5.
+pub(crate) fn verify_backup(c: &Connection) -> Result<()> {
+    let check: String = pragma(c, "quick_check").map_err(|e| fail(format!("backup integrity verification failed: {e}")))?;
+    if !check.eq_ignore_ascii_case("ok") {
+        return Err(fail(format!("backup integrity verification failed: PRAGMA quick_check returned '{check}'")))
+    }
+    for (_, sql) in CHECKS { c.execute_batch(sql).map_err(|e| fail(format!("backup FTS5 integrity-check failed: {e}")))?; }
+    Ok(())
 }
 
 /// Autour de ce nombre de pages, relire tout le vocabulaire revient moins cher.
