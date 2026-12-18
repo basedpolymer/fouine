@@ -9,6 +9,7 @@ mod pdf;
 #[allow(unused_imports)]
 pub use pdf::{filler, pdf};
 
+mod ancien_office;
 mod archives;
 mod cesures;
 mod corpus;
