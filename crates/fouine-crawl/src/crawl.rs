@@ -260,8 +260,12 @@ impl<'a> Crawler<'a> {
     }
 }
 
+/// Là où les lecteurs le chercheront : `FOUINE_<OUTIL>`, puis les dossiers du système, jamais le
+/// `PATH` hérité.
 fn tool_is_installed(name: &str) -> bool {
-    !name.is_empty() && std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+    if name.is_empty() { return false }
+    let forced = std::env::var_os(format!("FOUINE_{}", name.to_uppercase())).map(PathBuf::from);
+    forced.into_iter().chain(["/usr/bin", "/usr/local/bin", "/bin"].map(|d| Path::new(d).join(name))).any(|p| p.is_file())
 }
 
 fn record(place: &Place, f: &Found) -> DocRecord {

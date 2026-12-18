@@ -37,6 +37,25 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Ligatures (ﬁ) et chiffres en indice (H₂SO₄) s'écrivent en caractères simples, dans l'index comme
   dans la requête.
 
+## Lecture et passe
+
+- Langue : `whatlang` remplace `NLLanguageRecognizer`, avec les mêmes tranches (10, 50, 90 %, ou une
+  par groupe de pages), le même vote et les mêmes seuils. Sur l'index réel, 78 % des documents ont la
+  même langue que sous le Swift ; là où les mots-outils tranchent entre français et anglais, c'est la
+  version Rust qui a raison, dix fois sur onze. Sous 200 caractères, elle dit plus souvent `und`.
+  Mesure : exemple `langues` de `fouine-index`.
+- `docs.err` porte les phrases du Swift : `extraction: …` pour un échec, le motif seul pour un refus,
+  `file too large (N B)`, `unsupported format`.
+- Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du
+  suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre ;
+  `--only` relit aussi un document en échec.
+- Notes d'autres applications : copiées dans `sources/`, à côté de l'index. Anki se lit partout
+  (`ANKI_BASE`, `~/.local/share/Anki2`, Flatpak) ; Apple Notes et Bear seulement sous macOS, leur code
+  se compile et s'essaie partout.
+- Jamais ouvert, faute de contenu sur le disque : un fichier creux (une taille, aucun bloc, 64 Kio
+  au moins) et tout fichier d'un nuage monté à la demande (rclone, onedriver…). Un partage réseau
+  (NFS, SMB, SSH) se lit, comme un disque réseau sur le Mac.
+
 ## Scans et enregistrements
 
 - La file est `ocr_queue`. Une « page » d'enregistrement est un morceau de dix minutes, coupé dans un
