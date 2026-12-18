@@ -207,6 +207,58 @@ fn l_age_sans_secondes() {
     assert_eq!(age(3. * 86_400.), tn!(3, "{n} day", "{n} days"));
 }
 
+// Le temps qui reste (le Swift : les quatre essais de l'estimateur, et les chiffres ronds)
+
+#[test]
+fn l_estimateur_veut_deux_points_et_un_vrai_progres() {
+    let mut e = Estimateur::default();
+    assert_eq!(e.reste(), None);
+    e.observe("ocr", 10, 1_010, 0.);
+    assert_eq!(e.reste(), None, "un seul point");
+    e.observe("ocr", 10, 1_010, 50.);
+    assert_eq!(e.reste(), None, "aucun progrès");
+    e.observe("ocr", 110, 1_010, 100.);
+    // 100 documents en 100 s : 900 restants, 900 s.
+    assert!((e.reste().unwrap() - 900.).abs() < 1.);
+}
+
+#[test]
+fn l_estimateur_repart_quand_l_etape_ou_le_total_change() {
+    let mut e = Estimateur::default();
+    e.observe("ocr", 0, 100, 0.);
+    e.observe("ocr", 50, 100, 50.);
+    assert!(e.reste().is_some());
+    e.observe("lecture", 1, 20, 60.);
+    assert_eq!(e.reste(), None, "nouvelle étape : le débit repart de zéro");
+    e.observe("lecture", 3, 20, 80.);
+    assert!(e.reste().is_some());
+    e.observe("lecture", 3, 40, 90.);
+    assert_eq!(e.reste(), None, "nouveau total : de même");
+    e.observe("lecture", 9, 40, 100.);
+    e.observe("lecture", 2, 40, 110.);
+    assert_eq!(e.reste(), None, "un compte qui recule : une autre passe");
+}
+
+#[test]
+fn l_estimateur_ignore_un_debit_absurde_et_glisse() {
+    let mut e = Estimateur::default();
+    e.observe("ocr", 0, 100_000, 0.);
+    e.observe("ocr", 1, 100_000, 7_200.);
+    assert_eq!(e.reste(), None, "un document en deux heures ne projette rien d'utile");
+    let mut e = Estimateur::default();
+    // Lent il y a longtemps, rapide depuis peu : la fenêtre de dix minutes ne garde que le récent.
+    for (fait, quand) in [(0, 0.), (10, 1_000.), (20, 2_500.), (520, 3_000.)] { e.observe("ocr", fait, 10_000, quand); }
+    assert!((e.reste().unwrap() - 9_480.).abs() < 1.);
+}
+
+#[test]
+fn le_temps_qui_reste_en_chiffres_ronds() {
+    assert_eq!(reste(30.), t!("less than two minutes left"));
+    assert_eq!(reste(25. * 60.), t!("about {min} min left", min = 25));
+    assert_eq!(reste(2.4 * 3_600.), t!("about {h} h left", h = 2));
+    assert_eq!(reste(3. * 86_400.), tn!(3, "about {n} day left", "about {n} days left"));
+}
+
 // La place
 
 #[test]

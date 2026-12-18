@@ -9,7 +9,7 @@ use rune::{El, Tx, col, row};
 use std::path::{Path, PathBuf};
 
 const PAGE_MCP: &str = "https://basedpolymer.eu/fouine/mcp";
-const SOURCE: &str = "https://github.com/basedpolymer/fouine";
+pub const SOURCE: &str = "https://github.com/basedpolymer/fouine";
 
 /// La commande `fouine` rangée à côté de ce programme : son nom seul si le `PATH` y mène (un paquet),
 /// son chemin sinon ; à défaut, celle du `PATH`.
