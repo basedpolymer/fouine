@@ -38,7 +38,9 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   moment, qu'un clic fait écouter.
 - **Clavier** : Ctrl F (ou L, K) le champ ; ↑ ↓ un document ; Entrée le passage suivant ; Ctrl G, Maj
   Ctrl G le mot suivant ou précédent dans la page ; Ctrl D garder ; Ctrl B le carnet ; Ctrl I citer ;
-  Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface.
+  Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
+  documents est un seul arrêt de Tab (le document choisi) ; les flèches y emportent le focus. Chaque
+  bouton dit sa touche au survol et au lecteur d'écran (`shortcut_hint`).
 - **Requête vide** : la liste de tous les documents (récents, par nom, par nombre de pages) ; un lien
   montre ceux que Fouine n'a pas pu lire, chacun avec sa raison dite en français.
 - **Index qui ne s'ouvre pas** : un écran dit pourquoi (abîmé, occupé et par qui, trop récent, trop
