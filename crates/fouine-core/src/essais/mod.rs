@@ -3,6 +3,7 @@
 mod diversity_morphology;
 mod filter_values;
 mod fuzzy;
+mod hit_explanation;
 mod lang_date_filter;
 mod morphology;
 mod name_channel_filter;
