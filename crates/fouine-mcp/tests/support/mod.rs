@@ -62,7 +62,7 @@ impl Bench {
         drop(store);
         if !f.roots.is_empty() {
             let c = rusqlite::Connection::open(b.db()).unwrap();
-            c.execute("INSERT INTO volumes(uuid, label, last_seen, fsevent_id) VALUES ('TEST-VOL', 'Test', 0, 0) ON CONFLICT(uuid) DO NOTHING", []).unwrap();
+            c.execute("INSERT INTO volumes(uuid, label, last_seen) VALUES ('TEST-VOL', 'Test', 0) ON CONFLICT(uuid) DO NOTHING", []).unwrap();
             for label in &f.roots {
                 c.execute("INSERT INTO roots(vol_uuid, rel_path, label, enabled) VALUES ('TEST-VOL', ?1, ?2, 1)",
                           (format!("Users/essai/{label}"), label)).unwrap();

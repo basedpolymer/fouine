@@ -149,8 +149,8 @@ fn a_snapshot_holds_until_it_is_read_again() {
 #[test]
 fn schema_version_and_tables_exist_on_a_fresh_database() {
     let db = db();
-    assert_eq!(schema::VERSION, 10);
-    assert_eq!(strings(&db, "SELECT v FROM meta WHERE k = 'schema_version'"), ["10"]);
+    assert_eq!(schema::VERSION, 11);
+    assert_eq!(strings(&db, "SELECT v FROM meta WHERE k = 'schema_version'"), ["11"]);
     for table in ["settings", "agent_status"] {
         assert_eq!(ints(&db, &format!("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='{table}'")), [1], "{table}");
     }

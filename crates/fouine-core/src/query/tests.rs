@@ -114,6 +114,12 @@ fn filtres() {
     lang.sort();
     assert_eq!(lang, [("fr".to_owned(), 1), ("und".to_owned(), 2)]);
     assert_eq!(db.facets(&q, FacetKey::Source).unwrap(), [("native".to_owned(), 2), ("ocr".to_owned(), 1)]);
+    // D'une seule lecture, la même chose que chaque facette puis les pages par document.
+    for q in [q.clone(), query("ext:pdf azote").unwrap(), query("chemin:offres").unwrap(), query("azote~").unwrap()] {
+        let (facets, pages) = db.counts(&q, &FacetKey::ALL).unwrap();
+        let each: Vec<_> = FacetKey::ALL.iter().map(|k| db.facets(&q, *k).unwrap()).collect();
+        assert_eq!((facets, pages), (each, db.matched_page_counts(&q).unwrap()), "{q:?}");
+    }
 }
 
 #[test]
@@ -244,15 +250,27 @@ fn le_carnet_survit_a_l_index() {
     assert_eq!(Store::open_read_only(&copy.path().join("copie.db")).unwrap().passages(None).unwrap().len(), 3);
 }
 
+
+/// Le balayage en tranches rend les mêmes pages, dans le même ordre, avec les mêmes scores
+/// (et les mêmes comptes) qu'un balayage d'un seul tenant.
 #[test]
-fn un_index_sans_les_tables_ajoutees_se_lit() {
+fn les_tranches_ne_changent_rien() {
     let db = db();
-    let a = db.doc("a.pdf", &["azote"]);
-    db.write(|c| Ok(c.execute_batch("DROP TABLE doc_info; DROP TABLE chapters; DROP TABLE page_labels")?)).unwrap();
-    let ro = Store::open_read_only(db.path()).unwrap();
-    assert_eq!(ro.digest(&query("azote").unwrap(), &[], Default::default()).unwrap().hits.len(), 1);
-    assert!(ro.read_page(a, 1, 10, 0, 1).is_ok() && ro.passages(None).unwrap().is_empty() && ro.duplicate_groups().unwrap().is_empty());
-    assert_eq!(cite::bibtex(&ro.references(&[a]).unwrap()), "@misc{a,\n  title = {{a}},\n}\n".replace("misc{a,", "misc{document,"));
-    let again = Store::open(db.path()).unwrap();
-    again.keep_passage(a, 1, "azote", None).unwrap();
+    // Le premier document passe le seuil : la lecture s'y arrête et passe aux tranches.
+    db.doc("gros.pdf", &vec!["azote"; search::SCAN_PARALLEL_FROM + 20]);
+    let ids: Vec<i64> = (0..12).map(|i| db.doc(&format!("d{i}.pdf"), &[&"azote ".repeat(i + 1), "azotique carbone", &format!("azoture {}", if i % 3 == 0 { "zinc" } else { "fer" })])).collect();
+    let cut = |at: &[usize]| *db.scan_cuts.lock().unwrap() = Some((std::time::Instant::now(), at.iter().map(|&i| ids[i] * schema::PAGES_PER_DOC).collect()));
+    let seen = |q: &str| {
+        let r = db.search(&SearchQuery { limit: 50, ..query(q).unwrap() }).unwrap();
+        (r.total_pages, r.total_docs, r.hits.iter().map(|h| (h.doc_id, h.page, h.score.to_bits(), h.snippet.clone())).collect::<Vec<_>>())
+    };
+    for q in ["azot*", "azote", "azotique carbone", "azot* -zinc"] {
+        cut(&[]);
+        let whole = seen(q);
+        assert!(whole.0 > 0, "{q}");
+        for at in [&[3, 7, 10][..], &[1, 2, 11], &[6]] {
+            cut(at);
+            assert_eq!(seen(q), whole, "{q} {at:?}");
+        }
+    }
 }

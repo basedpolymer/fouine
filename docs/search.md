@@ -536,18 +536,58 @@ compilations. The Swift row is the oracle's own run, on the Mac.
 |---|---:|---:|---:|
 | Swift (Mac) | 45.8 ms | 319 ms | 13.9 s |
 | Rust, before this work | 17.0 ms | 109 ms | 4.6 s |
-| Rust, now | **11.5 ms** | **69 ms** | **3.1 s** |
+| Rust, first round | 11.5 ms | 69 ms | 3.1 s |
+| Rust, schema v11 and parallel scan | **10.4 ms** | **55 ms** | **2.7 s** |
 
-All 159 answers stay identical to the Swift ones (same pages in the same order,
-same totals and facets): the ranking did not move, so the judged figures above
-still hold. The ratings were not on the measuring machine and were not rerun.
+The last two rows come from the same five alternated passes (the first round
+measured 11.0 ms, 67.5 ms and 3.2 s there). All 159 answers stay identical to
+the Swift ones (same pages in the same order, same totals and facets): the
+ranking did not move, so the judged figures above still hold. The ratings were
+not on the measuring machine and were not rerun.
 
 What paid: one pass over FTS5, then score, document diversity and the slice
 computed in Rust (SQLite ranked every matching page with a window function);
 trigram neighbours read as a stream; no bm25 for the counts of a widened search;
 snippets, contents-page detection and the neighbours of each fuzzy word spread
 over pooled readers. Measured without gain and dropped: `mmap_size` and
-`cache_size`, the FTS5 scan cut into four document ranges read in parallel, the
-two fuzzy branches scanned in parallel. Not done: keeping each word's length in
-the rowid of the trigram vocabulary halves the neighbour lookups (1.5 to 2.8
-times faster on their own) but needs a new schema version.
+`cache_size`, the two fuzzy branches scanned in parallel.
+
+**Schema v11** keeps each word's length in the rowid of the trigram vocabulary
+(`rank × 64 + length`), so a neighbour of the wrong length is set aside without
+reading its text: the fuzzy queries went from 34 to 24 ms (median, six passes).
+
+**Prefixes, and frequent words.** FTS5 has no prefix index worth having (one
+serves a single prefix length and costs nearly a copy of the postings), so
+`spectro*` reads the postings of every word it covers, 25 000 to 35 000 pages,
+and bm25 costs 1 to 1.5 µs a page; a common word costs the same. That cost is
+now split: the index is cut into sixteen ranges holding as many pages each; a
+search that has found 2 000 pages stops there and its readers (one per core,
+six at most: eight gained nothing) take what is left of those ranges one after
+the other, a prefix one range per reader. A lighter search stays one read and
+does not even look up the ranges, which costs a fresh `fouine search` 2 ms.
+Before → after the first split: the twelve prefix queries of the oracle
+38 → 27 ms (median), the heaviest plain queries 51 → 39 ms, light queries
+unchanged (4.5 → 4.8 ms). Cutting by rowid quarters instead gained nothing:
+93 % of the pages sit in the first quarter.
+
+**bm25, redone.** FTS5's bm25 reads the length of each page with one SQL
+lookup (0.8 µs, more than the rest of the formula) and builds a sorted list of
+every occurrence. `fouine_bm25` (`store/bm25.rs`, an FTS5 function) does the
+same arithmetic in the same order, so every score is equal to the bit
+(`meme_score_que_fts5`), but reads the lengths with a cursor that walks
+`page_fts_docsize` alongside the pages found, and counts each word's
+occurrences on the bytes of its position list. A heavy search no longer waits
+for the IDF (20 ms for two words found everywhere): its ranges store each
+page's frequencies and length while one more reader computes the IDF, and the
+scores are made after. Two words found on most pages (`the of`, 350 000 pages)
+went from 215 to about 80 ms for the first 40 results, two words on 130 000
+pages from 75 to 35 ms; light queries are unchanged. An exact ranking cannot
+stop early: no bound on a page's score is known before its words are counted,
+so every page found is scored.
+
+**Counts.** Each facet sorted every page found in SQL and read its document
+one page at a time, a third of a second per facet for `the of`. The pages are
+now read without scores, in the same parallel ranges, and counted in Rust;
+`Store::counts` serves several facets and the pages per document from one
+read. The six facets and the pages per document of `the of`: 2.4 s → 81 ms.
+Same results on the 159 oracle queries and the frequent words.

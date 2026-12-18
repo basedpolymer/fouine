@@ -1365,7 +1365,10 @@ under the role `cli`, with the same message and the same exit code 3 as `fouine
 index` when another process is writing.
 
 The operations, in order: optimise the two FTS5 tables, `PRAGMA optimize`, then
-`PRAGMA wal_checkpoint(TRUNCATE)`. With `--vacuum`, a second checkpoint runs
+`PRAGMA wal_checkpoint(TRUNCATE)`. An index of schema v10 (an earlier Linux
+build, or the macOS version) is first brought to v11 without reading a document
+again: about a minute on a large index, under the write lock. Until then the
+reading commands refuse it and say so. With `--vacuum`, a second checkpoint runs
 after the compaction, before the size is measured. Measured right after the
 `VACUUM`, the sum of the three files would count the rewritten database twice,
 and the command would report a growth instead of the space reclaimed.
@@ -1420,15 +1423,18 @@ maintenance completed in 2840.1 ms:
 Shows who owns what, without leaving the terminal. It prints the version, the
 holder (basedpolymer), Fouine's source-available licence, the address of the
 sources, then the components shipped beside the programs or downloaded on
-request (SQLite, PDFium, ONNX Runtime and Dawn, transcribe.cpp, the models) and
-the number of Rust crates linked into them.
+request (SQLite, PDFium, ONNX Runtime and Dawn, transcribe.cpp, the fonts of
+the app, the models) and the number of Rust crates linked into them.
 
 `--full` prints the complete texts: Fouine's licence, then
 `Packaging/linux/THIRD_PARTY_LICENSES.md`, built into the binary, so that
-someone who only has the program has the notices too. That file lists every
-crate linked into `fouine`, `fouined`, `fouine-ocr` and `fouine-speech`, with
-its licence and each notice text once; `Tools/rust-licences.py` writes it again
-from `Cargo.lock` after a dependency changes.
+someone who only has the program has the notices too. That file covers
+everything `Packaging/linux/install.sh` installs: every crate linked into
+`fouine`, `fouined`, `fouine-app`, `fouine-ocr` and `fouine-speech`, with its
+licence and each notice text once, and the native code built outside Cargo
+(ONNX Runtime, Dawn, PDFium and their parts, whose texts are kept in
+`Packaging/linux/licenses`). `Tools/rust-licences.py` writes it again from
+`Cargo.lock` after a dependency changes; a test fails until it does.
 
 This command does not open the database, so it works even when the index is
 locked or absent. `fouine --version` is unchanged: it prints the number alone,

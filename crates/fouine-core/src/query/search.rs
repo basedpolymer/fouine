@@ -6,10 +6,10 @@
 use super::morphology::{self, Expansions};
 use super::parser::{self, quote};
 use super::{FacetKey, FuzzyMode, FuzzyScope, Hit, SearchQuery, SearchResults, UNDETERMINED_LANGUAGE, fuzzy, place, toc};
-use crate::store::page_meta;
+use crate::store::{bm25, page_meta};
 use crate::{DocumentListing, PageSource, Result, Store, schema, text};
 use rusqlite::types::Value;
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -19,11 +19,23 @@ pub(crate) const FUZZY_VARIANT_CAP: usize = 12;
 /// Trois mots à trois formes : au-delà, la phrase ne se cherche que telle que tapée.
 const PROBE_COMBINATIONS_CAP: usize = 27;
 const PER_DOC: i64 = schema::PAGES_PER_DOC;
+/// Les pages trouvées se lisent en seize tranches d'autant de pages de l'index, que se
+/// partagent les lecteurs (un par cœur, au plus six : huit ne gagnent plus rien), à partir de
+/// tant de pages dans l'index.
+const SCAN_PIECES: i64 = 16;
+const SCAN_WORKERS_MAX: usize = 6;
+const SCAN_SPLIT_FROM: i64 = 20_000;
+/// Pages trouvées au-delà desquelles le reste se lit en parallèle : en deçà, des fils et des
+/// lecteurs neufs (ceux d'une commande d'un coup) coûtent plus que bm25 ne gagne.
+pub(super) const SCAN_PARALLEL_FROM: usize = 2000;
+const SCAN_CUTS_KEPT: std::time::Duration = std::time::Duration::from_secs(300);
 /// Les extraits se partagent entre au plus quatre lecteurs, trois pages au moins chacun.
 const SNIPPET_READERS: usize = 4;
 const SNIPPETS_PER_READER: usize = 3;
 
 type Args = Vec<Value>;
+/// Les valeurs d'une facette et leur nombre de pages, la plus fournie d'abord.
+pub type FacetValues = Vec<(String, i64)>;
 
 fn text_args(v: &[String]) -> impl Iterator<Item = Value> { v.iter().map(|s| Value::Text(s.clone())) }
 fn lower_args(v: &[String]) -> impl Iterator<Item = Value> { v.iter().map(|s| Value::Text(s.to_lowercase())) }
@@ -31,6 +43,26 @@ fn marks(n: usize) -> String { vec!["?"; n].join(",") }
 fn list<T: ToString>(v: impl IntoIterator<Item = T>) -> String { v.into_iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
 
 impl Store {
+    /// Où couper l'index en tranches d'autant de pages : début de la deuxième, de la troisième…
+    /// Revu toutes les cinq minutes ; une coupe vieillie déséquilibre, elle n'oublie rien.
+    fn scan_cuts(&self, c: &Connection) -> Result<Vec<i64>> {
+        let mut kept = self.scan_cuts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, cuts)) = kept.as_ref().filter(|k| k.0.elapsed() < SCAN_CUTS_KEPT) { return Ok(cuts.clone()) }
+        let docs: Vec<(i64, i64)> = c.prepare("SELECT id, n_pages FROM docs WHERE n_pages > 0 ORDER BY id")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        let total: i64 = docs.iter().map(|d| d.1).sum();
+        let mut cuts = Vec::new();
+        if total >= SCAN_SPLIT_FROM {
+            let (mut sum, mut k) = (0, 1);
+            for (id, n) in docs {
+                sum += n;
+                while k < SCAN_PIECES && sum * SCAN_PIECES >= total * k { k += 1; if cuts.last() != Some(&((id + 1) * PER_DOC)) { cuts.push((id + 1) * PER_DOC); } }
+            }
+        }
+        *kept = Some((Instant::now(), cuts.clone()));
+        Ok(cuts)
+    }
+
     pub fn search(&self, q: &SearchQuery) -> Result<SearchResults> {
         let start = Instant::now();
         let mut out = self.read(|c| search(self, c, q))?;
@@ -45,10 +77,26 @@ impl Store {
         self.read(|c| facets(self, c, q, key))
     }
 
+    /// Les facettes `keys` et les pages par document d'une même requête, d'une seule lecture des
+    /// pages : ce que valent [`Store::facets`] pour chaque clé puis [`Store::matched_page_counts`],
+    /// pour le prix d'une facette (six fois moins quand aucun filtre n'est posé).
+    pub fn counts(&self, q: &SearchQuery, keys: &[FacetKey]) -> Result<(Vec<FacetValues>, HashMap<i64, i64>)> {
+        if q.searches_names_only() || q.fts.trim().is_empty() {
+            let facets = keys.iter().map(|k| self.facets(q, *k)).collect::<Result<_>>()?;
+            return Ok((facets, self.matched_page_counts(q)?))
+        }
+        self.read(|c| {
+            let ids = matched_rowids(self, c, q)?;
+            let facets = keys.iter().map(|k| facet_counts(c, &ids, *k)).collect::<Result<_>>()?;
+            Ok((facets, per_doc(&ids).into_iter().collect()))
+        })
+    }
+
     /// Pages touchées par document, sur tout le résultat et pas seulement la tranche rendue.
     pub fn matched_page_counts(&self, q: &SearchQuery) -> Result<HashMap<i64, i64>> {
         if q.fts.trim().is_empty() { return Ok(HashMap::new()) }
         self.read(|c| {
+            if !q.searches_names_only() { return Ok(per_doc(&matched_rowids(self, c, q)?).into_iter().collect()) }
             let (prelude, args) = grouping_prelude(self, c, q, None)?;
             let mut st = c.prepare(&format!("{prelude} SELECT doc_id, count(*)
                 FROM (SELECT doc_id, page FROM u GROUP BY doc_id, page) GROUP BY doc_id"))?;
@@ -167,7 +215,8 @@ pub(crate) fn source_filter(q: &SearchQuery, rowid: &str) -> (String, String) {
     } else { (format!(" JOIN page_src pf ON {on}"), format!(" AND pf.src IN ({codes})")) }
 }
 
-pub(crate) struct Filter { pub(crate) join: String, pub(crate) sql: String, pub(crate) args: Args }
+/// `one_doc` : un seul document, déjà une plage de rowid.
+pub(crate) struct Filter { pub(crate) join: String, pub(crate) sql: String, pub(crate) args: Args, pub(crate) one_doc: bool }
 
 /// Tous les filtres, sur les pages d'une table FTS désignée par son rowid.
 pub(crate) fn page_filter(q: &SearchQuery, rowid: &str) -> Filter {
@@ -190,7 +239,7 @@ pub(crate) fn page_filter(q: &SearchQuery, rowid: &str) -> Filter {
         sql += &format!(" AND {doc} NOT IN (SELECT page_fts.rowid / {PER_DOC} FROM page_fts WHERE page_fts MATCH ?)");
         args.push(n.into());
     }
-    Filter { join, sql, args }
+    Filter { join, sql, args, one_doc: q.in_doc_ids.len() == 1 }
 }
 
 fn negative(q: &SearchQuery, morphology: bool) -> Option<String> {
@@ -248,7 +297,7 @@ fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery)
     let fts = morphology::effective(&q.fts, applies_morphology(q));
     let filter = page_filter(q, "page_fts.rowid");
     let exact = Branch::exact(&fts, &filter);
-    let mut rows = exact.rows(c)?;
+    let mut rows = exact.rows(db, c, true)?;
     // Les mêmes pages, dans le même ordre, qu'un comptage arrêté au seuil.
     let mut totals = Totals::of(&rows, q.approximate_threshold);
     let plan = fuzzy_plan(db, c, q, &fts, &filter, totals.pages)?;
@@ -256,7 +305,7 @@ fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery)
     let diversity = q.diversify_documents && totals.pages < q.approximate_threshold && q.in_doc_ids.len() != 1;
     let widest = match plan {
         Some(plan) => {
-            for b in &plan.branches { rows.extend(b.rows(c)?); }
+            for b in &plan.branches { rows.extend(b.rows(db, c, true)?); }
             // Une page trouvée par plusieurs orthographes : sa plus petite distance, son meilleur score.
             rows.sort_unstable_by_key(Row::rowid);
             rows.dedup_by(|b, a| {
@@ -487,23 +536,111 @@ impl Probes {
 
 // La tolérance aux fautes
 
-/// Une requête FTS : `rowid` et `score` lus sur `from` ; ses pages sont à la distance `fz`.
-struct Branch { rowid: &'static str, score: String, from: String, args: Args, fz: u32 }
+/// Ce qu'une lecture de pages rend de chacune : son score, ses fréquences et sa longueur (le
+/// score se fait après), ou rien (pour compter).
+#[derive(Clone, Copy, PartialEq)]
+enum Read { Score, Parts, Pages }
+
+/// Une requête FTS : `rowid` et score (bm25 divisé par `divisor`) lus sur `from` ; ses pages sont
+/// à la distance `fz`.
+struct Branch { rowid: &'static str, divisor: f64, from: String, args: Args, fz: u32, split: bool }
 
 impl Branch {
     fn exact(fts: &str, filter: &Filter) -> Self {
-        Self { rowid: "page_fts.rowid", score: "bm25(page_fts)".into(), fz: 0,
+        Self { rowid: "page_fts.rowid", divisor: 1.0, fz: 0, split: !filter.one_doc,
                from: format!("FROM page_fts{} WHERE page_fts MATCH ?{}", filter.join, filter.sql),
                args: std::iter::once(Value::Text(fts.into())).chain(filter.args.iter().cloned()).collect() }
     }
-    /// Dans l'ordre des rowid, celui de FTS5.
-    fn rows(&self, c: &Connection) -> Result<Vec<Row>> {
-        let mut st = c.prepare(&format!("SELECT {}, {} {}", self.rowid, self.score, self.from))?;
-        Ok(st.query_map(params_from_iter(&self.args), |r| {
-            let rowid: i64 = r.get(0)?;
-            Ok(Row { doc: rowid / PER_DOC, page: (rowid % PER_DOC) as u32, r: r.get(1)?, fz: self.fz })
-        })?.collect::<Result<_, _>>()?)
+    /// Dans l'ordre des rowid, celui de FTS5. bm25 coûte une lecture par page trouvée : passé
+    /// `SCAN_PARALLEL_FROM` pages, la lecture s'arrête et le reste se lit en tranches parallèles,
+    /// remises bout à bout. Le score ne change pas (FTS5 compte l'IDF sur toute la table) ; une
+    /// recherche plus légère reste une seule lecture, sans coupes à calculer.
+    /// `ranked` faux : les pages seules, sans score (`r` à 0).
+    fn rows(&self, db: &Store, c: &Connection, ranked: bool) -> Result<Vec<Row>> {
+        if !self.split { return Ok(self.scan(c, None, None, if ranked { Read::Score } else { Read::Pages })?.0) }
+        // Les fréquences d'abord, le score après : l'IDF se calcule à côté, la lecture ne l'attend pas.
+        // Un préfixe vaut des centaines de mots : tout en parallèle d'emblée.
+        let read = if ranked { Read::Parts } else { Read::Pages };
+        let prefix = matches!(self.args.first(), Some(Value::Text(t)) if t.contains('*'));
+        let (mut rows, mut parts, from) = if prefix { (Vec::new(), Vec::new(), i64::MIN) } else {
+            let (rows, parts, more) = self.scan(c, None, Some(SCAN_PARALLEL_FROM), read)?;
+            if !more { return if ranked { self.scored(c, rows, &parts, &self.idf(c)?) } else { Ok(rows) } }
+            let from = rows.last().map_or(0, |r| r.doc * PER_DOC + r.page as i64) + 1;
+            (rows, parts, from)
+        };
+        let mut cuts = db.scan_cuts(c)?;
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, SCAN_WORKERS_MAX);
+        // Un préfixe paie sa mise en route à chaque tranche : une par lecteur.
+        if prefix {
+            let pick = |k: usize| (k * (cuts.len() + 1) / workers).checked_sub(1).and_then(|i| cuts.get(i)).copied();
+            cuts = (1..workers).filter_map(pick).collect();
+            cuts.dedup();
+        }
+        let starts: Vec<i64> = std::iter::once(from).chain(cuts.into_iter().filter(|&k| k > from)).collect();
+        let ends: Vec<i64> = starts.iter().skip(1).map(|k| k - 1).chain([i64::MAX]).collect();
+        let ranges: Vec<(i64, i64)> = starts.into_iter().zip(ends).collect();
+        // Chaque lecteur prend la tranche suivante ; elles se remettent bout à bout, dans l'ordre.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        // (rang de la tranche, pages, fréquences et longueurs)
+        type Piece = (usize, Vec<Row>, Vec<f64>);
+        let work = |c: &Connection| -> Result<Vec<Piece>> {
+            let mut done = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&r) = ranges.get(i) else { return Ok(done) };
+                let (rows, parts, _) = self.scan(c, Some(r), None, read)?;
+                done.push((i, rows, parts));
+            }
+        };
+        fn joined<T>(h: std::thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> { h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) }
+        std::thread::scope(|s| {
+            let idf = ranked.then(|| s.spawn(|| db.read(|c| self.idf(c))));
+            let others: Vec<_> = (1..workers.min(ranges.len())).map(|_| s.spawn(|| db.read(|c| work(c)))).collect();
+            let mut pieces = work(c)?;
+            for h in others { pieces.extend(joined(h)?); }
+            pieces.sort_unstable_by_key(|p| p.0);
+            for (_, r, p) in pieces { rows.extend(r); parts.extend(p); }
+            match idf { Some(idf) => self.scored(c, rows, &parts, &joined(idf)?), None => Ok(rows) }
+        })
     }
+
+    /// `cap` : arrivée à tant de pages, la lecture s'arrête (vrai). Avec `Read::Parts`, les
+    /// fréquences et la longueur de chaque page, à la suite (`bm25::PARTS`).
+    fn scan(&self, c: &Connection, range: Option<(i64, i64)>, cap: Option<usize>, read: Read) -> Result<(Vec<Row>, Vec<f64>, bool)> {
+        let within = range.map_or(String::new(), |(lo, hi)| format!(" AND {} BETWEEN {lo} AND {hi}", self.rowid));
+        let f = match read { Read::Score => format!(", {}(page_fts)", bm25::NAME), Read::Parts => format!(", {}(page_fts)", bm25::PARTS), Read::Pages => String::new() };
+        let mut st = c.prepare(&format!("SELECT {}{f} {}{within}", self.rowid, self.from))?;
+        let parts = read == Read::Parts;
+        if parts { bm25::begin_parts(); }
+        let mut found = st.query(params_from_iter(&self.args))?;
+        let (mut rows, mut more) = (Vec::new(), false);
+        while let Some(r) = found.next()? {
+            let rowid: i64 = r.get(0)?;
+            let score = if read == Read::Score { r.get::<_, f64>(1)? / self.divisor } else { 0.0 };
+            rows.push(Row { doc: rowid / PER_DOC, page: (rowid % PER_DOC) as u32, r: score, fz: self.fz });
+            if cap.is_some_and(|n| rows.len() >= n) { more = true; break }
+        }
+        drop(found);
+        Ok((rows, if parts { bm25::take_parts() } else { Vec::new() }, more))
+    }
+
+    /// L'IDF de l'expression, sur toute la table (les filtres n'y changent rien).
+    fn idf(&self, c: &Connection) -> Result<Vec<f64>> {
+        let sql = format!("SELECT {}(page_fts) FROM page_fts WHERE page_fts MATCH ? LIMIT 1", bm25::IDF);
+        let found: Option<Vec<u8>> = c.prepare_cached(&sql)?.query_row(params_from_iter(&self.args[..1]), |r| r.get(0)).optional()?;
+        Ok(found.map(|b| bm25::decode_idf(&b)).unwrap_or_default())
+    }
+
+    /// Le score de chaque page, d'après ses fréquences, sa longueur et l'IDF. Une écriture entre
+    /// deux lectures peut les désaccorder : tout se relit alors d'une seule.
+    fn scored(&self, c: &Connection, mut rows: Vec<Row>, parts: &[f64], idf: &[f64]) -> Result<Vec<Row>> {
+        let n = idf.len();
+        if rows.is_empty() { return Ok(rows) }
+        if n < 2 || parts.len() != rows.len() * n { return Ok(self.scan(c, None, None, Read::Score)?.0) }
+        for (r, p) in rows.iter_mut().zip(parts.chunks_exact(n)) { r.r = bm25::combine(idf, &p[..n - 1], p[n - 1]) / self.divisor; }
+        Ok(rows)
+    }
+
     /// Les pages seules, pour les comptes en SQL.
     fn pages(&self) -> String { format!("SELECT {0} / {PER_DOC} AS doc_id, {0} % {PER_DOC} AS page {1}", self.rowid, self.from) }
 }
@@ -543,7 +680,7 @@ fn fuzzy_plan(db: &Store, c: &Connection, q: &SearchQuery, exact: &str, filter: 
         let expanded = morphology::substitute(&q.fts, &table);
         if expanded == exact || expanded == widest { continue }
         branches.push(Branch {
-            rowid: "f.rowid", score: format!("bm25(page_fts) / {}.0", 1 + d), fz: d as u32,
+            rowid: "f.rowid", divisor: (1 + d) as f64, fz: d as u32, split: !f.one_doc,
             from: format!("FROM page_fts f {join}{} WHERE page_fts MATCH ?{clause}{}", f.join, f.sql),
             args: std::iter::once(Value::Text(expanded.clone())).chain(f.args.iter().cloned()).collect(),
         });
@@ -700,7 +837,85 @@ fn grouping_prelude(db: &Store, c: &Connection, q: &SearchQuery, only: Option<i6
         FROM page_fts{} WHERE page_fts MATCH ?{})", filter.join, filter.sql), args))
 }
 
+/// Toutes les pages que trouve `q`, toutes orthographes comprises, par rowid croissant et sans
+/// doublon : les comptes se font ensuite en Rust. En SQL, chaque facette triait toutes les pages
+/// et lisait leur document une à une, un tiers de seconde pour un mot présent partout.
+fn matched_rowids(db: &Store, c: &Connection, q: &SearchQuery) -> Result<Vec<i64>> {
+    let fts = morphology::effective(&q.fts, applies_morphology(q));
+    let filter = page_filter(q, "page_fts.rowid");
+    let matched = count(c, &fts, &filter, AUTO_FUZZY_THRESHOLD)?.pages;
+    let branches = match fuzzy_plan(db, c, q, &fts, &filter, matched)? {
+        Some(p) => std::iter::once(p.exact).chain(p.branches).collect(),
+        None => vec![Branch::exact(&fts, &filter)],
+    };
+    let mut ids = Vec::new();
+    for b in &branches { ids.extend(b.rows(db, c, false)?.iter().map(Row::rowid)); }
+    if !ids.is_sorted_by(|a, b| a < b) { ids.sort_unstable(); ids.dedup(); }
+    Ok(ids)
+}
+
+/// (document, pages) de rowid triés.
+fn per_doc(ids: &[i64]) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    for id in ids {
+        match out.last_mut() { Some((d, n)) if *d == id / PER_DOC => *n += 1, _ => out.push((id / PER_DOC, 1)) }
+    }
+    out
+}
+
+/// Une valeur de facette, rangée comme SQLite range les siennes : NULL, puis les nombres, puis le texte.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone)]
+enum FacetValue { Null, Int(i64), Text(String) }
+
 fn facets(db: &Store, c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
+    if q.searches_names_only() { return facets_sql(db, c, q, key) }
+    facet_counts(c, &matched_rowids(db, c, q)?, key)
+}
+
+/// Une facette des pages `ids` (triées).
+fn facet_counts(c: &Connection, ids: &[i64], key: FacetKey) -> Result<Vec<(String, i64)>> {
+    let docs = per_doc(ids);
+    let lang = language_sql("d.lang");
+    let value = match key {
+        FacetKey::Folder => "d.top_folder",
+        FacetKey::Ext => "d.ext",
+        FacetKey::Lang => lang.as_str(),
+        FacetKey::ModifiedYear => "strftime('%Y', d.mtime, 'unixepoch', 'localtime')",
+        FacetKey::DocYear => "coalesce(strftime('%Y', d.doc_date, 'unixepoch'), '')",
+        FacetKey::Source => "NULL",
+    };
+    // La valeur de chaque document trouvé, par la même expression SQL qu'avant ; une page sans
+    // document (effacé entre-temps) ne compte pas.
+    let list = format!("[{}]", docs.iter().map(|d| d.0.to_string()).collect::<Vec<_>>().join(","));
+    let mut st = c.prepare(&format!("SELECT d.id, {value} FROM json_each(?1) j JOIN docs d ON d.id = j.value"))?;
+    let values: HashMap<i64, FacetValue> = st.query_map([list], |r| Ok((r.get(0)?, match r.get(1)? {
+        Value::Integer(n) => FacetValue::Int(n),
+        Value::Text(t) => FacetValue::Text(t),
+        _ => FacetValue::Null,
+    })))?.collect::<Result<_, _>>()?;
+    let mut counts: HashMap<FacetValue, i64> = HashMap::new();
+    if key == FacetKey::Source {
+        // Une page absente de `page_src` est du texte natif (0), comme une page à 0.
+        let mut st = c.prepare(&format!("SELECT doc_id * {PER_DOC} + page, src FROM page_src WHERE src > 0"))?;
+        let other: HashMap<i64, i64> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        for id in ids.iter().filter(|id| values.contains_key(&(*id / PER_DOC))) {
+            *counts.entry(FacetValue::Int(other.get(id).copied().unwrap_or(0))).or_default() += 1;
+        }
+    } else {
+        for (doc, n) in docs { if let Some(v) = values.get(&doc) { *counts.entry(v.clone()).or_default() += n; } }
+    }
+    let mut out: Vec<(FacetValue, i64)> = counts.into_iter().collect();
+    out.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(out.into_iter().map(|(k, n)| (match k {
+        // Le mot du filtre d'entrée (`--source ocr`), décision 2.
+        FacetValue::Int(n) => place::source_label(PageSource::from_code(n).unwrap_or(PageSource::Native)).to_owned(),
+        FacetValue::Text(t) => t,
+        FacetValue::Null => String::new(),
+    }, n)).collect())
+}
+
+/// Les noms seuls (sans mots) : leurs pages viennent d'une requête sur les documents.
+fn facets_sql(db: &Store, c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
     let lang = language_sql("d.lang");
     let (value, join) = match key {
         FacetKey::Folder => ("d.top_folder", ""),

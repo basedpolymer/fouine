@@ -1,6 +1,6 @@
 //! Orthographes proches : deux sondes dans le vocabulaire, puis une distance d'édition.
 use super::{FuzzyScope, parser::quote};
-use crate::{Result, text};
+use crate::{Result, schema, text};
 use rusqlite::Connection;
 
 const CANDIDATE_CAP: i64 = 4_000;
@@ -28,10 +28,13 @@ pub(crate) fn expand(c: &Connection, term: &str, cap: usize, max: usize) -> Resu
     // La table de contenu, jointe à la main : lire `term` par vocab_tri relirait l'index. Une
     // jointure, pas `IN (…)` : les lignes viennent dans l'ordre des rowid et la limite arrête
     // la lecture, là où la sous-requête rangeait d'abord toutes les correspondances (une queue
-    // de trois lettres en a des centaines de milliers).
-    let mut st = c.prepare_cached("SELECT c.c0 FROM vocab_tri v JOIN vocab_tri_content c ON c.id = v.rowid
-        WHERE vocab_tri MATCH ? AND length(c.c0) BETWEEN ? AND ? LIMIT ?")?;
-    for r in st.query_map((quote(tail), lo, hi, CANDIDATE_CAP), |r| r.get(0))? { found.push(r?); }
+    // de trois lettres en a des centaines de milliers). La longueur, lue dans le rowid, écarte
+    // un mot sans aller chercher son texte ; au-delà de 63 lettres, le texte tranche.
+    let slot = |n: i64| n.min(schema::VOCAB_LENGTH_SLOTS - 1);
+    let mut st = c.prepare_cached(&format!("SELECT c.c0 FROM vocab_tri v JOIN vocab_tri_content c ON c.id = v.rowid
+        WHERE vocab_tri MATCH ?1 AND v.rowid % {0} BETWEEN ?2 AND ?3 AND length(c.c0) BETWEEN ?4 AND ?5 LIMIT ?6",
+        schema::VOCAB_LENGTH_SLOTS))?;
+    for r in st.query_map((quote(tail), slot(lo), slot(hi), lo, hi, CANDIDATE_CAP), |r| r.get(0))? { found.push(r?); }
     let mut scored: Vec<(usize, String)> = found.into_iter().filter(|t| *t != term)
         .filter_map(|t| Some((distance(&source, &t.chars().collect::<Vec<_>>(), max)?, t))).collect();
     scored.sort();
