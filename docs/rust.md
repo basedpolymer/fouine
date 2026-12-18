@@ -69,6 +69,20 @@ précédent (`Store::word_times` rend des secondes).
 Mesurer : `cargo build --release -p fouine-ocr -p fouine-speech`, puis l'exemple `banc` de `fouine-engine`.
 L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignored`.
 
+## La commande : écarts voulus avec le Swift
+
+- `status --unreadable --json` rend tous les documents non lus (le Swift s'arrêtait à 500, alors
+  que son texte promettait la liste entière).
+- `doctor` : une racine désactivée n'est pas une panne (sortie 0) ; l'agent est `fouined` sous
+  systemd, et son journal celui de `journalctl --user -u fouined`. Pas d'idée de « silence depuis
+  N jours » : fouined n'écrit pas `agent_status`.
+- `config set ocr.languages` refuse un code dont la langue n'est pas ISO 639-1 (le Swift
+  demandait à Vision ce que la machine lit).
+- `extract.jobs` plafonne à 4 comme `JobsCap`, avec des processus lecteurs (2 Go chacun au plus).
+- Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
+  `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent
+  pas (macOS).
+
 ## Style
 
 Commentaires en français, courts : le pourquoi, jamais l'historique ni le numéro de lot. Sortie de
