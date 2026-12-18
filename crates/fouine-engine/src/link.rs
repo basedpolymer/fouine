@@ -162,6 +162,23 @@ mod tests {
         assert_eq!(link.notices().len(), 1);
     }
 
+    /// La carte répond, mais par une erreur pour cette page (WebGPU perd son appareil) : deux essais
+    /// sur elle, puis le processeur la lit ; la page suivante retourne sur la carte.
+    #[test]
+    fn une_page_que_la_carte_refuse_est_relue_par_le_processeur() {
+        let d = tempfile::tempdir().unwrap();
+        let tries = d.path().join("essais");
+        let mut link = fake(d.path(), &format!("get(); put({{'Ok':on}})\nwhile True:\n q=get()\n open({tries:?},'a').write(on[0])\n \
+            put({{'Err':'WebGPU: device lost'}} if q==0 and on=='gpu' else {{'Ok':on}})"));
+        let mut ask = |n: u32| link.ask::<String>(&n, &[], NOW, &|| false).unwrap().unwrap();
+        assert_eq!([ask(0), ask(1)], ["cpu", "gpu"]);
+        assert_eq!(std::fs::read_to_string(&tries).unwrap(), "ggcg");
+        assert!(link.on_gpu());
+        // Et quand le processeur échoue aussi, la page a sa réponse : l'erreur, sans arrêter la passe.
+        let mut both = fake(d.path(), "get(); put({'Ok':on})\nwhile True: get(); put({'Err':'unreadable image'})");
+        assert_eq!(both.ask::<String>(&0, &[], NOW, &|| false), Ok(Err("unreadable image".into())));
+    }
+
     #[test]
     fn une_carte_qui_a_servi_a_droit_a_un_autre_essai() {
         let d = tempfile::tempdir().unwrap();

@@ -16,3 +16,4 @@ notify = "9"
 
 [dev-dependencies]
 tempfile.workspace = true
+rusqlite.workspace = true

@@ -232,6 +232,76 @@ mod tests {
         assert!(!is_secret_path(Path::new("/home/a/Documents/Cours"), true));
     }
 
+    /// Les noms du système et des corbeilles, sur tous les disques qu'un Mac ou Windows a touchés.
+    #[test]
+    fn systeme_corbeilles_et_dependances() {
+        for n in [".ds_store", ".trashes", ".temporaryitems", ".fseventsd", ".spotlight-v100", "$recycle.bin", "system volume information",
+                  "thumbs.db", "desktop.ini", "._resume.pdf", "._", "._.ds_store", ".noindex", "cache.noindex", "projets.noindex",
+                  ".trash", ".trash-1000", ".documentrevisions-v100", "lost+found"] {
+            assert_eq!(by_name(n, true, "d"), Some(Rule::System), "{n}");
+        }
+        for d in ["node_modules", ".venv", "venv", ".build", "deriveddata", ".tox", "__pycache__", ".npm", ".cargo", ".gradle", ".m2",
+                  ".git", ".svn", ".hg"] {
+            assert_eq!(by_name(d, true, "d"), Some(Rule::Dependency), "{d}");
+        }
+        assert_eq!(by_name(".cache", true, "d"), Some(Rule::Cache));
+        // Le filtre porte sur le nom entier, jamais sur un début ; et un nom de dossier n'exclut pas un fichier.
+        for n in ["arnaud - chimie organique.pdf", "notes.md", "td 3.docx", "_underscore.pdf", "desktop.ini.txt", "noindex.txt",
+                  "mon-noindex-doc.pdf", "node_modules.md", "pods et casseroles.pdf", "cargo.txt", "venv-notes.md",
+                  "carthage - histoire.epub", "node_modules"] {
+            assert_eq!(by_name(n, false, "d"), None, "{n}");
+        }
+        // Un dossier caché est laissé, sans être compté comme une exclusion.
+        assert_eq!(by_name(".hidden-but-fine.txt", false, "d"), Some(Rule::Hidden));
+        assert!(!Rule::Hidden.is_reported() && Rule::Dependency.is_reported());
+    }
+
+    /// `build`, `Pods` ou `Carthage` ne sont des sorties de construction qu'à côté d'un projet :
+    /// un cours sur Carthage reste un cours (le Swift écartait `Pods` et `Carthage` partout).
+    #[test]
+    fn sorties_de_construction_sous_un_projet_seulement() {
+        let mut project = Markers::default();
+        assert!(!project.is_build("dist"));
+        for marker in ["package.json", "Cargo.toml", "Package.swift", "Gemfile", "pyproject.toml", "go.mod", ".git", "build.gradle.kts"] {
+            let mut m = Markers::default();
+            m.see(&marker.to_lowercase());
+            assert!(m.project, "{marker}");
+        }
+        project.see("notes.md");
+        assert!(!project.project);
+        project.see("package.json");
+        for d in ["dist", "build", "out", "target", ".next", "coverage", "vendor", "site-packages", "__snapshots__", "pods", "carthage"] {
+            assert!(project.is_build(d) && !Markers::default().is_build(d), "{d}");
+        }
+        assert!(!project.is_build("chimie"));
+        assert_eq!(by_name("carthage", true, "histoire"), None);
+    }
+
+    #[test]
+    fn paquets_et_documents_en_paquet() {
+        for e in ["app", "photoslibrary", "musiclibrary", "fcpbundle", "framework", "xcodeproj", "bundle", "kext", "appex", "qlgenerator",
+                  "xcarchive", "dsym", "imovielibrary", "band", "logicx", "sparsebundle", "vmwarevm", "pvm", "pages", "key", "numbers", "rtfd"] {
+            assert!(is_package(e), "{e}");
+        }
+        for e in ["", "old", "pdf", "sauvegarde", "2024"] { assert!(!is_package(e), "{e}"); }
+        assert!(is_document_package("pages") && !is_document_package("app"));
+        assert_eq!((ext("Rapport.pages"), ext(".profile"), ext("v1."), ext("archive.tar.gz")), ("pages", "", "", "gz"));
+    }
+
+    /// Un profil se reconnaît à deux indices de la même famille ; un `cookies.sqlite` égaré non.
+    #[test]
+    fn un_dossier_se_juge_a_ce_qu_il_contient() {
+        let seen = |names: &[&str], root: bool| { let mut m = Markers::default(); names.iter().for_each(|n| m.see(n)); m.verdict(root) };
+        assert_eq!(seen(&["cookies.sqlite", "facture.pdf"], false), None);
+        assert_eq!(seen(&["cookies.sqlite", "places.sqlite"], false), Some(Rule::Secret));
+        assert_eq!(seen(&["login data", "web data"], true), Some(Rule::Secret), "même désigné exprès");
+        assert_eq!(seen(&["known_hosts", "id_rsa"], false), Some(Rule::Secret));
+        assert_eq!(seen(&["known_hosts", "id_rsa"], true), None, "en tête de racine, chaque clé s'écarte par son nom");
+        assert_eq!(seen(&["pyvenv.cfg"], false), Some(Rule::Dependency));
+        assert_eq!(seen(&["cachedir.tag"], false), Some(Rule::Cache));
+        assert_eq!(seen(&["pyvenv.cfg", "cachedir.tag"], true), None);
+    }
+
     #[test]
     fn cle_collee_dans_un_texte() {
         assert!(starts_like_private_key(b"\xef\xbb\xbf\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl"));

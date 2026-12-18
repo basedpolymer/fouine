@@ -27,7 +27,7 @@ fn write(level: &str, message: &str) {
 
 /// La taille se vérifie aussi au tour : rien d'autre n'écrit dans ce fichier, mais un journal
 /// grossi par une version d'avant ne doit pas attendre la prochaine ligne.
-pub(crate) fn enforce_rotation() { if let Some(j) = JOURNAL.get() { j.rotate_if_needed(&mut j.file.lock().unwrap_or_else(PoisonError::into_inner)); } }
+pub(crate) fn enforce_rotation() { if let Some(j) = JOURNAL.get() { j.enforce_rotation(); } }
 
 impl Journal {
     pub(crate) fn new(path: &Path, echo: bool) -> Self {
@@ -46,6 +46,8 @@ impl Journal {
             None => {}
         }
     }
+
+    pub(crate) fn enforce_rotation(&self) { self.rotate_if_needed(&mut self.file.lock().unwrap_or_else(PoisonError::into_inner)); }
 
     fn rotate_if_needed(&self, file: &mut Option<File>) {
         if file.is_none() { *file = self.reopen(); }
@@ -125,6 +127,35 @@ mod tests {
         assert_eq!(names, ["fouine.log", "fouine.log.1"]);
         assert!(fs::metadata(&path).unwrap().len() < 1024 && fs::read_to_string(&path).unwrap().contains("tour 1"));
         assert_eq!(mode(&path), 0o600);
+    }
+
+    /// Des octets écrits par un autre descripteur font tourner le journal au tour suivant, sans
+    /// attendre une ligne ; le fichier rouvert reste privé et s'écrit.
+    #[test]
+    fn la_rotation_voit_les_octets_venus_d_ailleurs() {
+        let d = tempfile::tempdir().unwrap();
+        let (path, old) = (d.path().join("fouine.log"), d.path().join("fouine.log.1"));
+        let j = Journal::new(&path, false);
+        j.emit("info ", "amorce");
+        let grow = || {
+            let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+            f.write_all(&vec![b'a'; MAX_BYTES as usize]).unwrap();
+        };
+        grow();
+        assert!(!old.exists(), "rien ne tourne tant que personne ne regarde");
+        j.enforce_rotation();
+        assert!(fs::metadata(&old).unwrap().len() >= MAX_BYTES && fs::metadata(&path).unwrap().len() < 1024);
+        assert_eq!(mode(&path), 0o600);
+        j.emit("info ", "après rotation");
+        assert!(fs::read_to_string(&path).unwrap().contains("après rotation"));
+        // Un seul secours, remplacé : jamais plus de deux fois la borne.
+        grow();
+        j.enforce_rotation();
+        j.emit("info ", "tour 2");
+        let mut names: Vec<_> = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["fouine.log", "fouine.log.1"]);
+        assert!(fs::metadata(&path).unwrap().len() + fs::metadata(&old).unwrap().len() < 3 * MAX_BYTES);
     }
 
     #[test]

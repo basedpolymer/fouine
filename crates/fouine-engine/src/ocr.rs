@@ -17,15 +17,27 @@ const PAGE: Duration = Duration::from_secs(120);
 /// Un processus, chargé à la première page, qui en lit une à la fois.
 pub struct Ocr { link: Link, limit: Duration }
 
+/// Pour les essais de la passe : une commande qui répond comme `fouine-ocr`, sans modèle.
+static STAND_IN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Pour les essais : chaque [`Ocr`] de ce processus lancera `command` (programme puis arguments) sur
+/// le processeur.
+#[doc(hidden)]
+pub fn ocr_stand_in(command: Vec<String>) { let _ = STAND_IN.set(command); }
+
 impl Ocr {
     /// `threads` : sur le processeur seulement. Échoue, sans rien lancer, si le modèle manque.
     pub fn new(threads: usize) -> Result<Self> {
+        // `FOUINE_OCR_TIMEOUT` (secondes) ; une valeur nulle ou illisible ne désarme pas la garde.
+        let forced = std::env::var("FOUINE_OCR_TIMEOUT").ok().and_then(|v| v.parse().ok()).filter(|s| *s > 0);
+        let limit = forced.map_or(PAGE, Duration::from_secs);
+        if let Some([program, args @ ..]) = STAND_IN.get().map(Vec::as_slice) {
+            return Ok(Self { link: Link::new(program.into(), None, args.to_vec()), limit })
+        }
         let dir = models::dir();
         models::OCR.verify(&dir)?;
         let args = |device: &str| vec![device.to_owned(), threads.max(1).to_string(), dir.to_string_lossy().into_owned()];
-        // `FOUINE_OCR_TIMEOUT` (secondes) ; une valeur nulle ou illisible ne désarme pas la garde.
-        let forced = std::env::var("FOUINE_OCR_TIMEOUT").ok().and_then(|v| v.parse().ok()).filter(|s| *s > 0);
-        Ok(Self { link: Link::new(program("fouine-ocr")?, Some(args("gpu")), args("cpu")), limit: forced.map_or(PAGE, Duration::from_secs) })
+        Ok(Self { link: Link::new(program("fouine-ocr")?, Some(args("gpu")), args("cpu")), limit })
     }
 
     pub fn read(&mut self, image: &Raster, stop: &(dyn Fn() -> bool + Sync)) -> Answered<OcrPage> {

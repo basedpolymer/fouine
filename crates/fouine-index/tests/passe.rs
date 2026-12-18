@@ -111,9 +111,10 @@ fn budget_epuise_puis_reprise() {
 fn arret_propre_en_cours_de_lecture() {
     let b = bench();
     for n in 0..40 { b.put(&format!("a{n}.txt"), TEXT); }
-    let done = AtomicUsize::new(0);
-    let s = b.run_with(&options(), &|| done.load(Ordering::Relaxed) >= 5, &mut |e| {
-        if let Event::Document { counters, .. } = e { done.store(counters.done, Ordering::Relaxed); }
+    // Les lectures se rangent par lots : l'arrêt se donne au cinquième document commencé.
+    let begun = AtomicUsize::new(0);
+    let s = b.run_with(&options(), &|| begun.load(Ordering::Relaxed) >= 5, &mut |e| {
+        if let Event::Reading { .. } = e { begun.fetch_add(1, Ordering::Relaxed); }
     }).unwrap();
     assert!(s.cancelled && s.counters.done < 40);
     let left = b.docs().iter().filter(|d| d.record.state == DocState::Discovered).count();
@@ -192,4 +193,177 @@ fn une_seule_passe_de_reconnaissance() {
     drop(guard);
     assert_eq!(b.store.ocr_queue_length().unwrap(), 1, "la file est intacte");
     assert!(b.store.ocr_queued(id, 1).unwrap() && !b.store.ocr_queued(id, 2).unwrap());
+}
+
+/// Le verrou nomme la passe pendant qu'elle écrit, et il est libre après.
+#[test]
+fn le_verrou_nomme_la_passe_puis_se_libere() {
+    let b = bench();
+    for n in 0..3 { b.put(&format!("a{n}.txt"), TEXT); }
+    let mut seen = vec![];
+    b.run_with(&options(), &|| false, &mut |e| if let Event::Document { .. } = e { seen.push(b.store.lock_status()) }).unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(seen.iter().all(|s| matches!(s, fouine_core::LockStatus::Held(h) if h.pid == std::process::id() as i32 && h.role == LockRole::Cli)), "{seen:?}");
+    assert_eq!(b.store.lock_status(), fouine_core::LockStatus::Free);
+}
+
+/// Le nom d'un mort dans le verrou ne bloque rien ; la reprise se dit au journal.
+#[test]
+fn un_verrou_abandonne_est_repris_et_dit() {
+    let b = bench();
+    b.put("a.txt", TEXT);
+    let lock = fouine_core::paths::lock(b.store.path());
+    fs::write(&lock, "fouine-lock 1 pid=999999999 role=agent since=2026-01-01T00:00:00Z\n").unwrap();
+    let said = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let into = said.clone();
+    b.store.on_lock_log(move |m| into.lock().unwrap().push(m.to_owned()));
+    assert_eq!(b.run(&options()).counters.extracted, 1);
+    let said = said.lock().unwrap();
+    assert!(said.iter().any(|m| m.contains("took over the stale lock of the agent (pid 999999999)")), "{said:?}");
+}
+
+/// La base qui casse en pleine passe l'arrête : le lot en cours est annulé et reste à faire, le
+/// verrou est rendu.
+#[test]
+fn une_base_qui_casse_arrete_la_passe_et_rend_le_verrou() {
+    let b = bench();
+    for n in 0..20 { b.put(&format!("a{n}.txt"), TEXT); }
+    let db = rusqlite::Connection::open(b.store.path()).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let mut broke = false;
+    let e = b.run_with(&Options { jobs: 1, ..options() }, &|| false, &mut |e| if let Event::Reading { .. } = e && !broke {
+        broke = true;
+        db.execute_batch("DROP TABLE page_src").unwrap();
+    }).unwrap_err();
+    assert!(matches!(e, FouineError::Database(_)) && e.exit_code() == 3, "{e}");
+    assert_eq!(b.store.lock_status(), fouine_core::LockStatus::Free);
+    let states: Vec<i64> = db.prepare("SELECT state FROM docs ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert!(states.iter().all(|s| *s == DocState::Discovered.code()), "ni lu à moitié, ni échec, ni saut : {states:?}");
+    let pages: i64 = db.query_row("SELECT count(*) FROM page_fts", [], |r| r.get(0)).unwrap();
+    assert_eq!(pages, 0);
+}
+
+/// Trois cents documents au plus par passe ; la suivante reprend et s'arrête quand tout est fait ;
+/// un texte sans langue devient `und` et n'est plus relu ; une passe arrêtée ne rattrape rien.
+#[test]
+fn la_langue_se_rattrape_par_tranches() {
+    let b = bench();
+    let rel = |n: usize| format!("{}/D/x{n}.txt", fouine_core::volumes::resolve(b.dir.path()).unwrap().rel_path);
+    let vol = fouine_core::volumes::resolve(b.dir.path()).unwrap().volume.uuid;
+    for n in 0..305 {
+        let record = fouine_core::DocRecord { vol_uuid: vol.clone(), rel_path: rel(n), ext: "txt".into(), top_folder: "D".into(), size: 1,
+            mtime: 1.0, n_pages: 1, state: DocState::Discovered, ocr_state: fouine_core::OcrState::NotNeeded, lang: None, err: None,
+            inode: 0, doc_date: None };
+        let id = b.store.upsert_doc(&record).unwrap();
+        let text = if n == 0 { "1234 5678 9012".to_owned() } else { TEXT.repeat(3) };
+        let e = fouine_core::Extraction { pages: vec![fouine_core::PageText { page: 1, text, source: fouine_core::PageSource::Native }],
+                                          page_count: 1, ..Default::default() };
+        b.store.store_extraction(id, &e, 1).unwrap();
+    }
+    let db = rusqlite::Connection::open(b.store.path()).unwrap();
+    db.execute("UPDATE docs SET lang = NULL", []).unwrap();
+    let pass = |stop: bool| {
+        let mut notes = vec![];
+        let s = b.run_with(&Options { crawl: false, ..options() }, &|| stop, &mut |e| if let Event::Note(n) = e { notes.push(n.to_owned()) }).unwrap();
+        (s.languages, notes)
+    };
+    assert_eq!(pass(true), (0, vec![]), "arrêtée : rien");
+    assert_eq!(pass(false), (300, vec!["language detected for 300 document(s), 5 left".to_owned()]));
+    assert_eq!(pass(false), (5, vec!["language detected for 5 document(s), 0 left".to_owned()]));
+    assert_eq!(pass(false), (0, vec![]), "plus rien à faire, plus rien à dire");
+    let first: String = db.query_row("SELECT lang FROM docs ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(first, "und");
+    let french: i64 = db.query_row("SELECT count(*) FROM docs WHERE lang = 'fr'", [], |r| r.get(0)).unwrap();
+    assert_eq!(french, 304, "la langue du texte");
+}
+
+/// La date inscrite DANS le document (ici l'en-tête d'un courriel) est rangée par la passe.
+#[test]
+fn la_date_que_porte_le_document() {
+    let b = bench();
+    b.put("lettre.eml", "From: a@exemple.org\r\nTo: b@exemple.org\r\nSubject: Colonne\r\nDate: Tue, 1 Mar 2022 10:00:00 +0100\r\n\r\nLa colonne de distillation est livrée.\r\n");
+    b.run(&options());
+    assert_eq!(b.doc("lettre.eml").record.doc_date, Some(1_646_136_000.0), "le jour civil, à midi UTC");
+}
+
+/// Les pages à reconnaître d'une racine épinglée passent devant toutes les autres.
+#[test]
+fn une_racine_epinglee_passe_devant() {
+    let b = bench();
+    let pinned = b.dir.path().join("E");
+    fs::create_dir(&pinned).unwrap();
+    let id = b.store.add_root(&pinned, None).unwrap();
+    let scan = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Tests/Fixtures/corpus/notes-scannees.pdf");
+    fs::copy(&scan, b.dir.path().join("D/a.pdf")).unwrap();
+    fs::copy(&scan, pinned.join("b.pdf")).unwrap();
+    b.store.set_setting("roots.pinned", &id.to_string()).unwrap();
+    let reading = fouine_index::Reading::load(&b.store, &fouine_core::settings::EXTRACT_JOBS);
+    assert_eq!(reading.pinned, BTreeSet::from([id]));
+    let s = Pass { store: &b.store, extensions: &b.exts, readers: &b.pool, stop: &|| false }
+        .run(&b.store.roots().unwrap(), &Options { pinned_roots: reading.pinned, ..options() }, &mut |_| {}).unwrap();
+    assert!(s.counters.queued >= 2, "{:?}", s.counters);
+    let first = b.store.pending_ocr_pages(&Default::default(), 1).unwrap().remove(0);
+    assert!(first.rel_path.ends_with("E/b.pdf"), "{}", first.rel_path);
+}
+
+/// La transcription suit son réglage : éteinte, les enregistrements en attente sortent de la file
+/// et rien n'est relu ; rallumée, ceux qui avaient été lus sans elle se relisent, une fois.
+#[test]
+fn la_transcription_suit_son_reglage() {
+    let b = bench();
+    let vol = fouine_core::volumes::resolve(b.dir.path()).unwrap();
+    let record = |name: &str| fouine_core::DocRecord { vol_uuid: vol.volume.uuid.clone(), rel_path: format!("{}/D/{name}", vol.rel_path),
+        ext: "mp3".into(), top_folder: "D".into(), size: 1, mtime: 1.0, n_pages: 2, state: DocState::Discovered,
+        ocr_state: fouine_core::OcrState::NotNeeded, lang: None, err: None, inode: 0, doc_date: None };
+    let tags = |text: &str| fouine_core::Extraction { pages: vec![fouine_core::PageText { page: 1, text: text.into(), source: fouine_core::PageSource::Native }],
+                                                    page_count: 2, ocr_candidates: vec![2], ..Default::default() };
+    let waiting = b.store.upsert_doc(&record("cours.mp3")).unwrap();
+    b.store.store_extraction(waiting, &tags("Title: Cours"), 4).unwrap();
+    let unheard = b.store.upsert_doc(&record("conference.mp3")).unwrap();
+    b.store.store_extraction(unheard, &fouine_core::Extraction { ocr_candidates: vec![], page_count: 1, ..tags("Title: Conférence") }, 4).unwrap();
+    let pass = |minutes: u32| {
+        let pool = WorkerPool::new(&std::env::current_exe().unwrap(), 1, ExtractOptions { transcribe_minutes: minutes, ..Default::default() }).unwrap();
+        Pass { store: &b.store, extensions: &b.exts, readers: &pool, stop: &|| false }
+            .run(&b.store.roots().unwrap(), &Options { crawl: false, extract: true, deadline: Some(Instant::now()), ..options() }, &mut |_| {}).unwrap()
+    };
+    let state = |id| b.store.doc_row(id).unwrap().unwrap().record.state;
+    pass(0);
+    assert_eq!(b.store.ocr_queue_length().unwrap(), 0, "éteinte : la file se vide");
+    assert_eq!((state(waiting), state(unheard)), (DocState::Extracted, DocState::Extracted), "et rien n'est à relire");
+    let s = pass(120);
+    assert_eq!(s.counters.left, 2, "rallumée : les deux sont à relire");
+    assert_eq!((state(waiting), state(unheard)), (DocState::Discovered, DocState::Discovered));
+}
+
+/// Un document annoncé se trouve déjà : son lot est validé avant qu'on le dise.
+#[test]
+fn un_document_annonce_se_trouve_deja() {
+    let b = bench();
+    for n in 0..300 { b.put(&format!("a{n}.txt"), &format!("{TEXT} mot{n}x")); }
+    let db = rusqlite::Connection::open(b.store.path()).unwrap();
+    let mut said = 0;
+    b.run_with(&options(), &|| false, &mut |e| if let Event::Document { id, rel_path, .. } = e {
+        said += 1;
+        let state: i64 = db.query_row("SELECT state FROM docs WHERE id = ?", [id], |r| r.get(0)).unwrap();
+        assert_eq!(state, DocState::Extracted.code());
+        let word = format!("mot{}x", rel_path.rsplit_once("/a").unwrap().1.trim_end_matches(".txt"));
+        let hits: i64 = db.query_row("SELECT count(*) FROM page_fts WHERE page_fts MATCH ?", [word], |r| r.get(0)).unwrap();
+        assert_eq!(hits, 1);
+    }).unwrap();
+    assert_eq!(said, 300);
+}
+
+/// Quelques documents ne font pas réécrire tout l'index ; une passe qui ne fait que fusionner, si.
+#[test]
+fn la_fusion_attend_quelques_centaines_de_documents() {
+    let b = bench();
+    for n in 0..3 { b.put(&format!("a{n}.txt"), TEXT); }
+    let pending = || b.store.settings_rows().unwrap().get("index.consolidation_pending").cloned();
+    assert_eq!(b.run(&options()).counters.extracted, 3);
+    assert_eq!(pending().as_deref(), Some("3"));
+    b.put("b.txt", TEXT);
+    b.run(&options());
+    assert_eq!(pending().as_deref(), Some("4"));
+    b.run(&Options { crawl: false, extract: false, ..options() });
+    assert_eq!(pending(), None);
 }

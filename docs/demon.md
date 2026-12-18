@@ -24,8 +24,9 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
 ## Ce qu'il fait, et quand
 
 - **Surveillance** (inotify, un dossier à la fois) des racines, du dossier personnel et des disques
-  branchés, sans les dossiers cachés, caches et dépendances. Elle se pose AVANT le premier parcours ;
-  si le noyau perd des événements, tout est reparcouru. Si le noyau refuse de tout surveiller, une
+  branchés, sans les dossiers cachés, caches et dépendances. Elle se pose sur les racines AVANT le
+  premier parcours, sur le reste (pour les noms seulement) pendant : un disque externe lent ne
+  retarde pas la passe. Si le noyau perd des événements, tout est reparcouru. Si le noyau refuse de tout surveiller, une
   passe toutes les 30 minutes compense.
 - **Contenu** : 3 secondes de calme après un changement, puis une passe sur les racines concernées.
   Les passes automatiques prennent au plus un dixième du temps. Revue complète toutes les 6 heures.
@@ -40,9 +41,9 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
   (`agent.pollSeconds`) relit les réglages, les racines et les montages.
 - **Scans et parole**, au repos seulement (`idle.rs`) : quand il n'y a plus rien à indexer, un lot
   d'`agent.ocrBudgetMinutes` (10 min) lit les scans en file. Un fichier qui change, une demande, ou
-  quelqu'un qui revient au clavier l'arrête à la page près. Les enregistrements ne sont écoutés que si
-  `agent.transcribe` est vrai (faux d'office : de la musique serait transcrite) ; `fouine ocr` les
-  écoute toujours. Avant chaque lot, et à chaque tour, toutes ces conditions doivent tenir, sinon
+  quelqu'un qui revient au clavier l'arrête à la page près. Les enregistrements aussi, sauf la musique
+  (dossier Musique, pistes qui disent leur album ou leur artiste) ; `agent.transcribe` à faux les
+  laisse à `fouine ocr`. Avant chaque lot, et à chaque tour, toutes ces conditions doivent tenir, sinon
   l'état est `waiting` et dit pourquoi, une fois dans le journal :
 
   | Condition | Lue dans | Réglage qui la désarme |

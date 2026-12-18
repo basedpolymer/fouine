@@ -100,4 +100,37 @@ mod tests {
         std::os::unix::fs::symlink(home.join(".ssh"), home.join("lien")).unwrap();
         assert!(ok("lien").is_err());
     }
+
+    /// Le dossier d'une application, et ce qu'il contient ; pas son parent, ni un nom qui commence pareil.
+    #[test]
+    fn le_dossier_d_une_application_et_pas_ses_voisins() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().canonicalize().unwrap();
+        for s in [".local/share/Anki2/Profil", ".local/share/Anki2-sauvegarde", ".var/app/net.ankiweb.Anki/data"] {
+            std::fs::create_dir_all(home.join(s)).unwrap();
+        }
+        let refused = |s: &str| check_in(&home.join(s), &home).err();
+        assert!(refused(".local/share/Anki2").unwrap().contains("fouine sources enable anki"));
+        assert!(refused(".var/app/net.ankiweb.Anki/data").unwrap().contains("where Anki keeps its data"));
+        assert_eq!(refused(".local/share/Anki2-sauvegarde"), None);
+        assert_eq!(application(&home.join(".local/share"), &home), None);
+    }
+
+    /// Les arbres du système, avec leur contenu ; un dossier illisible, avec la raison.
+    #[test]
+    fn systeme_et_dossier_ferme() {
+        for p in ["/proc", "/usr/share/fonts", "/etc", "/var/lib"] {
+            if Path::new(p).exists() { assert!(check(Path::new(p)).unwrap_err().contains("is a system folder"), "{p}"); }
+        }
+        if fs_is_root() { return }
+        let d = tempfile::tempdir().unwrap();
+        let closed = d.path().join("verrouille");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        let why = check(&closed).unwrap_err();
+        std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(why.contains("not readable by Fouine (file permissions)"), "{why}");
+        assert_eq!(check(d.path()).unwrap(), d.path().canonicalize().unwrap(), "un dossier temporaire ordinaire passe");
+    }
+    fn fs_is_root() -> bool { std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap()) == 0 }
 }

@@ -1,3 +1,4 @@
+# Maintainer: basedpolymer
 # Fouine pour Arch Linux et CachyOS, construit depuis ce dépôt :
 #   cd Packaging/linux && makepkg -si
 # `makepkg --printsrcinfo` pour vérifier sans rien construire. La mise à jour passe par le paquet :
@@ -36,6 +37,9 @@ prepare() {
 
 build() {
   _repo
+  # Les chemins de la machine qui construit (dont le nom de son compte) restent hors des programmes.
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
+  export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$HOME=/build" CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$HOME=/build"
   cargo build --release --frozen -p fouine-cli -p fouine-daemon -p fouine-app -p fouine-ocr -p fouine-speech
 }
 

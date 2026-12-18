@@ -7,7 +7,7 @@ pub mod sources;
 pub use recognize::{Recognition, RecognitionCounters, RecognitionEvent, RecognitionOptions, RecognitionSummary};
 
 use fouine_core::settings::{self, Spec};
-use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, FouineError, LockRole, Result, RootRecord, Settings, Store, relpath,
+use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, Filing, FouineError, LockRole, Result, RootRecord, Settings, Store, relpath,
     volumes};
 use fouine_crawl::{Crawler, exclusions, owner};
 use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
@@ -15,16 +15,22 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::sync_channel;
-use std::time::Instant;
+use std::sync::mpsc::{TryRecvError, sync_channel};
+use std::time::{Duration, Instant};
 
 /// Documents sans langue rattrapés en fin de passe : une seconde au plus.
 const LANGUAGES: usize = 300;
 const LANGUAGE_SAMPLE: usize = 4_000;
 
-/// Posé avant d'écrire des pages, levé après la consolidation : une passe interrompue laisse la
-/// suivante consolider à sa place, une passe sans travail n'attend rien.
+/// Documents à lire depuis la dernière fusion des segments : compté avant d'écrire des pages, levé
+/// après la fusion. Une passe interrompue laisse la suivante fusionner à sa place.
 const PENDING: &str = "index.consolidation_pending";
+/// De même pour le vocabulaire de la recherche tolérante, qui se complète à chaque passe qui lit.
+const VOCABULARY_PENDING: &str = "index.vocabulary_pending";
+/// En deçà, la fin de passe ne fusionne pas : réécrire tout l'index pour un fichier modifié prenait
+/// 3 à 5 s sur un dossier personnel (1,4 Go d'index), et FTS5 fusionne déjà ses petits segments au
+/// fil de l'eau.
+const CONSOLIDATE_FROM: u64 = 500;
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -35,7 +41,8 @@ pub struct Options {
     pub jobs: usize,
     /// Ne concerne que la lecture : un parcours se compte en secondes.
     pub deadline: Option<Instant>,
-    /// Fusion des segments et vocabulaire de la recherche tolérante.
+    /// Vocabulaire de la recherche tolérante, et fusion des segments après quelques centaines de
+    /// documents. Une passe qui ne parcourt ni ne lit rien fusionne toujours : c'est sa raison d'être.
     pub consolidate: bool,
     /// Racines dont les pages passent devant les autres à la reconnaissance.
     pub pinned_roots: BTreeSet<i64>,
@@ -59,6 +66,8 @@ pub struct Summary {
     pub languages: usize,
     /// Racines qu'on n'a pas pu parcourir ou lire. Leurs documents restent dans l'index.
     pub root_failures: Vec<(String, FouineError)>,
+    /// Le temps de l'écrivain : à ranger, et à attendre les lecteurs ; ses transactions. Pour les mesures.
+    pub writing: Duration, pub waiting: Duration, pub batches: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,8 +83,10 @@ pub enum Event<'a> {
     Warning(&'a str),
     ExtractionStarts { total: usize },
     Reading { rel_path: &'a str },
-    Document { id: i64, rel_path: &'a str, outcome: &'a Outcome, counters: &'a Counters },
-    /// Lâché en pleine lecture par l'arrêt : il reste à faire, rien n'est écrit.
+    /// `read_in` : le temps de la lecture, sans l'attente de l'écrivain.
+    Document { id: i64, rel_path: &'a str, outcome: &'a Outcome, counters: &'a Counters, read_in: Duration },
+    /// Lâché en pleine lecture par l'arrêt, ou disparu pendant qu'on le lisait : il reste à faire, rien
+    /// n'est écrit.
     Abandoned { rel_path: &'a str },
     Consolidating,
     /// Pour le journal : langues rattrapées, notes recopiées, réglage illisible.
@@ -113,7 +124,7 @@ impl Reading {
 
 struct Target { id: i64, record: DocRecord, mount: PathBuf, pinned: bool }
 
-enum Message { Reading(usize), Read(usize, Box<Result<Extraction>>) }
+enum Message { Reading(usize), Read(usize, Box<Result<Extraction>>, Duration) }
 
 impl Pass<'_> {
     /// `Err` : la base, le verrou, ou un volume débranché en cours de lecture. Ce qui ne concerne
@@ -154,11 +165,15 @@ impl Pass<'_> {
             if !targets.is_empty() { self.read_all(&targets, options, &mut sum, observe)?; }
             if !sum.cancelled && sum.counters.left == 0 && !(self.stop)() { self.languages(&mut sum, observe); }
         }
-        if options.consolidate && !sum.cancelled && self.store.settings_rows()?.contains_key(PENDING) {
+        let rows = self.store.settings_rows()?;
+        let pending = rows.get(PENDING).map(|p| p.parse().unwrap_or(CONSOLIDATE_FROM));
+        let merge = pending.is_some_and(|p| p >= CONSOLIDATE_FROM || !options.crawl && !options.extract);
+        if options.consolidate && !sum.cancelled && (merge || rows.contains_key(VOCABULARY_PENDING)) {
             observe(Event::Consolidating);
-            self.store.optimize()?;
+            if merge { self.store.optimize()?; }
             self.store.warm_vocabulary()?;
-            self.store.remove_setting(PENDING)?;
+            self.store.remove_setting(VOCABULARY_PENDING)?;
+            if merge { self.store.remove_setting(PENDING)?; }
         }
         Ok(sum)
     }
@@ -207,53 +222,79 @@ impl Pass<'_> {
     }
 
     fn read_all(&self, targets: &[Target], options: &Options, sum: &mut Summary, observe: &mut dyn FnMut(Event)) -> Result<()> {
-        self.store.write_setting(PENDING, "1")?;
+        let pending: u64 = self.store.settings_rows()?.get(PENDING).and_then(|p| p.parse().ok()).unwrap_or(0);
+        self.store.write_setting(PENDING, &(pending + targets.len() as u64).to_string())?;
+        self.store.write_setting(VOCABULARY_PENDING, "1")?;
         let (next, left, cancelled, abort) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicBool::new(false));
         let stop = || abort.load(Ordering::Relaxed) || (self.stop)();
         let jobs = options.jobs.clamp(1, targets.len());
-        // Borné : un écrivain lent retient les lecteurs au lieu d'empiler des livres en mémoire.
-        let (send, receive) = sync_channel(jobs);
+        // Assez large pour que les lecteurs continuent pendant que l'écrivain range un lot ; borné en
+        // volume de texte, pour qu'un écrivain lent les retienne au lieu d'empiler des livres en mémoire.
+        let (send, receive) = sync_channel(2 * BATCH_DOCS);
+        let queued = AtomicUsize::new(0);
         let mut fatal = None;
+        self.store.bulk_writes(true)?;
         std::thread::scope(|s| {
             for _ in 0..jobs {
-                let (send, stop, next, left, cancelled) = (send.clone(), &stop, &next, &left, &cancelled);
+                let (send, stop, next, left, cancelled, queued) = (send.clone(), &stop, &next, &left, &cancelled, &queued);
                 s.spawn(move || while let Some(t) = { let n = next.fetch_add(1, Ordering::Relaxed); targets.get(n).map(|t| (n, t)) } {
                     let (n, t) = t;
                     if stop() { cancelled.store(true, Ordering::Relaxed); return }
                     if options.deadline.is_some_and(|d| Instant::now() >= d) { left.fetch_add(1, Ordering::Relaxed); continue }
                     if send.send(Message::Reading(n)).is_err() { return }
+                    let start = Instant::now();
                     let read = self.read(t, stop);
-                    if send.send(Message::Read(n, Box::new(read))).is_err() { return }
+                    let read_in = start.elapsed();
+                    let bytes = text_bytes(&read);
+                    while queued.load(Ordering::Relaxed) > QUEUE_BYTES && !stop() { std::thread::sleep(Duration::from_millis(2)); }
+                    queued.fetch_add(bytes, Ordering::Relaxed);
+                    if send.send(Message::Read(n, Box::new(read), read_in)).is_err() { return }
                 });
             }
             drop(send);
-            for message in receive {
-                // La passe est perdue : vider la file pour que les lecteurs s'arrêtent.
-                if fatal.is_some() { continue }
-                let (n, read) = match message {
-                    Message::Reading(n) => { observe(Event::Reading { rel_path: &targets[n].record.rel_path }); continue }
-                    Message::Read(n, read) => (n, *read),
+            // Tout ce qui attend se range en une transaction : un document seul quand l'écrivain suit,
+            // des lots quand les lecteurs vont plus vite que lui. Jamais d'attente pour grossir un lot.
+            let (mut batch, mut bytes) = (Vec::new(), 0);
+            loop {
+                let waited = Instant::now();
+                let next = if batch.is_empty() { receive.recv().map_err(|_| TryRecvError::Disconnected) } else { receive.try_recv() };
+                sum.waiting += waited.elapsed();
+                let (n, read, read_in) = match next {
+                    // La passe est perdue : vider la file pour que les lecteurs s'arrêtent.
+                    Ok(_) if fatal.is_some() => continue,
+                    Ok(Message::Reading(n)) => { observe(Event::Reading { rel_path: &targets[n].record.rel_path }); continue }
+                    Ok(Message::Read(n, read, read_in)) => { queued.fetch_sub(text_bytes(&read), Ordering::Relaxed); (n, *read, read_in) }
+                    Err(over) => {
+                        if let Err(e) = self.file(targets, &std::mem::take(&mut batch), sum, observe) { abort.store(true, Ordering::Relaxed); fatal = Some(e); }
+                        if over == TryRecvError::Disconnected { break } else { continue }
+                    }
                 };
-                let t = &targets[n];
-                match self.file(t, read) {
-                    Ok(None) => {
+                match read {
+                    Err(FouineError::Cancelled) => {
                         cancelled.store(true, Ordering::Relaxed);
-                        observe(Event::Abandoned { rel_path: &t.record.rel_path });
+                        observe(Event::Abandoned { rel_path: &targets[n].record.rel_path });
                     }
-                    Ok(Some(outcome)) => {
-                        let c = &mut sum.counters;
-                        c.done += 1;
-                        match &outcome {
-                            Outcome::Extracted { pages, queued } => { c.extracted += 1; c.pages += pages; c.queued += queued; }
-                            Outcome::Skipped(_) => c.skipped += 1,
-                            Outcome::Failed(_) => c.failed += 1,
+                    // Disparu pendant la lecture (dossier déplacé, partage perdu) : ni lu ni en échec.
+                    // Le prochain parcours le retrouve ailleurs, ou l'enlève.
+                    Err(FouineError::Extraction(_)) if gone(&targets[n]) => observe(Event::Abandoned { rel_path: &targets[n].record.rel_path }),
+                    // Ce qui est déjà lu se range d'abord.
+                    Err(e) if e.is_fatal() => {
+                        let filed = self.file(targets, &std::mem::take(&mut batch), sum, observe);
+                        abort.store(true, Ordering::Relaxed);
+                        fatal = Some(filed.err().unwrap_or(e));
+                    }
+                    read => {
+                        bytes = if batch.is_empty() { 0 } else { bytes } + text_bytes(&read);
+                        batch.push((n, read.map_err(|e| refusal(&e)), read_in));
+                        if (batch.len() >= BATCH_DOCS || bytes >= BATCH_BYTES) && let Err(e) = self.file(targets, &std::mem::take(&mut batch), sum, observe) {
+                            abort.store(true, Ordering::Relaxed);
+                            fatal = Some(e);
                         }
-                        observe(Event::Document { id: t.id, rel_path: &t.record.rel_path, outcome: &outcome, counters: c });
                     }
-                    Err(e) => { abort.store(true, Ordering::Relaxed); fatal = Some(e); }
                 }
             }
         });
+        let _ = self.store.bulk_writes(false);
         if let Some(e) = fatal { return Err(e) }
         sum.counters.left = left.into_inner();
         sum.cancelled = cancelled.into_inner();
@@ -273,22 +314,64 @@ impl Pass<'_> {
         read
     }
 
-    /// Range une lecture. `None` : arrêtée en route, le document reste à faire.
-    fn file(&self, t: &Target, read: Result<Extraction>) -> Result<Option<Outcome>> {
-        let refused = match read {
-            Ok(e) => match self.store.store_extraction(t.id, &e, ocr_priority(&t.record.ext, e.page_count, t.pinned)) {
-                Ok(()) => return Ok(Some(Outcome::Extracted { pages: e.pages.len(), queued: e.ocr_candidates.len() })),
-                Err(e) => e,
-            },
-            Err(e) => e,
-        };
-        if refused == FouineError::Cancelled { return Ok(None) }
-        if refused.is_fatal() { return Err(refused) }
-        let why = reason(&refused);
-        let skipped = matches!(refused, FouineError::Skipped(_) | FouineError::Unsupported { .. } | FouineError::FileTooLarge { .. });
-        self.store.set_doc_state(t.id, if skipped { DocState::Skipped } else { DocState::Failed }, Some(&why))?;
-        Ok(Some(if skipped { Outcome::Skipped(why) } else { Outcome::Failed(why) }))
+    /// Range un lot en une transaction, puis le dit document par document : un document annoncé
+    /// se trouve déjà.
+    fn file(&self, targets: &[Target], batch: &[(usize, Filed, Duration)], sum: &mut Summary, observe: &mut dyn FnMut(Event)) -> Result<()> {
+        if batch.is_empty() { return Ok(()) }
+        let start = Instant::now();
+        let items: Vec<Filing> = batch.iter().map(|(n, read, _)| {
+            let t = &targets[*n];
+            match read {
+                Ok(e) => Filing::Extracted { id: t.id, extraction: e, ocr_priority: ocr_priority(&t.record.ext, e.page_count, t.pinned) },
+                Err((state, why)) => Filing::State { id: t.id, state: *state, note: Some(why) },
+            }
+        }).collect();
+        let checked = self.store.file_documents(&items)?;
+        for ((n, read, read_in), ok) in batch.iter().zip(checked) {
+            let t = &targets[*n];
+            let outcome = match (read, ok) {
+                (Ok(e), Ok(())) => Outcome::Extracted { pages: e.pages.len(), queued: e.ocr_candidates.len() },
+                (Ok(_), Err(e)) => {
+                    let why = reason(&e);
+                    self.store.set_doc_state(t.id, DocState::Failed, Some(&why))?;
+                    Outcome::Failed(why)
+                }
+                (Err((DocState::Skipped, why)), _) => Outcome::Skipped(why.clone()),
+                (Err((_, why)), _) => Outcome::Failed(why.clone()),
+            };
+            let c = &mut sum.counters;
+            c.done += 1;
+            match &outcome {
+                Outcome::Extracted { pages, queued } => { c.extracted += 1; c.pages += pages; c.queued += queued; }
+                Outcome::Skipped(_) => c.skipped += 1,
+                Outcome::Failed(_) => c.failed += 1,
+            }
+            observe(Event::Document { id: t.id, rel_path: &t.record.rel_path, outcome: &outcome, counters: c, read_in: *read_in });
+        }
+        sum.writing += start.elapsed();
+        sum.batches += 1;
+        Ok(())
     }
+}
+
+/// Une lecture à ranger, ou l'état et le motif d'un document qui ne se lit pas.
+type Filed = std::result::Result<Extraction, (DocState, String)>;
+
+/// Un lot ne dépasse pas ce nombre de documents ni ce volume de texte ; ce qui attend l'écrivain,
+/// ce volume.
+const BATCH_DOCS: usize = 256;
+const BATCH_BYTES: usize = 32 << 20;
+const QUEUE_BYTES: usize = 64 << 20;
+
+fn text_bytes(read: &Result<Extraction>) -> usize { read.as_ref().map_or(0, |e| e.pages.iter().map(|p| p.text.len()).sum()) }
+
+fn gone(t: &Target) -> bool {
+    relpath::resolve(&t.mount, &t.record.rel_path).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn refusal(e: &FouineError) -> (DocState, String) {
+    let skipped = matches!(e, FouineError::Skipped(_) | FouineError::Unsupported { .. } | FouineError::FileTooLarge { .. });
+    (if skipped { DocState::Skipped } else { DocState::Failed }, reason(e))
 }
 
 /// La phrase de `docs.err`, au mot près celle du Swift : un refus garde son motif, un échec dit
@@ -354,5 +437,9 @@ mod tests {
     fn priorites_de_reconnaissance() {
         assert_eq!([ocr_priority("pdf", 20, false), ocr_priority("pdf", 100, false), ocr_priority("cbz", 5, false),
                     ocr_priority("mp3", 2, false), ocr_priority("cbz", 5, true)], [1, 2, 3, 4, 0]);
+        // Épinglé l'emporte sur tout le reste ; plus court, plus urgent ; l'extension seule compte, pas sa casse d'origine.
+        assert!([("pdf", 5_000), ("mp3", 1), ("cbr", 1), ("cb7", 1)].iter().all(|(e, p)| ocr_priority(e, *p, true) == 0));
+        assert!(ocr_priority("pdf", 99, false) < ocr_priority("pdf", 100, false));
+        assert!(ocr_priority("pdf", 99_999, false) < ocr_priority("cbz", 1, false) && ocr_priority("cbz", 1, false) < ocr_priority("m4a", 1, false));
     }
 }
