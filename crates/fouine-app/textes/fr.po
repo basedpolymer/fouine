@@ -637,9 +637,6 @@ msgstr "Lire les scans et écrire la parole demandent un modèle. L’installer 
 msgid "Recognition models"
 msgstr "Modèles de reconnaissance"
 
-msgid "Russia"
-msgstr "Russie"
-
 msgid "Russian"
 msgstr "Russe"
 

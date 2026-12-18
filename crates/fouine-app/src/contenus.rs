@@ -10,13 +10,14 @@ use fouine_engine::models::{self, Model};
 use rune::{El, Tx, col, el, row};
 use std::time::Duration;
 
-/// Les langues proposées pour la parole ; une langue déjà réglée et absente d'ici s'y ajoute.
-const LANGUES: [&str; 14] = ["fr-FR", "en-US", "en-GB", "de-DE", "es-ES", "it-IT", "pt-PT", "pt-BR", "nl-NL", "pl-PL", "ru-RU", "ja-JP", "zh-Hans", "ar-SA"];
+/// Les langues proposées pour la parole : celles que le modèle connaît, dites par le cœur ; une langue
+/// déjà réglée avec sa région s'y ajoute.
+const LANGUES: [&str; 14] = settings::SPEECH_LANGUAGES;
 
 fn langue(code: &str) -> Option<&'static str> {
     Some(match code {
         "fr" => cle!("French"), "en" => cle!("English"), "de" => cle!("German"), "es" => cle!("Spanish"), "it" => cle!("Italian"),
-        "pt" => cle!("Portuguese"), "nl" => cle!("Dutch"), "pl" => cle!("Polish"), "ru" => cle!("Russian"), "ja" => cle!("Japanese"),
+        "pt" => cle!("Portuguese"), "nl" => cle!("Dutch"), "pl" => cle!("Polish"), "el" => cle!("Greek"), "ja" => cle!("Japanese"),
         "zh" => cle!("Chinese"), "ar" => cle!("Arabic"), "ko" => cle!("Korean"), "vi" => cle!("Vietnamese"),
         _ => return None,
     })
@@ -25,7 +26,7 @@ fn region(code: &str) -> Option<&'static str> {
     Some(match code {
         "FR" => cle!("France"), "US" => cle!("United States"), "GB" => cle!("United Kingdom"), "DE" => cle!("Germany"), "ES" => cle!("Spain"),
         "IT" => cle!("Italy"), "PT" => cle!("Portugal"), "BR" => cle!("Brazil"), "NL" => cle!("Netherlands"), "PL" => cle!("Poland"),
-        "RU" => cle!("Russia"), "JP" => cle!("Japan"), "SA" => cle!("Saudi Arabia"), "KR" => cle!("South Korea"), "CA" => cle!("Canada"),
+        "JP" => cle!("Japan"), "SA" => cle!("Saudi Arabia"), "KR" => cle!("South Korea"), "CA" => cle!("Canada"),
         "BE" => cle!("Belgium"), "CH" => cle!("Switzerland"), "Hans" => cle!("Simplified"), "Hant" => cle!("Traditional"),
         _ => return None,
     })
@@ -194,6 +195,8 @@ mod tests {
         // Une région inconnue laisse la langue seule ; un code inconnu reste tel quel.
         assert_eq!(nom_langue("vi-VT"), texte("Vietnamese"));
         assert_eq!(nom_langue("xx-YY"), "xx-YY");
+        // Chaque langue que la parole connaît a un nom.
+        assert!(super::LANGUES.iter().all(|c| langue(c).is_some()), "{:?}", super::LANGUES);
         assert_eq!(Langue::Francais.texte("German"), "Allemand");
         assert_eq!(Langue::Francais.texte("Simplified"), "simplifié");
     }
