@@ -7,22 +7,25 @@ pub fn filler(marker: &str, lines: usize) -> Vec<String> {
 
 /// `Fixtures.makePDF` : Helvetica 12, une ligne tous les 16 points depuis le haut.
 pub fn pdf(pages: &[Vec<String>]) -> Vec<u8> {
+    let pages: Vec<Vec<(u32, u32, String)>> = pages.iter().map(|lines| lines.iter().zip((40..=740).rev().step_by(16)).map(|(l, y)| (40, y, l.clone())).collect()).collect();
+    placed(&pages)
+}
+
+/// Des lignes posées où l'on veut (x, y en points depuis le bas), dans l'ordre donné.
+pub fn placed(pages: &[Vec<(u32, u32, String)>]) -> Vec<u8> {
     let font = 3 + 2 * pages.len();
     let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string(),
                            format!("<</Type/Pages/Kids[{}]/Count {}>>", (0..pages.len()).map(|i| format!("{} 0 R", 3 + 2 * i)).collect::<Vec<_>>().join(" "), pages.len())];
     for (i, lines) in pages.iter().enumerate() {
         let mut show = String::from("BT /F1 12 Tf");
-        let mut y = 740;
-        for line in lines {
+        for (x, y, line) in lines {
             // WinAnsi : les lettres accentuées en octal.
             let text: String = line.chars().map(|c| match c {
                 '(' | ')' | '\\' => format!("\\{c}"),
                 c if c.is_ascii() => c.to_string(),
                 c => format!("\\{:03o}", u32::from(c).min(255)),
             }).collect();
-            show.push_str(&format!(" 1 0 0 1 40 {y} Tm ({text}) Tj"));
-            y -= 16;
-            if y < 40 { break }
+            show.push_str(&format!(" 1 0 0 1 {x} {y} Tm ({text}) Tj"));
         }
         show.push_str(" ET");
         objects.push(format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {} 0 R/Resources<</Font<</F1 {font} 0 R>>>>>>", 4 + 2 * i));

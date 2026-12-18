@@ -1,5 +1,6 @@
-//! DjVu : la couche texte et les signets. Rien n'est rendu ni décodé des images.
-use crate::{ExtractOptions, MAX_PAGE, guard, paginate};
+//! DjVu : la couche texte et les signets, lus ici. Les pages sans texte se dessinent par `ddjvu`, de
+//! djvulibre, lancé comme un programme à part quand il est installé : jamais lié (GPL).
+use crate::{ExtractOptions, MAX_PAGE, Raster, guard, paginate, tool};
 use djvu_bzz::bzz_decode;
 use fouine_core::{DocMeta, Extraction, FouineError, PageSource, PageText, Result};
 use std::path::Path;
@@ -21,9 +22,11 @@ fn chunks(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     })
 }
 
-pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
-    let (data, _) = guard::read_up_to(path, MAX_FILE)?;
-    let body = data.strip_prefix(b"AT&T").unwrap_or(&data);
+/// Les pages du document, et les identifiants de pages et signets d'un document à plusieurs pages.
+type Parts<'a> = (Vec<&'a [u8]>, Vec<String>, Option<&'a [u8]>);
+
+fn parts(data: &[u8]) -> Result<Parts<'_>> {
+    let body = data.strip_prefix(b"AT&T").unwrap_or(data);
     let (_, form) = chunks(body).next().filter(|c| c.0 == b"FORM").ok_or_else(|| bad("no FORM"))?;
     let (pages, names, marks): (Vec<&[u8]>, _, _) = match form.split_at_checked(4) {
         Some((b"DJVU", page)) => (vec![page], vec![], None),
@@ -35,19 +38,55 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
         }
         _ => return Err(bad("not a document")),
     };
+    Ok((pages, names, marks))
+}
+
+pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
+    let (data, _) = guard::read_up_to(path, MAX_FILE)?;
+    let (pages, names, marks) = parts(&data)?;
     if pages.len() > MAX_PAGE as usize { return Err(FouineError::Extraction(format!("document too long: {} pages, limit {MAX_PAGE}", pages.len()))); }
     let mut out = Extraction { page_count: pages.len() as u32, meta: DocMeta::default(), ..Default::default() };
-    let mut budget = paginate::Budget::new(&o.limits);
+    let (mut budget, mut bare) = (paginate::Budget::new(&o.limits), Vec::new());
     for (i, page) in pages.iter().enumerate() {
         let layer = chunks(page).find_map(|(id, data)| match id { b"TXTa" => Some(data.to_vec()), b"TXTz" => bzz_decode(data).ok(), _ => None });
         let text = budget.take(paginate::rejoin(&layer.map(|l| page_text(&l)).unwrap_or_default()));
-        if !text.trim().is_empty() { out.pages.push(PageText { page: i as u32 + 1, text, source: PageSource::Native }); }
+        if text.trim().is_empty() { bare.push(i as u32 + 1); } else { out.pages.push(PageText { page: i as u32 + 1, text, source: PageSource::Native }); }
         if budget.cut { paginate::add_note(&mut out.meta, &format!("text cut at page {} of {}", i + 1, pages.len())); break; }
     }
-    // Le Swift en fait un échec, pas un refus : rien ne la fera lire.
-    if out.pages.is_empty() { return Err(FouineError::Extraction(format!("djvu: no text layer ({})", path.file_name().unwrap_or_default().to_string_lossy()))); }
+    // Une page sans texte est une image : elle part aux scans, si l'on sait la dessiner.
+    match (bare.is_empty(), tool::find(DRAW).is_some()) {
+        (true, _) => {}
+        (false, true) => out.ocr_candidates = bare,
+        // Un refus qui nomme l'outil : la passe y revient d'elle-même quand il est installé.
+        (false, false) if out.pages.is_empty() => return Err(FouineError::Skipped(format!("no text layer, and {}", fouine_core::tool::missing(DRAW)))),
+        (false, false) => paginate::add_note(&mut out.meta, &format!("{} page(s) without text not read: {}", bare.len(), fouine_core::tool::missing(DRAW))),
+    }
     if let Some(marks) = marks.and_then(|m| bzz_decode(m).ok()) { bookmarks(&marks, &names, &mut out); }
     Ok(out)
+}
+
+/// Le programme de djvulibre qui dessine une page.
+const DRAW: &str = "ddjvu";
+/// Comme une page de PDF : 150 points par pouce, quatre mégapixels au plus.
+const DPI: f64 = 150.0;
+const MAX_PIXELS: f64 = 4e6;
+
+/// L'image d'une page, par `ddjvu`, à la définition de celles des PDF.
+pub fn render(path: &Path, number: u32) -> Result<Raster> {
+    let (data, _) = guard::read_up_to(path, MAX_FILE)?;
+    let missing = || FouineError::Ocr(format!("no image for page {number}"));
+    let page = *parts(&data)?.0.get(number.checked_sub(1).ok_or_else(missing)? as usize).ok_or_else(missing)?;
+    // INFO : largeur et hauteur en pixels (grand-boutiste), puis la définition (petit-boutiste).
+    let info = chunks(page).find(|c| c.0 == b"INFO").map(|c| c.1).filter(|i| i.len() >= 8).ok_or_else(|| bad("page without INFO"))?;
+    let (w, h, dpi) = (f64::from(u16::from_be_bytes([info[0], info[1]])), f64::from(u16::from_be_bytes([info[2], info[3]])), f64::from(u16::from_le_bytes([info[6], info[7]])));
+    let dpi = if (25.0..=6000.0).contains(&dpi) { dpi } else { 300.0 };
+    // `-scale` est la définition voulue en points par pouce.
+    let scale = DPI.min(dpi * (MAX_PIXELS / (w * h).max(1.0)).sqrt()).clamp(1.0, 999.0) as u32;
+    let file = if path.is_absolute() { path.to_path_buf() } else { Path::new(".").join(path) };
+    let args = ["-format=ppm".to_string(), format!("-page={number}"), format!("-scale={scale}")];
+    let args = args.iter().map(std::ffi::OsStr::new).chain([file.as_os_str(), std::ffi::OsStr::new("-")]);
+    let ppm = tool::run(DRAW, &tool::name(path), args, 64 << 20)?;
+    crate::render::decoded(&ppm)
 }
 
 fn u24(d: &[u8]) -> Option<(usize, &[u8])> { let (n, rest) = d.split_first_chunk::<3>()?; Some((usize::from(n[0]) << 16 | usize::from(n[1]) << 8 | usize::from(n[2]), rest)) }

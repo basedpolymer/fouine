@@ -1,10 +1,13 @@
-//! La langue dominante d'un document.
+//! La langue dominante d'un document : cld2 (Compact Language Detector 2), et whatlang quand cld2 ne
+//! dit rien. Choisis par une mesure (`docs/rust.md`) : lingua n'était qu'un peu plus juste, pour
+//! deux cents fois plus de temps et dix fois plus de mémoire.
 use fouine_core::PageText;
 use whatlang::Lang;
 
 const SAMPLE: usize = 4_000;
 const SLICES: usize = 3;
-const MIN_CHARS: usize = 40;
+/// En dessous, même cld2 se trompe plus d'une fois sur trois.
+const MIN_CHARS: usize = 20;
 const MIN_CONFIDENCE: f64 = 0.5;
 const COMMON: [Lang; 7] = [Lang::Fra, Lang::Eng, Lang::Deu, Lang::Spa, Lang::Ita, Lang::Por, Lang::Nld];
 /// Lignes de tête où l'on cherche des en-têtes de courriel.
@@ -80,6 +83,16 @@ fn hypothesis(sample: &str) -> Option<&'static str> {
     let sample: String = sample.chars().take(SAMPLE).collect();
     let sample = sample.trim();
     if sample.chars().count() < MIN_CHARS { return None; }
+    detected(sample).or_else(|| guessed(sample))
+}
+
+/// cld2 se tait plutôt que de deviner ; ses vieux codes sont ramenés à ISO 639-1.
+fn detected(sample: &str) -> Option<&'static str> {
+    let code = cld2::detect_language(sample, cld2::Format::Text).0?.0;
+    match code { "iw" => Some("he"), "jw" => Some("jv"), "no" => Some("nb"), "zh-Hant" => Some("zh"), c if c.len() == 2 => Some(c), _ => None }
+}
+
+fn guessed(sample: &str) -> Option<&'static str> {
     let info = whatlang::detect(sample)?;
     // Un texte court hésite entre des langues voisines ; il suffit souvent d'écarter les plus rares.
     if info.confidence() < MIN_CONFIDENCE {
@@ -127,6 +140,16 @@ mod tests {
         assert_eq!(detect_language(&[]), "und");
         assert_eq!(detect_language(&pages(&["Merci.".into()])), "und");
         assert_eq!(detect_language(&pages(&["12 34 56 78 ".repeat(40)])), "und");
+    }
+    #[test]
+    fn les_textes_courts_ont_une_langue() {
+        // Une note de quelques mots : whatlang, sous 40 caractères, ne disait rien.
+        assert_eq!(detect_language(&pages(&["Rendez-vous chez le dentiste jeudi.".into()])), "fr");
+        assert_eq!(detect_language(&pages(&["Pick up the parcel at the post office.".into()])), "en");
+        assert_eq!(detect_language(&pages(&["Der Zug fährt um acht Uhr ab.".into()])), "de");
+        // Les codes anciens de cld2 : hébreu, chinois traditionnel.
+        assert_eq!(detect_language(&pages(&["השמש זורחת היום מעל העיר הגדולה והים הכחול".into()])), "he");
+        assert_eq!(detect_language(&pages(&["這是一個關於圖書館歷史的長篇文章，講述了古代學者如何保存書籍。".into()])), "zh");
     }
     #[test]
     fn les_en_tetes_ne_votent_pas() {

@@ -67,7 +67,8 @@ pub fn config(a: ConfigArgs) -> Result<()> {
             // Une langue qu'aucun moteur ne lit est refusée tout de suite, et la forme canonique est retenue.
             let value = if spec == &settings::OCR_LANGUAGES {
                 settings::canonical_languages(&normal).or_else(|unknown| usage(format!(
-                    "OCR language(s) unknown: {} — write BCP-47 codes such as fr-FR, en-US, de (nothing was written)", unknown.join(", "))))?
+                    "language(s) unknown to the speech model: {} — choose among {} (nothing was written)",
+                    unknown.join(", "), settings::SPEECH_LANGUAGES.join(", "))))?
             } else { value };
             let store = open_writer()?;
             if spec.kind == Kind::Ids { refuse_unknown_roots(&store, &normal)?; }

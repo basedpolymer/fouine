@@ -10,7 +10,8 @@ use oar_ocr::prelude::*;
 use oar_ocr::processors::BoundingBox;
 use std::path::Path;
 
-/// Lignes lues ensemble : au-delà, la mémoire de la carte grimpe sans gain.
+/// Lignes lues ensemble. Mesuré : 16 ne va pas plus vite ; à 32 et plus, une page aux lignes longues
+/// dépasse un tampon de WebGPU et sa lecture échoue.
 const TOGETHER: usize = 8;
 
 fn main() {
