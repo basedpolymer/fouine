@@ -16,6 +16,7 @@ fouine-crawl.workspace = true
 fouine-daemon.workspace = true
 fouine-names.workspace = true
 fouine-index.workspace = true
+fouine-engine.workspace = true
 # Pas de version publiée : un commit précis. Tout Rune reste dans cette caisse.
 serde.workspace = true
 serde_json.workspace = true

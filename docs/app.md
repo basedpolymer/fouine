@@ -16,6 +16,14 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `vue.rs`, `reglages.rs` | l'écran ; l'accueil et les réglages |
 | `surligne.rs` | retrouver sur la page les mots que le moteur a marqués |
 | `theme.rs` | couleurs et caractères ; couleurs de Noctalia |
+| `textes.rs` | les textes de l'interface, traduits selon la langue du système |
+| `sante.rs`, `carte.rs` | l'état de l'index (marche, pause, pannes) en données, puis à l'écran : ligne du bas, onglet Index |
+| `racines.rs` | l'accueil, les dossiers, le dépôt d'un dossier, ce qui est sauté |
+| `contenus.rs` | l'onglet Lecture : images, sons, langues, modèles, lecteurs à la fois |
+| `systeme.rs` | liens `fouine://`, une seule instance, zone de notification, recherche rapide, notifications |
+| `service.rs` | la mise à jour automatique : le service `fouined` de systemd |
+| `apropos.rs` | l'assistant (MCP), À propos, `--self-test` |
+| `guide.rs` | le guide (`docs/guide.md`, `docs/fr/guide.md`) dans sa fenêtre : F1 |
 
 - **Mise à jour de l'index** : avec `fouined`, l'application ne lit rien elle-même. Dossiers, exclusions,
   passe et arrêt lui sont confiés, et `dossiers::suit` traduit l'état qu'il publie. Sans lui, elle fait
@@ -41,9 +49,38 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   deux fois reste blanche ; un PDF qui ne s'ouvre pas montre le texte de l'index.
 - **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`. La base ne donne
   que la boîte des lignes ; la place des mots y est estimée, à quelques lettres près.
-- **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`).
+- **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`) : apparence,
+  zone de notification, mise à jour à l'ouverture, surligneur. Les réglages de lecture vont dans l'index
+  (`fouine config`) ; une variable d'environnement qui en impose un le grise.
+- **Mise à jour automatique** : la case de l'onglet Index lance `fouine daemon install` ou `uninstall`.
+  Sans elle, l'index n'est mis à jour qu'à la demande, ou à l'ouverture si on l'a demandé.
+- **Une seule Fouine** par index : une seconde passe sa requête ou son lien à la première et s'en va.
+  `fouine-app --quick` ouvre la petite fenêtre de recherche (à lier à une touche du bureau : le
+  portail GlobalShortcuts existe, mais il demanderait à l'ouverture et laisserait une liaison derrière
+  lui) ; `--background` démarre sans fenêtre, comme à la connexion ; `--self-test` vérifie
+  l'installation dans un terminal. Les liens `fouine://` arrivent par `xdg-open` si le paquet déclare
+  `MimeType=x-scheme-handler/fouine;` dans son `.desktop`.
+- **Déposer un dossier** sur la fenêtre : sous un dossier lu, la recherche s'y restreint (filtre de son
+  dossier lu, comme le Swift) ; ailleurs, l'onglet Dossiers demande avant de le lire ; sur cet onglet,
+  il s'ajoute sans question.
+- **Zone de notification** : une icône StatusNotifierItem (D-Bus) qui dit l'état de l'index ; tant
+  qu'elle est là, fermer la fenêtre la cache. Les notifications passent par
+  `org.freedesktop.Notifications` (`gdbus`).
+- **Sans objet sous Linux** : mises à jour intégrées (le paquet s'en charge), installation de la
+  commande et désinstallation (le paquet pose `fouine` et l'enlève ; l'index se supprime à la main,
+  `fouine doctor` dit où il est), Raccourcis d'Apple (`fouine search --json` rend le même service).
 - **Noctalia** : la palette communautaire si c'est elle qui sert, sinon les couleurs que Noctalia
   écrit pour GTK 4, relues à l'ouverture des réglages.
+
+## Langues
+
+Le code écrit l'anglais ; `crates/fouine-app/textes/fr.po` (gettext) le traduit. La langue est celle du
+système, lue comme gettext (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`) ; les nombres suivent la région
+(`LC_NUMERIC`) : « 1 527 » en France même avec une interface anglaise. `LANGUAGE=fr fouine-app` force le
+français. Dans le code : `t!("Settings")`, `t!("Remove {name}?", name = x)`, `tn!(n, "{n} page", "{n} pages")`,
+`cle!("…")` pour une clé rangée dans une table. `cargo test -p fouine-app textes` refuse une clé non traduite,
+une clé morte, un texte affiché sans `t!`, une apostrophe droite ou une espace ordinaire avant « : ; ? ! ».
+Ajouter une langue : son `.po`, une ligne dans `textes.rs`.
 
 ## Voir sans écran
 

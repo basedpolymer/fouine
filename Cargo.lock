@@ -913,6 +913,7 @@ dependencies = [
  "fouine-core",
  "fouine-crawl",
  "fouine-daemon",
+ "fouine-engine",
  "fouine-extract",
  "fouine-index",
  "fouine-names",

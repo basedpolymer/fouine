@@ -1,9 +1,15 @@
 //! Fouine, l'application. `fouine-app [requête]`.
+#[macro_use]
+mod textes;
 mod aide;
+mod apropos;
+mod carte;
 mod code;
+mod contenus;
 mod dossiers;
 mod etat;
 mod export;
+mod guide;
 mod lecture;
 mod markdown;
 mod liste;
@@ -14,9 +20,13 @@ mod ouverture;
 mod illisibles;
 mod page;
 mod pdf;
+mod racines;
 mod recherche;
 mod resultats;
 mod reglages;
+mod sante;
+mod service;
+mod systeme;
 mod surligne;
 mod theme;
 mod transcription;
@@ -34,6 +44,15 @@ fn main() {
     // Les processus lecteurs sont ce même programme.
     if std::env::args_os().nth(1).is_some_and(|a| a == fouine_extract::WORKER_ARG) { fouine_extract::worker_main(); }
     if std::env::args_os().nth(1).is_some_and(|a| a == pdf::DESSIN) { pdf::dessinateur(); }
+    let args = rune::extra_args();
+    if args.first().is_some_and(|a| a == "--self-test") {
+        std::process::exit(apropos::diagnostic(args.get(1).map_or("polymere", String::as_str)).min(1) as i32);
+    }
+    // Une seule Fouine par index : une seconde lui passe sa demande et s'en va.
+    let demande = systeme::demande(args.iter().map(String::as_str));
+    let ecran = !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script"));
+    rune::url_schemes(["fouine"]);
+    if ecran && !rune::single_instance(&systeme::identifiant()) { return }
     let spec = AppSpec {
         fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),
         poll: Some(|s: &mut Etat, t, _| s.horloge(t)),
@@ -42,13 +61,15 @@ fn main() {
     let app = App::new(spec);
     let h = app.handle();
     POIGNEE.with(|p| *p.borrow_mut() = Some(h.clone()));
-    let depart = rune::extra_args().iter().map(|a| a.as_str()).filter(|a| !a.starts_with('-')).collect::<Vec<_>>().join(" ");
-    app.init(move || {
+    let depart = demande.requete.clone();
+    let app = app.init(move || {
         let (a, b, c) = (h.clone(), h.clone(), h.clone());
         let file = pdf::File::default();
         file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
         let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
         let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
         Etat::new(moteur, file, dossiers, &depart)
-    }).app_id("fouine").on_key_capture(Etat::touche).run();
+    }).app_id("fouine").on_key_capture(Etat::touche);
+    let app = systeme::branche(app, &demande, ecran);
+    app.run();
 }

@@ -3,22 +3,28 @@
 //!
 //! Quand `fouined` sert cet index, lui seul y écrit : les ordres lui sont confiés, et un second fil
 //! ([`suit`]) traduit ce qu'il publie. Le démon peut arriver ou partir à tout moment.
-use fouine_core::settings;
+use fouine_core::{Settings, settings};
 use fouine_daemon::protocol::{Added, Client, Failure, Phase, Request, Status};
-use fouine_core::{DocState, DocumentFilter, FouineError, LockRole, Result, RootRecord, Store, volumes};
+use crate::sante::{Recompte, Service, Souci};
+use crate::service;
+use crate::systeme::{self, Action};
+use fouine_core::deeplink::Target;
+use fouine_core::settings::Spec;
+use fouine_core::{DocState, DocumentFilter, FouineError, LockRole, LockStatus, Result, RootRecord, Stats, Store, volumes};
 use fouine_crawl::{Crawler, IgnoreRules, RuleSource, StoredRules, exclusions, policy};
 use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
 use fouine_index::{Event, Options, Pass, Reading};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 pub struct Dossier {
-    pub id: i64, pub nom: String, pub chemin: String, pub docs: i64, pub attente: i64, pub refuses: i64,
+    pub id: i64, pub nom: String, /// Pour l'œil (`~/Livres`) ; `reel`, pour le système.
+    pub chemin: String, pub reel: String, pub docs: i64, pub attente: i64, pub refuses: i64,
     /// Pourquoi il ne se lit pas en ce moment.
-    pub souci: Option<&'static str>,
+    pub souci: Option<Souci>,
     /// Vrai : gardée par Fouine, donc retirable. Faux : écrite dans le `.fouineignore` du dossier.
     pub regles: Vec<(String, bool)>,
 }
@@ -30,13 +36,25 @@ pub enum Etape { Parcours, Lecture, Rangement, /// Un autre programme écrit dan
 pub struct Avancement { pub etape: Etape, pub fait: usize, pub total: usize }
 
 /// Ce que le fil des dossiers raconte à la fenêtre.
-pub enum Annonce { Dossiers(Vec<Dossier>), Avancement(Option<Avancement>),
-    /// `fouined` sert-il cet index ?
-    Demon(bool), /// L'index a changé sans nous.
-    Grandi, Erreur(String) }
+pub enum Annonce { /// Les dossiers, et les réglages écrits dans l'index.
+    Dossiers(Vec<Dossier>, Option<Settings>), Avancement(Option<Avancement>),
+    /// Ce que publie `fouined`, s'il sert cet index.
+    Demon(Option<Box<Status>>), /// L'index a changé sans nous.
+    Grandi, Erreur(String), Index(Box<Comptes>), Lien(Action),
+    /// Ce qu'a répondu un geste sur la mise à jour automatique.
+    Service(Result<bool, String>) }
+
+/// Ce que la carte de l'index montre, relu de temps en temps.
+/// `sans_lecteur` : le modèle qui lit les scans n'est pas installé, la file attend pour rien.
+pub struct Comptes { pub stats: Option<Stats>, pub derniere: Option<f64>, pub verrou: LockStatus, pub libre: Option<u64>, pub service: Service, pub sans_lecteur: bool }
 
 pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le tenir à jour.
-    Veille, Passe, Arret, Ajoute(Vec<PathBuf>), Retire(i64), Exclus(i64, String), Inclus(i64, String) }
+    Veille, Passe, Arret, Ajoute(Vec<PathBuf>), Retire(i64), Exclus(i64, String), Inclus(i64, String),
+    /// Allumer ou éteindre la mise à jour automatique, la relancer.
+    Automatique(bool), Relance, /// Relire les comptes et l'état des dossiers.
+    Recompte, /// Un réglage de l'index.
+    Reglage(&'static Spec, String), /// Chercher le document d'un lien `fouine://`.
+    Lien(String) }
 
 #[derive(Clone)]
 pub struct Dossiers { ordres: Sender<Ordre>, attente: Arc<AtomicUsize> }
@@ -45,11 +63,11 @@ impl Dossiers {
     pub fn demarre(base: PathBuf, envoie: impl Fn(Annonce) + Send + Clone + 'static) -> Self {
         let (ordres, recus) = channel();
         let attente = Arc::new(AtomicUsize::new(0));
-        let demon = Arc::new(AtomicBool::new(false));
+        let (demon, travaille) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let d = Self { ordres, attente: attente.clone() };
-        let (a, b, c, e) = (base.clone(), d.clone(), demon.clone(), envoie.clone());
-        std::thread::Builder::new().name("demon".into()).spawn(move || suit(&a, &b, &c, &e)).expect("fil");
-        let fil = Fil { base, envoie: Box::new(envoie), attente, demon };
+        let (a, b, c, e, f) = (base.clone(), d.clone(), demon.clone(), envoie.clone(), travaille.clone());
+        std::thread::Builder::new().name("demon".into()).spawn(move || suit(&a, &b, &c, &f, &e)).expect("fil");
+        let fil = Fil { base, envoie: Box::new(envoie), attente, demon, travaille };
         std::thread::Builder::new().name("dossiers".into()).spawn(move || fil.tourne(recus)).expect("fil");
         d
     }
@@ -59,7 +77,13 @@ impl Dossiers {
     }
 }
 
-struct Fil { base: PathBuf, envoie: Box<dyn Fn(Annonce) + Send>, attente: Arc<AtomicUsize>, demon: Arc<AtomicBool> }
+struct Fil { base: PathBuf, envoie: Box<dyn Fn(Annonce) + Send>, attente: Arc<AtomicUsize>, demon: Arc<AtomicBool>,
+    /// Une passe tourne, ici ou chez le démon : les comptes se relisent plus souvent.
+    travaille: Arc<AtomicBool> }
+
+/// Un tour de lecture au repos : un dossier débranché, un service tombé, la place qui manque.
+const TOUR: Duration = Duration::from_secs(30);
+fn maintenant() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64()) }
 
 impl Fil {
     fn tourne(&self, recus: Receiver<Ordre>) {
@@ -69,15 +93,48 @@ impl Fil {
             match Store::open(&self.base) { Ok(s) => store = Some(s), Err(e) => return self.dit(&e) }
         }
         self.montre(store.as_ref());
-        if let Some(s) = &store { self.passe(s, true); }
-        for ordre in recus {
+        // Sans service, l'index ne se met à jour au lancement que si on l'a demandé.
+        if let Some(s) = &store && crate::reglages::Preferences::lues().au_lancement { self.passe(s, true); }
+        let mut recompte = Recompte::default();
+        let mut tour = Instant::now() - TOUR;
+        loop {
+            let ordre = match recus.recv_timeout(Duration::from_secs(2)) {
+                Ok(o) => o,
+                Err(RecvTimeoutError::Timeout) => {
+                    // Pendant un travail, au plus toutes les dix secondes ; au repos, un tour de temps en temps.
+                    let travaille = self.travaille.load(Ordering::Relaxed);
+                    if recompte.faut_il(travaille, maintenant()) || tour.elapsed() > TOUR { tour = Instant::now(); self.compte(store.as_ref()); }
+                    continue
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
             self.attente.fetch_sub(1, Ordering::Relaxed);
+            match ordre {
+                Ordre::Automatique(oui) => { let r = if oui { service::allume() } else { service::eteint() }; (self.envoie)(Annonce::Service(r.map(|()| oui))); self.compte(store.as_ref()); continue }
+                Ordre::Relance => { let r = service::relance(); (self.envoie)(Annonce::Service(r.map(|()| true))); self.compte(store.as_ref()); continue }
+                Ordre::Recompte => { self.montre(store.as_ref()); self.compte(store.as_ref()); continue }
+                Ordre::Lien(url) => {
+                    let racines: Vec<PathBuf> = store.as_ref().and_then(|s| s.roots().ok()).unwrap_or_default().iter().filter(|r| r.enabled)
+                        .filter_map(|r| volumes::absolute(&r.vol_uuid, &r.rel_path).ok()).collect();
+                    let a = match &store { Some(s) => lien(s, &url, &racines), None => systeme::action(&url, &|_| None, &|_| None, &racines) };
+                    (self.envoie)(Annonce::Lien(a));
+                    continue
+                }
+                _ => {}
+            }
             if store.is_none() {
                 if !matches!(ordre, Ordre::Ajoute(_)) && !self.base.exists() { continue }
                 match Store::open(&self.base) { Ok(s) => store = Some(s), Err(e) => { self.dit(&e); continue } }
             }
             let s = store.as_ref().expect("ouvert");
             let (encore, discret) = (!matches!(ordre, Ordre::Arret), matches!(ordre, Ordre::Veille));
+            // Une exclusion déjà couverte ne s'ajoute pas ; sinon on dit ce qu'elle retire.
+            if let Ordre::Exclus(id, r) = &ordre && let Some(deja) = deja_exclu(s, *id, r) { (self.envoie)(Annonce::Erreur(deja)); continue }
+            let suite = match &ordre {
+                Ordre::Exclus(id, r) => Some(consequence(s, *id, r)),
+                Ordre::Inclus(..) => Some(t!("What you no longer skip comes back at the next update.").into()),
+                _ => None,
+            };
             let confie = Client::connect(&self.base).map(|mut c| confie(&mut c, s, &ordre));
             match confie {
                 Some(Ok(())) => {}
@@ -85,19 +142,30 @@ impl Fil {
                 Some(Err(f)) if fouine_daemon::is_running(&self.base) => (self.envoie)(Annonce::Erreur(f.message)),
                 _ => if let Err(e) = execute(s, ordre) { self.dit(&e); },
             }
+            if let Some(m) = suite { (self.envoie)(Annonce::Erreur(m)); }
             self.montre(store.as_ref());
+            self.compte(store.as_ref());
             if encore { self.passe(s, discret); }
         }
     }
     fn dit(&self, e: &FouineError) { (self.envoie)(Annonce::Erreur(e.to_string())); }
+    /// Les comptes de l'index, sa place, qui l'écrit, et le service.
+    fn compte(&self, store: Option<&Store>) {
+        let libre = self.base.parent().and_then(fouine_core::disk::free_bytes);
+        let (derniere, _) = store.and_then(|s| s.index_freshness().ok()).unwrap_or((None, 0));
+        (self.envoie)(Annonce::Index(Box::new(Comptes {
+            stats: store.and_then(|s| s.stats().ok()), derniere, verrou: store.map_or(LockStatus::Free, Store::lock_status), libre, service: service::etat(),
+            sans_lecteur: !fouine_engine::models::OCR.installed(&fouine_engine::models::dir()),
+        })));
+    }
     fn montre(&self, store: Option<&Store>) {
-        match store.map_or(Ok(vec![]), liste) { Ok(d) => (self.envoie)(Annonce::Dossiers(d)), Err(e) => self.dit(&e) }
+        match store.map_or(Ok(vec![]), liste) { Ok(d) => (self.envoie)(Annonce::Dossiers(d, store.map(|s| Settings::load(Some(s))))), Err(e) => self.dit(&e) }
     }
 
     /// `discret` : la passe du lancement ne se montre que si elle trouve quelque chose à lire.
     fn passe(&self, store: &Store, discret: bool) {
         if fouine_daemon::is_running(&self.base) { return }
-        let montre = |a| (self.envoie)(Annonce::Avancement(a));
+        let montre = |a: Option<Avancement>| { self.travaille.store(a.is_some(), Ordering::Relaxed); (self.envoie)(Annonce::Avancement(a)) };
         if !discret { montre(Some(Avancement { etape: Etape::Parcours, fait: 0, total: 0 })); }
         let (attente, demon) = (&self.attente, &self.demon);
         // Un démon qui arrive prend la suite : on ne lit jamais à deux.
@@ -138,16 +206,19 @@ fn met_a_jour(store: &Store, stop: &(dyn Fn() -> bool + Sync), raconte: &mut dyn
 const RELANCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 10 } else { 40 });
 
 /// Le fil qui écoute le démon, et guette son retour quand il n'est pas là.
-fn suit(base: &Path, dossiers: &Dossiers, demon: &AtomicBool, envoie: &impl Fn(Annonce)) {
+fn suit(base: &Path, dossiers: &Dossiers, demon: &AtomicBool, travaille: &AtomicBool, envoie: &impl Fn(Annonce)) {
     let mut parti: Option<Instant> = None;
     loop {
         if let Some(mut c) = Client::connect(base) {
             demon.store(true, Ordering::Relaxed);
-            envoie(Annonce::Demon(true));
-            let (mut dernier, mut bilan) = (None, None);
+            let (mut dernier, mut bilan, mut vu) = (None, None, None::<Status>);
             let _ = c.follow::<()>(|s| {
                 let a = avancement(&s);
+                travaille.store(a.is_some(), Ordering::Relaxed);
                 if dernier != Some(a) { dernier = Some(a); envoie(Annonce::Avancement(a)); }
+                // Ce que la carte en montre : la phase, le document, les comptes.
+                let court = |x: &Status| (x.phase, x.detail.clone(), x.done, x.total, x.pass, x.ocr_queue);
+                if vu.as_ref().map(court) != Some(court(&s)) { vu = Some(s.clone()); envoie(Annonce::Demon(Some(Box::new(s.clone())))); }
                 let b = s.reports.last().map(|r| (r.pass, r.finished_at));
                 if bilan != Some(b) {
                     // Une passe finie, ou un démon qu'on découvre : l'index et les dossiers ont pu changer.
@@ -159,7 +230,8 @@ fn suit(base: &Path, dossiers: &Dossiers, demon: &AtomicBool, envoie: &impl Fn(A
                 None
             });
             demon.store(false, Ordering::Relaxed);
-            envoie(Annonce::Demon(false));
+            travaille.store(false, Ordering::Relaxed);
+            envoie(Annonce::Demon(None));
             envoie(Annonce::Avancement(None));
             parti = Some(Instant::now());
         } else if parti.is_some_and(|t| t.elapsed() > RELANCE) {
@@ -190,7 +262,9 @@ fn confie(c: &mut Client, s: &Store, o: &Ordre) -> std::result::Result<(), Failu
         Ok(())
     };
     match o {
-        Ordre::Veille => Ok(()),
+        Ordre::Veille | Ordre::Automatique(_) | Ordre::Relance | Ordre::Recompte | Ordre::Lien(_) => Ok(()),
+        // Le réglage s'écrit dans la base ; le démon le relit aussitôt au lieu d'attendre son tour.
+        Ordre::Reglage(spec, v) => { s.set_setting(spec.key, v)?; c.ask::<serde_json::Value>(&Request::Reload).map(drop) }
         Ordre::Passe => c.ask::<serde_json::Value>(&Request::Index { roots: vec![], crawl: true, extract: true, only: None }).map(drop),
         Ordre::Arret => c.ask::<serde_json::Value>(&Request::Stop).map(drop),
         Ordre::Ajoute(v) => v.iter().try_for_each(|p| c.ask::<Added>(&Request::AddRoot { path: p.clone(), label: None }).map(drop)),
@@ -202,7 +276,8 @@ fn confie(c: &mut Client, s: &Store, o: &Ordre) -> std::result::Result<(), Failu
 
 fn execute(s: &Store, o: Ordre) -> Result<()> {
     match o {
-        Ordre::Veille | Ordre::Passe | Ordre::Arret => Ok(()),
+        Ordre::Veille | Ordre::Passe | Ordre::Arret | Ordre::Automatique(_) | Ordre::Relance | Ordre::Recompte | Ordre::Lien(_) => Ok(()),
+        Ordre::Reglage(spec, v) => s.set_setting(spec.key, &v).map(drop),
         Ordre::Ajoute(v) => v.iter().try_for_each(|p| s.add_root(p, None).map(|_| ())),
         Ordre::Retire(id) => s.remove_root(id),
         Ordre::Exclus(id, r) => regles(s, id, |g| g.add(&r).map_err(FouineError::Usage)),
@@ -223,32 +298,71 @@ fn liste(s: &Store) -> Result<Vec<Dossier>> {
         let compte = |states| s.count_documents(&DocumentFilter { folder: Some(r.label.clone()), states, ..Default::default() });
         let souci = match parcours.probe(&r) {
             Ok(()) => None,
-            Err(FouineError::VolumeNotMounted { .. }) => Some("Son disque n’est pas branché. Ce qui en a été lu se cherche quand même."),
-            Err(_) => Some("Ce dossier a disparu ou ne se laisse pas lire."),
+            Err(FouineError::VolumeNotMounted { .. }) => Some(Souci::Debranche),
+            Err(_) if chemin.as_ref().is_none_or(|c| !c.exists()) => Some(Souci::Introuvable),
+            Err(_) => Some(Souci::Illisible),
         };
         let (gardees, _) = StoredRules::decode(s.ignore_rules_json(r.id)?.as_deref());
         let toutes = IgnoreRules::load(chemin.as_deref().unwrap_or(Path::new("/dev/null")), &gardees);
         Ok(Dossier {
             docs: compte(None)?, attente: compte(Some(vec![DocState::Discovered]))?, refuses: compte(Some(vec![DocState::Failed, DocState::Skipped]))?, souci,
             regles: toutes.entries.iter().map(|e| (e.rule.clone(), e.source == RuleSource::Settings)).collect(),
+            reel: chemin.as_ref().map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
             chemin: chemin.map_or_else(|| r.rel_path.clone(), |p| policy::display(&p)), id: r.id, nom: r.label,
         })
     }).collect()
+}
+
+/// Une règle que les exclusions gardées, ou le `.fouineignore` du dossier, couvrent déjà.
+fn deja_exclu(s: &Store, id: i64, regle: &str) -> Option<String> {
+    let (gardees, _) = StoredRules::decode(s.ignore_rules_json(id).ok()?.as_deref());
+    let sonde = |r: &IgnoreRules| r.matches(regle.trim_end_matches('/'), regle.ends_with('/')).is_some() || r.contains(regle, RuleSource::Settings) || r.contains(regle, RuleSource::File);
+    if gardees.stored(regle).is_some() || sonde(&IgnoreRules::load(Path::new("/dev/null"), &gardees)) { return Some(t!("Fouine already skips this.").into()) }
+    let racine = s.roots().ok()?.into_iter().find(|r| r.id == id)?;
+    let fichier = IgnoreRules::load_file(&volumes::absolute(&racine.vol_uuid, &racine.rel_path).ok()?)?;
+    sonde(&fichier).then(|| t!("The .fouineignore file in this folder already skips this.").into())
+}
+
+/// Ce que la règle va retirer de l'index, dit avant la passe qui le fera.
+fn consequence(s: &Store, id: i64, regle: &str) -> String {
+    let compte = (|| {
+        let racine = s.roots().ok()?.into_iter().find(|r| r.id == id)?;
+        let mut seule = StoredRules::default();
+        seule.add(regle).ok()?;
+        Some(IgnoreRules::load(Path::new("/dev/null"), &seule).count_matching(&s.docs_under_root(id).ok()?, &racine.rel_path))
+    })();
+    match compte {
+        Some(0) => t!("No document in the index is affected. Your files are not touched.").into(),
+        Some(n) => tn!(n, "About {n} document will leave the index at the next update. Your files are not touched.", "About {n} documents will leave the index at the next update. Your files are not touched."),
+        None => t!("Some documents may leave the index at the next update. Your files are not touched.").into(),
+    }
+}
+
+/// Le document d'un lien : par son identifiant, ou par son chemin sur son volume.
+fn lien(s: &Store, url: &str, racines: &[PathBuf]) -> Action {
+    let trouve = |t: &Target| match t {
+        Target::Doc(d) => s.doc_row(*d).ok().flatten().map(|r| r.id),
+        Target::Path(p) => volumes::resolve(Path::new(p)).ok().and_then(|r| s.doc_id(&r.volume.uuid, &r.rel_path).ok().flatten()),
+    };
+    systeme::action(url, &trouve, &|d| s.doc_row(d).ok().flatten().map(|r| r.record.n_pages.max(0) as u32), racines)
 }
 
 /// Le chemin réel d'un dossier permis, ou la raison du refus.
 pub fn permis(p: &Path) -> std::result::Result<PathBuf, String> {
     policy::check(p).map_err(|_| {
         let nom = policy::display(p);
-        if !p.is_dir() { format!("{nom} est introuvable.") }
-        else if exclusions::is_secret_path(p, true) { format!("{nom} contient des clés ou des mots de passe : Fouine ne les lit jamais.") }
-        else if std::fs::read_dir(p).is_err() { format!("{nom} ne se laisse pas lire.") }
-        else { format!("{nom} est un dossier du système, sans documents.") }
+        if !p.is_dir() { t!("{name} cannot be found.", name = nom) }
+        else if exclusions::is_secret_path(p, true) { t!("{name} holds keys or passwords: Fouine never reads them.", name = nom) }
+        else if std::fs::read_dir(p).is_err() { t!("{name} cannot be read.", name = nom) }
+        else { t!("{name} is a system folder, with no documents in it.", name = nom) }
     })
 }
 
 /// Ce qu'on propose au premier lancement, et si c'est coché : les dossiers de documents d'un
 /// bureau, puis le dossier personnel entier.
+/// Rien n'est coché d'office : le Swift ne lisait que ce que l'on avait choisi. À trancher par Mathis.
+const DOCUMENTS_COCHES: bool = false;
+
 pub fn proposes() -> Vec<(PathBuf, bool)> {
     let home = fouine_core::paths::home();
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
@@ -256,7 +370,7 @@ pub fn proposes() -> Vec<(PathBuf, bool)> {
     let mut out: Vec<(PathBuf, bool)> = vec![];
     for (cle, defaut) in [("DOCUMENTS", "Documents"), ("DESKTOP", "Desktop"), ("DOWNLOAD", "Downloads")] {
         let p = dossier_xdg(&noms, cle, &home).unwrap_or_else(|| home.join(defaut));
-        if p != home && p.is_dir() && !out.iter().any(|x| x.0 == p) { out.push((p, cle == "DOCUMENTS")); }
+        if p != home && p.is_dir() && !out.iter().any(|x| x.0 == p) { out.push((p, DOCUMENTS_COCHES && cle == "DOCUMENTS")); }
     }
     out.push((home, false));
     out
