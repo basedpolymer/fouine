@@ -103,7 +103,9 @@ avec le nom que lira un lecteur d'écran (`label`). Le
 presse-papiers est alors en mémoire, « Ouvrir » écrit la commande au lieu de la lancer, et un sélecteur de dossiers se répond par
 `{"type": "file-dialog", "paths": ["/…"]}`. Toujours avec `FOUINE_DB` : la passe du lancement écrit.
 
-Polices sous licence OFL, dans `polices/`.
+Polices sous licence OFL, dans `polices/`. Le zéro d'Atkinson Hyperlegible Next (`interface.ttf`) a perdu sa
+barre : les deux morceaux de son compteur sont réunis en un ovale, pour chaque graisse. L'OFL le permet,
+la police ne réserve pas son nom ; le code garde le zéro barré de la chasse fixe.
 
 ## Mesurer
 
