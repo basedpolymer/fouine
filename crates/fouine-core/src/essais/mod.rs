@@ -15,6 +15,7 @@ mod ocr_layout_storage;
 mod ocr_requeue;
 mod p8_real_vocabulary;
 mod page_label;
+mod page_layout;
 mod path_filter;
 mod query_parser;
 mod source_filter;
