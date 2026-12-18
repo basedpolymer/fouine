@@ -253,10 +253,24 @@ pub struct ReadArgs {
 
 pub fn read(a: ReadArgs) -> Result<()> {
     let store = open_reader()?;
-    if store.doc_row(a.doc_id)?.is_none() {
+    let Some(doc) = store.doc_row(a.doc_id)? else {
         return usage(format!("no document {} in this index — `fouine list` shows what is indexed", a.doc_id));
-    }
-    let page = store.read_page(a.doc_id, a.page, a.max_chars as usize, a.offset, a.context)?;
+    };
+    let mut page = store.read_page(a.doc_id, a.page, a.max_chars as usize, a.offset, a.context)?;
+    if doc.record.ext == "pdf" && store.doc_info(a.doc_id)? == Default::default() { read_printed_numbers(&mut page); }
     if a.json { out::json(&page.json()); } else { say!("{}", out::plain(&page.text())); }
     Ok(())
+}
+
+/// Un PDF lu par le Mac n'a pas ses numéros imprimés dans l'index (ni rien de ce que range la
+/// lecture Rust) : un lecteur les relit dans le fichier, comme le Swift à chaque lecture. Sans
+/// fichier ou sans réponse, la page garde son rang.
+fn read_printed_numbers(r: &mut fouine_core::PageReading) {
+    let Some(path) = r.path.clone() else { return };
+    let pages: Vec<&mut fouine_core::Page> = std::iter::once(&mut r.page).chain(r.context.iter_mut()).collect();
+    if pages.iter().any(|p| p.label.is_some()) { return }
+    let numbers: Vec<u32> = pages.iter().map(|p| p.number).collect();
+    let Ok(readers) = crate::index::this_program().and_then(|me| fouine_extract::WorkerPool::new(&me, 1, Default::default())) else { return };
+    let Ok(labels) = readers.page_labels(&path, &numbers, &|| false) else { return };
+    for p in pages { p.label = labels.iter().find(|l| l.0 == p.number).map(|l| l.1.clone()); }
 }

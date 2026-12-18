@@ -87,6 +87,56 @@ mod tests {
     fn aller_et_retour() {
         for day in (-800_000..800_000).step_by(37) { let (y, m, d) = civil_from_days(day); assert_eq!(days_from_civil(y, m, d), day); }
     }
+
+    // `DocumentDateTests.swift`, mêmes chaînes ; « maintenant » : 2027-01-15.
+    const NOW: i64 = 1_800_000_000 / 86_400;
+    fn civil(raw: &str) -> Option<String> {
+        let (y, m, d) = civil_from_days((parse_at(raw, NOW)? as i64).div_euclid(86_400));
+        Some(format!("{y:04}-{m:02}-{d:02}"))
+    }
+    fn same(cases: &[(&str, &str)]) { for (raw, day) in cases { assert_eq!(civil(raw).as_deref(), Some(*day), "{raw}"); } }
+    fn refused(cases: &[&str]) { for raw in cases { assert_eq!(parse_at(raw, NOW), None, "{raw}"); } }
+
+    #[test]
+    fn iso_8601_dans_ses_quatre_largeurs() {
+        same(&[("2003-04-12", "2003-04-12"), ("2003-04-12T10:30:00Z", "2003-04-12"), ("2003-04-12T23:59:59+02:00", "2003-04-12"),
+               ("2003-04", "2003-04-01"), ("2003", "2003-01-01")]);
+    }
+    #[test]
+    fn date_de_creation_pdf() { same(&[("D:20030412103000+02'00'", "2003-04-12"), ("D:20030412", "2003-04-12"), ("20030412103000", "2003-04-12")]); }
+    #[test]
+    fn en_tete_de_courriel() {
+        same(&[("Sat, 12 Apr 2003 10:30:00 +0200", "2003-04-12"), ("12 Apr 2003 10:30:00 -0700", "2003-04-12"), ("Mon, 3 Jan 94 09:00:00 +0000", "1994-01-03")]);
+    }
+    #[test]
+    fn exif() { same(&[("2003:04:12 10:30:00", "2003-04-12")]); }
+    #[test]
+    fn un_jour_avant_le_mois_est_ambigu() { refused(&["12/04/2003", "04/12/2003", "12.04.2003", "12 avril 2003"]); }
+    #[test]
+    fn les_bornes_ecartent_le_remplissage() {
+        refused(&["D:19000101000000", "1899-12-31", "1900-01-01", "2099-01-01", "2027-01-17"]);
+        same(&[("1900-01-02", "1900-01-02"), ("2027-01-16", "2027-01-16")]);
+    }
+    #[test]
+    fn chaines_mal_formees() {
+        refused(&["", "   ", "unknown", "D:", "0000-00-00", "2003-13-01", "2003-02-30", "2003-04-1", "203-04-12", "٢٠٠٣-٠٤-١٢"]);
+    }
+    #[test]
+    fn midi_utc() {
+        let seconds = parse_at("2003-04-12", NOW).unwrap() as i64;
+        assert_eq!(seconds % 86_400, 43_200);
+        let day = |s: i64| civil_from_days(s.div_euclid(86_400));
+        assert_eq!(day(seconds).0, 2003);
+        assert_eq!((day(seconds + 43_199).2, day(seconds - 43_199).2), (12, 12));
+    }
+    #[test]
+    fn bissextiles_et_siecles() {
+        same(&[("2000-02-29", "2000-02-29")]);
+        refused(&["1900-02-29", "2003-02-29"]);
+    }
+    #[test]
+    fn jour_d_un_instant() { assert_eq!(from_epoch(1_050_148_800), parse("2003-04-12")); }
+
     #[test]
     fn refuse_les_dates_impossibles() {
         for s in ["", "1900-01-01", "0001-01-01", "2024-02-30", "2023-02-29", "2099-01-01", "hier", "2024-3-5", "é2024030", "202é0305"] {

@@ -17,9 +17,7 @@ pub(crate) fn expand(c: &Connection, term: &str, cap: usize, max: usize) -> Resu
     let term = text::fold(term);
     if text::char_count(&term) < MIN_LENGTH { return Ok(if term.is_empty() { vec![] } else { vec![(0, term)] }) }
     let source: Vec<char> = term.chars().collect();
-    // À deux fautes près, l'une des deux moitiés est presque toujours intacte.
-    let cut = term.char_indices().nth(source.len().div_ceil(2)).unwrap().0;
-    let (head, tail) = term.split_at(cut);
+    let (head, tail) = halves(&term);
     let (lo, hi) = (source.len().saturating_sub(max) as i64, (source.len() + max) as i64);
     let mut found: Vec<String> = Vec::new();
     if let Some(upper) = after(head) {
@@ -40,8 +38,15 @@ pub(crate) fn expand(c: &Connection, term: &str, cap: usize, max: usize) -> Resu
     Ok(scored)
 }
 
+/// À deux fautes près, l'une des deux moitiés est presque toujours intacte : la tête, coupée à
+/// ⌈n/2⌉, se cherche par ordre alphabétique, la queue par trigrammes (donc trois lettres au moins).
+pub(crate) fn halves(term: &str) -> (&str, &str) {
+    let cut = term.char_indices().nth(text::char_count(term).div_ceil(2)).map_or(term.len(), |c| c.0);
+    term.split_at(cut)
+}
+
 /// Le premier préfixe qui suit tous les mots commençant par `head`.
-fn after(head: &str) -> Option<String> {
+pub(crate) fn after(head: &str) -> Option<String> {
     let mut chars: Vec<char> = head.chars().collect();
     while let Some(last) = chars.pop() {
         if let Some(next) = (last..=char::MAX).nth(1) { chars.push(next); return Some(chars.into_iter().collect()) }

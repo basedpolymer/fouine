@@ -9,7 +9,7 @@ pub mod grouping;
 pub mod morphology;
 pub mod parser;
 pub mod place;
-mod search;
+pub(crate) mod search;
 pub mod toc;
 
 use crate::{DocumentListing, PageSource, schema};

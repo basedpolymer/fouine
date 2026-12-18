@@ -269,3 +269,38 @@ fn les_licences_sans_index() {
     assert!(full.contains("FOUINE SOURCE-AVAILABLE LICENCE") && full.contains("| serde_json |") && full.contains("Permission is hereby granted"));
     assert!(!b.db().exists());
 }
+
+/// Trois pages sans texte, dont deux préliminaires en chiffres romains (`PageLabelTests.swift`).
+fn labelled_pdf() -> String {
+    let objects = ["<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [ 0 << /S /r >> 2 << /S /D /St 1 >> ] >> >>",
+                   "<< /Type /Pages /Kids [ 3 0 R 4 0 R 5 0 R ] /Count 3 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 200 200 ] >>",
+                   "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 200 200 ] >>", "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 200 200 ] >>"];
+    let (mut out, mut offsets) = (String::from("%PDF-1.4\n"), Vec::new());
+    for (i, o) in objects.iter().enumerate() { offsets.push(out.len()); out.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1)); }
+    let start = out.len();
+    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    for o in offsets { out.push_str(&format!("{o:010} 00000 n \n")); }
+    out + &format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1)
+}
+
+#[test]
+fn numero_imprime_d_un_index_venu_du_mac() {
+    let b = Bench::new();
+    b.put("Livres/livre.pdf", &labelled_pdf());
+    b.ok(&["root", "add", b.home().join("Livres").to_str().unwrap()]);
+    b.ok(&["index"]);
+    let id = b.json(&["list", "--json"])["documents"][0]["doc_id"].as_i64().unwrap();
+    let label = |page: &str| b.json(&["read", &id.to_string(), page, "--json"])["page_label"].clone();
+    assert_eq!(label("1"), "i", "rangé par la lecture Rust");
+    // Un index du Mac : ni numéros imprimés ni rien de ce que la lecture Rust range.
+    let store = fouine_core::Store::open(&b.db()).unwrap();
+    store.store_extraction(id, &fouine_core::Extraction { page_count: 3, ..Default::default() }, 0).unwrap();
+    drop(store);
+    assert_eq!((label("1"), label("3")), ("i".into(), "1".into()), "relus dans le fichier");
+    let v = b.json(&["read", &id.to_string(), "2", "--context", "1", "--json"]);
+    assert_eq!((&v["page_label"], &v["context"][0]["page_label"], &v["context"][1]["page_label"]), (&"ii".into(), &"i".into(), &"1".into()));
+    let text = b.ok(&["read", &id.to_string(), "2"]);
+    assert!(text.starts_with(&format!("[{id}] livre.pdf · p.2/3 · printed \"ii\"")), "{text}");
+    fs::remove_file(b.home().join("Livres/livre.pdf")).unwrap();
+    assert!(b.json(&["read", &id.to_string(), "1", "--json"]).get("page_label").is_none(), "sans fichier, le rang");
+}

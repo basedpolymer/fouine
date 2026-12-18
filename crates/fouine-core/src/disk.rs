@@ -10,6 +10,11 @@ pub fn free_bytes(dir: &Path) -> Option<u64> {
     rustix::fs::statvfs(dir).ok().map(|s| s.f_bavail * s.f_frsize)
 }
 
+/// L'objet `disk_space` de `status`, `doctor` et du serveur MCP ; `null` quand le volume ne répond pas.
+pub fn json(free: Option<u64>) -> serde_json::Value {
+    free.map_or(serde_json::Value::Null, |f| serde_json::json!({"free_bytes": f, "level": level(f)}))
+}
+
 pub fn level(free: u64) -> Level {
     match free { 0..1_000_000_000 => Level::Tight, 1_000_000_000..5_000_000_000 => Level::Low, _ => Level::Ok }
 }

@@ -101,6 +101,20 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Ajouts : `--names`, `page_label`, `chapter` et `copies` dans `search --json`, ligne `names` de
   `status`, compte `waiting` et `transcript`. Les clés `spotlight.*` et `sources.*` n'existent
   pas (macOS).
+- Une racine se juge à ce qu'elle se laisse lister ; aucun fichier n'est ouvert (le premier venu
+  peut être un secret). Le Swift lisait un octet du premier fichier parce que TCC laisse lister
+  `~/Documents` et en refuse les fichiers ; sous Linux, un fichier refusé se signale à son tour
+  pendant le parcours. Le motif est la phrase anglaise (`READ_DENIED`, `ROOT_MISSING`), pas un
+  jeton à relire ; le conseil TCC qui suivait un refus est sans objet.
+- Les phrases d'erreur sont celles d'`IndexText` (verrou occupé, volume absent, budget, format,
+  taille, extraction), sauf `Ocr`, sans le préfixe « OCR: » : la variante porte aussi les modèles
+  et les moteurs. Le verrou occupé est déjà la phrase, sans jeton `fouine-lock-busy` : le
+  détenteur se relit par la sonde du verrou.
+- Un `.db` recopié seul, sans `-wal` ni `-shm`, s'ouvre en lecture sous Linux (le Swift le
+  refusait avec le code 3, faute de pouvoir l'ouvrir) : SQLite crée alors `-shm` à côté de la
+  copie. La phrase « made without its -wal and -shm » reste pour une copie que SQLite refuse.
+- Les essais Swift de `Tests/FouineCoreTests` sont portés dans `fouine-core/src/essais`, un module
+  par fichier, mêmes données et mêmes attentes ; un écart voulu y est dit en tête de l'essai.
 
 ## Assistant (`fouine mcp`)
 

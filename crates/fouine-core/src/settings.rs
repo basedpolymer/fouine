@@ -137,7 +137,7 @@ pub struct Settings { rows: HashMap<String, String>, env: HashMap<&'static str, 
 impl Settings {
     /// Sans index, ou si la base est illisible : l'environnement et les défauts suffisent.
     pub fn load(store: Option<&Store>) -> Self {
-        let env = ALL.iter().filter_map(|s| Some((s.env, std::env::var(s.env).ok().filter(|v| !v.is_empty())?))).collect();
+        let env = ALL.iter().filter_map(|s| Some((s.env, std::env::var(s.env).ok()?))).collect();
         match store.map(Store::settings_rows) {
             None => Self::new(HashMap::new(), env),
             Some(Ok(rows)) => Self::new(rows, env),
@@ -149,7 +149,9 @@ impl Settings {
         }
     }
 
-    fn new(rows: HashMap<String, String>, env: HashMap<&'static str, String>) -> Self {
+    /// Une variable vide ne compte pas : `FOUINE_AGENT_JOBS=` ne doit pas masquer la base.
+    pub(crate) fn new(rows: HashMap<String, String>, mut env: HashMap<&'static str, String>) -> Self {
+        env.retain(|_, v| !v.is_empty());
         let mut warnings = Vec::new();
         for s in ALL {
             if let Some(raw) = rows.get(s.key).filter(|r| s.normalize(r).is_err()) {

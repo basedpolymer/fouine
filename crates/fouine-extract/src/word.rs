@@ -141,7 +141,8 @@ mod tests {
     #[test]
     fn mal_nommes() {
         assert_eq!(extract("a.doc", b"{\\rtf1 bonjour}").unwrap().pages[0].text, "bonjour");
-        assert!(extract("a.doc", b"<html><img src=http://exemple.fr></html>").unwrap_err().to_string().starts_with("unrecognised format"));
+        assert!(matches!(extract("a.doc", b"<html><img src=http://exemple.fr></html>"),
+                         Err(fouine_core::FouineError::Extraction(m)) if m.starts_with("unrecognised format")));
         assert!(extract("a.rtf", b"").is_err());
     }
 }
