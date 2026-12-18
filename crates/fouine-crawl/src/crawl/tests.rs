@@ -244,18 +244,21 @@ fn les_liens_ne_se_suivent_pas() {
 #[test]
 fn un_format_appris_est_relu() {
     let b = Bench::new();
-    for f in ["D/a.txt", "D/b.txt", "D/c.txt", "D/d.txt"] { b.put(f); }
+    for f in ["D/a.txt", "D/b.txt", "D/c.txt", "D/d.txt", "D/e.txt", "D/f.txt"] { b.put(f); }
     let root = b.root("D");
     b.crawl();
     let ids: Vec<_> = b.docs(root).iter().map(|d| d.id).collect();
     b.store.set_doc_state(ids[0], DocState::Skipped, Some("unsupported format: txt")).unwrap();
     b.store.set_doc_state(ids[1], DocState::Skipped, Some("PDF is encrypted")).unwrap();
     // Un outil installé depuis : relu ; toujours absent : laissé.
-    b.store.set_doc_state(ids[2], DocState::Skipped, Some(&fouine_core::tool::missing("sh"))).unwrap();
+    b.store.set_doc_state(ids[2], DocState::Skipped, Some(&format!("djvu: no text layer, and {}", fouine_core::tool::missing("sh")))).unwrap();
     b.store.set_doc_state(ids[3], DocState::Skipped, Some(&fouine_core::tool::missing("aucun-outil"))).unwrap();
-    assert_eq!(b.crawl().updated, 2);
+    // Lu à moitié : les pages sans texte attendaient l'outil.
+    b.store.set_doc_state(ids[4], DocState::Extracted, Some(&format!("2 page(s) without text not read: {}", fouine_core::tool::missing("sh")))).unwrap();
+    b.store.set_doc_state(ids[5], DocState::Extracted, Some(&format!("2 page(s) without text not read: {}", fouine_core::tool::missing("aucun-outil")))).unwrap();
+    assert_eq!(b.crawl().updated, 3);
     assert_eq!(b.docs(root).iter().map(|d| d.record.state).collect::<Vec<_>>(),
-               [DocState::Discovered, DocState::Skipped, DocState::Discovered, DocState::Skipped]);
+               [DocState::Discovered, DocState::Skipped, DocState::Discovered, DocState::Skipped, DocState::Discovered, DocState::Extracted]);
 }
 
 #[test]
@@ -591,8 +594,13 @@ fn compter_deux_mille_documents_est_immediat() {
         ext: if n % 2 == 0 { "pdf" } else { "md" }.into(), top_folder: "D".into(), size: 1, mtime: 1.0, n_pages: 0,
         state: DocState::Extracted, ocr_state: OcrState::NotNeeded, lang: None, err: None, inode: 0, doc_date: None } }).collect();
     let rules = IgnoreRules::parse("Sante/\n*.md\n");
-    let started = std::time::Instant::now();
+    // Le meilleur de cinq : une machine chargée par d'autres ne dit rien du calcul.
+    let fastest = (0..5).map(|_| {
+        let started = std::time::Instant::now();
+        rules.count_matching(&rows, "home/a/D");
+        started.elapsed()
+    }).min().unwrap();
+    assert!(fastest < std::time::Duration::from_millis(50), "{fastest:?}");
     let n = rules.count_matching(&rows, "home/a/D");
-    assert!(started.elapsed() < std::time::Duration::from_millis(50), "{:?}", started.elapsed());
     assert_eq!(n, 667 + 1_000 - 333, "Santé, plus les .md, sans compter deux fois les .md de Santé");
 }
