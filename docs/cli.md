@@ -1217,8 +1217,11 @@ Run it first when in doubt. It returns:
 - the background service `fouined` ([`demon.md`](demon.md)): `running` with
   what it does, `installed, not running`, or `not installed`, with the command
   to type, and the last line it wrote in the journal (`journalctl --user -u
-  fouined`). In JSON: `background_agent`, with `registered`, `status`
-  (`running`, `not_running`, `not_registered`), `guidance` and `log_last_line`
+  fouined`). When it is not running and its last report in the index is more
+  than an hour old, the line says for how long it has been silent: `— has not
+  run since 2026-09-05T23:13:07+02:00 (3 d 10 h)`. In JSON: `background_agent`,
+  with `registered`, `status` (`running`, `not_running`, `not_registered`),
+  `guidance`, `last_run` and `idle_seconds` when silent, and `log_last_line`
   (always present, `null` with no journal). None of this sets `ok` to `false`:
   a computer where the service is off is not broken;
 - for each folder: mounted or not, and the effective read of a file. It

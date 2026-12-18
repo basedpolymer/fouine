@@ -74,8 +74,7 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - `status --unreadable --json` rend tous les documents non lus (le Swift s'arrêtait à 500, alors
   que son texte promettait la liste entière).
 - `doctor` : une racine désactivée n'est pas une panne (sortie 0) ; l'agent est `fouined` sous
-  systemd, et son journal celui de `journalctl --user -u fouined`. Pas d'idée de « silence depuis
-  N jours » : fouined n'écrit pas `agent_status`.
+  systemd, et son journal celui de `journalctl --user -u fouined`.
 - `config set ocr.languages` refuse un code dont la langue n'est pas ISO 639-1 (le Swift
   demandait à Vision ce que la machine lit).
 - `extract.jobs` plafonne à 4 comme `JobsCap`, avec des processus lecteurs (2 Go chacun au plus).

@@ -159,11 +159,22 @@ impl Background {
             _ => None,
         }
     }
-    fn line(&self) -> String {
-        match &self.state {
-            Some(s) => format!("running — {}", daemon::line(s)),
-            None => format!("{} — {}", if self.installed { "installed, not running" } else { "not installed" }, self.guidance().unwrap_or_default()),
-        }
+    fn line(&self, stored: Option<&AgentStatus>) -> String {
+        let Some(s) = &self.state else {
+            let mut out = format!("{} — {}", if self.installed { "installed, not running" } else { "not installed" }, self.guidance().unwrap_or_default());
+            if let Some((since, _, idle)) = self.idle(stored) { out += &format!(" — has not run since {since} ({idle})"); }
+            return out
+        };
+        format!("running — {}", daemon::line(s))
+    }
+    /// Ce que la base sait et que systemd ne dit pas : depuis quand l'index n'a rien avalé. Sous
+    /// une heure, le silence ne veut rien dire.
+    fn idle(&self, stored: Option<&AgentStatus>) -> Option<(String, i64, String)> {
+        let at = stored?.updated_at.filter(|_| self.state.is_none())?;
+        let seconds = (jiff::Timestamp::now().as_second() - at.as_second()).max(0);
+        if seconds < 3600 { return None }
+        let since = at.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
+        Some((since, seconds, duration(seconds)))
     }
     fn json(&self, stored: Option<&AgentStatus>) -> Value {
         let mut out = json!({"registered": self.installed, "status": self.status(), "log_last_line": self.log});
@@ -175,8 +186,15 @@ impl Background {
         if let Some(g) = self.guidance() { out["guidance"] = g.into(); }
         // Ce qu'un service a laissé en base (un index venu du Mac, surtout) : depuis quand il se tait.
         if let Some(age) = stored.and_then(AgentStatus::age) { out["last_report_seconds"] = (age as i64).into(); }
+        if let Some((since, seconds, _)) = self.idle(stored) { (out["last_run"], out["idle_seconds"]) = (since.into(), seconds.into()); }
         out
     }
+}
+
+/// « 3 d 10 h », « 5 h 12 min », « 75 min » : deux unités au plus.
+fn duration(seconds: i64) -> String {
+    let (d, h, m) = (seconds / 86_400, seconds % 86_400 / 3_600, seconds % 3_600 / 60);
+    if d > 0 { format!("{d} d {h} h") } else if h > 0 { format!("{h} h {m} min") } else { format!("{m} min") }
 }
 
 /// La dernière ligne de fouined dans le journal : le seul endroit où un incident se voit.
@@ -246,7 +264,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
         }
         say!("scans          : {}", recognizer("fouine-ocr", models::OCR.installed(&models::dir())));
         say!("speech         : {}", recognizer("fouine-speech", models::speech(&models::dir(), true).is_some()));
-        say!("background agent : {}", background.line());
+        say!("background agent : {}", background.line(stored.as_ref()));
         if let Some(l) = &background.log { say!("log            : {l}"); }
         if reports.is_empty() { say!("no root registered"); }
         for r in &reports {
@@ -278,3 +296,19 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
 }
 
 const PERMISSION_GUIDANCE: &str = "give your user the right to read this folder (`ls -ld` on it shows who may)";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn silence_du_service() {
+        assert_eq!([60, 75 * 60, 5 * 3600 + 12 * 60, 3 * 86_400 + 10 * 3600 + 59].map(duration), ["1 min", "1 h 15 min", "5 h 12 min", "3 d 10 h"]);
+        let off = Background { state: None, installed: true, log: None };
+        let old = AgentStatus { updated_at: Some(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(80)), ..AgentStatus::new(AgentPhase::Stopped, "") };
+        assert!(off.line(Some(&old)).contains("has not run since ") && off.line(Some(&old)).ends_with("(3 d 8 h)"));
+        let recent = AgentStatus { updated_at: Some(jiff::Timestamp::now()), ..old.clone() };
+        assert!(off.idle(Some(&recent)).is_none() && off.idle(None).is_none());
+        let json = off.json(Some(&old));
+        assert!(json["idle_seconds"].as_i64() > Some(80 * 3600 - 5) && json["last_run"].is_string() && json["log_last_line"].is_null());
+    }
+}
