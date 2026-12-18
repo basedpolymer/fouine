@@ -48,9 +48,10 @@ fn tranche(generation: u64) -> Tranche {
 fn document() -> Doc {
     Doc { id: 1, titre: LONG.into(), ext: "md".into(), chemin: None, n: 12, touches: vec![3, 7], formes: Default::default(), etiquettes: HashMap::new(),
           chapitres: (1..=3).map(|i| Chapter { title: format!("{i}. {LONG}"), level: 1, page: i * 3 }).collect(),
-          reference: Default::default(), duree: false, premiere: 1, pourquoi: Some(LONG.into()), illisible: None, dossier: LONG.into(), date: Some(1.6e9),
+          reference: Default::default(), duree: false, premiere: 1, pourquoi: Some((3, LONG.into())), illisible: None, dossier: LONG.into(), date: Some(1.6e9),
           anki: None, densite: HashMap::new(),
-          contenu: Contenu::Texte { pages: (1..=12).map(|p| (p, Arc::from(format!("{LONG}\n\n{LONG}")))).collect(), mise: Mise::Paragraphes } }
+          // Une suite sans espace (une clé, un encodage) se coupe à la largeur de la page (le Swift : TextSoftBreaks).
+          contenu: Contenu::Texte { pages: (1..=12).map(|p| (p, Arc::from(format!("{LONG}\n\n{}\n\n{LONG}", "x7Qz".repeat(400))))).collect(), mise: Mise::Paragraphes } }
 }
 
 fn fenetre(dir: &Path, taille: (f32, f32)) -> Runtime<Etat> {
@@ -155,4 +156,37 @@ fn le_champ_vide_la_page_ne_surligne_plus_rien() {
         assert!(doc.formes.dans(LONG).is_empty() && doc.touches.is_empty() && doc.densite.is_empty());
         assert!(s.lect.feuilles.values().all(|f| f.marques.is_empty()));
     });
+}
+
+/// Le Swift : AboutCredits. À propos dit la licence telle qu'elle est (pas une licence libre), où
+/// restent les documents, et mène à la licence, aux composants tiers et au code source public.
+#[test]
+fn a_propos_dit_la_licence_et_mene_au_code() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    rt.update(|s, _| { s.bascule(crate::etat::Panneau::Reglages); s.reg.onglet = crate::reglages::Onglet::Apropos; });
+    for i in 0..4 { rt.frame(1. + f64::from(i) / 60.); }
+    let textes: String = rt.elements().iter().filter_map(|x| x.text.clone()).collect::<Vec<_>>().join("\n");
+    for x in [t!("Fouine reads your documents on this computer and nothing leaves it."), t!("Read the licence"), t!("Third-party components"), t!("Source code")] {
+        assert!(textes.contains(x), "{x}");
+    }
+    assert!(textes.contains(t!("Source-available licence: you may read, build and modify Fouine for your own use, or to propose a contribution. You may not redistribute it.")));
+    assert!(!textes.contains("AGPL") && !textes.contains("GPL"));
+    for cle in ["licence", "source"] { rect(&rt, cle); }
+    assert_eq!(crate::apropos::SOURCE, "https://github.com/basedpolymer/fouine");
+}
+
+/// La phrase « trouvé parce que » vaut pour sa page : ailleurs dans le document, elle se tait (le
+/// Swift : HitExplanation) ; sur sa page, le lecteur d'écran l'entend avec la ligne.
+#[test]
+fn la_phrase_du_pourquoi_ne_parle_que_de_sa_page() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    let ligne = |rt: &Runtime<Etat>| rt.elements().into_iter().find(|x| x.key.as_deref() == Some("g1")).and_then(|x| x.label).unwrap();
+    assert!(rt.elements().iter().any(|x| x.key.as_deref() == Some("pourquoi")));
+    assert!(ligne(&rt).ends_with(&format!(". {LONG}")), "{}", ligne(&rt));
+    rt.update(|s, _| s.lect.page = 7);
+    for i in 0..3 { rt.frame(1. + f64::from(i) / 60.); }
+    assert!(!rt.elements().iter().any(|x| x.key.as_deref() == Some("pourquoi")));
+    assert!(!ligne(&rt).contains(&format!(". {LONG}")));
 }

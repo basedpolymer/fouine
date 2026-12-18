@@ -419,7 +419,18 @@ mod tests {
         let s = Store::open(&d.path().join("fouine.db")).unwrap();
         execute(&s, Ordre::Ajoute(vec![cours])).unwrap();
         let id = liste(&s).unwrap()[0].id;
+        // Avant la règle, ce qu'elle retirera ; après, qu'elle est déjà là (ou dans le fichier du dossier).
+        let r = s.roots().unwrap()[0].clone();
+        for (i, nom) in ["a.log", "b.log", "c.txt"].iter().enumerate() {
+            s.upsert_doc(&fouine_core::DocRecord { vol_uuid: r.vol_uuid.clone(), rel_path: format!("{}/{nom}", r.rel_path), ext: nom[2..].into(), top_folder: "Cours".into(),
+                size: 1, mtime: i as f64, n_pages: 1, state: fouine_core::DocState::Extracted, ocr_state: fouine_core::OcrState::NotNeeded, lang: None, err: None, inode: 0, doc_date: None }).unwrap();
+        }
+        assert_eq!(consequence(&s, id, "*.log"), tn!(2, "About {n} document will leave the index at the next update. Your files are not touched.", "About {n} documents will leave the index at the next update. Your files are not touched."));
+        assert_eq!(consequence(&s, id, "*.zzz"), t!("No document in the index is affected. Your files are not touched."));
+        assert_eq!(deja_exclu(&s, id, "*.log"), None);
         execute(&s, Ordre::Exclus(id, "*.log".into())).unwrap();
+        assert_eq!(deja_exclu(&s, id, "*.log").as_deref(), Some(t!("Fouine already skips this.")));
+        assert_eq!(deja_exclu(&s, id, "vieux/").as_deref(), Some(t!("The .fouineignore file in this folder already skips this.")));
         assert!(execute(&s, Ordre::Exclus(id, "!x".into())).is_err());
         assert_eq!(liste(&s).unwrap()[0].regles, [("vieux/".into(), false), ("*.log".into(), true)]);
         execute(&s, Ordre::Inclus(id, "*.log".into())).unwrap();

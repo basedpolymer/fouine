@@ -126,7 +126,12 @@ impl Etat {
 
     // La portée
 
-    pub fn dans_document(&mut self, id: i64, nom: String) { self.rech.portee = Portee::Document(id, nom); self.relance(); }
+    /// Déjà limitée à ce document, la recherche ne repart pas.
+    pub fn dans_document(&mut self, id: i64, nom: String) {
+        if matches!(&self.rech.portee, Portee::Document(d, _) if *d == id) { return }
+        self.rech.portee = Portee::Document(id, nom);
+        self.relance();
+    }
     pub fn dans_resultats(&mut self, tx: &mut Tx) {
         let ids: Vec<i64> = self.rech.reponse.groupes.iter().map(|g| g.doc).collect();
         if ids.is_empty() { return }

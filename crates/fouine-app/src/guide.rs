@@ -31,6 +31,15 @@ fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
 mod tests {
     use super::*;
 
+    /// Le Swift : GuideLocator. Le guide suit la langue de l'interface, l'anglais sinon ; livré dans
+    /// le programme, il ne peut pas manquer. Il n'a aucun lien qui mènerait hors de sa fenêtre.
+    #[test]
+    fn le_guide_suit_la_langue_et_ne_mene_nulle_part_ailleurs() {
+        assert_eq!(source(Langue::Francais), FR);
+        assert_eq!(source(Langue::Anglais), EN);
+        for g in [EN, FR] { assert!(!g.contains("](") && !g.contains("<a "), "un lien dans le guide"); }
+    }
+
     #[test]
     fn les_deux_guides_ont_les_memes_parties() {
         // Une partie ajoutée d'un côté s'ajoute de l'autre.

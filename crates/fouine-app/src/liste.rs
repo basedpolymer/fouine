@@ -218,7 +218,9 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
         if c.est_geste() {
             long = true;
             let titre = g.titre.clone();
-            lien(format!("tout{id}"), nom, t).focusable(arret).help(c.aide()).on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
+            // Le lecteur d'écran entend le geste et le document, pas deux nombres.
+            lien(format!("tout{id}"), nom, t).label(t!("See all the pages of {name}", name = titre)).focusable(arret).help(c.aide())
+                .on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
         } else { mot(nom, theme::PETIT, t.doux).help(c.aide()) }
     };
     // La page d'abord, le chapitre ensuite : c'est lui que la troncature mange, pas le numéro.
@@ -235,8 +237,11 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
     }
     let origine = (!s.rech.reponse.vide).then(|| crate::resultats::origine(fouine_core::query::place::source_label(g.source)));
     // Le nom dit d'un coup la ligne entière ; Rune n'a pas de « valeur » où mettre l'extrait.
-    let dit = if g.extrait.is_empty() { crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance) }
-        else { format!("{}, {}", crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance), crate::aide::extrait_dit(&g.extrait)) };
+    let pourquoi = s.lect.doc.as_ref().filter(|_| ici).and_then(|d| d.pourquoi.clone()).filter(|p| p.0 == s.lect.page).map(|p| p.1);
+    let mut dit = crate::aide::ligne_dite(&g.titre, &g.lieu, origine, g.distance);
+    if !g.extrait.is_empty() { dit = format!("{dit}, {}", crate::aide::extrait_dit(&g.extrait)); }
+    // Le lecteur d'écran entend pourquoi la page est là, avec son extrait.
+    if let Some(p) = &pourquoi { dit = format!("{dit}. {p}"); }
     let mut e = rang(format!("g{id}"), ici, t).label(if s.rech.reponse.vide { crate::aide::a_voix_haute(&format!("{}, {}", g.titre, g.lieu)) } else { dit })
         .on_press(move |s: &mut Etat| s.choisit(id, Some(page))).focusable(arret)
         .child(mot(g.titre.clone(), theme::FORT, t.encre).max_lines(2).w_full())
@@ -245,7 +250,7 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
     if !g.extrait.is_empty() {
         e = e.child(mot(g.extrait.clone(), theme::EXTRAIT, t.encre).max_lines(2).w_full().pt(2.).text_highlights(marques(&g.marques, t.surligneur, Some(t.sur))));
     }
-    if ici && let Some(p) = s.lect.doc.as_ref().and_then(|d| d.pourquoi.clone()) {
+    if let Some(p) = pourquoi {
         e = e.child(mot(p, theme::PETIT, t.doux).key("pourquoi").wrap().w_full().pt(2.));
     }
     if g.copies.is_empty() { return e }

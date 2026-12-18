@@ -1784,3 +1784,26 @@ msgstr "Ouvrir dans Anki"
 
 msgid "Opens Anki, where this deck comes from"
 msgstr "Ouvre Anki, d’où vient ce paquet"
+
+# racines.rs, liste.rs, page.rs : ce que dit un lecteur d'écran
+
+msgid "read"
+msgstr "lu"
+
+msgid "disk not plugged in"
+msgstr "disque débranché"
+
+msgid "folder gone"
+msgstr "dossier disparu"
+
+msgid "reading refused"
+msgstr "lecture refusée"
+
+msgid "Folder {name}"
+msgstr "Dossier {name}"
+
+msgid "See all the pages of {name}"
+msgstr "Voir toutes les pages de {name}"
+
+msgid "Opens the document in its application (Ctrl O)"
+msgstr "Ouvre le document dans son application (Ctrl O)"

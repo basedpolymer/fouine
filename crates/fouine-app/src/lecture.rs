@@ -38,6 +38,8 @@ impl Feuille {
 }
 /// Formats dont les pages sont celles de leur application.
 const PAGINES: [&str; 6] = ["pdf", "ai", "djvu", "cbz", "cbr", "cb7"];
+/// Son application sait l'ouvrir à une page : les nôtres, pour un texte, ne sont pas les siennes.
+pub fn pagine(ext: &str) -> bool { PAGINES.contains(&ext.to_lowercase().as_str()) }
 /// Le seuil de caractères sous lequel la lecture envoie une page à la reconnaissance.
 const SCAN: usize = 100;
 
@@ -376,7 +378,7 @@ impl Etat {
         match self.lect.doc.as_ref().map(|d| d.chemin.clone()) {
             Some(Some(c)) => {
                 // Les pages d'un texte sont les nôtres : son application ne les connaît pas.
-                let pages = c.extension().and_then(|e| e.to_str()).is_some_and(|e| PAGINES.contains(&e.to_lowercase().as_str()));
+                let pages = c.extension().and_then(|e| e.to_str()).is_some_and(pagine);
                 self.moteur.dehors(Dehors { page: pages.then_some(self.lect.page), chemin: c, dossier: false, programme: false, temps: None });
             }
             Some(None) => self.dire(t!("The file is not there: is its disk plugged in?").into(), tx),
@@ -426,6 +428,17 @@ fn phrase(page: &str, r: Range<usize>, coupee: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Le Swift : ExternalOpen. Seul un document paginé s'ouvre « à cette page » ; le chemin passe
+    /// tel quel, un dièse dans le nom ne devient pas une ancre.
+    #[test]
+    fn seul_un_document_pagine_s_ouvre_a_la_page() {
+        assert!(super::pagine("pdf") && super::pagine("PDF") && super::pagine("djvu"));
+        assert!(!super::pagine("md") && !super::pagine("docx") && !super::pagine("m4a"));
+        let url = fouine_core::open::file_url(std::path::Path::new("/d/Cours n°2 d'été #1.pdf"));
+        assert_eq!(url, "file:///d/Cours%20n%C2%B02%20d%27%C3%A9t%C3%A9%20%231.pdf");
+        assert!(!url.contains('#'));
+    }
+
     #[test]
     fn la_phrase_du_mot() {
         let p = "Un début. La valeur 3.14 de la\ndiffusion est connue. La suite";

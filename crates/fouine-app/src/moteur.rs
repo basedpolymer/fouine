@@ -27,8 +27,8 @@ pub struct Doc {
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
     /// La première page transcrite : celle des balises, s'il y en a une, la précède.
     pub premiere: u32,
-    /// Pourquoi la page ouverte est dans la liste.
-    pub pourquoi: Option<String>,
+    /// Pourquoi cette page est dans la liste : ailleurs dans le document, la phrase ne vaut plus.
+    pub pourquoi: Option<(u32, String)>,
     /// Pas encore lu, ou pourquoi Fouine n'a pas pu le lire.
     pub illisible: Option<String>,
     /// Le dossier du document, tel qu'on l'écrit, et sa date à lui (celle qu'il porte, pas celle du
@@ -328,7 +328,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     Ok((Doc {
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
-        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?,
+        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?.map(|p| (page, p)),
         illisible: crate::resultats::etat(d.state, d.err.as_deref()), densite: HashMap::new(),
         dossier: d.rel_path.rsplit_once('/').map_or_else(String::new, |x| x.0.to_owned()), date: d.doc_date,
         anki: chemin.as_deref().and_then(|c| crate::systeme::ouvre_anki(c, &fouine_index::sources::directory(), crate::systeme::anki)),

@@ -77,7 +77,8 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
         // Un paquet Anki recopié : l'application d'où il vient, si elle est là (le Swift : SourceLink).
         .children(d.anki.clone().map(|a| bouton("anki", t!("Open in Anki"), t).help(t!("Opens Anki, where this deck comes from"))
             .on_press(move |s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: a.clone(), page: None, dossier: false, programme: true, temps: None }))))
-        .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(t!("Opens the document at this page in its application (Ctrl O)")).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
+        // « À cette page » seulement pour un document que son application sait ouvrir à une page.
+        .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(if crate::lecture::pagine(&d.ext) { t!("Opens the document at this page in its application (Ctrl O)") } else { t!("Opens the document in its application (Ctrl O)") }).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
     let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)
