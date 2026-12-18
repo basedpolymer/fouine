@@ -159,6 +159,7 @@ impl Etat {
 
     pub fn recoit(&mut self, n: Nouvelle, tx: &mut Tx) {
         tx.instant();
+        if matches!(n, Nouvelle::Tranche(_)) { rune::marks::mark("fouine.resultats"); }
         match n {
             Nouvelle::Tranche(t) if t.generation != self.rech.generation => {}
             Nouvelle::Tranche(t) if t.depart > 0 => {

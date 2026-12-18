@@ -27,6 +27,7 @@ pub fn barre(e: El, t: &Theme) -> El {
 }
 
 pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
+    rune::marks::mark("fouine.vue");
     let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);
     s.lect.echelle.set(cx.env().scale);
     let (l, _) = cx.window_size();

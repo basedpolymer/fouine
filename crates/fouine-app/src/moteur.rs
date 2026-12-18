@@ -141,6 +141,8 @@ impl Moteur {
             }
         });
         let (b, e, d) = (m.recherche.clone(), envoie.clone(), base.clone());
+        // Le vocabulaire attend la première réponse : au lancement, il lui prendrait le disque.
+        let (premiere, attendue) = std::sync::mpsc::channel::<()>();
         fil("recherche", move || {
             let mut store = None;
             loop {
@@ -149,7 +151,11 @@ impl Moteur {
                 // Un index qui ne s'ouvre pas a son écran ; un index pas encore créé n'est pas une panne.
                 let panne = store.is_none() && d.exists();
                 let ouvert = lecteur(&mut store, &d).map_err(|x| (x, panne));
-                match ouvert.and_then(|s| resultats::cherche(s, &q, &perimee).map_err(|x| (x, false))) {
+                rune::marks::mark("fouine.index.ouvert");
+                let r = ouvert.and_then(|s| resultats::cherche(s, &q, &perimee).map_err(|x| (x, false)));
+                rune::marks::mark("fouine.recherche.fin");
+                let _ = premiere.send(());
+                match r {
                     Ok(Some(t)) => {
                         let faite = t.requete.clone().filter(|_| q.depart == 0 && !t.vide);
                         e(Nouvelle::Tranche(t));
@@ -164,6 +170,7 @@ impl Moteur {
         let (v, d) = (m.vocabulaire.clone(), base.clone());
         // Les mots de l'index, une fois : quelques secondes sur un gros index, puis tout en mémoire.
         fil("vocabulaire", move || {
+            let _ = attendue.recv_timeout(std::time::Duration::from_secs(2));
             let mots = Store::open_read_only(&d).and_then(|s| s.top_vocabulary(60_000, 3)).unwrap_or_default();
             let mut rangs: Vec<(String, usize)> = mots.into_iter().enumerate().map(|(i, m)| (m, i)).collect();
             rangs.sort();
