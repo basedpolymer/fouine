@@ -1,4 +1,4 @@
-//! Outil d'atelier : `lire [--images] [--media] [--json] [--jobs N] FICHIER…` lit des documents par les
+//! Outil d'atelier : `lire [--images] [--media] [--transcribe MIN] [--json] [--jobs N] FICHIER…` lit des documents par les
 //! processus lecteurs et dit l'état, les pages et le débit. Sert aussi de lecteur aux tests.
 use fouine_core::FouineError;
 use fouine_extract::{ExtractOptions, WORKER_ARG, WorkerPool, worker_main};
@@ -12,6 +12,7 @@ fn main() {
         match a.to_str() {
             Some("--images") => options.images = true,
             Some("--media") => options.media = true,
+            Some("--transcribe") => options.transcribe_minutes = args.next().and_then(|n| n.to_str()?.parse().ok()).expect("--transcribe MIN"),
             Some("--json") => json = true,
             Some("--jobs") => jobs = args.next().and_then(|n| n.to_str()?.parse().ok()).expect("--jobs N"),
             _ => files.push(a.into()),

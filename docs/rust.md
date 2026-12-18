@@ -42,6 +42,13 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   du document : une page en colonnes dessinée ligne à ligne en travers se relit colonne par colonne
   d'après la place des lettres (les « segments » de PDFium ne la donnent pas). Des colonnes étroites
   ou à moitié vides restent lues ligne à ligne : c'est un tableau.
+- Articles LaTeX (tectonic, 24 articles inventés à une et deux colonnes, notes, tableaux, formules) :
+  un appel de note collé à son mot s'en détache (« rule³ » → « rule 3 », le mot se trouve) ; une
+  ligne coupée par PDFium à chaque exposant garde son ordre ; dans une page à colonnes, les notes du
+  bas et le numéro de page passent après les colonnes, et le mot coupé d'une colonne à l'autre se
+  rejoint. Paires de mots voisins retrouvées : 99,06 → 99,67 % (deux colonnes 98,40 → 99,68 %,
+  notes 97,13 → 100 %), formules 94 → 100 %, mots coupés non rejoints 21 → 4 sur 314 (les 4 : fin de
+  page). Livre LaTeX de 462 pages : 46 appels de note détachés, rien d'autre ne change ; débit égal.
 
 - **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet
@@ -111,7 +118,16 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   que des pixels ou des échantillons. Un seul tourne à la fois ; le quitter rend la mémoire de la carte.
   Carte absente, pleine ou en panne : le processeur prend le relais, et c'est dit.
 - Les deux programmes, et `libwebgpu_dawn.so`, se rangent à côté de `fouine` ou dans `../lib/fouine`.
-- `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié.
+- `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié. Les balises
+  et la durée des WAV, FLAC, Ogg (Vorbis, Opus), MP3 et MP4 se lisent sans eux (`probe.rs`, même JSON
+  que ffprobe 9) : 60 ms par fichier avant, moins d'une milliseconde après ; 600 sons inventés en 41 s
+  puis 0,9 s avec un lecteur, mêmes réponses de bout en bout (balises, musique, morceaux à écouter).
+  Chapitres, débit variable sans en-tête Xing, MP4 fragmenté, flux chaînés, autres codecs : ffprobe.
+- Écarts voulus avec ffprobe : les chaînes RIFF (`INFO`, `bext`) qui ne sont pas de l'UTF-8 se lisent en
+  Windows-1252 (« Café », pas « Caf� ») ; la pochette n'ajoute plus « Comment: Cover (front) » ni son
+  titre ; un commentaire ID3 marqué d'une langue (`comment-fra`, ffmpeg 9) se lit comme `comment`.
+- La durée d'une piste MP4 vient de sa liste d'éditions et de son `mdhd`, à la microseconde comme
+  ffprobe ; un décalage d'édition (piste qui commence plus tard) renvoie à ffprobe.
 - Modèles : `fouine models install <ocr|speech|speech-small>`, seule commande qui va sur le réseau (par
   `curl`). L'empreinte est vérifiée à l'arrivée, puis avant chaque chargement.
 - Langues : le lecteur de scans les connaît toutes à la fois ; `ocr.languages` ne sert qu'à la parole.

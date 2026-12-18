@@ -147,10 +147,13 @@ skipped with a message that names what is missing. One page is ten minutes of
 recording, each paragraph headed by its `[mm:ss]` timestamp. A limit (120
 minutes by default) caps the effort; beyond it, only the tags are indexed.
 
-On Linux every container goes through `ffprobe` and `ffmpeg`. Without them,
-those files are skipped with `ffprobe is missing`, and the next pass picks them
-up as soon as the tool is
-there.
+On Linux the tags and duration of WAV, FLAC, Ogg (Vorbis, Opus), MP3 and
+MP4 (`.m4a`, `.m4b`, `.mp4`, `.m4v`, `.mov`) files are read by Fouine itself, in
+under a millisecond. The other containers, and the unusual cases (chapters,
+variable bitrate without a Xing header, fragmented MP4), go through `ffprobe`;
+the speech always goes through `ffmpeg`. Without them, those files are skipped
+with `ffprobe is missing`, and the next pass picks them up as soon as the tool
+is there.
 
 ## What Fouine will not read
 
