@@ -114,6 +114,12 @@ fn filtres() {
     lang.sort();
     assert_eq!(lang, [("fr".to_owned(), 1), ("und".to_owned(), 2)]);
     assert_eq!(db.facets(&q, FacetKey::Source).unwrap(), [("native".to_owned(), 2), ("ocr".to_owned(), 1)]);
+    // D'une seule lecture, la même chose que chaque facette puis les pages par document.
+    for q in [q.clone(), query("ext:pdf azote").unwrap(), query("chemin:offres").unwrap(), query("azote~").unwrap()] {
+        let (facets, pages) = db.counts(&q, &FacetKey::ALL).unwrap();
+        let each: Vec<_> = FacetKey::ALL.iter().map(|k| db.facets(&q, *k).unwrap()).collect();
+        assert_eq!((facets, pages), (each, db.matched_page_counts(&q).unwrap()), "{q:?}");
+    }
 }
 
 #[test]

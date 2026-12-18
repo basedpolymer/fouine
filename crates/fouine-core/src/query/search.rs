@@ -34,6 +34,8 @@ const SNIPPET_READERS: usize = 4;
 const SNIPPETS_PER_READER: usize = 3;
 
 type Args = Vec<Value>;
+/// Les valeurs d'une facette et leur nombre de pages, la plus fournie d'abord.
+pub type FacetValues = Vec<(String, i64)>;
 
 fn text_args(v: &[String]) -> impl Iterator<Item = Value> { v.iter().map(|s| Value::Text(s.clone())) }
 fn lower_args(v: &[String]) -> impl Iterator<Item = Value> { v.iter().map(|s| Value::Text(s.to_lowercase())) }
@@ -73,6 +75,21 @@ impl Store {
     pub fn facets(&self, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
         if q.fts.trim().is_empty() && !q.searches_names_only() { return Ok(vec![]) }
         self.read(|c| facets(self, c, q, key))
+    }
+
+    /// Les facettes `keys` et les pages par document d'une même requête, d'une seule lecture des
+    /// pages : ce que valent [`Store::facets`] pour chaque clé puis [`Store::matched_page_counts`],
+    /// pour le prix d'une facette (six fois moins quand aucun filtre n'est posé).
+    pub fn counts(&self, q: &SearchQuery, keys: &[FacetKey]) -> Result<(Vec<FacetValues>, HashMap<i64, i64>)> {
+        if q.searches_names_only() || q.fts.trim().is_empty() {
+            let facets = keys.iter().map(|k| self.facets(q, *k)).collect::<Result<_>>()?;
+            return Ok((facets, self.matched_page_counts(q)?))
+        }
+        self.read(|c| {
+            let ids = matched_rowids(self, c, q)?;
+            let facets = keys.iter().map(|k| facet_counts(c, &ids, *k)).collect::<Result<_>>()?;
+            Ok((facets, per_doc(&ids).into_iter().collect()))
+        })
     }
 
     /// Pages touchées par document, sur tout le résultat et pas seulement la tranche rendue.
@@ -852,8 +869,12 @@ enum FacetValue { Null, Int(i64), Text(String) }
 
 fn facets(db: &Store, c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
     if q.searches_names_only() { return facets_sql(db, c, q, key) }
-    let ids = matched_rowids(db, c, q)?;
-    let docs = per_doc(&ids);
+    facet_counts(c, &matched_rowids(db, c, q)?, key)
+}
+
+/// Une facette des pages `ids` (triées).
+fn facet_counts(c: &Connection, ids: &[i64], key: FacetKey) -> Result<Vec<(String, i64)>> {
+    let docs = per_doc(ids);
     let lang = language_sql("d.lang");
     let value = match key {
         FacetKey::Folder => "d.top_folder",
