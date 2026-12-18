@@ -51,20 +51,22 @@ fn main() {
     let file = std::env::temp_dir().join(format!("fouine-mesure-{}.names", std::process::id()));
     let t = Instant::now();
     walked.save(&file).unwrap();
-    println!("écriture {:?} · {} octets", t.elapsed(), std::fs::metadata(&file).unwrap().len());
-    println!("mémoire au plus haut {}", peak());
+    let (written, bytes, high) = (t.elapsed(), std::fs::metadata(&file).unwrap().len(), peak());
     drop(walked);
     let (entries, found) = leaks(&file);
-    println!("{entries} entrées relues · motifs de secret : {found:?}");
     let t = Instant::now();
     let n = Names::open(&file).unwrap();
-    println!("ouverture {:?}", t.elapsed());
+    let opened = t.elapsed();
+    // Avant tout affichage : une sortie coupée (`| head`) ne laisse pas traîner les noms de la machine.
     std::fs::remove_file(&file).unwrap();
+    println!("écriture {written:?} · {bytes} octets");
+    println!("mémoire au plus haut {high}");
+    println!("{entries} entrées relues · motifs de secret : {found:?}");
+    println!("ouverture {opened:?}");
     for q in ["a", "e", "re", "fac", "facture", "facture 2025", "cours thermo", "readme", "readme md", "énergie", "factrue", "termodinamique",
               "bibliotheque generale", "lib usr python test", "zzzzqqq"] {
         let mut times: Vec<_> = (0..21).map(|_| { let t = Instant::now(); let k = n.search(q, 20).len(); (t.elapsed(), k) }).collect();
         times.sort();
         println!("{q:24} médiane {:>10.2?} · pire {:>10.2?} · {}", times[10].0, times[20].0, times[10].1);
     }
-    println!("mémoire au plus haut {}", peak());
 }
