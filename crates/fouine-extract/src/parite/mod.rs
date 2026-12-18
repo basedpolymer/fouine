@@ -11,16 +11,20 @@ pub use pdf::{filler, pdf};
 
 mod ancien_office;
 mod archives;
+mod cellules;
 mod cesures;
 mod corpus;
 mod courriels;
 mod dessin;
 mod echeances;
+mod encodages;
 mod gardes;
 mod images;
 mod lecteurs;
 mod medias;
 mod recopies;
+mod sous_titres;
+mod techniques;
 mod textes;
 
 pub fn tmp() -> tempfile::TempDir { tempfile::tempdir().unwrap() }

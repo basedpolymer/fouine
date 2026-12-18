@@ -4,7 +4,7 @@ use crate::{date, xml::{self, GO, Node}};
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Kind { DateTime { date: bool, hours: bool }, Decimal { places: usize, grouped: bool } }
+pub(crate) enum Kind { DateTime { date: bool, hours: bool }, Decimal { places: usize, grouped: bool } }
 
 #[derive(Default)]
 pub struct Formats { kinds: Vec<Option<Kind>>, date1904: bool }
@@ -46,7 +46,7 @@ impl Formats {
 }
 
 /// Formats prédéfinis (ECMA-376, § 18.8.30).
-fn builtin(id: usize) -> Option<Kind> {
+pub(crate) fn builtin(id: usize) -> Option<Kind> {
     Some(match id {
         14..=17 => Kind::DateTime { date: true, hours: false },
         18..=21 | 45..=47 => Kind::DateTime { date: false, hours: true },
@@ -59,7 +59,7 @@ fn builtin(id: usize) -> Option<Kind> {
     })
 }
 
-fn from_code(code: &str) -> Option<Kind> {
+pub(crate) fn from_code(code: &str) -> Option<Kind> {
     let pattern = without_literals(code).to_lowercase();
     let (date, hours) = (pattern.contains(['y', 'd', 'm']), pattern.contains('h'));
     if date || hours { return Some(Kind::DateTime { date, hours }); }
@@ -103,7 +103,7 @@ fn date_text(serial: f64, date: bool, hours: bool, date1904: bool) -> Option<Str
 }
 
 /// Espace ordinaire entre les milliers : celle qu'on tape.
-fn decimal(value: f64, places: usize, grouped: bool) -> String {
+pub(crate) fn decimal(value: f64, places: usize, grouped: bool) -> String {
     let text = format!("{:.places$}", value.abs());
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
     let mut out = String::from(if value < 0.0 { "-" } else { "" });
