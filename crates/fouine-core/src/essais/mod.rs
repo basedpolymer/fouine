@@ -1,12 +1,17 @@
 //! Les essais Swift de `Tests/FouineCoreTests`, portés un fichier par module, avec les mêmes
 //! données et les mêmes attentes : la parité se prouve ici. Un nom de test reprend celui du Swift.
+mod deep_link;
 mod diversity_morphology;
 mod document_date_store;
+mod exclusion_refusal;
 mod filter_values;
 mod fix_regression;
 mod fuzzy;
 mod hit_explanation;
+mod hit_relevance;
+mod ignore_rules_store;
 mod lang_date_filter;
+mod language_backfill;
 mod lock;
 mod maintenance;
 mod morphology;
@@ -23,6 +28,7 @@ mod query_parser;
 mod quorum;
 mod ranking_boost;
 mod root_label;
+mod schema_creation;
 mod search;
 mod settings;
 mod snippet_marker;
@@ -30,6 +36,7 @@ mod source_filter;
 mod status_json;
 mod store;
 mod table_of_contents_probe;
+mod transcript_time;
 mod typed_form_boost;
 
 use crate::store::testing;

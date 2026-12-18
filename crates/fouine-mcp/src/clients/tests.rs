@@ -50,8 +50,11 @@ fn le_json_d_un_client_garde_le_reste() {
     // La seule entrée écrite, jamais le fichier fusionné et ses jetons.
     let preview = r[0].preview.as_deref().unwrap();
     assert!(preview.contains("/bin/fouine") && !preview.contains("secret") && !r[0].json().to_string().contains("secret"));
+    let written = fs::metadata(h.path(".cursor/mcp.json")).unwrap().modified().unwrap();
     let again = install(Some(Client::Cursor), &h.places(), "/bin/fouine", &[], false);
     assert_eq!((again[0].outcome, again[0].reason.as_str()), (Outcome::Already, "already configured"));
+    assert_eq!(fs::metadata(h.path(".cursor/mcp.json")).unwrap().modified().unwrap(), written, "déjà fait : le fichier n'est pas réécrit");
+    assert_eq!(again[0].json().as_object().unwrap().keys().collect::<Vec<_>>(), ["client", "status", "path", "reason"]);
 }
 
 #[test]
@@ -62,6 +65,7 @@ fn json_invalide_dossier_absent_et_essai_a_blanc() {
     assert_eq!(r[0].outcome, Outcome::Failed);
     assert!(r[0].reason.starts_with("invalid JSON in "));
     assert_eq!(h.read(".cursor/mcp.json"), "{ pas du json");
+    assert!(!h.path(".cursor/mcp.json.fouine-bak").exists(), "rien n'est sauvegardé d'un fichier qu'on ne touche pas");
     let skipped = install(Some(Client::Antigravity), &h.places(), "/bin/fouine", &[], false);
     assert_eq!((skipped[0].outcome, skipped[0].reason.as_str()), (Outcome::Skipped, "Antigravity is not installed"));
     let desktop = install(Some(Client::ClaudeDesktop), &h.places(), "/bin/fouine", &[], false);

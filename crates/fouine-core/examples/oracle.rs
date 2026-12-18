@@ -1,6 +1,7 @@
 //! Rejoue les requêtes de la version Swift et compare les réponses, sans rien afficher du
-//! contenu : `cargo run --release --example oracle -- <fouine.db> <oracle/> [série]`.
-//! Sans oracle : `-- <fouine.db> --bench <requêtes.txt>` ne relève que les temps.
+//! contenu : `cargo run --release --example oracle -- <fouine.db> <oracle/> [série]`. Chaque
+//! requête se chronomètre encore cinq fois, la médiane est gardée ; `FOUINE_TIMES=1` imprime le
+//! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>`.
 use fouine_core::query::{digest::DigestOptions, explain, parser};
 use fouine_core::{FacetKey, FuzzyMode, FuzzyScope, Store};
 use serde_json::Value;
@@ -26,7 +27,9 @@ fn main() {
         let theirs: Option<Value> = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).ok();
         match (ours, theirs) {
             (Ok(a), Some(b)) => {
-                times.push((a["elapsed_ms"].as_f64().unwrap(), b["elapsed_ms"].as_f64().unwrap()));
+                let ours = median_of(5, || { let t = Instant::now(); let _ = run(&store, e["query"].as_str().unwrap(), &options); t.elapsed() });
+                if std::env::var_os("FOUINE_TIMES").is_some() { println!("{file} {ours:.1}"); }
+                times.push((ours, b["elapsed_ms"].as_f64().unwrap()));
                 let d = differences(&a, &b);
                 if d.is_empty() { t.same += 1; } else { println!("{file}: {}", d.join(" ; ")); }
             }
@@ -42,8 +45,16 @@ fn main() {
 #[derive(Default)]
 struct Tally { n: usize, same: usize }
 
+/// Trié.
 fn spread(who: &str, v: &[f64]) {
-    println!("{who:6} médiane {:.1} ms, 90 % {:.1} ms, pire {:.1} ms", v[v.len() / 2], v[v.len() * 9 / 10], v[v.len() - 1]);
+    let p95 = v[(v.len() * 95).div_ceil(100) - 1];
+    println!("{who:6} médiane {:.1} ms, p95 {p95:.1} ms, pire {:.1} ms, total {:.0} ms", v[v.len() / 2], v[v.len() - 1], v.iter().sum::<f64>());
+}
+
+fn median_of(n: usize, mut f: impl FnMut() -> std::time::Duration) -> f64 {
+    let mut v: Vec<f64> = (0..n).map(|_| f().as_secs_f64() * 1000.0).collect();
+    v.sort_by(f64::total_cmp);
+    v[n / 2]
 }
 
 fn run(store: &Store, input: &str, options: &[&str]) -> Result<Value, fouine_core::FouineError> {
@@ -76,7 +87,9 @@ fn differences(a: &Value, b: &Value) -> Vec<String> {
     for k in ["total_pages", "total_docs", "totals_approximate", "quorum", "fuzzy_fallback", "fuzzy_expanded", "next_offset", "name_matches", "note"] {
         if a[k] != b[k] { out.push(if a[k].is_string() || b[k].is_string() { k.to_string() } else { format!("{k} {} / {}", a[k], b[k]) }); }
     }
-    let facets = |v: &Value| serde_json::from_value::<BTreeMap<String, BTreeMap<String, i64>>>(v["facets"].clone()).ok();
+    // Les scans s'appellent `ocr` partout (décision 2), `ocr_accurate` dans le Swift.
+    let facets = |v: &Value| serde_json::from_value::<BTreeMap<String, BTreeMap<String, i64>>>(v["facets"].clone()).ok()
+        .map(|f| f.into_iter().map(|(k, m)| (k, m.into_iter().map(|(v, n)| (if v == "ocr_accurate" { "ocr".into() } else { v }, n)).collect())).collect::<BTreeMap<_, BTreeMap<_, _>>>());
     if facets(a) != facets(b) { out.push("facettes".into()); }
     let hits = |v: &Value| v["hits"].as_array().unwrap().clone();
     let (a, b) = (hits(a), hits(b));

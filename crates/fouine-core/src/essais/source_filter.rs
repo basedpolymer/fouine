@@ -111,7 +111,7 @@ fn les_facettes_suivent_le_filtre() {
     let c = fixture();
     let query = with("enthalpie", SCANNED);
     let facet = |k| c.db.facets(&query, k).unwrap().into_iter().collect::<HashMap<String, i64>>();
-    assert_eq!(facet(FacetKey::Source), HashMap::from([("ocr_accurate".into(), 3)]));
+    assert_eq!(facet(FacetKey::Source), HashMap::from([("ocr".into(), 3)]));
     assert_eq!(facet(FacetKey::Folder), HashMap::from([("Livres".into(), 2), ("Cours".into(), 1)]));
 }
 

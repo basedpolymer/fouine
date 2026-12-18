@@ -103,7 +103,7 @@ fn source_facet_separates_ocr_from_native() {
     set_pages(&db, doc, &[(1, "conversion native")]);
     db.complete_ocr(doc, 2, &ocr_page("conversion reconnue par Vision", 0.9)).unwrap();
     assert_eq!(facet(&db, &q("conversion"), FacetKey::Source),
-               HashMap::from([("native".into(), 1), ("ocr_accurate".into(), 1)]));
+               HashMap::from([("native".into(), 1), ("ocr".into(), 1)]));
 }
 
 #[test]

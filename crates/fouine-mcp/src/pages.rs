@@ -11,10 +11,11 @@ use crate::protocol::{RpcError, ToolResult};
 use crate::server::Server;
 use crate::tools::{LIST_LIMIT, LIST_MAX_LIMIT, READ_CHARS, READ_MAX_CHARS, READ_MIN_CHARS};
 use crate::{int, string};
-use fouine_core::query::{dates, folders};
+use fouine_core::query::entry::DocumentEntry;
+use fouine_core::query::folders;
 use fouine_core::reading::ASSISTANT_MISSING;
 use fouine_core::volumes::Mounts;
-use fouine_core::{DeepLink, DocState, DocumentFilter, DocumentListing, DocumentOrder, FouineError, PageReading, Result, schema};
+use fouine_core::{DocState, DocumentFilter, DocumentOrder, FouineError, PageReading, Result, schema};
 use serde_json::{Map, Value, json};
 
 fn shorten(text: &mut String, chars: usize) {
@@ -98,10 +99,12 @@ impl Server {
         rows.truncate(limit);
         let ocr = self.index.ocr_page_counts(&rows.iter().map(|r| r.id).collect::<Vec<_>>())?;
         let mounts = Mounts::now();
-        let entries: Vec<_> = rows.iter().map(|r| entry(r, &mounts, ocr.get(&r.id).copied().unwrap_or(0), self.opts.links)).collect();
+        let entries: Vec<_> = rows.iter()
+            .map(|r| DocumentEntry::new(r, mounts.absolute(&r.vol_uuid, &r.rel_path), ocr.get(&r.id).copied().unwrap_or(0), self.opts.links))
+            .collect();
         // Pas d'extrait ici : un listage trop gros perd des LIGNES, et le curseur les rend.
         let render = |count: usize| {
-            let mut out = json!({"documents": entries[..count].iter().map(|e| e.0.clone()).collect::<Vec<_>>(), "total": total});
+            let mut out = json!({"documents": entries[..count].iter().map(|e| e.json.clone()).collect::<Vec<_>>(), "total": total});
             if more || count < entries.len() { out["next_cursor"] = cursor::encode_offset(offset + count, a).into(); }
             out
         };
@@ -109,8 +112,8 @@ impl Server {
         let mut out = render(count);
         let mut lines = vec![format!("{total} document{}", if total == 1 { "" } else { "s" })];
         for e in &entries[..count] {
-            lines.push(e.1.clone());
-            if let Some(l) = e.0["link"].as_str() { lines.push(format!("  link: {l}")); }
+            lines.push(e.line());
+            if let Some(l) = e.json["link"].as_str() { lines.push(format!("  link: {l}")); }
         }
         if cut {
             out["truncated"] = true.into();
@@ -119,28 +122,4 @@ impl Server {
         if let Some(c) = out["next_cursor"].as_str() { lines.push(format!("more: cursor=\"{c}\"")); }
         Ok(ToolResult::ok(out, lines.join("\n")))
     }
-}
-
-/// Les mêmes clés et la même ligne que `fouine list` : `[id] chemin · N p. · modified AAAA-MM-JJ`,
-/// puis ce qui sort de l'ordinaire. Un lien désigne le document, jamais une page.
-fn entry(r: &DocumentListing, mounts: &Mounts, ocr_pages: i64, links: bool) -> (Value, String) {
-    let absolute = mounts.absolute(&r.vol_uuid, &r.rel_path);
-    let path = absolute.as_ref().map_or_else(|| r.rel_path.clone(), |p| p.to_string_lossy().into_owned());
-    let modified = dates::day(r.mtime);
-    let mut out = json!({"doc_id": r.id, "path": path, "pages": r.n_pages, "modified": modified});
-    let mut parts = vec![format!("[{}] {path}", r.id), format!("{} p.", r.n_pages), format!("modified {modified}")];
-    if absolute.is_none() { out["unmounted"] = true.into(); parts.push("volume not mounted".into()); }
-    if let Some(d) = r.doc_date.map(dates::day) { parts.push(format!("dated {d}")); out["doc_date"] = d.into(); }
-    if ocr_pages > 0 {
-        out["ocr_pages"] = ocr_pages.into();
-        parts.push(format!("{ocr_pages} OCR page{}", if ocr_pages == 1 { "" } else { "s" }));
-    }
-    if r.state != DocState::Extracted {
-        let word = match r.state { DocState::Discovered => "pending", DocState::Failed => "failed", DocState::Skipped => "skipped", DocState::Extracted => "indexed" };
-        out["state"] = word.into();
-        parts.push(format!("{word}{}", r.err.as_ref().map(|e| format!(": {e}")).unwrap_or_default()));
-    }
-    if let Some(e) = &r.err { out["error"] = e.as_str().into(); }
-    if links { out["link"] = DeepLink::open(absolute.as_deref(), r.id, None).to_string().into(); }
-    (out, parts.join(" · "))
 }

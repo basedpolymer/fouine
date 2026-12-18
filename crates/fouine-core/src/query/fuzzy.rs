@@ -25,9 +25,12 @@ pub(crate) fn expand(c: &Connection, term: &str, cap: usize, max: usize) -> Resu
             WHERE term >= ? AND term < ? AND length(term) BETWEEN ? AND ? LIMIT ?")?;
         for r in st.query_map((head, upper, lo, hi, CANDIDATE_CAP), |r| r.get(0))? { found.push(r?); }
     }
-    // La table de contenu, jointe à la main : lire `term` par vocab_tri relirait l'index.
-    let mut st = c.prepare_cached("SELECT c.c0 FROM vocab_tri_content c
-        WHERE c.id IN (SELECT rowid FROM vocab_tri WHERE vocab_tri MATCH ?) AND length(c.c0) BETWEEN ? AND ? LIMIT ?")?;
+    // La table de contenu, jointe à la main : lire `term` par vocab_tri relirait l'index. Une
+    // jointure, pas `IN (…)` : les lignes viennent dans l'ordre des rowid et la limite arrête
+    // la lecture, là où la sous-requête rangeait d'abord toutes les correspondances (une queue
+    // de trois lettres en a des centaines de milliers).
+    let mut st = c.prepare_cached("SELECT c.c0 FROM vocab_tri v JOIN vocab_tri_content c ON c.id = v.rowid
+        WHERE vocab_tri MATCH ? AND length(c.c0) BETWEEN ? AND ? LIMIT ?")?;
     for r in st.query_map((quote(tail), lo, hi, CANDIDATE_CAP), |r| r.get(0))? { found.push(r?); }
     let mut scored: Vec<(usize, String)> = found.into_iter().filter(|t| *t != term)
         .filter_map(|t| Some((distance(&source, &t.chars().collect::<Vec<_>>(), max)?, t))).collect();

@@ -26,6 +26,20 @@ fn defaults_match_the_previous_hard_coded_values() {
     for spec in ALL { assert_eq!(d.get(spec).1, Origin::Default, "{}", spec.key); }
 }
 
+/// `AppSourceSettingsTests.swift` : allumer une source recopie les données d'une autre application,
+/// donc éteintes d'office ; la base les allume, la variable l'emporte. Le dossier des copies, à côté
+/// de la base, est essayé dans `fouine-index`.
+#[test]
+fn app_sources_are_off_until_the_database_or_the_environment_says_otherwise() {
+    let d = snapshot(&[], &[]);
+    assert!(!d.bool(&s::SOURCES_NOTES) && !d.bool(&s::SOURCES_BEAR) && !d.bool(&s::SOURCES_ANKI));
+    let from_db = snapshot(&[("sources.notes", "true")], &[]);
+    assert!(from_db.bool(&s::SOURCES_NOTES) && !from_db.bool(&s::SOURCES_BEAR));
+    let forced = snapshot(&[("sources.bear", "false")], &[("FOUINE_SOURCE_BEAR", "1")]);
+    assert_eq!(forced.get(&s::SOURCES_BEAR), ("true".into(), Origin::Environment));
+    assert!(snapshot(&[], &[("FOUINE_SOURCE_ANKI", "1")]).bool(&s::SOURCES_ANKI));
+}
+
 #[test]
 fn every_fallback_is_its_own_normal_form() {
     for spec in ALL { assert_eq!(spec.normalize(spec.default).unwrap(), spec.default, "{}", spec.key); }
