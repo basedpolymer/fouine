@@ -29,7 +29,7 @@ pub struct Dossier {
     pub regles: Vec<(String, bool)>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Etape { Parcours, Lecture, Rangement, /// Un autre programme écrit dans l'index.
     Attente }
 #[derive(Clone, Copy, PartialEq)]

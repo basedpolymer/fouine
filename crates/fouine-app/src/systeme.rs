@@ -245,7 +245,7 @@ impl Etat {
         let Some(h) = crate::poignee() else { return };
         // Une recherche neuve : le champ est celui de la grande fenêtre, qui la reprendra.
         self.remplace("");
-        let spec = rune::SharedWindowSpec::new("rapide", "Fouine", (560., 380.), vue_rapide);
+        let spec = rune::SharedWindowSpec::new("rapide", "Fouine", TAILLE_RAPIDE, vue_rapide);
         self.reg.fenetre_rapide = Some(h.open_shared_window(spec));
     }
     fn ferme_rapide(&mut self) { if let Some(w) = self.reg.fenetre_rapide.take() { w.close(); } }
@@ -259,15 +259,28 @@ impl Etat {
     }
 }
 
-fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
+/// Les lignes de la petite fenêtre : jamais plus, elle ne descend pas sous l'écran.
+const RAPIDES: usize = 8;
+pub(crate) const TAILLE_RAPIDE: (f32, f32) = (560., 520.);
+
+pub(crate) fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
     let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);
     let r = &s.rech.reponse;
-    let lignes = r.groupes.iter().take(6).map(|g| {
+    // Le Swift : MenuBarSearchModel. Huit lignes au plus, l'extrait sur une ligne ; une erreur, ou
+    // rien de trouvé, se disent au lieu d'une liste muette.
+    let lignes = r.groupes.iter().take(RAPIDES).map(|g| {
         let doc = g.doc;
-        col().key(format!("r{doc}")).role("button").focusable(true).w_full().px(10.).py(7.).radius(6.).hover(t.choix.alpha(0.6)).cursor(Cursor::Pointer)
-            .child(mot(g.titre.clone(), theme::FORT, t.encre).truncate()).child(mot(g.lieu.clone(), theme::PETIT, t.doux).truncate())
+        let extrait = g.extrait.split_whitespace().collect::<Vec<_>>().join(" ");
+        col().key(format!("r{doc}")).role("button").label(crate::aide::ligne_dite(&g.titre, &g.lieu, None, g.distance)).focusable(true).w_full().px(10.).py(6.).radius(6.)
+            .hover(t.choix.alpha(0.6)).cursor(Cursor::Pointer)
+            .child(row().w_full().gap(8.).child(mot(g.titre.clone(), theme::FORT, t.encre).truncate().grow(1.).min_w(0.)).child(mot(g.lieu.clone(), theme::PETIT, t.doux).truncate().max_w(180.).min_w(0.)))
+            .children((!extrait.is_empty()).then(|| mot(extrait, theme::PETIT, t.doux).truncate()))
             .on_press(move |s: &mut Etat| s.tout_voir(Some(doc)))
     });
+    let etat = if let Some(e) = &r.erreur { Some(t!("The search failed: {error}", error = e)) }
+        else if r.requete.is_some() && r.groupes.is_empty() { Some(t!("No result for “{query}”", query = s.rech.faite().trim())) }
+        else if r.requete.is_some() { Some(format!("{}, {}", tn!(r.pages, "{n} page", "{n} pages"), tn!(r.docs, "{n} document", "{n} documents"))) }
+        else { None };
     col().w_full().h_full().fill(t.panneau).padding(12.).gap(8.)
         .child(row().w_full().h(42.).px(12.).items_center().radius(8.).fill(t.papier).border(1., t.trait_)
             .child(text_input(&s.rech.saisie, theme::SAISIE).single_line().key("q-rapide").label(t!("Search your documents")).grow(1.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
@@ -275,6 +288,7 @@ fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
                 .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee())
                 .on_submit(|s: &mut Etat, _| s.tout_voir(None))))
         .child(col().w_full().grow(1.).min_h(0.).children(lignes))
+        .children(etat.map(|e| mot(e, theme::PETIT, t.doux).key("etat-rapide").role("status").wrap().w_full().px(10.)))
         .child(aide(t!("Type a few words. Return opens Fouine on all the results."), &t))
 }
 

@@ -1807,3 +1807,24 @@ msgstr "Voir toutes les pages de {name}"
 
 msgid "Opens the document in its application (Ctrl O)"
 msgstr "Ouvre le document dans son application (Ctrl O)"
+
+# systeme.rs : la petite fenêtre dit ce qu'elle a trouvé
+
+msgid "The search failed: {error}"
+msgstr "La recherche a échoué : {error}"
+
+# sante.rs : le temps qui reste, en chiffres ronds
+
+msgid "less than two minutes left"
+msgstr "encore moins de deux minutes"
+
+msgid "about {min} min left"
+msgstr "encore environ {min} min"
+
+msgid "about {h} h left"
+msgstr "encore environ {h} h"
+
+msgid "about {n} day left"
+msgid_plural "about {n} days left"
+msgstr[0] "encore environ {n} jour"
+msgstr[1] "encore environ {n} jours"

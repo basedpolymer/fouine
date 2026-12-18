@@ -190,3 +190,33 @@ fn la_phrase_du_pourquoi_ne_parle_que_de_sa_page() {
     assert!(!rt.elements().iter().any(|x| x.key.as_deref() == Some("pourquoi")));
     assert!(!ligne(&rt).contains(&format!(". {LONG}")));
 }
+
+/// La petite fenêtre (le Swift : MenuBarSearchModel) : huit lignes au plus, chacune d'une ligne
+/// d'extrait, les totaux dessous ; une erreur ou rien de trouvé se disent. Rien ne déborde.
+#[test]
+fn la_petite_fenetre_dit_ce_qu_elle_a_trouve() {
+    let d = tempfile::tempdir().unwrap();
+    let taille = crate::systeme::TAILLE_RAPIDE;
+    let mut rt = monte(etat(d.path()), crate::systeme::vue_rapide, taille);
+    let etat_dit = |rt: &Runtime<Etat>| rt.elements().into_iter().find(|x| x.key.as_deref() == Some("etat-rapide")).and_then(|x| x.text);
+    rt.update(|s, tx| {
+        let g = s.rech.generation;
+        let mut t = tranche(g);
+        // Douze documents : huit lignes seulement.
+        for id in 5..=12 { t.infos.insert(id, t.infos[&1].clone()); t.touches.push(Touche { doc: id, ..t.touches[0].clone() }); }
+        t.touches.iter_mut().for_each(|h| h.extrait = format!("{LONG}\n{LONG}"));
+        s.recoit(Nouvelle::Tranche(t), tx);
+    });
+    for i in 0..4 { rt.frame(1. + f64::from(i) / 60.); }
+    let lignes = rt.elements().iter().filter(|x| x.key.as_deref().is_some_and(|k| k.starts_with('r') && k[1..].parse::<i64>().is_ok())).count();
+    assert_eq!(lignes, 8);
+    assert!(etat_dit(&rt).is_some_and(|e| e.contains(&crate::aide::a_voix_haute(&tn!(4, "{n} document", "{n} documents")))));
+    let v = debordements(&rt, taille);
+    assert!(v.is_empty(), "{v:#?}");
+    rt.update(|s, tx| { let g = s.rech.generation; s.recoit(Nouvelle::Tranche(Tranche { generation: g, requete: tranche(0).requete, ..Default::default() }), tx); });
+    rt.frame(2.);
+    assert_eq!(etat_dit(&rt), Some(t!("No result for “{query}”", query = "")));
+    rt.update(|s, tx| { let g = s.rech.generation; s.recoit(Nouvelle::Tranche(Tranche { generation: g, erreur: Some("x".into()), ..Default::default() }), tx); });
+    rt.frame(3.);
+    assert_eq!(etat_dit(&rt), Some(t!("The search failed: {error}", error = "x")));
+}
