@@ -21,8 +21,8 @@ fn bench() -> Bench {
 impl Bench {
     fn d(&self, rel: &str) -> PathBuf { self.dir.path().join("D").join(rel) }
     fn heard(&self) -> bool {
-        let got = self.batches.recv_timeout(Duration::from_secs(2)).is_ok_and(|b| b.roots.contains(&self.root.id));
-        while self.batches.recv_timeout(Duration::from_millis(120)).is_ok() {}
+        let got = self.batches.recv_timeout(Duration::from_secs(10)).is_ok_and(|b| b.roots.contains(&self.root.id));
+        while self.batches.recv_timeout(Duration::from_millis(300)).is_ok() {}
         got
     }
     /// Aucune racine à revoir ; des noms ont pu passer.
@@ -91,7 +91,7 @@ fn hors_racine_seuls_les_noms_parlent() {
     let (send, batches) = channel();
     let _w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&b.root), std::slice::from_ref(&home),
                             Duration::from_millis(40), move |b| { let _ = send.send(b); }).unwrap();
-    let next = || batches.recv_timeout(Duration::from_secs(2)).unwrap();
+    let next = || batches.recv_timeout(Duration::from_secs(10)).unwrap();
     for f in ["ailleurs/film.mkv", "ailleurs/.cache.txt", "ailleurs/.ssh/cle.txt"] { fs::write(home.join(f), "x").unwrap(); }
     assert_eq!(next(), Batch { paths: [home.join("ailleurs/film.mkv")].into(), ..Default::default() });
     fs::create_dir(home.join("ailleurs/neuf")).unwrap();

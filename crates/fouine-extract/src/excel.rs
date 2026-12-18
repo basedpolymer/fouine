@@ -118,12 +118,12 @@ fn byte_string(body: &[u8], at: usize) -> String {
 }
 
 /// Un flottant amputé de sa moitié basse, ou un entier de trente bits, parfois divisé par cent.
-fn rk(raw: u32) -> f64 {
+pub(crate) fn rk(raw: u32) -> f64 {
     let value = if raw & 2 != 0 { f64::from(raw as i32 >> 2) } else { f64::from_bits(u64::from(raw & !3) << 32) };
     if raw & 1 != 0 { value / 100.0 } else { value }
 }
 
-fn shared_strings(blocks: Vec<&[u8]>, max: usize) -> Vec<String> {
+pub(crate) fn shared_strings(blocks: Vec<&[u8]>, max: usize) -> Vec<String> {
     let mut cursor = Cursor::new(blocks);
     let (_, unique) = (cursor.u32(), cursor.u32().unwrap_or(0));
     let (mut out, mut total) = (Vec::new(), 0);

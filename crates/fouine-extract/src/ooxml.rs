@@ -28,7 +28,7 @@ pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     Ok(out)
 }
 
-fn pictures(a: &Archive) -> Vec<String> { a.images(&["word/media/", "ppt/media/", "xl/media/"]) }
+pub(crate) fn pictures(a: &Archive) -> Vec<String> { a.images(&["word/media/", "ppt/media/", "xl/media/"]) }
 
 /// L'image que la lecture a numérotée `page`. Le nombre de pages de texte ne se devine pas : on
 /// relit, une fois par document.
@@ -356,7 +356,7 @@ mod tests {
     fn bombe_et_archives_abimees() {
         let bomb = zipped(&[("word/document.xml", &"A".repeat(200 << 20))]);
         assert!(bomb.len() < 1 << 20);
-        assert!(matches!(extract("a.docx", &bomb), Err(FouineError::Extraction(m)) if m.contains("once decompressed")));
+        assert!(matches!(extract("a.docx", &bomb), Err(FouineError::Extraction(m)) if m.contains("uncompressed entry too large")));
         assert!(matches!(extract("a.docx", &zipped(&[("x", "y")])), Err(FouineError::Extraction(_))));
         assert!(matches!(extract("a.docx", b"PK\x03\x04tronqu\xE9"), Err(FouineError::Extraction(_))));
         assert!(matches!(extract("a.docx", b""), Err(FouineError::Extraction(_))));
