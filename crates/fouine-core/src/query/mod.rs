@@ -2,6 +2,7 @@
 pub mod advice;
 pub mod digest;
 pub mod dates;
+pub mod entry;
 pub mod explain;
 pub mod folders;
 pub mod fuzzy;
