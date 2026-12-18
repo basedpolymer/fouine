@@ -248,10 +248,13 @@ impl<'a> Crawler<'a> {
     }
 
     /// Sauté pour une cause EXTÉRIEURE au fichier, qui a pu disparaître sans qu'il bouge : un
-    /// format que cette version a appris, un outil installé depuis.
+    /// format que cette version a appris, un outil installé depuis. Lu à moitié faute d'un outil
+    /// (les pages sans texte d'un DjVu sans `ddjvu`) : relu aussi quand il arrive.
     fn worth_retrying(&self, old: &DocRecord) -> bool {
-        if old.state != DocState::Skipped || !self.extensions.contains(old.ext.as_str()) { return false }
+        if !self.extensions.contains(old.ext.as_str()) { return false }
         let Some(why) = old.err.as_deref() else { return false };
+        if old.state == DocState::Extracted { return tool::missing_in(why).is_some_and(tool::is_installed) }
+        if old.state != DocState::Skipped { return false }
         // Redevenu présent : le contenu est arrivé sans que la taille ni la date bougent.
         if why.to_lowercase().starts_with("unsupported") || is_offline_reason(why) { return true }
         // Là où la lecture le cherchera : un outil du seul `PATH` ferait relire en boucle.

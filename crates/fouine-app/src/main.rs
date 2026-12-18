@@ -41,6 +41,7 @@ thread_local! { static POIGNEE: RefCell<Option<AppHandle<Etat>>> = const { RefCe
 pub(crate) fn poignee() -> Option<AppHandle<Etat>> { POIGNEE.with(|p| p.borrow().clone()) }
 
 fn main() {
+    rune::marks::mark("fouine.main");
     // Les processus lecteurs sont ce même programme.
     if std::env::args_os().nth(1).is_some_and(|a| a == fouine_extract::WORKER_ARG) { fouine_extract::worker_main(); }
     if std::env::args_os().nth(1).is_some_and(|a| a == pdf::DESSIN) { pdf::dessinateur(); }
@@ -63,15 +64,16 @@ fn main() {
     let app = App::new(spec);
     let h = app.handle();
     POIGNEE.with(|p| *p.borrow_mut() = Some(h.clone()));
-    let depart = demande.requete.clone();
-    let app = app.init(move || {
-        let (a, b, c) = (h.clone(), h.clone(), h.clone());
-        let file = pdf::File::default();
-        file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
-        let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
-        let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
-        Etat::new(moteur, file, dossiers, &depart)
-    }).on_key_capture(Etat::touche);
+    // L'état, et la première recherche, partent avant la boucle de Rune : l'index s'ouvre et
+    // répond pendant que la fenêtre se crée (une vingtaine de ms), pas après.
+    let (a, b, c) = (h.clone(), h.clone(), h.clone());
+    let file = pdf::File::default();
+    file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
+    let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
+    let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
+    let etat = Etat::new(moteur, file, dossiers, &demande.requete);
+    rune::marks::mark("fouine.etat");
+    let app = app.init(move || { rune::marks::mark("fouine.init"); etat }).on_key_capture(Etat::touche);
     let app = systeme::branche(app, &demande, ecran);
     #[cfg(feature = "mesure")]
     let app = mesure(app);
@@ -79,11 +81,29 @@ fn main() {
 }
 
 /// `FOUINE_IMAGES=fichier` : une ligne par image dessinée (l'heure en ms depuis 1970, la durée de
-/// la construction et de l'encodage en ms), pour mesurer le défilement. Pas dans le paquet.
+/// la construction et de l'encodage en ms), pour mesurer le défilement. `FOUINE_MARQUES=fichier` :
+/// les étapes du lancement, en ms depuis le début du processus, deux secondes après la première
+/// image. Pas dans le paquet.
 #[cfg(feature = "mesure")]
 fn mesure(app: App<Etat>) -> App<Etat> {
     use std::io::Write;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
+    let app = match std::env::var_os("FOUINE_MARQUES") {
+        Some(chemin) => {
+            let depart = Instant::now() - rune::process_age().unwrap_or_default();
+            app.on_ready(move |_| {
+                let chemin = chemin.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let mut m = rune::marks::marks();
+                    m.sort_by_key(|x| x.1);
+                    let lignes: String = m.iter().map(|(nom, t)| format!("{:9.2} {nom}\n", t.saturating_duration_since(depart).as_secs_f64() * 1000.)).collect();
+                    let _ = std::fs::write(&chemin, lignes);
+                });
+            })
+        }
+        None => app,
+    };
     let Some(chemin) = std::env::var_os("FOUINE_IMAGES") else { return app };
     let Ok(f) = std::fs::File::create(chemin) else { return app };
     let mut f = std::io::LineWriter::new(f);

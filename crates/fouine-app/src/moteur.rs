@@ -6,7 +6,7 @@ use fouine_names::{Names, answer, path_for};
 use serde_json::Value;
 use crate::resultats::{self, Comptes, Demande, Tranche};
 use fouine_core::query::{explain, place::Place};
-use fouine_core::{Chapter, FouineError, OcrLine, Passage, SearchQuery, Store, volumes::Mounts};
+use fouine_core::{Chapter, FouineError, OcrLine, Passage, ReadInterrupt, SearchQuery, Store, volumes::Mounts};
 use std::sync::OnceLock;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -31,6 +31,12 @@ pub struct Doc {
     pub pourquoi: Option<String>,
     /// Pas encore lu, ou pourquoi Fouine n'a pas pu le lire.
     pub illisible: Option<String>,
+    /// Le dossier du document, tel qu'on l'écrit, et sa date à lui (celle qu'il porte, pas celle du
+    /// fichier) : ce que dit l'info-bulle du titre.
+    pub dossier: String, pub date: Option<f64>,
+    /// Combien de fois la recherche paraît dans chaque page touchée : la carte du livre en montre
+    /// la densité. Compté après l'ouverture, pour ne pas la retarder.
+    pub densite: HashMap<u32, u32>,
 }
 impl Doc {
     pub fn lieu(&self, page: u32) -> String {
@@ -54,7 +60,16 @@ struct Boite<T>(Arc<(Mutex<Option<T>>, Condvar)>);
 impl<T> Clone for Boite<T> { fn clone(&self) -> Self { Self(self.0.clone()) } }
 impl<T> Boite<T> {
     fn new() -> Self { Self(Arc::new((Mutex::new(None), Condvar::new()))) }
-    fn pose(&self, t: T) { *self.0.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(t); self.0.1.notify_one(); }
+    fn pose(&self, t: T) { self.pose_puis(t, || {}) }
+    /// `f` passe avant que le fil ne puisse prendre `t` ; s'il rend la main sur ce qu'il faisait,
+    /// `perimee` le lui dit déjà.
+    fn pose_puis(&self, t: T, f: impl FnOnce()) {
+        let mut g = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        *g = Some(t);
+        f();
+        drop(g);
+        self.0.1.notify_one();
+    }
     fn attend(&self) -> T {
         let mut g = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
         loop { if let Some(t) = g.take() { return t } g = self.0.1.wait(g).unwrap_or_else(|e| e.into_inner()); }
@@ -74,10 +89,14 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     /// Les lignes reconnues d'une page scannée.
     Calque { doc: i64, page: u32, lignes: Vec<OcrLine> },
     /// Ce que répond `fouine doctor`.
-    Diagnostic(String) }
+    Diagnostic(String),
+    /// Les occurrences par page touchée d'un document ouvert.
+    Densite { doc: i64, comptes: HashMap<u32, u32> } }
 
 #[derive(Clone)]
-pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
+pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>,
+    /// De quoi arrêter la recherche en cours quand une autre la dépasse.
+    arret: Arc<OnceLock<ReadInterrupt>>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
     dehors: std::sync::mpsc::Sender<Dehors> }
 
 /// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
@@ -101,7 +120,7 @@ impl Moteur {
             };
             e(Nouvelle::Diagnostic(dit));
         });
-        let m = Self { diagnostic, recherche: Boite::new(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
+        let m = Self { diagnostic, recherche: Boite::new(), arret: Arc::default(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
         let (b, e, d) = (m.noms.clone(), envoie.clone(), base.clone());
         fil("noms", move || {
             let mut noms = Noms::default();
@@ -135,7 +154,9 @@ impl Moteur {
                 if let Ok(Some(lignes)) = lecteur(&mut store, &d).and_then(|s| s.ocr_layout(doc, page)) { e(Nouvelle::Calque { doc, page, lignes }); }
             }
         });
-        let (b, e, d) = (m.recherche.clone(), envoie.clone(), base.clone());
+        let (b, e, d, arret) = (m.recherche.clone(), envoie.clone(), base.clone(), m.arret.clone());
+        // Le vocabulaire attend la première réponse : au lancement, il lui prendrait le disque.
+        let (premiere, attendue) = std::sync::mpsc::channel::<()>();
         fil("recherche", move || {
             let mut store = None;
             loop {
@@ -144,14 +165,32 @@ impl Moteur {
                 // Un index qui ne s'ouvre pas a son écran ; un index pas encore créé n'est pas une panne.
                 let panne = store.is_none() && d.exists();
                 let ouvert = lecteur(&mut store, &d).map_err(|x| (x, panne));
-                match ouvert.and_then(|s| resultats::cherche(s, &q, &perimee).map_err(|x| (x, false))) {
+                rune::marks::mark("fouine.index.ouvert");
+                if let Ok(s) = &ouvert { arret.get_or_init(|| s.read_interrupt()); }
+                let r = ouvert.and_then(|s| resultats::cherche(s, &q, &perimee).map_err(|x| (x, false)));
+                rune::marks::mark("fouine.recherche.fin");
+                let _ = premiere.send(());
+                match r {
                     Ok(Some(t)) => {
                         let faite = t.requete.clone().filter(|_| q.depart == 0 && !t.vide);
+                        // La première tranche est courte pour paraître vite ; la suite part aussitôt,
+                        // avant les filtres.
+                        let reste = (q.depart == 0 && q.limite == resultats::PREMIERE && t.bruts == q.limite)
+                            .then(|| Demande { depart: t.bruts, limite: resultats::TRANCHE - t.bruts, ..q.clone() });
                         e(Nouvelle::Tranche(t));
+                        if let Some(r) = reste && !perimee() {
+                            match lecteur(&mut store, &d).and_then(|s| resultats::cherche(s, &r, &perimee)) {
+                                Ok(Some(t)) => e(Nouvelle::Tranche(t)),
+                                Err(x) if !perimee() => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), generation: r.generation, depart: r.depart, ..Default::default() })),
+                                _ => {}
+                            }
+                        }
                         // Les valeurs des filtres coûtent plusieurs requêtes : après les pages, jamais avant.
                         if let Some(f) = faite && let Ok(Some(c)) = lecteur(&mut store, &d).and_then(|s| resultats::comptes(s, &q, &f, &perimee)) { e(Nouvelle::Comptes(c)); }
                     }
                     Ok(None) => {}
+                    // Interrompue : une autre attend déjà.
+                    Err(_) if perimee() => {}
                     Err((x, panne)) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), panne, generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
                 }
             }
@@ -159,6 +198,7 @@ impl Moteur {
         let (v, d) = (m.vocabulaire.clone(), base.clone());
         // Les mots de l'index, une fois : quelques secondes sur un gros index, puis tout en mémoire.
         fil("vocabulaire", move || {
+            let _ = attendue.recv_timeout(std::time::Duration::from_secs(2));
             let mots = Store::open_read_only(&d).and_then(|s| s.top_vocabulary(60_000, 3)).unwrap_or_default();
             let mut rangs: Vec<(String, usize)> = mots.into_iter().enumerate().map(|(i, m)| (m, i)).collect();
             rangs.sort();
@@ -169,7 +209,15 @@ impl Moteur {
             let mut store = None;
             loop {
                 let o = b.attend();
-                match lecteur(&mut store, &d).and_then(|s| document(s, &o)) { Ok((doc, page)) => e(Nouvelle::Doc(Box::new(doc), page)), Err(x) => e(Nouvelle::Erreur(dit(&x))) }
+                match lecteur(&mut store, &d).and_then(|s| document(s, &o)) {
+                    Ok((doc, page)) => {
+                        let (id, touches, formes) = (doc.id, doc.touches.clone(), doc.formes.clone());
+                        e(Nouvelle::Doc(Box::new(doc), page));
+                        // Un autre document demandé entre-temps : son compte ne servirait à rien.
+                        if !b.perimee() && let Ok(comptes) = lecteur(&mut store, &d).and_then(|s| densite(s, id, &touches, &formes)) { e(Nouvelle::Densite { doc: id, comptes }); }
+                    }
+                    Err(x) => e(Nouvelle::Erreur(dit(&x))),
+                }
             }
         });
         fil("carnet", move || for c in rx {
@@ -187,7 +235,11 @@ impl Moteur {
         });
         m
     }
-    pub fn cherche(&self, d: Demande) { self.recherche.pose(d); }
+    /// Une demande nouvelle arrête celle qui tourne : sur un mot présent presque partout, une
+    /// recherche dépassée par la frappe prendrait des centaines de ms à la suivante.
+    pub fn cherche(&self, d: Demande) {
+        self.recherche.pose_puis(d, || if let Some(a) = self.arret.get() { a.interrupt() });
+    }
     /// Les mots de l'index qui commencent comme `debut`, les plus fréquents d'abord.
     pub fn suggestions(&self, debut: &str) -> Vec<String> {
         let debut = fouine_core::text::fold(debut);
@@ -267,15 +319,26 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let premiere = ecoutees.iter().copied().min().unwrap_or(1);
     let contenu = if pdf { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
-        let e = d.ext.as_str();
-        Contenu::Texte { pages, mise: if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown } else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
+        Contenu::Texte { pages, mise: mise(&d.ext, duree) }
     };
     Ok((Doc {
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?,
-        illisible: crate::resultats::etat(d.state, d.err.as_deref()),
+        illisible: crate::resultats::etat(d.state, d.err.as_deref()), densite: HashMap::new(),
+        dossier: d.rel_path.rsplit_once('/').map_or_else(String::new, |x| x.0.to_owned()), date: d.doc_date,
     }, page))
+}
+
+/// Les mots surlignés de chaque page touchée, comptés comme la page les montre. Une page touchée
+/// où aucune forme n'est retrouvée (un titre, une faute tolérée) compte pour un.
+fn densite(s: &Store, doc: i64, touches: &[u32], formes: &Formes) -> fouine_core::Result<HashMap<u32, u32>> {
+    let mut comptes: HashMap<u32, u32> = touches.iter().map(|p| (*p, 1)).collect();
+    let Some(derniere) = touches.last() else { return Ok(comptes) };
+    for (p, texte) in s.page_texts(doc, touches[0], (derniere - touches[0] + 1) as usize)? {
+        if let Some(c) = comptes.get_mut(&p) { *c = (formes.dans(&texte).len() as u32).max(1); }
+    }
+    Ok(comptes)
 }
 /// Sur le texte entier de la page : sur un extrait, l'absence d'un mot ne prouverait rien.
 fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<String>> {
@@ -287,8 +350,33 @@ fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<Strin
 
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",
     "json", "toml", "yaml", "yml", "xml", "css", "scss", "sql", "ini", "conf", "csv", "tsv"];
+/// Comment se met en page un document qui n'est pas dessiné (le Swift : `PreviewRouting`).
+fn mise(ext: &str, duree: bool) -> Mise {
+    let e = ext.to_lowercase();
+    let e = e.as_str();
+    if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown }
+    else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code }
+    else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee }
+}
 const MARKDOWN: [&str; 4] = ["md", "markdown", "mkd", "mdx"];
 const PARAGRAPHES: [&str; 14] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "xlsx", "xls", "ods", "ipynb"];
 
 /// Les mots tapés, pour surligner même ce que le moteur n'a pas marqué (titre, faute tolérée).
 pub fn mots_tapes(texte: &str) -> Vec<String> { explain::words_of(texte).into_iter().map(|w| w.text).collect() }
+
+#[cfg(test)]
+mod tests {
+    use super::{Mise, mise};
+
+    #[test]
+    fn chaque_document_a_sa_mise_en_page() {
+        // Les fichiers techniques en chasse fixe, colorés s'ils ont un langage.
+        for e in ["swift", "py", "yaml", "tex", "json", "sh", "RS"] { assert!(matches!(mise(e, false), Mise::Code), "{e}"); }
+        for e in ["md", "MD", "markdown"] { assert!(matches!(mise(e, false), Mise::Markdown), "{e}"); }
+        for e in ["epub", "docx", "html"] { assert!(matches!(mise(e, false), Mise::Paragraphes), "{e}"); }
+        assert!(matches!(mise("txt", false), Mise::Coupee));
+        // Une parole mise par écrit, quelle que soit l'extension.
+        assert!(matches!(mise("m4a", true), Mise::Transcription));
+        assert!(matches!(mise("md", true), Mise::Transcription));
+    }
+}

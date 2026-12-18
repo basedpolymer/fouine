@@ -424,15 +424,20 @@ impl Alone {
         let path = paths::lock(store.path()).with_extension("ocr.lock");
         let fail = |e: std::io::Error| FouineError::Database(format!("lock {}: {e}", path.display()));
         let mut f = OpenOptions::new().create(true).truncate(false).read(true).write(true).mode(0o600).open(&path).map_err(fail)?;
-        match f.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                let who = LockHolder::parse(&std::fs::read_to_string(&path).unwrap_or_default()).filter(LockHolder::is_alive)
-                    .map_or_else(|| "another program".into(), |h| format!("{} (pid {})", h.role.english(), h.pid));
-                // Le même début que le verrou d'écriture : qui sait attendre l'un attend l'autre.
-                return Err(FouineError::Database(format!("the index is locked: {who} is already reading the scans of this index")));
+        // Sans tenant nommé, le verrou vient d'être rendu : un processus lancé à cet instant par un
+        // autre fil en garde une copie jusqu'à son `exec`. Une seconde suffit à le laisser partir.
+        let end = std::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            match f.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) => {
+                    let holder = LockHolder::parse(&std::fs::read_to_string(&path).unwrap_or_default()).filter(LockHolder::is_alive);
+                    if holder.is_none() && std::time::Instant::now() < end { std::thread::sleep(Duration::from_millis(20)); continue }
+                    let who = holder.map_or_else(|| "another program".into(), |h| format!("{} (pid {})", h.role.english(), h.pid));
+                    return Err(fouine_core::busy(&format!("{who} is already reading the scans of this index; try again when it is finished")));
+                }
+                Err(TryLockError::Error(e)) => return Err(fail(e)),
             }
-            Err(TryLockError::Error(e)) => return Err(fail(e)),
         }
         let _ = f.set_len(0).and_then(|()| writeln!(f, "fouine-lock 1 pid={} role={}", std::process::id(), role.name()));
         Ok(Self(f))

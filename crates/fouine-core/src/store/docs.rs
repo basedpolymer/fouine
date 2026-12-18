@@ -68,17 +68,49 @@ impl Store {
     /// Range une lecture réussie EN UNE TRANSACTION : pages, nombre de pages, langue, date,
     /// file d'OCR, état `Extracted`. La remarque éventuelle va dans `docs.err`.
     pub fn store_extraction(&self, id: i64, e: &Extraction, ocr_priority: i64) -> Result<()> {
-        check_pages(id, &e.pages)?;
-        for p in &e.ocr_candidates { check_page(id, *p)?; }
-        self.write(|c| {
-            replace_pages(c, id, &e.pages)?;
-            c.prepare_cached("UPDATE docs SET n_pages = ?, lang = ?, doc_date = ? WHERE id = ?")?
-                .execute((e.page_count, &e.meta.lang, e.meta.doc_date, id))?;
-            super::extras::replace(c, id, &e.meta)?;
-            set_state(c, id, DocState::Extracted, e.meta.note.as_deref())?;
-            super::ocr::enqueue(c, id, &e.ocr_candidates, ocr_priority)
-        })
+        check_extraction(id, e)?;
+        self.write(|c| write_extraction(c, id, e, ocr_priority))
     }
+
+    /// Un lot de documents EN UNE TRANSACTION : FTS5 écrit un segment à chaque validation, et une
+    /// passe de petits fichiers passait son temps à les fusionner. Une lecture hors bornes est
+    /// rendue à sa place, sans rien écrire pour elle ; une erreur de la base annule tout le lot,
+    /// dont les documents restent à lire.
+    pub fn file_documents(&self, items: &[Filing]) -> Result<Vec<Result<()>>> {
+        let checked: Vec<Result<()>> = items.iter().map(|i| match i {
+            Filing::Extracted { id, extraction, .. } => check_extraction(*id, extraction),
+            Filing::State { .. } => Ok(()),
+        }).collect();
+        if checked.iter().any(Result::is_ok) {
+            self.write(|c| items.iter().zip(&checked).filter(|(_, ok)| ok.is_ok()).try_for_each(|(item, _)| match item {
+                Filing::Extracted { id, extraction, ocr_priority } => write_extraction(c, *id, extraction, *ocr_priority),
+                Filing::State { id, state, note } => set_state(c, *id, *state, *note),
+            }))?;
+        }
+        Ok(checked)
+    }
+}
+
+/// Ce qu'une passe range pour un document.
+#[derive(Debug)]
+pub enum Filing<'a> {
+    Extracted { id: i64, extraction: &'a Extraction, ocr_priority: i64 },
+    /// Refusé ou en échec, avec son motif.
+    State { id: i64, state: DocState, note: Option<&'a str> },
+}
+
+fn check_extraction(id: i64, e: &Extraction) -> Result<()> {
+    check_pages(id, &e.pages)?;
+    e.ocr_candidates.iter().try_for_each(|p| check_page(id, *p))
+}
+
+fn write_extraction(c: &Connection, id: i64, e: &Extraction, ocr_priority: i64) -> Result<()> {
+    replace_pages(c, id, &e.pages)?;
+    c.prepare_cached("UPDATE docs SET n_pages = ?, lang = ?, doc_date = ? WHERE id = ?")?
+        .execute((e.page_count, &e.meta.lang, e.meta.doc_date, id))?;
+    super::extras::replace(c, id, &e.meta)?;
+    set_state(c, id, DocState::Extracted, e.meta.note.as_deref())?;
+    super::ocr::enqueue(c, id, &e.ocr_candidates, ocr_priority)
 }
 
 pub(super) const DOC_COLUMNS: &str = "id, vol_uuid, rel_path, ext, top_folder, size, mtime, n_pages, state, \
@@ -166,11 +198,12 @@ fn replace_pages(c: &Connection, id: i64, pages: &[PageText]) -> Result<()> {
                           SET src = excluded.src, nchars = excluded.nchars, engine = 0, engine_rev = NULL, conf = NULL")?
             .execute((id, p.page, p.source.code(), text::char_count(&p.text) as i64))?;
     }
-    // Les pages disparues emportent leur provenance, leur attente d'OCR et leurs boîtes.
-    let kept = pages.iter().map(|p| p.page.to_string()).collect::<Vec<_>>().join(",");
-    c.execute(&format!("DELETE FROM page_src WHERE doc_id = ? AND page NOT IN ({kept})"), [id])?;
-    c.execute(&format!("DELETE FROM ocr_queue WHERE doc_id = ? AND page NOT IN ({kept})"), [id])?;
-    c.execute(&format!("DELETE FROM ocr_layout WHERE rowid BETWEEN ? AND ? AND rowid % {} NOT IN ({kept})",
-                       schema::PAGES_PER_DOC), (lo, hi))?;
+    // Les pages disparues emportent leur provenance, leur attente d'OCR et leurs boîtes. Des
+    // requêtes préparées une fois pour toute la passe, plutôt que compilées à chaque document.
+    let kept = format!("[{}]", pages.iter().map(|p| p.page.to_string()).collect::<Vec<_>>().join(","));
+    c.prepare_cached("DELETE FROM page_src WHERE doc_id = ?1 AND page NOT IN (SELECT value FROM json_each(?2))")?.execute((id, &kept))?;
+    c.prepare_cached("DELETE FROM ocr_queue WHERE doc_id = ?1 AND page NOT IN (SELECT value FROM json_each(?2))")?.execute((id, &kept))?;
+    c.prepare_cached("DELETE FROM ocr_layout WHERE rowid BETWEEN ?1 AND ?2 AND rowid % ?3 NOT IN (SELECT value FROM json_each(?4))")?
+        .execute((lo, hi, schema::PAGES_PER_DOC, &kept))?;
     Ok(())
 }

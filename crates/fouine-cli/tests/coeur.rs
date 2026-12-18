@@ -169,9 +169,10 @@ fn reglages() {
     let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,ru-RU"]);
     assert!(code == 64 && why.contains("unknown to the speech model: ru-RU — choose among ar, de,"), "{why}");
     assert_eq!(b.ok(&["config", "set", "ocr.languages", "fr-fr, en_us"]), "ocr.languages = fr-FR,en-US\n");
-    // `JobsCapTests.swift` : hors des bornes, ramené et dit ; dedans, rien n'est dit.
-    assert!(b.ok(&["index", "--jobs", "16"]).contains("--jobs 16 is outside 1–4: 4 used"));
-    assert!(b.ok(&["index", "--jobs", "0"]).contains("--jobs 0 is outside 1–4: 1 used"));
+    // `JobsCapTests.swift` : hors des bornes, ramené et dit ; dedans, rien n'est dit. Le plafond
+    // est à 8 depuis la décision 1 (le Swift : 4).
+    assert!(b.ok(&["index", "--jobs", "16"]).contains("--jobs 16 is outside 1–8: 8 used"));
+    assert!(b.ok(&["index", "--jobs", "0"]).contains("--jobs 0 is outside 1–8: 1 used"));
     assert!(!b.ok(&["index", "--jobs", "3"]).contains("--jobs"));
 }
 

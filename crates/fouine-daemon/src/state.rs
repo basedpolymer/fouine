@@ -189,3 +189,33 @@ impl Daemon {
     pub fn names(&self) -> RwLockReadGuard<'_, Option<Names>> { self.names.read().unwrap_or_else(PoisonError::into_inner) }
     pub fn names_mut(&self) -> RwLockWriteGuard<'_, Option<Names>> { self.names.write().unwrap_or_else(PoisonError::into_inner) }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use fouine_core::AgentPhase;
+
+    pub(crate) fn daemon(dir: &tempfile::TempDir) -> Daemon {
+        let store = Arc::new(Store::open(&dir.path().join("base.db")).unwrap());
+        Daemon::new(store, PathBuf::from("/nulle/part"), Presence::start())
+    }
+
+    /// Un état qui ne s'écrit plus ne coûte que la barre de progression : rien ne s'arrête, et
+    /// l'échec ne se dit qu'une fois, jusqu'au retour.
+    #[test]
+    fn un_etat_qui_ne_s_ecrit_pas_ne_coute_que_la_barre() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(&dir);
+        let db = rusqlite::Connection::open(d.store.path()).unwrap();
+        let table: String = db.query_row("SELECT name FROM sqlite_master WHERE name LIKE 'agent%' AND type = 'table'", [], |r| r.get(0)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE {table} RENAME TO cachee")).unwrap();
+        d.publish(&AgentStatus::new(AgentPhase::Idle, ""));
+        assert!(d.unpublished.load(Ordering::Relaxed));
+        d.publish(&AgentStatus::new(AgentPhase::Idle, ""));
+        db.execute_batch(&format!("ALTER TABLE cachee RENAME TO {table}")).unwrap();
+        d.publish(&AgentStatus::new(AgentPhase::Idle, "queue-drained"));
+        assert!(!d.unpublished.load(Ordering::Relaxed));
+        assert_eq!(d.store.agent_status().unwrap().unwrap().detail, "queue-drained");
+    }
+
+}

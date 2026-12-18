@@ -117,13 +117,11 @@ fn resultats(s: &Etat, t: &Theme) -> El {
     if r.vide { rangs = rangs.child(parcours(s, t)); }
     if !r.vide && !r.groupes.is_empty() {
         let tri = t!("Sort: {order}", order = rech.tri.court());
-        rangs = rangs.child(row().key("commandes").w_full().px(10.).pb(8.).gap(14.).flex_wrap()
-            .child(lien("trier".into(), tri, t).help(t!("The order of the documents found")).on_press(|s: &mut Etat| s.bascule(Panneau::Tri)))
-            .child(lien("exporter".into(), t!("Export…"), t).shortcut_hint("Ctrl+E").help(t!("Saves the loaded results as CSV, JSON or Markdown (Ctrl E)")).on_press(|s: &mut Etat, tx: &mut Tx| s.exporte(tx)))
-            .child(lien("references".into(), t!("Copy the references"), t).help(t!("One reference and its link for each loaded page"))
-                .on_press(|s: &mut Etat, tx: &mut Tx| { let r = s.references(); s.copie(r, t!("References copied."), tx); }))
-            .children((!matches!(rech.portee, Portee::Resultats(_))).then(|| lien("dans-resultats".into(), t!("Within these results"), t)
-                .help(t!("Limits the next searches to the documents in the list")).on_press(|s: &mut Etat, tx: &mut Tx| s.dans_resultats(tx)))));
+        // Une seule rangée : le tri, toujours vu ; le reste dans un menu, pour que la liste commence haut.
+        rangs = rangs.child(row().key("commandes").w_full().px(10.).pb(6.).gap(14.).justify_between().items_center()
+            .child(lien("trier".into(), tri, t).help(t!("The order of the documents found")).has_popup(rune::HasPopup::Menu).on_press(|s: &mut Etat| s.bascule(Panneau::Tri)))
+            .child(lien("actions".into(), t!("Actions…"), t).help(t!("Export, copy the references, search within these results")).has_popup(rune::HasPopup::Menu)
+                .on_press(|s: &mut Etat| s.bascule(Panneau::Actions))));
     }
     if !r.exclus.is_empty() {
         rangs = rangs.child(note("exclus", t!("Except {words}: a document that contains one is left out entirely.", words = r.exclus.iter().map(|e| t!("“{word}”", word = e)).collect::<Vec<_>>().join(", ")), t));
@@ -363,9 +361,26 @@ pub fn recherches(s: &Etat, t: &Theme, boite: El) -> El {
     c.child(crate::vue::barre(defile, t).w_full()).child(lien("effacer-historique".into(), t!("Clear the history"), t).self_start().on_press(|s: &mut Etat| s.efface_historique()))
 }
 
+/// Ce qu'on fait des résultats : exporter, copier les références, chercher dedans.
+pub fn actions(s: &Etat, t: &Theme, boite: El) -> El {
+    let ligne = |cle: &str, nom: String, touche: Option<&str>| row().key(cle.to_owned()).role("menuitem").label(nom.clone()).focusable(true).w_full().px(8.).py(6.).gap(22.)
+        .justify_between().radius(5.).hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer)
+        .child(mot(nom, theme::CORPS, t.encre)).children(touche.map(|k| mot(k.to_owned(), theme::PETIT, t.doux)));
+    boite.w(300.).gap(2.).anchored_fit("actions", Side::Bottom, Align::End, 6.).role("menu")
+        .child(ligne("exporter", t!("Export…").into(), Some("Ctrl E")).shortcut_hint("Ctrl+E").help(t!("Saves the loaded results as CSV, JSON or Markdown (Ctrl E)"))
+            .on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; s.exporte(tx) }))
+        .child(ligne("references", t!("Copy the references").into(), None).help(t!("One reference and its link for each loaded page"))
+            .on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; let r = s.references(); s.copie(r, t!("References copied."), tx); }))
+        .children((!matches!(s.rech.portee, Portee::Resultats(_))).then(|| ligne("dans-resultats", t!("Search within these results").into(), None)
+            .help(t!("Limits the next searches to the documents in the list")).on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; s.dans_resultats(tx) })))
+}
+
 /// L'ordre de la liste.
 pub fn tri(s: &Etat, t: &Theme, boite: El) -> El {
     boite.w(330.).gap(2.).anchored_fit("trier", Side::Bottom, Align::Start, 6.).role("radiogroup").children(Tri::TOUS.into_iter().map(|o| {
-        choix(format!("tri-{}", o.cle()), o.nom().into(), None, s.rech.tri == o, t).role("radio").checked(s.rech.tri == o).on_press(move |s: &mut Etat| { s.panneau = None; s.trie(o); })
+        choix(format!("tri-{}", o.cle()), o.nom().into(), None, s.rech.tri == o, t).role("radio").checked(s.rech.tri == o).on_press(move |s: &mut Etat, tx: &mut Tx| {
+            // Un autre ordre se lit depuis son début.
+            s.panneau = None; s.trie(o); tx.scroll_to_instant("liste", 0., 0.);
+        })
     }))
 }

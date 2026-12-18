@@ -96,7 +96,8 @@ impl Scan<'_> {
         for _ in 0..64 {
             let Some((dir, sub)) = queue.pop_front() else { break };
             queue.extend(self.list(&dir, &sub, &mut out));
-            for f in out.files.drain(..).filter(|f| !exclusions::is_package(&f.ext)) {
+            // Un fichier creux se téléchargerait à la lecture : la sonde ne l'ouvre pas plus que la passe.
+            for f in out.files.drain(..).filter(|f| !exclusions::is_package(&f.ext) && !f.hollow) {
                 match File::open(relpath::resolve(self.root, &f.sub)).and_then(|mut f| f.read(&mut [0])) {
                     Err(e) if e.kind() == ErrorKind::PermissionDenied => denied = Some(e),
                     _ => return Ok(()),

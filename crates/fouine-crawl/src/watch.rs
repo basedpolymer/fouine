@@ -30,12 +30,17 @@ pub struct Batch {
 
 enum Message { Event(notify::Result<Event>), Stop }
 
-pub struct Watcher { send: Sender<Message>, thread: Option<std::thread::JoinHandle<()>>, partial: Arc<AtomicBool>, dirs: usize }
+pub struct Watcher { send: Sender<Message>, threads: Vec<std::thread::JoinHandle<()>>, partial: Arc<AtomicBool>, stopping: Arc<AtomicBool>,
+                     watched: Watched }
+
+type Watched = Arc<Mutex<BTreeSet<PathBuf>>>;
 
 impl Watcher {
-    /// Revient quand chaque dossier est surveillé : le parcours peut commencer. Les événements
-    /// arrivent après `latency` de calme, au plus tard dix fois cette durée.
-    /// `names` : les dossiers hors racine, dont seuls les noms comptent.
+    /// Revient quand chaque dossier des racines est surveillé : le parcours peut commencer. Les
+    /// événements arrivent après `latency` de calme, au plus tard dix fois cette durée.
+    /// `names` : les dossiers hors racine, dont seuls les noms comptent. Ceux-là se couvrent ensuite,
+    /// sur un fil à part, sans retenir ni la passe ni les événements des racines : un disque externe
+    /// en exFAT demande des dizaines de secondes.
     pub fn start(store: Arc<Store>, extensions: BTreeSet<&'static str>, roots: &[RootRecord], names: &[PathBuf], latency: Duration,
                  on_batch: impl Fn(Batch) + Send + 'static) -> Result<Self> {
         let (send, receive) = channel();
@@ -46,28 +51,32 @@ impl Watcher {
             EventKindMask::CREATE | EventKindMask::REMOVE | EventKindMask::MODIFY_NAME | content);
         let inner = RecommendedWatcher::new(move |e| { let _ = forward.send(Message::Event(e)); }, config)
             .map_err(|e| FouineError::RootUnreadable { path: String::new(), reason: format!("cannot watch folders: {e}") })?;
-        let partial = Arc::new(AtomicBool::new(false));
-        let mut state = State { store, extensions, inner: Mutex::new(inner), watched: Mutex::default(), places: vec![], names: names.to_vec(),
-                                partial: partial.clone() };
+        let (partial, stopping, watched) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Watched::default());
+        let mut state = State { store, extensions, inner: Arc::new(Mutex::new(inner)), watched: watched.clone(), places: vec![], names: names.to_vec(),
+                                partial: partial.clone(), stopping: stopping.clone() };
         state.cover_roots(roots)?;
-        let dirs = state.watched().len();
-        let thread = std::thread::Builder::new().name("fouine-watch".into())
-            .spawn(move || state.run(&receive, latency, &on_batch))
-            .map_err(|e| FouineError::RootUnreadable { path: String::new(), reason: e.to_string() })?;
-        Ok(Self { send, thread: Some(thread), partial, dirs })
+        let names = State { places: state.names_places(), names: vec![], inner: state.inner.clone(), watched: watched.clone(), store: state.store.clone(),
+                            extensions: state.extensions.clone(), partial: partial.clone(), stopping: stopping.clone() };
+        let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| std::thread::Builder::new().name(name.into()).spawn(f)
+            .map_err(|e| FouineError::RootUnreadable { path: String::new(), reason: e.to_string() });
+        let mut me = Self { send, threads: vec![], partial, stopping, watched };
+        me.threads.push(spawn("fouine-watch", Box::new(move || state.run(&receive, latency, &on_batch)))?);
+        me.threads.push(spawn("fouine-watch-n", Box::new(move || names.cover_names()))?);
+        Ok(me)
     }
 
     /// Faux quand le noyau refuse d'autres surveillances (`fs.inotify.max_user_watches`) : il faut
     /// alors reparcourir périodiquement.
     pub fn is_complete(&self) -> bool { !self.partial.load(Ordering::Relaxed) }
-    /// Dossiers surveillés au démarrage.
-    pub fn dirs(&self) -> usize { self.dirs }
+    /// Dossiers surveillés.
+    pub fn dirs(&self) -> usize { self.watched.lock().unwrap_or_else(PoisonError::into_inner).len() }
 }
 
 impl Drop for Watcher {
     fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Relaxed);
         let _ = self.send.send(Message::Stop);
-        if let Some(t) = self.thread.take() { let _ = t.join(); }
+        for t in self.threads.drain(..) { let _ = t.join(); }
     }
 }
 
@@ -77,11 +86,13 @@ const NAMES_ONLY: i64 = 0;
 struct State {
     store: Arc<Store>,
     extensions: BTreeSet<&'static str>,
-    inner: Mutex<RecommendedWatcher>,
-    watched: Mutex<BTreeSet<PathBuf>>,
+    inner: Arc<Mutex<RecommendedWatcher>>,
+    watched: Watched,
     places: Vec<Place>,
     names: Vec<PathBuf>,
     partial: Arc<AtomicBool>,
+    /// La surveillance s'en va : une couverture en cours s'arrête.
+    stopping: Arc<AtomicBool>,
 }
 
 impl State {
@@ -92,14 +103,24 @@ impl State {
         let crawler = Crawler::new(&self.store, &self.extensions);
         // Une racine absente n'empêche pas de surveiller les autres.
         self.places = roots.iter().filter_map(|r| crawler.place(r, &all).ok().map(|(p, _)| p)).collect();
-        let known: Vec<PathBuf> = self.places.iter().map(|p| p.path.clone()).collect();
-        for path in self.names.iter().filter(|n| !known.iter().any(|k| n.starts_with(k))) {
-            self.places.push(Place { root: RootRecord { id: NAMES_ONLY, vol_uuid: String::new(), rel_path: String::new(),
-                label: String::new(), enabled: true }, path: path.clone(), stable_inodes: false, ignore: IgnoreRules::default(),
-                others: known.iter().filter(|k| k.starts_with(path)).cloned().collect(), online: None });
-        }
         for p in &self.places { self.cover(p, &p.path); }
+        let names = self.names_places();
+        self.places.extend(names);
         Ok(())
+    }
+
+    /// Les dossiers de `names` hors des racines, chacun sans les racines qu'il contient.
+    fn names_places(&self) -> Vec<Place> {
+        let known: Vec<PathBuf> = self.places.iter().filter(|p| p.root.id != NAMES_ONLY).map(|p| p.path.clone()).collect();
+        self.names.iter().filter(|n| !known.iter().any(|k| n.starts_with(k))).map(|path| Place {
+            root: RootRecord { id: NAMES_ONLY, vol_uuid: String::new(), rel_path: String::new(), label: String::new(), enabled: true },
+            path: path.clone(), stable_inodes: false, ignore: IgnoreRules::default(),
+            others: known.iter().filter(|k| k.starts_with(path)).cloned().collect(), online: None,
+        }).collect()
+    }
+
+    fn cover_names(&self) {
+        for p in self.places.iter().filter(|p| p.root.id == NAMES_ONLY) { self.cover(p, &p.path); }
     }
 
     /// Surveille `from` et ce qu'il contient, chaque dossier AVANT d'être listé.
@@ -118,7 +139,7 @@ impl State {
                 if !matches!(e.kind, notify::ErrorKind::PathNotFound) && dir.exists() { self.partial.store(true, Ordering::Relaxed); }
             }
         };
-        scan.walk_from(from.to_path_buf(), fouine_core::relpath::normalized(sub), &enter, &|| false);
+        scan.walk_from(from.to_path_buf(), fouine_core::relpath::normalized(sub), &enter, &|| self.stopping.load(Ordering::Relaxed));
     }
 
     /// Un dossier parti ou renommé : sa surveillance suit l'inode et parlerait sous l'ancien nom.
@@ -151,6 +172,7 @@ impl State {
                         let roots: Vec<_> = self.places.iter().filter(|p| p.root.id != NAMES_ONLY).map(|p| p.root.clone()).collect();
                         self.watched().clear();
                         let _ = self.cover_roots(&roots);
+                        self.cover_names();
                         if batch.overflow { batch.roots = roots.iter().map(|r| r.id).collect(); }
                     }
                     on_batch(std::mem::take(&mut batch));

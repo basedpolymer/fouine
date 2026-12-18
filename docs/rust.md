@@ -80,9 +80,28 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Notes d'autres applications : copiées dans `sources/`, à côté de l'index. Anki se lit partout
   (`ANKI_BASE`, `~/.local/share/Anki2`, Flatpak) ; Apple Notes et Bear seulement sous macOS, leur code
   se compile et s'essaie partout.
+- `Pods`, `Carthage`, `build`, `target`… ne sont écartés qu'à côté d'un projet (`package.json`, `Cargo.toml`…) :
+  le Swift écartait `Pods` et `Carthage` partout, un cours sur Carthage compris.
 - Jamais ouvert, faute de contenu sur le disque : un fichier creux (une taille, aucun bloc, 64 Kio
   au moins) et tout fichier d'un nuage monté à la demande (rclone, onedriver…). Un partage réseau
   (NFS, SMB, SSH) se lit, comme un disque réseau sur le Mac.
+- L'écrivain de la passe range en une transaction tout ce que les lecteurs ont fini pendant qu'il
+  écrivait (256 documents ou 32 Mo de texte au plus) : un document seul quand il suit, des lots quand
+  il est en retard. FTS5 fusionne par seize pendant la passe. Sur un dossier personnel (48 000
+  documents), médiane de trois : passe de 151 s à 89 s, 38 % d'octets écrits en moins. Un document
+  annoncé (`Event::Document`) est déjà cherchable.
+- La fin de passe ne fusionne les segments FTS5 qu'après 500 documents lus depuis la dernière fusion
+  (le Swift : après chaque passe) ; le vocabulaire de la recherche tolérante, lui, suit chaque passe.
+  Un fichier modifié se range en 0,6 s au lieu de 4 s.
+- Un fichier disparu pendant qu'on le lisait (dossier déplacé, partage perdu) n'est pas en échec : il
+  reste à lire, et le parcours suivant le retrouve ailleurs ou l'enlève.
+- Une règle d'exclusion changée fait reparcourir toutes les racines, pas seulement la sienne : la
+  surveillance se repose, et ce qui bouge pendant ce temps ne doit pas se perdre. Un parcours sans
+  changement d'un dossier personnel coûte 0,6 s.
+- `extract.jobs` va jusqu'à 8 (le Swift : 4), toujours 4 d'office (décision 1) : au-delà de 4, seuls
+  les dossiers pleins de sons et de vidéos vont plus vite.
+- Transcription (décision 6) : jamais la musique, c'est-à-dire le dossier Musique (`XDG_MUSIC_DIR`) et
+  les pistes qui disent leur album ou leur artiste, sauf genre podcast, livre audio ou parole, et `.m4b`.
 
 ## Scans et enregistrements
 
@@ -179,6 +198,10 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Premier lancement : le dossier personnel est coché d'office (le Swift ne cochait rien).
 - Le surligneur reste jaune sous toutes les couleurs ; l'accent de Noctalia sur demande.
 - Textes : anglais dans le code, français par `fr.po` (gettext) ; la voix française tutoie.
+- Un lien `fouine://open?path=…` hors de l'index n'ouvre qu'un fichier ordinaire sous un dossier lu,
+  sa cible réelle comprise : ni exécutable ni lanceur `.desktop` (le Swift refusait les `.app`).
+- La liste demande d'abord 40 pages, puis le reste aussitôt ; une recherche que la frappe dépasse
+  s'interrompt dans SQLite.
 
 ## Style
 

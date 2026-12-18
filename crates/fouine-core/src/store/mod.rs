@@ -14,10 +14,11 @@ mod settings;
 pub(crate) mod testing;
 
 pub use agent::{AgentPhase, AgentStatus};
+pub use docs::Filing;
 pub use extras::{DocInfo, chapter_path};
 pub use language::LanguageReport;
 pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder, Stats};
-pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
+pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, busy, inspect as inspect_lock, is_busy};
 pub(crate) use ocr::page_meta;
 #[cfg(test)]
 pub(crate) use {maintenance::verify_backup, ocr::page_meta_sql, roots::probe_root};
@@ -59,6 +60,31 @@ pub struct Store {
     lock: Arc<ExclusiveLock>,
     /// Les coupes du balayage parallèle de la recherche, et quand elles ont été faites.
     pub(crate) scan_cuts: Mutex<Option<(std::time::Instant, Vec<i64>)>>,
+    reads: ReadInterrupt,
+}
+
+/// Interrompt, depuis un autre fil, les lectures en cours d'un `Store` (`sqlite3_interrupt`) : une
+/// recherche que la frappe a dépassée rend la main tout de suite, en erreur. Une lecture qui commence
+/// après n'est pas touchée.
+#[derive(Clone, Default)]
+pub struct ReadInterrupt(Arc<Mutex<Reading>>);
+
+/// Les lectures en cours, chacune avec son numéro, et le dernier numéro donné.
+#[derive(Default)]
+struct Reading { last: u64, open: Vec<(u64, rusqlite::InterruptHandle)> }
+
+impl ReadInterrupt {
+    pub fn interrupt(&self) {
+        for (_, h) in &self.0.lock().unwrap_or_else(PoisonError::into_inner).open { h.interrupt(); }
+    }
+    fn enter(&self, c: &Connection) -> u64 {
+        let mut g = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        g.last += 1;
+        let id = g.last;
+        g.open.push((id, c.get_interrupt_handle()));
+        id
+    }
+    fn leave(&self, id: u64) { self.0.lock().unwrap_or_else(PoisonError::into_inner).open.retain(|x| x.0 != id); }
 }
 
 impl Store {
@@ -91,7 +117,7 @@ impl Store {
             }
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
-        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock, scan_cuts: Mutex::default() })
+        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default() })
     }
 
     /// Ne crée JAMAIS rien : erreur si l'index n'existe pas. Une copie sans `-wal` ni `-shm` se lit
@@ -129,7 +155,7 @@ impl Store {
                 "{} is not a Fouine index (no schema_version in meta)", path.display())));
         }
         let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
-        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock, scan_cuts: Mutex::default() })
+        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default() })
     }
 
     pub fn path(&self) -> &Path { &self.path }
@@ -151,10 +177,24 @@ impl Store {
     pub fn on_lock_log(&self, f: impl Fn(&str) + Send + 'static) { self.lock.set_log(Box::new(f)); }
     pub fn lock_status(&self) -> LockStatus { lock::inspect(self.lock.path()) }
 
+    /// De quoi interrompre ses lectures en cours depuis un autre fil.
+    pub fn read_interrupt(&self) -> ReadInterrupt { self.reads.clone() }
+
     /// Base, journal et mémoire partagée.
     pub fn database_bytes(&self) -> u64 {
         ["", "-wal", "-shm"].iter()
             .filter_map(|s| std::fs::metadata(with_suffix(&self.path, s)).ok()).map(|m| m.len()).sum()
+    }
+
+    /// Pendant une passe, l'écrivain garde plus de pages en mémoire (ses lots ne débordent plus dans
+    /// le journal avant d'être validés), et FTS5 fusionne ses segments par seize au lieu de quatre :
+    /// la fusion de fin de passe les réécrit de toute façon. Rejoué sur un dossier personnel, 63 %
+    /// d'octets écrits en moins. `false` rend la mémoire, et des recherches aussi rapides qu'avant
+    /// entre deux fusions. Le réglage de FTS5 est dans la base : une passe tuée le laisse, la
+    /// suivante le remet.
+    pub fn bulk_writes(&self, on: bool) -> Result<()> {
+        self.with_writer(|c| Ok(c.pragma_update(None, "cache_size", if on { -BULK_CACHE_KIB } else { -DEFAULT_CACHE_KIB })?))?;
+        self.write(|c| Ok(c.execute("INSERT INTO page_fts(page_fts, rank) VALUES ('automerge', ?)", [if on { 16 } else { 4 }]).map(|_| ())?))
     }
 
     /// Fin de passe : fusionne les segments FTS.
@@ -177,7 +217,9 @@ impl Store {
                 Some((c, _)) => c,
                 None => connect(&self.path, if mode.is_some() { Access::Immutable } else { Access::Read })?,
             };
-            let out = { let tx = c.transaction()?; f(&tx) };
+            let id = self.reads.enter(&c);
+            let out = c.transaction().map_err(FouineError::from).and_then(|tx| f(&tx));
+            self.reads.leave(id);
             if mode.is_some() && self.mode() != mode { continue }
             let mut idle = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
             if idle.len() < IDLE_READERS { idle.push((c, mode)); }
@@ -214,6 +256,9 @@ impl Store {
         f(&mut w.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
+
+const BULK_CACHE_KIB: i64 = 64 << 10;
+const DEFAULT_CACHE_KIB: i64 = 2_000;
 
 /// Taille et date du fichier : un programme qui écrit puis ferme l'index y fond son journal et
 /// les change. `fixed` : une copie déclarée immuable, jamais revue.

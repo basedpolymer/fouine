@@ -27,6 +27,7 @@ pub fn barre(e: El, t: &Theme) -> El {
 }
 
 pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
+    rune::marks::mark("fouine.vue");
     let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);
     s.lect.echelle.set(cx.env().scale);
     let (l, _) = cx.window_size();
@@ -94,5 +95,6 @@ fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
         Panneau::Reglages => reglages::panneau(s, t, boite(col()).padding(0.), fenetre),
         Panneau::Recherches => liste::recherches(s, t, boite(col())),
         Panneau::Tri => liste::tri(s, t, boite(col())),
+        Panneau::Actions => liste::actions(s, t, boite(col())),
     }
 }

@@ -51,6 +51,7 @@ install -d "$root/share/bash-completion/completions" "$root/share/zsh/site-funct
 "$built/fouine" completions fish > "$root/share/fish/vendor_completions.d/fouine.fish"
 
 install -Dm644 "$repo/LICENSE" "$root/share/licenses/fouine/LICENSE"
-install -Dm644 "$repo/THIRD_PARTY_LICENSES.md" "$root/share/licenses/fouine/THIRD_PARTY_LICENSES.md"
+# Les notices des caisses liées sous Linux ; celles du dépôt sont celles du Mac.
+install -Dm644 "$here/THIRD_PARTY_LICENSES.md" "$root/share/licenses/fouine/THIRD_PARTY_LICENSES.md"
 [ -f "$(dirname "$pdfium")/../LICENSE" ] && install -Dm644 "$(dirname "$pdfium")/../LICENSE" "$root/share/licenses/fouine/PDFium-binaries.LICENSE"
 echo "installed under $root"
