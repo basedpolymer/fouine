@@ -28,6 +28,12 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Le verrou d'écriture ne bloque jamais une lecture ; une lecture ne crée jamais d'index.
 - Licences : pas de GPL ni d'AGPL liée au binaire (`mupdf`, caisse `pdfium`). PDFium passe par
   `pdfium-render`, sa bibliothèque est chargée à l'exécution.
+- Scans (PP-OCRv6 small, exemple `lis` de `fouine-ocr`), 32 pages inventées scannées (rotation,
+  bruit, JPEG), sans compter les blancs : 0,13 % d'erreurs sur les lettres à 150 points par pouce et
+  réduction à 960 pour la détection, 0,9 à 1 s la page sur la carte, 7 s sur le processeur. 200 et
+  300 points font pire (0,17 et 0,28 %) ; 1 280 à 2 048 pour la détection, 0,11 % pour un quart de
+  temps en plus ; le modèle medium 0,10 % pour 2,4 fois le temps ; des lots de 16 ne vont pas plus
+  vite, de 32 échouent sur la carte. Réglages gardés.
 - PDFium se lit CARACTÈRE PAR CARACTÈRE : `text().all()` coupe des fins de ligne. Il suit l'ordre
   du document : une page en colonnes dessinée ligne à ligne en travers se relit colonne par colonne
   d'après la place des lettres (les « segments » de PDFium ne la donnent pas). Des colonnes étroites
