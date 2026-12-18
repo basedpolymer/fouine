@@ -19,6 +19,7 @@ mod echeances;
 mod gardes;
 mod images;
 mod lecteurs;
+mod recopies;
 
 pub fn tmp() -> tempfile::TempDir { tempfile::tempdir().unwrap() }
 
