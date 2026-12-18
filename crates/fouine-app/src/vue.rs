@@ -33,6 +33,7 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
     let large = (l * 0.23).clamp(250., 400.);
     let fond = || col().w_full().h_full().fill(t.bureau).transition(Transition::none());
     if s.accueil() { return dit(s, &t, fond().child(reglages::accueil(s, &t, l))) }
+    if let Some(e) = s.panne() { return dit(s, &t, fond().child(crate::ouverture::vue(s, &t, l, e))) }
     let mut racine = fond()
         .child(liste::haut(s, &t))
         .child(row().key("corps").w_full().grow(1.).min_h(0.).child(liste::gauche(s, &t, large)).child(page::droite(s, &t, l)))

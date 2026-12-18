@@ -10,6 +10,7 @@ mod liste;
 mod memoire;
 mod moteur;
 mod occurrences;
+mod ouverture;
 mod page;
 mod pdf;
 mod recherche;

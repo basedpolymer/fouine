@@ -31,6 +31,8 @@ pub struct Recherche {
     reprise: Option<(i64, u32)>,
     /// La requête validée : seule elle est retenue pour le lancement suivant.
     validee: Option<String>,
+    /// L'écran d'un index qui ne s'ouvre pas.
+    pub panne: crate::ouverture::Panne,
 }
 
 impl Recherche {
@@ -41,7 +43,7 @@ impl Recherche {
             copies: HashSet::new(), passages: vec![], ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
-            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire,
+            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(),
         };
         // Reprendre où on en était : la dernière recherche validée, ses filtres, sa page.
         if depart.trim().is_empty() && let Some(s) = r.memoire.session.clone().filter(|s| !s.texte.trim().is_empty()) {
@@ -177,6 +179,7 @@ impl Etat {
             Nouvelle::Carnet(p) => self.rech.passages = p,
             Nouvelle::Erreur(e) => self.dire(e, tx),
             Nouvelle::Calque { doc, page, lignes } => self.calque(doc, page, &lignes, tx),
+            Nouvelle::Diagnostic(d) => { self.rech.panne.en_cours = false; self.rech.panne.diagnostic = Some(d) }
             Nouvelle::Ailleurs(mots, v) => if mots == self.rech.tape || v.is_empty() { self.rech.ailleurs = v },
         }
     }

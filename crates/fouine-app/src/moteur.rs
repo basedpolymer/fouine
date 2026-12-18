@@ -65,10 +65,12 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     /// Des fichiers trouvés par leur nom, hors des documents lus, pour ces mots.
     Ailleurs(String, Vec<Ailleurs>),
     /// Les lignes reconnues d'une page scannée.
-    Calque { doc: i64, page: u32, lignes: Vec<OcrLine> } }
+    Calque { doc: i64, page: u32, lignes: Vec<OcrLine> },
+    /// Ce que répond `fouine doctor`.
+    Diagnostic(String) }
 
 #[derive(Clone)]
-pub struct Moteur { recherche: Boite<Demande>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
+pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
     dehors: std::sync::mpsc::Sender<Dehors> }
 
 /// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
@@ -79,7 +81,18 @@ impl Moteur {
         let (tx, rx) = std::sync::mpsc::channel();
         let (dehors, sortants) = std::sync::mpsc::channel::<Dehors>();
         let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
-        let m = Self { recherche: Boite::new(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
+        let (diagnostic, demandes) = std::sync::mpsc::channel::<()>();
+        let e = envoie.clone();
+        fil("diagnostic", move || for () in demandes {
+            // L'outil en ligne de commande est installé à côté de l'application.
+            let fouine = std::env::current_exe().ok().map(|p| p.with_file_name("fouine")).filter(|p| p.exists()).unwrap_or_else(|| "fouine".into());
+            let dit = match std::process::Command::new(fouine).arg("doctor").stdin(std::process::Stdio::null()).output() {
+                Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim_end().to_owned(),
+                Err(x) => format!("L’outil de diagnostic n’est pas disponible : {x}"),
+            };
+            e(Nouvelle::Diagnostic(dit));
+        });
+        let m = Self { diagnostic, recherche: Boite::new(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
         let (b, e, d) = (m.noms.clone(), envoie.clone(), base.clone());
         fil("noms", move || {
             let mut noms = Noms::default();
@@ -119,7 +132,10 @@ impl Moteur {
             loop {
                 let q = b.attend();
                 let perimee = || b.perimee();
-                match lecteur(&mut store, &d).and_then(|s| resultats::cherche(s, &q, &perimee)) {
+                // Un index qui ne s'ouvre pas a son écran ; un index pas encore créé n'est pas une panne.
+                let panne = store.is_none() && d.exists();
+                let ouvert = lecteur(&mut store, &d).map_err(|x| (x, panne));
+                match ouvert.and_then(|s| resultats::cherche(s, &q, &perimee).map_err(|x| (x, false))) {
                     Ok(Some(t)) => {
                         let faite = t.requete.clone().filter(|_| q.depart == 0 && !t.vide);
                         e(Nouvelle::Tranche(t));
@@ -127,7 +143,7 @@ impl Moteur {
                         if let Some(f) = faite && let Ok(Some(c)) = lecteur(&mut store, &d).and_then(|s| resultats::comptes(s, &q, &f, &perimee)) { e(Nouvelle::Comptes(c)); }
                     }
                     Ok(None) => {}
-                    Err(x) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
+                    Err((x, panne)) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), panne, generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
                 }
             }
         });
@@ -175,6 +191,7 @@ impl Moteur {
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
     pub fn noms(&self, mots: &str) { self.noms.pose(mots.into()); }
     pub fn dehors(&self, d: Dehors) { let _ = self.dehors.send(d); }
+    pub fn diagnostic(&self) { let _ = self.diagnostic.send(()); }
     pub fn calque(&self, doc: i64, page: u32) { let _ = self.calques.send((doc, page)); }
     pub fn carnet(&self, c: Carnet) { let _ = self.carnet.send(c); }
 }

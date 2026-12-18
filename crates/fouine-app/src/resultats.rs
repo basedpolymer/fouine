@@ -145,6 +145,8 @@ pub struct Tranche {
     pub noms: Vec<DocumentListing>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
     /// Liste des documents récents, sans requête.
     pub vide: bool, pub facettes: Vec<(Genre, Vec<(String, i64)>)>,
+    /// L'erreur vient de l'ouverture de l'index, pas de la requête.
+    pub panne: bool,
 }
 
 /// Ce qui arrive après les pages : les valeurs des filtres et les pages touchées de chaque document.
@@ -167,7 +169,7 @@ pub struct Reponse {
     pub touches: Vec<Touche>, pub infos: HashMap<i64, InfoDoc>, pub groupes: Vec<Groupe>, pub bruts: usize,
     pub pages: i64, pub docs: i64, pub environ: bool, pub flou: bool, pub quorum: bool, pub ms: f64,
     pub noms: Vec<DocumentListing>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
-    pub vide: bool,
+    pub vide: bool, pub panne: bool,
     /// Valeurs de chaque filtre, et combien il y en a en tout.
     pub facettes: Vec<Facette>,
     pub touchees: HashMap<i64, i64>,
@@ -184,7 +186,7 @@ impl Reponse {
     pub fn de(t: Tranche) -> Self {
         let facettes = t.facettes.into_iter().map(|(g, v)| { let n = v.len(); (g, v.into_iter().take(VALEURS).collect(), n) }).collect();
         Self { touches: t.touches, infos: t.infos, bruts: t.bruts, pages: t.pages, docs: t.docs, environ: t.environ, flou: t.flou,
-               quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide,
+               quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne,
                facettes, ..Default::default() }
     }
     /// La tranche suivante s'ajoute ; une copie déjà repliée sous un document reste repliée.
