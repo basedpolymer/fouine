@@ -123,7 +123,7 @@ fn grouping_uses_best_page_plus_spread_formula() {
     assert_eq!(groups.len(), 2);
     assert_eq!((groups[0].doc_id, groups[0].hits.len(), groups[0].first_page), (1, 7, 1));
     assert!((groups[0].score - -7.0 * (1.0 + 0.15 * 8f64.log2())).abs() < 1e-9);
-    assert!((groups[1].score - -1.0 * (1.0 + 0.15 * 2f64.log2())).abs() < 1e-9);
+    assert!((groups[1].score + (1.0 + 0.15 * 2f64.log2())).abs() < 1e-9);
 }
 
 #[test]
