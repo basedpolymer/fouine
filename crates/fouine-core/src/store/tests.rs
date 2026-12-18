@@ -4,6 +4,20 @@ use super::*;
 use crate::*;
 
 #[test]
+fn une_lecture_interrompue_rend_la_main_et_la_suivante_passe() {
+    let db = db();
+    let arret = db.read_interrupt();
+    let t = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(50)); arret.interrupt(); });
+    let debut = std::time::Instant::now();
+    // Des secondes de calcul sans interruption.
+    let longue = db.read(|c| Ok(c.query_row("WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r LIMIT 200000000) SELECT count(*) FROM r", [], |r| r.get::<_, i64>(0))?));
+    t.join().unwrap();
+    assert!(longue.is_err(), "{longue:?}");
+    assert!(debut.elapsed() < std::time::Duration::from_secs(2), "{:?}", debut.elapsed());
+    assert_eq!(db.read(|c| Ok(c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))?)).unwrap(), 1);
+}
+
+#[test]
 fn sqlite_sans_le_bogue_wal() { assert!(rusqlite::version_number() >= 3_051_003, "{}", rusqlite::version()); }
 
 #[test]
