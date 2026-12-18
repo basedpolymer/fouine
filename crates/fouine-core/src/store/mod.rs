@@ -42,8 +42,9 @@ use std::time::Duration;
 pub const DOUBTFUL_CONFIDENCE: f64 = 0.60;
 /// Sous cette longueur, une page reconnue n'entre pas dans l'index.
 pub const MIN_INDEXED_CHARS: usize = 20;
-/// Lecteurs gardés ouverts ; au-delà, une connexion est ouverte puis refermée.
-const IDLE_READERS: usize = 4;
+/// Lecteurs gardés ouverts (une recherche en tient jusqu'à cinq) ; au-delà, une connexion est
+/// ouverte puis refermée.
+const IDLE_READERS: usize = 6;
 
 /// Partageable entre fils (`Arc<Store>`).
 pub struct Store {

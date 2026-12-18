@@ -273,9 +273,16 @@ fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery)
     if diversity { diversify(&mut rows); }
     let rows = slice(rows, q.offset, q.limit);
 
-    let (rows, tables) = demote_tables_of_contents(c, q, rows)?;
+    // Les sommaires se cherchent pendant que les extraits se découpent : mêmes pages, autre lecteur.
     let keys: Vec<(i64, u32)> = rows.iter().map(|r| (r.doc, r.page)).collect();
-    let (mut snippets, meta, paths) = (snippets(db, c, q, &rows, &widest)?, page_meta(c, &keys)?, rel_paths(c, &keys)?);
+    let (tables, mut snippets, meta, paths) = std::thread::scope(|s| {
+        let tables = s.spawn(|| db.read(|c| tables_of_contents(c, q, &rows)));
+        let rest = (snippets(db, c, q, &rows, &widest), page_meta(c, &keys), rel_paths(c, &keys));
+        Ok::<_, crate::FouineError>((tables.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?, rest.0?, rest.1?, rest.2?))
+    })?;
+    let mut rows = rows;
+    let depth = rows.len().min(schema::TOC_PROBE_DEPTH);
+    rows[..depth].sort_by_key(|r| tables.contains(&r.rowid())); // tri stable
     Ok(SearchResults {
         hits: rows.iter().map(|r| Hit {
             doc_id: r.doc, page: r.page, score: r.r, fuzzy_distance: r.fz,
@@ -378,19 +385,18 @@ fn rel_paths(c: &Connection, keys: &[(i64, u32)]) -> Result<HashMap<i64, String>
     Ok(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
-/// Les sommaires descendent à la fin des premières lignes ; rien ne disparaît. Première
+/// Les sommaires des premières lignes, qui descendront à leur fin ; rien ne disparaît. Première
 /// tranche seulement : plus bas, reculer une page ne change plus rien d'utile.
-fn demote_tables_of_contents(c: &Connection, q: &SearchQuery, mut rows: Vec<Row>) -> Result<(Vec<Row>, HashSet<i64>)> {
+fn tables_of_contents(c: &Connection, q: &SearchQuery, rows: &[Row]) -> Result<HashSet<i64>> {
     let mut tables = HashSet::new();
-    if !q.demote_table_of_contents || q.offset != 0 || rows.is_empty() { return Ok((rows, tables)) }
+    if !q.demote_table_of_contents || q.offset != 0 || rows.is_empty() { return Ok(tables) }
     let depth = rows.len().min(schema::TOC_PROBE_DEPTH);
     let mut st = c.prepare(&format!("SELECT rowid, body FROM page_fts WHERE rowid IN ({})", list(rows[..depth].iter().map(Row::rowid))))?;
     let mut found = st.query([])?;
     while let Some(r) = found.next()? {
         if toc::is_table_of_contents(r.get_ref(1)?.as_str().unwrap_or("")) { tables.insert(r.get(0)?); }
     }
-    rows[..depth].sort_by_key(|r| tables.contains(&r.rowid())); // tri stable
-    Ok((rows, tables))
+    Ok(tables)
 }
 
 // Le quorum
