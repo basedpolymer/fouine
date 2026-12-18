@@ -45,7 +45,7 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let (mots, ici) = s.occurrences_page(s.lect.page);
     if mots > 0 {
         let dit = format!("mot {} / {}", ici.map_or("–".into(), |k| milliers(k as i64 + 1)), milliers(mots as i64));
-        tete = tete.child(row().key("mots").role("button").label(format!("{dit} sur cette page")).focusable(true).px(6.).h(30.).items_center().radius(6.)
+        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&format!("{dit} sur cette page"))).focusable(true).px(6.).h(30.).items_center().radius(6.)
             .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help("Mot suivant : Ctrl G ; précédent : Maj Ctrl G")
             .child(mot(dit, theme::PETIT, t.doux)).on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
     }
@@ -61,7 +61,13 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
     let th = *t;
     let rangs = match &d.contenu {
         Contenu::Attente => el(),
-        Contenu::Texte { pages, .. } if pages.is_empty() => return col().key("pages").grow(1.).h_full().child(message(t, "Rien à lire ici.", "Fouine n’a pas trouvé de texte dans ce document. « Ouvrir » le montre dans son application.", None)),
+        Contenu::Texte { pages, .. } if pages.is_empty() => {
+            let (titre, texte) = match &d.illisible {
+                Some(r) => (if r.starts_with("Pas encore") { "Pas encore lu." } else { "Fouine n’a pas pu lire ce document." }, format!("{r} « Ouvrir » le montre dans son application.")),
+                None => ("Rien à lire ici.", "Fouine n’a pas trouvé de texte dans ce document. « Ouvrir » le montre dans son application.".into()),
+            };
+            return col().key("pages").grow(1.).h_full().child(message(t, titre, &texte, None))
+        }
         Contenu::Pdf { tailles } => col().key(format!("doc{}", d.id)).w_full().growth(GrowthSpec::default())
             .virtual_rows(tailles.len(), 1000., |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_pdf(s, i, &th))
             .virtual_row_heights(|s: &Etat, i| s.taille(i)[1] + ECART).virtual_row_heights_version((s.largeur().to_bits(), d.id)),
@@ -120,7 +126,21 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
         m
     };
     let lisible = |e: El, j: usize| e.key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32));
-    if *mise == Mise::Markdown {
+    if *mise == Mise::Transcription {
+        // Chaque paragraphe s'ouvre sur son moment : un clic y ouvre le lecteur.
+        f = f.children(crate::transcription::blocs(texte).into_iter().enumerate().map(|(j, (sec, b))| {
+            let m = surligne(&b);
+            let corps = lisible(mot(b, police, t.encre), j).text_highlights(m);
+            let Some(sec) = sec else { return corps };
+            let quand = crate::transcription::moment(sec);
+            col().w_full().gap(4.)
+                .child(row().key(format!("t{i}-{j}")).role("button").label(format!("Écouter depuis {quand}")).focusable(true).self_start().px(6.).py(2.).gap(6.).radius(5.)
+                    .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help("Ouvre l’enregistrement à ce moment")
+                    .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT_CODE, t.doux))
+                    .on_press(move |s: &mut Etat, tx: &mut Tx| s.ecoute(sec, tx)))
+                .child(corps)
+        }));
+    } else if *mise == Mise::Markdown {
         let mut j = 0;
         let mut pose = |e: El, morceau: &str| { let m = surligne(morceau); j += 1; lisible(e, j).text_highlights(m) };
         let faits: Vec<El> = markdown::blocs(texte).into_iter().map(|b| bloc_md(b, police, t, s.lect.zoom, &mut pose)).collect();
@@ -189,7 +209,7 @@ pub(crate) fn bloc_md(b: markdown::Bloc, police: TextStyle, t: &Theme, zoom: f32
 /// ligne courte (titre, vers, fin de paragraphe) et avant une liste.
 fn blocs(texte: &str, mise: Mise) -> Vec<String> {
     match mise {
-        Mise::Code | Mise::Markdown => return vec![texte.trim_end().to_owned()],
+        Mise::Code | Mise::Markdown | Mise::Transcription => return vec![texte.trim_end().to_owned()],
         Mise::Paragraphes => return texte.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
         Mise::Coupee => {}
     }

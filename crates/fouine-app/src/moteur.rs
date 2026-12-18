@@ -18,18 +18,25 @@ pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mise { Code, /// Une ligne, un paragraphe.
     Paragraphes, /// Du Markdown, mis en forme.
-    Markdown, /// Lignes coupées à la largeur d'une page.
+    Markdown, /// Une parole mise par écrit : des paragraphes qui s'ouvrent sur leur moment.
+    Transcription, /// Lignes coupées à la largeur d'une page.
     Coupee }
 pub struct Doc {
     pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub n: u32,
     pub chapitres: Vec<Chapter>, pub touches: Vec<u32>, pub formes: Formes, pub etiquettes: HashMap<u32, String>,
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
+    /// La première page transcrite : celle des balises, s'il y en a une, la précède.
+    pub premiere: u32,
     /// Pourquoi la page ouverte est dans la liste.
     pub pourquoi: Option<String>,
+    /// Pas encore lu, ou pourquoi Fouine n'a pas pu le lire.
+    pub illisible: Option<String>,
 }
 impl Doc {
     pub fn lieu(&self, page: u32) -> String {
-        if self.duree { return format!("partie {page}") }
+        // La page des balises précède la parole : elle n'a pas de moment.
+        if self.duree && page < self.premiere { return "description".into() }
+        if self.duree { return format!("à {}", crate::transcription::moment(crate::transcription::debut(page, self.premiere))) }
         cite::locator(page, self.etiquettes.get(&page).map(String::as_str), None)
     }
     pub fn chapitre(&self, page: u32) -> Option<&Chapter> { self.chapitres.iter().rfind(|c| c.page <= page) }
@@ -65,21 +72,36 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     /// Des fichiers trouvés par leur nom, hors des documents lus, pour ces mots.
     Ailleurs(String, Vec<Ailleurs>),
     /// Les lignes reconnues d'une page scannée.
-    Calque { doc: i64, page: u32, lignes: Vec<OcrLine> } }
+    Calque { doc: i64, page: u32, lignes: Vec<OcrLine> },
+    /// Ce que répond `fouine doctor`.
+    Diagnostic(String) }
 
 #[derive(Clone)]
-pub struct Moteur { recherche: Boite<Demande>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
+pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
     dehors: std::sync::mpsc::Sender<Dehors> }
 
 /// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
-pub struct Dehors { pub chemin: PathBuf, pub page: Option<u32>, pub dossier: bool }
+pub struct Dehors { pub chemin: PathBuf, pub page: Option<u32>, pub dossier: bool,
+    /// Le moment d'un enregistrement où ouvrir le lecteur.
+    pub temps: Option<u32> }
 
 impl Moteur {
     pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         let (dehors, sortants) = std::sync::mpsc::channel::<Dehors>();
         let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
-        let m = Self { recherche: Boite::new(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
+        let (diagnostic, demandes) = std::sync::mpsc::channel::<()>();
+        let e = envoie.clone();
+        fil("diagnostic", move || for () in demandes {
+            // L'outil en ligne de commande est installé à côté de l'application.
+            let fouine = std::env::current_exe().ok().map(|p| p.with_file_name("fouine")).filter(|p| p.exists()).unwrap_or_else(|| "fouine".into());
+            let dit = match std::process::Command::new(fouine).arg("doctor").stdin(std::process::Stdio::null()).output() {
+                Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim_end().to_owned(),
+                Err(x) => format!("L’outil de diagnostic n’est pas disponible : {x}"),
+            };
+            e(Nouvelle::Diagnostic(dit));
+        });
+        let m = Self { diagnostic, recherche: Boite::new(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
         let (b, e, d) = (m.noms.clone(), envoie.clone(), base.clone());
         fil("noms", move || {
             let mut noms = Noms::default();
@@ -92,7 +114,7 @@ impl Moteur {
         let e = envoie.clone();
         fil("dehors", move || for x in sortants {
             // Demander au bureau quel lecteur ouvre ce type prend un instant : pas dans la fenêtre.
-            let c = if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, None) };
+            let c = if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, x.temps) };
             if sans_ecran() {
                 let c = c.iter().map(|m| m.to_string_lossy()).collect::<Vec<_>>().join(" ");
                 eprintln!("fouine-app: {c}");
@@ -119,7 +141,10 @@ impl Moteur {
             loop {
                 let q = b.attend();
                 let perimee = || b.perimee();
-                match lecteur(&mut store, &d).and_then(|s| resultats::cherche(s, &q, &perimee)) {
+                // Un index qui ne s'ouvre pas a son écran ; un index pas encore créé n'est pas une panne.
+                let panne = store.is_none() && d.exists();
+                let ouvert = lecteur(&mut store, &d).map_err(|x| (x, panne));
+                match ouvert.and_then(|s| resultats::cherche(s, &q, &perimee).map_err(|x| (x, false))) {
                     Ok(Some(t)) => {
                         let faite = t.requete.clone().filter(|_| q.depart == 0 && !t.vide);
                         e(Nouvelle::Tranche(t));
@@ -127,7 +152,7 @@ impl Moteur {
                         if let Some(f) = faite && let Ok(Some(c)) = lecteur(&mut store, &d).and_then(|s| resultats::comptes(s, &q, &f, &perimee)) { e(Nouvelle::Comptes(c)); }
                     }
                     Ok(None) => {}
-                    Err(x) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
+                    Err((x, panne)) => e(Nouvelle::Tranche(Tranche { erreur: Some(dit(&x)), panne, generation: q.generation, depart: q.depart, suite: q.suite, ..Default::default() })),
                 }
             }
         });
@@ -175,6 +200,7 @@ impl Moteur {
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
     pub fn noms(&self, mots: &str) { self.noms.pose(mots.into()); }
     pub fn dehors(&self, d: Dehors) { let _ = self.dehors.send(d); }
+    pub fn diagnostic(&self) { let _ = self.diagnostic.send(()); }
     pub fn calque(&self, doc: i64, page: u32) { let _ = self.calques.send((doc, page)); }
     pub fn carnet(&self, c: Carnet) { let _ = self.carnet.send(c); }
 }
@@ -235,16 +261,20 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let pdf = matches!(d.ext.as_str(), "pdf" | "ai") && chemin.is_some() && !o.texte;
     let n = (d.n_pages.max(1)) as u32;
     let cles: Vec<(i64, u32)> = (1..=n).map(|p| (o.doc, p)).collect();
-    let duree = Place::of(1, &d.ext, None).phrase().is_none() && s.page_meta(&[(o.doc, 1)])?.values().any(|m| m.source == fouine_core::PageSource::Transcript);
+    // Les balises d'un enregistrement viennent avant la parole : la première page n'en dit rien.
+    let ecoutees: Vec<u32> = s.page_meta(&cles)?.into_iter().filter(|m| m.1.source == fouine_core::PageSource::Transcript).map(|m| (m.0 % fouine_core::schema::PAGES_PER_DOC) as u32).collect();
+    let duree = Place::of(1, &d.ext, None).phrase().is_none() && !ecoutees.is_empty();
+    let premiere = ecoutees.iter().copied().min().unwrap_or(1);
     let contenu = if pdf { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
         let e = d.ext.as_str();
-        Contenu::Texte { pages, mise: if MARKDOWN.contains(&e) { Mise::Markdown } else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
+        Contenu::Texte { pages, mise: if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown } else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code } else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee } }
     };
     Ok((Doc {
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
-        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, pourquoi: pourquoi(s, o, page)?,
+        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?,
+        illisible: crate::resultats::etat(d.state, d.err.as_deref()),
     }, page))
 }
 /// Sur le texte entier de la page : sur un extrait, l'absence d'un mot ne prouverait rien.

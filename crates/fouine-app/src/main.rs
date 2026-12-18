@@ -16,6 +16,8 @@ mod liste;
 mod memoire;
 mod moteur;
 mod occurrences;
+mod ouverture;
+mod illisibles;
 mod page;
 mod pdf;
 mod racines;
@@ -27,6 +29,7 @@ mod service;
 mod systeme;
 mod surligne;
 mod theme;
+mod transcription;
 mod vue;
 
 use etat::Etat;

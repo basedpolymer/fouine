@@ -113,7 +113,7 @@ fn filtres() {
     let mut lang = db.facets(&q, FacetKey::Lang).unwrap();
     lang.sort();
     assert_eq!(lang, [("fr".to_owned(), 1), ("und".to_owned(), 2)]);
-    assert_eq!(db.facets(&q, FacetKey::Source).unwrap(), [("native".to_owned(), 2), ("ocr".to_owned(), 1)]);
+    assert_eq!(db.facets(&q, FacetKey::Source).unwrap(), [("native".to_owned(), 2), ("ocr_accurate".to_owned(), 1)]);
 }
 
 #[test]
@@ -180,6 +180,15 @@ fn copies_chapitres_et_digest() {
     let r = db.read_page(a, 2, 4, 0, 5).unwrap();
     assert_eq!((r.page.text.as_str(), r.page.next_offset(), r.page.locator(), r.context.len()), ("le b", Some(4), "p. xii".into(), 1));
     assert!(db.read_page(a, 3, 10, 0, 0).is_err() && db.read_page(99, 1, 10, 0, 0).is_err());
+    // Pour un assistant : un curseur, pas de temps moteur, une troncature dite, une autre note.
+    let mut d = d;
+    (d.cursor, d.truncated, d.timed) = (Some("c1".into()), true, false);
+    let (j, t) = (d.json(), d.text());
+    assert!(j.get("elapsed_ms").is_none() && j["next_cursor"] == "c1" && j["truncated"] == true, "{j}");
+    assert!(t.starts_with("2 pages in 2 documents\n") && t.ends_with("(shortened to fit the size limit)\nmore: cursor=\"c1\""), "{t}");
+    let r = db.read_page(a, 2, 4, 0, 0).unwrap();
+    assert!(r.text_with("x", |n| format!("offset={n}")).ends_with("(6 characters left: offset=4)"));
+    assert_eq!(db.schema_version().unwrap(), Some(crate::schema::VERSION));
     assert_eq!(db.matched_pages(&query("benzene").unwrap(), b).unwrap(), [2]);
 }
 

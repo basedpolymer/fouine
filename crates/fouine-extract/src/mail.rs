@@ -9,8 +9,10 @@ const MAX_MESSAGE: usize = 256 << 20;
 const MAX_ATTACHMENTS: usize = 10;
 const DEPTH: usize = 16;
 pub const MAILS: &[&str] = &["eml", "emlx", "olk15msgsource"];
-/// Jamais ouvertes depuis un courriel : c'est l'entrée la moins sûre qui soit.
-const ARCHIVES: &[&str] = &["zip", "cbz", "cbr", "cb7", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "iso", "dmg"];
+/// Jamais ouvertes depuis un courriel : c'est l'entrée la moins sûre qui soit. La liste du Swift, plus cb7.
+const ARCHIVES: &[&str] = &["zip", "cbz", "cbr", "cb7", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz", "xz", "txz", "zst", "lz", "lzh", "arj", "cab", "cpio", "iso", "dmg"];
+const MAX_NAME: usize = 120;
+const FALLBACK_NAME: &str = "attachment";
 
 // ── En-têtes ─────────────────────────────────────────────────────────────────
 
@@ -241,34 +243,58 @@ fn attachment(h: &Headers, body: &[u8], read: bool) -> Option<Attachment> {
     let disposition = h.get("content-disposition");
     let message = kind.starts_with("message/rfc822");
     let text = kind.starts_with("text/") || !kind.contains('/');
-    if text && !disposition.to_lowercase().starts_with("attachment") { return None; }
-    let name = parameter(disposition, "filename").or_else(|| parameter(h.get("content-type"), "name")).map(|n| clean_name(&words(&n)));
+    if text && !disposition.to_lowercase().contains("attachment") { return None; }
+    let name = parameter(disposition, "filename").or_else(|| parameter(h.get("content-type"), "name")).map(|n| sanitized(&words(&n)));
     if !message && name.is_none() { return None; }
     let name = name.unwrap_or_default();
-    Some(if !read { Attachment { name, payload: Payload::Unread("") } } else if message { Attachment { payload: nested(&transfer(h, body)), name } } else { payload(name, || transfer(h, body).into_owned()) })
+    if !read { return Some(Attachment { name, payload: Payload::Unread("") }); }
+    payload(name, message, || transfer(h, body).into_owned())
 }
 
 /// `data` n'est décodé que si un lecteur en veut.
-fn payload(name: String, data: impl FnOnce() -> Vec<u8>) -> Attachment {
+fn payload(name: String, message: bool, data: impl FnOnce() -> Vec<u8>) -> Option<Attachment> {
     let ext = extension(&name);
-    let payload = if MAILS.contains(&ext.as_str()) { nested(unframe(&data())) }
+    let payload = if message || MAILS.contains(&ext.as_str()) || ext == "mbox" { nested(&data(), &ext)? }
         else if ARCHIVES.contains(&ext.as_str()) { Payload::Unread("archive") }
-        else if matches!(ext.as_str(), "mbox" | "msg") || !crate::supported_extensions(&ExtractOptions::default()).contains(ext.as_str()) { Payload::Unread("no reader") }
+        else if ext == "msg" || !crate::supported_extensions(&ExtractOptions::default()).contains(ext.as_str()) { Payload::Unread("no reader") }
         else { Payload::File(data()) };
-    Attachment { name, payload }
+    Some(Attachment { name, payload })
 }
 
-/// Un courriel joint : son texte, sans suivre ses propres pièces. La profondeur s'arrête là.
-fn nested(data: &[u8]) -> Payload { Payload::Message(Message::parse(data, false).text()) }
+/// Un courriel joint, ou une boîte entière : le texte, sans suivre leurs propres pièces. La profondeur
+/// s'arrête là ; un courriel joint sans texte n'est pas une pièce.
+fn nested(data: &[u8], ext: &str) -> Option<Payload> {
+    let messages = match ext { "mbox" => envelopes(data), "emlx" => vec![unframe(data)], _ => vec![data] };
+    let text = messages.into_iter().map(|m| Message::parse(m, false).text()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    (!text.is_empty()).then_some(Payload::Message(text))
+}
 
-/// Le nom vient de l'expéditeur : ni dossier, ni caractère de contrôle, ni longueur sans fin.
-fn clean_name(raw: &str) -> String {
-    let name: String = raw.rsplit(['/', '\\']).next().unwrap_or("").chars().map(|c| if c.is_control() { '_' } else { c }).collect();
+/// Les messages d'une boîte en mémoire, sans leur ligne `From ` ; sans elle, un message seul s'il en a l'air.
+fn envelopes(data: &[u8]) -> Vec<&[u8]> {
+    let starts: Vec<usize> = (0..data.len()).filter(|&i| (i == 0 || data[i - 1] == b'\n') && data[i..].starts_with(b"From ")).collect();
+    if starts.is_empty() { return if looks_like_message(data) { vec![data] } else { vec![] }; }
+    starts.iter().enumerate().filter_map(|(n, &start)| {
+        let end = starts.get(n + 1).copied().unwrap_or(data.len());
+        let body = data[start..end].iter().position(|b| *b == b'\n').map_or(end, |at| start + at + 1);
+        (body < end).then(|| &data[body..end])
+    }).collect()
+}
+
+/// `MailAttachments.sanitized` : le nom vient de l'expéditeur. Ni dossier, ni caractère de contrôle,
+/// ni deux-points, ni tiret de tête (une option pour un outil), ni longueur sans fin.
+pub(crate) fn sanitized(raw: &str) -> String {
+    let unified = raw.replace('\\', "/");
+    let last = unified.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let name: String = last.chars().map(|c| if (c as u32) < 0x20 || c == '\u{7f}' || c == ':' { '_' } else { c }).collect();
     let name = name.trim();
-    if name.len() <= 120 { return name.into(); }
-    let ext = extension(name);
-    let keep = name.floor_char_boundary(119 - ext.len().min(16));
-    if ext.is_empty() || ext.len() > 16 { name[..keep].into() } else { format!("{}.{ext}", &name[..keep]) }
+    if name.is_empty() || name == "." || name == ".." { return FALLBACK_NAME.into(); }
+    let name = name.strip_prefix('-').map_or_else(|| name.to_string(), |rest| format!("_{rest}"));
+    if name.len() <= MAX_NAME { return name; }
+    // L'extension reste, si elle est raisonnable ; une extension démesurée part avec la coupe.
+    let (base, ext) = name.rsplit_once('.').filter(|(b, e)| !b.is_empty() && !e.is_empty()).unwrap_or((&name, ""));
+    let suffix = if ext.is_empty() || ext.len() > 16 { String::new() } else { format!(".{ext}") };
+    let base = &base[..base.floor_char_boundary(MAX_NAME - suffix.len())];
+    if base.is_empty() { format!("{FALLBACK_NAME}{suffix}") } else { format!("{base}{suffix}") }
 }
 
 // ── Lecteurs ─────────────────────────────────────────────────────────────────
@@ -293,24 +319,36 @@ fn assemble(message: Message, o: &ExtractOptions) -> Extraction {
     // Pas d'image à reconnaître dans une pièce jointe : une page pauvre garde le texte qu'elle a.
     let mut inner = ExtractOptions { limits: o.limits.clone(), ..Default::default() };
     inner.limits.ocr_threshold_chars = 0;
-    let (mut read, mut left_out) = (0, Vec::new());
+    let (mut read, mut left_out, total) = (0, Vec::new(), message.attachments.len());
     for Attachment { name, payload } in message.attachments {
+        // L'ordre et les mots du Swift ; le compte des ignorées est le sien (toutes les non lues).
+        if read == MAX_ATTACHMENTS { left_out.push(format!("{} more attachment(s) ignored (limit {MAX_ATTACHMENTS})", total - read)); break; }
+        if pager.full() { left_out.push(format!("{name} (text budget exhausted)")); continue; }
         let piece = match payload {
             Payload::Unread(why) => Err(why.to_string()),
-            _ if read == MAX_ATTACHMENTS => Err("too many attachments".into()),
-            _ if pager.full() => Err("no room left".into()),
             Payload::Message(text) => Ok(paginate::from_text(text, &[], DocMeta::default(), &o.limits)),
-            Payload::File(data) => guard::in_memory(&data).and_then(|(_file, path)| crate::extract(&path, &extension(&name), &inner)).map_err(|e| e.to_string()),
+            Payload::File(data) if data.len() as u64 > o.limits.max_file_bytes => Err("too large".into()),
+            Payload::File(data) => guard::in_memory(&data).and_then(|(_file, path)| crate::extract(&path, &extension(&name), &inner)).map_err(|e| reason(&e)),
         };
         match piece { Ok(piece) => { read += 1; append(&mut pager, &name, piece); } Err(why) => left_out.push(format!("{name} ({why})")) }
     }
     let mut out = pager.finish();
     if !left_out.is_empty() {
-        let more = left_out.len().saturating_sub(MAX_ATTACHMENTS);
-        left_out.truncate(MAX_ATTACHMENTS);
+        // (Des milliers de parties sans lecteur ne font pas une note sans fin.)
+        let more = left_out.len().saturating_sub(2 * MAX_ATTACHMENTS);
+        left_out.truncate(2 * MAX_ATTACHMENTS);
         paginate::add_note(&mut out.meta, &format!("attachments not read: {}{}", left_out.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() }));
     }
     out
+}
+
+/// `EMLExtractor.reason(of:)` : le motif d'une pièce illisible, tel que la note le dit.
+fn reason(e: &FouineError) -> String {
+    match e {
+        FouineError::Extraction(m) | FouineError::Skipped(m) | FouineError::Ocr(m) => m.clone(),
+        FouineError::FileTooLarge { bytes } => format!("file too large ({bytes} B)"),
+        _ => "unreadable".into(),
+    }
 }
 
 /// Les pages d'une pièce gardent leur numéro, décalé ; la première porte le nom du fichier, qui se cherche.
@@ -389,8 +427,8 @@ pub fn read_msg(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extractio
     folders.sort();
     folders.dedup();
     let attachments = folders.iter().filter_map(|f| {
-        let name = clean_name(&text(f, "3707").or_else(|| text(f, "3704"))?);
-        Some(payload(name, || data(f, "37010102").unwrap_or_default()))
+        let name = sanitized(&text(f, "3707").or_else(|| text(f, "3704"))?);
+        payload(name, false, || data(f, "37010102").unwrap_or_default())
     }).collect();
     let head = vec![("Subject", text("", "0037").unwrap_or_default()), ("From", from), ("To", text("", "0E04").unwrap_or_default())];
     let message = Message { head, date, body: text("", "1000").or_else(html).unwrap_or_default(), attachments };

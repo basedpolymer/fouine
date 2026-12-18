@@ -1,11 +1,11 @@
 //! `fouine status`, `fouine doctor`.
-use crate::roots::{Report, yes};
+use crate::roots::Report;
 use crate::search::state_word;
 use crate::{config, daemon, names, open_reader, open_writer, out, say};
 use clap::Args;
 use fouine_engine::models;
-use fouine_core::{AgentPhase, AgentStatus, DOUBTFUL_CONFIDENCE, DocState, DocumentListing, FouineError, LockStatus, Result, Settings, Store, disk, settings,
-    volumes::Mounts};
+use fouine_core::{AgentPhase, AgentStatus, DOUBTFUL_CONFIDENCE, DeepCheckReport, DocState, DocumentListing, FouineError, LockStatus, Result, Settings,
+    Store, deep_check_seconds, disk, megabytes, settings, tool, volumes::Mounts};
 use fouine_daemon::protocol::Phase;
 use serde_json::{Value, json};
 
@@ -15,25 +15,24 @@ pub struct StatusArgs { /// JSON output
     #[arg(long)] unreadable: bool }
 
 const UNREADABLE_LIMIT: usize = 500;
-fn disk_json(free: Option<u64>) -> Value { free.map_or(Value::Null, |f| json!({"free_bytes": f, "level": disk::level(f)})) }
 
 fn agent_json(a: Option<&AgentStatus>) -> Value {
     let Some(a) = a else { return json!({"known": false, "report_published": false}) };
     let mut out = json!({"known": true, "report_published": true, "phase": a.phase.name(), "detail": a.detail, "detail_text": a.detail_text(),
-                         "done": a.done, "total": a.total, "pid": a.pid, "stale": a.is_stale()});
+                         "done": a.done, "total": a.total, "pid": a.pid, "alive": a.is_alive(), "stale": a.is_stale()});
     if let Some(age) = a.age() { out["age_seconds"] = (age as i64).into(); }
     out
 }
 
 fn agent_line(a: Option<&AgentStatus>) -> String {
-    let Some(a) = a else { return "no report published yet".into() };
+    let Some(a) = a else { return "no report published yet — run `fouine doctor` to check background agent status".into() };
     let mut parts = vec![a.phase.english().to_owned()];
     if !a.detail.is_empty() { parts.push(out::plain(&a.detail_text())); }
     if a.total > 0 { parts.push(format!("{}/{}", a.done, a.total)); }
     if let Some(age) = a.age() { parts.push(format!("updated {age:.0} s ago")); }
     parts.push(format!("pid {}", a.pid));
     // Une barre figée depuis deux jours trompe plus qu'elle ne renseigne.
-    if a.is_stale() && a.phase != AgentPhase::Stopped { parts.push("STALE STATUS: the process is gone or silent".into()); }
+    if a.is_stale() { parts.push(if a.is_alive() { "STALE STATUS (no write for 5 min)" } else { "PROCESS GONE — agent stopped" }.into()); }
     parts.join(" · ")
 }
 
@@ -51,12 +50,8 @@ fn lock_json(s: &LockStatus) -> Value {
 /// Le démon lui-même s'il répond ; sinon ce qu'il a laissé en base.
 fn agent(store: &Store) -> Result<Option<AgentStatus>> {
     let Some(s) = daemon::state() else { return store.agent_status() };
-    let phase = match s.phase {
-        Phase::Idle => AgentPhase::Idle, Phase::Crawl => AgentPhase::Crawl, Phase::Extract | Phase::Optimize => AgentPhase::Extract,
-        Phase::Starting | Phase::Waiting => AgentPhase::Waiting, Phase::Stopped => AgentPhase::Stopped,
-    };
     Ok(Some(AgentStatus { done: s.done as i64, total: s.total as i64, pid: s.pid as i32, updated_at: Some(jiff::Timestamp::now()),
-                          ..AgentStatus::new(phase, s.detail) }))
+                          ..AgentStatus::new(agent_phase(s.phase), s.detail) }))
 }
 
 fn reason(d: &DocumentListing) -> String {
@@ -78,7 +73,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
     if a.json {
         let mut out = serde_json::to_value(s).expect("des nombres");
         out["bytes_per_page"] = per_page.into();
-        out["disk_space"] = disk_json(free);
+        out["disk_space"] = disk::json(free);
         out["db_path"] = store.path().to_string_lossy().into();
         out["write_lock"] = lock_json(&store.lock_status());
         out["roots"] = reports.iter().map(Report::json).collect();
@@ -109,7 +104,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
     let pinned = settings.ids(&settings::PINNED_ROOTS);
     for r in &reports {
         say!("  [{}] {}  {}{}", r.root.id, r.root.label, r.shown(), if pinned.contains(&r.root.id) { "  ★ first for OCR" } else { "" });
-        say!("        enabled={} mounted={} readable={}{}", yes(r.root.enabled), yes(r.mounted), yes(r.reason.is_none()), r.why());
+        say!("        enabled={} mounted={} readable={}{}", r.root.enabled, r.mounted, r.reason.is_none(), r.why());
     }
     say!("effective settings (`fouine config list` for the details):");
     for spec in settings::ALL { say!("  {}", config::line(&settings, spec)); }
@@ -142,6 +137,81 @@ fn recognizer(name: &str, model: bool) -> &'static str {
     }
 }
 
+const CONTEXT: &str = "CLI — reads with the permissions of the user who runs it, like fouined";
+const TOOL_GUIDANCE: &str = "install it with your package manager; the FOUINE_<TOOL> variable (FOUINE_FFMPEG…) points at one installed elsewhere";
+
+/// Le service d'arrière-plan : systemd sait s'il est installé, la prise s'il tourne.
+struct Background { state: Option<fouine_daemon::Status>, installed: bool, log: Option<String> }
+
+impl Background {
+    fn probe() -> Self {
+        let installed = daemon::unit_path().is_some_and(|p| p.is_file());
+        Self { state: daemon::state(), installed, log: installed.then(last_log_line).flatten() }
+    }
+    fn status(&self) -> &'static str {
+        match (&self.state, self.installed) { (Some(_), _) => "running", (None, true) => "not_running", (None, false) => "not_registered" }
+    }
+    fn guidance(&self) -> Option<&'static str> {
+        match self.status() {
+            "not_running" => Some("start it: `systemctl --user start fouined`"),
+            "not_registered" => Some("`fouine daemon install` keeps the index up to date on its own"),
+            _ => None,
+        }
+    }
+    fn line(&self, stored: Option<&AgentStatus>) -> String {
+        let Some(s) = &self.state else {
+            let mut out = format!("{} — {}", if self.installed { "installed, not running" } else { "not installed" }, self.guidance().unwrap_or_default());
+            if let Some((since, _, idle)) = self.idle(stored) { out += &format!(" — has not run since {since} ({idle})"); }
+            return out
+        };
+        format!("running — {}", daemon::line(s))
+    }
+    /// Ce que la base sait et que systemd ne dit pas : depuis quand l'index n'a rien avalé. Sous
+    /// une heure, le silence ne veut rien dire.
+    fn idle(&self, stored: Option<&AgentStatus>) -> Option<(String, i64, String)> {
+        let at = stored?.updated_at.filter(|_| self.state.is_none())?;
+        let seconds = (jiff::Timestamp::now().as_second() - at.as_second()).max(0);
+        if seconds < 3600 { return None }
+        let since = at.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
+        Some((since, seconds, duration(seconds)))
+    }
+    fn json(&self, stored: Option<&AgentStatus>) -> Value {
+        let mut out = json!({"registered": self.installed, "status": self.status(), "log_last_line": self.log});
+        if let Some(s) = &self.state {
+            out["phase"] = agent_phase(s.phase).name().into();
+            out["detail"] = s.detail.as_str().into();
+            (out["done"], out["total"], out["pid"]) = (s.done.into(), s.total.into(), s.pid.into());
+        }
+        if let Some(g) = self.guidance() { out["guidance"] = g.into(); }
+        // Ce qu'un service a laissé en base (un index venu du Mac, surtout) : depuis quand il se tait.
+        if let Some(age) = stored.and_then(AgentStatus::age) { out["last_report_seconds"] = (age as i64).into(); }
+        if let Some((since, seconds, _)) = self.idle(stored) { (out["last_run"], out["idle_seconds"]) = (since.into(), seconds.into()); }
+        out
+    }
+}
+
+/// « 3 d 10 h », « 5 h 12 min », « 75 min » : deux unités au plus.
+fn duration(seconds: i64) -> String {
+    let (d, h, m) = (seconds / 86_400, seconds % 86_400 / 3_600, seconds % 3_600 / 60);
+    if d > 0 { format!("{d} d {h} h") } else if h > 0 { format!("{h} h {m} min") } else { format!("{m} min") }
+}
+
+/// La dernière ligne de fouined dans le journal : le seul endroit où un incident se voit.
+fn last_log_line() -> Option<String> {
+    let out = std::process::Command::new("journalctl").args(["--user", "-u", "fouined", "-n", "1", "-o", "cat", "--no-pager", "-q"])
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines().map(str::trim).rfind(|l| !l.is_empty()).map(out::plain)
+}
+
+fn agent_phase(p: Phase) -> AgentPhase {
+    match p {
+        Phase::Idle => AgentPhase::Idle, Phase::Crawl => AgentPhase::Crawl, Phase::Extract | Phase::Optimize => AgentPhase::Extract,
+        Phase::Ocr => AgentPhase::Ocr,
+        Phase::Starting | Phase::Waiting => AgentPhase::Waiting, Phase::Stopped => AgentPhase::Stopped,
+    }
+}
+
 pub fn doctor(a: DoctorArgs) -> Result<()> {
     // Contrôler la recherche plein texte écrit ; mais un diagnostic ne crée pas ce qu'il diagnostique.
     let mut store = open_reader()?;
@@ -150,25 +220,36 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
     let reports = Report::all(&store)?;
     let (free, lock) = (disk::free_bytes(store.path()), store.lock_status());
     let disk = free.and_then(|f| disk::warning(f, s.db_bytes as u64));
-    let agent = agent(&store)?;
+    let (background, stored) = (Background::probe(), store.agent_status()?);
     let pdfium = fouine_extract::check_pdfium();
+    let tools: Vec<_> = tool::OPTIONAL.iter().map(|(name, purpose)| (*name, tool::find(name), *purpose)).collect();
     // Une racine désactivée n'est pas une panne à réparer.
     let failing = reports.iter().find(|r| r.root.enabled && r.reason.is_some());
+    let denied = |r: &Report| r.reason.as_deref().is_some_and(fouine_core::is_permission_denial);
     let deep = if a.deep {
-        if !a.json { say!("deep check: reading {} MB twice; other programs cannot write meanwhile", (s.db_bytes >> 20).max(1)); }
+        let mb = megabytes(s.db_bytes as u64);
+        if !a.json {
+            say!("deep check: reading {mb} MB, this can take ~{} s (the FTS5 check holds the write lock: other writers see the database \
+                  as locked)", deep_check_seconds(s.db_bytes as u64));
+        }
         Some(store.deep_check(|step| if !a.json { say!("  {step}…") })?)
     } else { None };
-    let sound = deep.as_ref().is_none_or(|d| d.quick_check == "ok" && d.fts_integrity == "ok");
+    let sound = deep.as_ref().is_none_or(DeepCheckReport::sound);
     if a.json {
-        let mut out = json!({"ok": failing.is_none() && pdfium.is_ok() && sound, "background_agent": agent_json(agent.as_ref()), "db_path": store.path().to_string_lossy(), "db_bytes": s.db_bytes,
-            "ocr_queue_len": s.ocr_queue_len, "write_lock": lock_json(&lock), "disk_space": disk_json(free),
+        let mut out = json!({"ok": failing.is_none() && pdfium.is_ok() && sound, "context": CONTEXT, "db_path": store.path().to_string_lossy(),
+            "db_bytes": s.db_bytes, "ocr_queue_len": s.ocr_queue_len, "write_lock": lock_json(&lock), "disk_space": disk::json(free),
             "pdfium": pdfium.as_ref().map_or_else(|e| e.to_string(), |_| "available".into()),
+            "external_tools": tools.iter().map(|(n, p, _)| (n.to_string(), json!(p))).collect::<serde_json::Map<_, _>>(),
             "recognition": {"ocr": recognizer("fouine-ocr", models::OCR.installed(&models::dir())), "speech": recognizer("fouine-speech", models::speech(&models::dir(), true).is_some())},
+            "background_agent": background.json(stored.as_ref()),
             "roots": reports.iter().map(Report::json).collect::<Vec<_>>()});
         if let Some(d) = disk { out["disk_space_guidance"] = d.into(); }
+        if tools.iter().any(|t| t.1.is_none()) { out["external_tools_guidance"] = TOOL_GUIDANCE.into(); }
+        if reports.iter().any(denied) { out["permission_guidance"] = PERMISSION_GUIDANCE.into(); }
         if let Some(d) = &deep { out["database"] = serde_json::to_value(d).expect("un rapport"); }
         out::json(&out);
     } else {
+        say!("context tested : {CONTEXT}");
         say!("database       : {} ({} bytes)", store.path().display(), s.db_bytes);
         if let Some(d) = disk { say!("disk space     : {d}"); }
         say!("write lock     : {}", match &lock {
@@ -178,30 +259,56 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
         });
         say!("OCR queue      : {} page(s)", s.ocr_queue_len);
         say!("PDF reader     : {}", pdfium.as_ref().map_or_else(|e| format!("MISSING — {e}"), |_| "available".into()));
+        for (name, path, purpose) in &tools {
+            say!("{name:15}: {}", path.as_ref().map_or_else(|| format!("MISSING — {purpose} stay “skipped”; {TOOL_GUIDANCE}"), |p| p.display().to_string()));
+        }
         say!("scans          : {}", recognizer("fouine-ocr", models::OCR.installed(&models::dir())));
         say!("speech         : {}", recognizer("fouine-speech", models::speech(&models::dir(), true).is_some()));
-        say!("background agent : {}", agent_line(agent.as_ref()));
+        say!("background agent : {}", background.line(stored.as_ref()));
+        if let Some(l) = &background.log { say!("log            : {l}"); }
         if reports.is_empty() { say!("no root registered"); }
         for r in &reports {
             say!("\nroot [{}] {}\n  path    {}\n  volume  {} — {}", r.root.id, r.root.label, r.shown(), r.root.vol_uuid,
                  if r.mounted { "mounted" } else { "NOT MOUNTED" });
             say!("  effective read of a file: {}", r.reason.as_ref().map_or("OK".into(), |w| format!("FAILED — {w}")));
+            if denied(r) { say!("  what to do: {PERMISSION_GUIDANCE}"); }
         }
         if let Some(d) = &deep {
             say!("\ndatabase integrity check (--deep):\n  PRAGMA quick_check : {}\n  FTS5 integrity     : {}", d.quick_check, d.fts_integrity);
             for (table, e) in d.fts_details.iter().filter(|x| x.1 != "ok") { say!("      {table}: {e}"); }
             say!("  page count / size  : {} pages ({} bytes/page)", d.page_count, d.page_size);
-            say!("  freelist count     : {} pages ({:.1}% fragmentation)", d.freelist_count, d.fragmentation_pct);
+            say!("  freelist count     : {} pages ({:.1}% fragmentation, {:.2} MB)", d.freelist_count, d.fragmentation_pct,
+                 d.fragmentation_bytes as f64 / f64::from(1 << 20));
             say!("  WAL size           : {} bytes\n  journal mode       : {}", d.wal_bytes, d.journal_mode);
             say!("  document names     : {} row(s) in docs_fts for {} document(s)", d.doc_names.names, d.doc_names.docs);
             if !d.doc_names.consistent { say!("      what to do: `fouine maintain --repair` rebuilds docs_fts from docs"); }
-            for x in &d.steps { say!("  step {:14}: {} ms", x.name, x.elapsed_ms); }
-            say!("  check duration     : {} ms", d.elapsed_ms);
+            for x in &d.steps { say!("  step {:14}: {:.1} ms", x.name, x.elapsed_ms); }
+            say!("  check duration     : {:.1} ms", d.elapsed_ms);
         }
     }
-    if !sound { return Err(FouineError::Database("integrity check failed — restore a backup, or delete the index and index again".into())) }
-    match failing {
-        Some(r) => Err(FouineError::RootUnreadable { path: r.path.to_string_lossy().into(), reason: r.reason.clone().unwrap_or_default() }),
+    if let Some(r) = failing {
+        return Err(FouineError::RootUnreadable { path: r.path.to_string_lossy().into(), reason: r.reason.clone().unwrap_or_default() })
+    }
+    match deep.filter(|d| !d.sound()) {
+        Some(d) => Err(FouineError::Failed(format!("database integrity check failed: quick_check={}, fts={}", d.quick_check, d.fts_integrity))),
         None => Ok(()),
+    }
+}
+
+const PERMISSION_GUIDANCE: &str = "give your user the right to read this folder (`ls -ld` on it shows who may)";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn silence_du_service() {
+        assert_eq!([60, 75 * 60, 5 * 3600 + 12 * 60, 3 * 86_400 + 10 * 3600 + 59].map(duration), ["1 min", "1 h 15 min", "5 h 12 min", "3 d 10 h"]);
+        let off = Background { state: None, installed: true, log: None };
+        let old = AgentStatus { updated_at: Some(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(80)), ..AgentStatus::new(AgentPhase::Stopped, "") };
+        assert!(off.line(Some(&old)).contains("has not run since ") && off.line(Some(&old)).ends_with("(3 d 8 h)"));
+        let recent = AgentStatus { updated_at: Some(jiff::Timestamp::now()), ..old.clone() };
+        assert!(off.idle(Some(&recent)).is_none() && off.idle(None).is_none());
+        let json = off.json(Some(&old));
+        assert!(json["idle_seconds"].as_i64() > Some(80 * 3600 - 5) && json["last_run"].is_string() && json["log_last_line"].is_null());
     }
 }

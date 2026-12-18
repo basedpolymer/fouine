@@ -3,6 +3,7 @@
 //! Plusieurs fils attendent les processus lecteurs ; un seul, celui de l'appelant, écrit et
 //! raconte. L'observateur n'a donc jamais à craindre deux appels à la fois.
 mod recognize;
+pub mod sources;
 pub use recognize::{Recognition, RecognitionCounters, RecognitionEvent, RecognitionOptions, RecognitionSummary};
 
 use fouine_core::settings::{self, Spec};
@@ -16,6 +17,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::time::Instant;
+
+/// Documents sans langue rattrapés en fin de passe : une seconde au plus.
+const LANGUAGES: usize = 300;
+const LANGUAGE_SAMPLE: usize = 4_000;
 
 /// Posé avant d'écrire des pages, levé après la consolidation : une passe interrompue laisse la
 /// suivante consolider à sa place, une passe sans travail n'attend rien.
@@ -50,6 +55,8 @@ pub struct Summary {
     pub counters: Counters,
     pub crawl: CrawlSummary,
     pub cancelled: bool,
+    /// Documents anciens dont la langue a été rattrapée en fin de passe.
+    pub languages: usize,
     /// Racines qu'on n'a pas pu parcourir ou lire. Leurs documents restent dans l'index.
     pub root_failures: Vec<(String, FouineError)>,
 }
@@ -59,13 +66,20 @@ pub enum Outcome { Extracted { pages: usize, queued: usize }, Skipped(String), F
 
 #[derive(Debug)]
 pub enum Event<'a> {
+    /// Le parcours de cette racine commence.
+    Crawling { root: &'a RootRecord },
     Crawled { root: &'a RootRecord, summary: CrawlSummary },
     RootFailed { root: &'a RootRecord, error: &'a FouineError },
+    /// Une règle d'exclusion illisible.
     Warning(&'a str),
     ExtractionStarts { total: usize },
     Reading { rel_path: &'a str },
     Document { id: i64, rel_path: &'a str, outcome: &'a Outcome, counters: &'a Counters },
+    /// Lâché en pleine lecture par l'arrêt : il reste à faire, rien n'est écrit.
+    Abandoned { rel_path: &'a str },
     Consolidating,
+    /// Pour le journal : langues rattrapées, notes recopiées, réglage illisible.
+    Note(&'a str),
 }
 
 pub struct Pass<'a> {
@@ -109,7 +123,11 @@ impl Pass<'_> {
         let mut sum = Summary::default();
         let mut failed_roots = HashSet::new();
         if options.crawl {
-            let crawled = match Crawler::new(self.store, self.extensions).crawl(roots, self.stop) {
+            // Avant le parcours : les notes recopiées sont lues par CETTE passe.
+            let places = sources::enabled(&Settings::load(Some(self.store)));
+            if !places.is_empty() { sources::sync(self.store, &places, &sources::directory(), &mut |m| observe(Event::Note(m))); }
+            let crawler = Crawler::new(self.store, self.extensions);
+            let crawled = match crawler.crawl_telling(roots, self.stop, &mut |root| observe(Event::Crawling { root })) {
                 Err(FouineError::Cancelled) => { sum.cancelled = true; return Ok(sum) }
                 other => other?,
             };
@@ -134,6 +152,7 @@ impl Pass<'_> {
             sum.counters.total = targets.len();
             observe(Event::ExtractionStarts { total: targets.len() });
             if !targets.is_empty() { self.read_all(&targets, options, &mut sum, observe)?; }
+            if !sum.cancelled && sum.counters.left == 0 && !(self.stop)() { self.languages(&mut sum, observe); }
         }
         if options.consolidate && !sum.cancelled && self.store.settings_rows()?.contains_key(PENDING) {
             observe(Event::Consolidating);
@@ -142,6 +161,19 @@ impl Pass<'_> {
             self.store.remove_setting(PENDING)?;
         }
         Ok(sum)
+    }
+
+    /// La langue des documents qui n'en ont pas, lue dans le texte déjà rangé. Un confort : une
+    /// erreur ne fait qu'une note.
+    fn languages(&self, sum: &mut Summary, observe: &mut dyn FnMut(Event)) {
+        match self.store.backfill_languages(LANGUAGES, LANGUAGE_SAMPLE, |pages| Some(fouine_extract::detect_language(pages))) {
+            Ok(r) if r.scanned > 0 => {
+                sum.languages = r.scanned;
+                observe(Event::Note(&format!("language detected for {} document(s), {} left", r.scanned, r.remaining)));
+            }
+            Ok(_) => {}
+            Err(e) => observe(Event::Note(&format!("language backfill skipped: {}", reason(&e)))),
+        }
     }
 
     fn targets(&self, roots: &[&RootRecord], options: &Options, sum: &mut Summary, observe: &mut dyn FnMut(Event))
@@ -204,7 +236,10 @@ impl Pass<'_> {
                 };
                 let t = &targets[n];
                 match self.file(t, read) {
-                    Ok(None) => cancelled.store(true, Ordering::Relaxed),
+                    Ok(None) => {
+                        cancelled.store(true, Ordering::Relaxed);
+                        observe(Event::Abandoned { rel_path: &t.record.rel_path });
+                    }
                     Ok(Some(outcome)) => {
                         let c = &mut sum.counters;
                         c.done += 1;
@@ -249,10 +284,22 @@ impl Pass<'_> {
         };
         if refused == FouineError::Cancelled { return Ok(None) }
         if refused.is_fatal() { return Err(refused) }
-        let why = refused.to_string();
+        let why = reason(&refused);
         let skipped = matches!(refused, FouineError::Skipped(_) | FouineError::Unsupported { .. } | FouineError::FileTooLarge { .. });
         self.store.set_doc_state(t.id, if skipped { DocState::Skipped } else { DocState::Failed }, Some(&why))?;
         Ok(Some(if skipped { Outcome::Skipped(why) } else { Outcome::Failed(why) }))
+    }
+}
+
+/// La phrase de `docs.err`, au mot près celle du Swift : un refus garde son motif, un échec dit
+/// sa famille.
+pub fn reason(e: &FouineError) -> String {
+    match e {
+        FouineError::Extraction(m) => format!("extraction: {m}"),
+        FouineError::Ocr(m) => format!("OCR: {m}"),
+        FouineError::Unsupported { .. } => "unsupported format".into(),
+        FouineError::FileTooLarge { bytes } => format!("file too large ({bytes} B)"),
+        e => e.to_string(),
     }
 }
 

@@ -76,8 +76,7 @@ fn differences(a: &Value, b: &Value) -> Vec<String> {
     for k in ["total_pages", "total_docs", "totals_approximate", "quorum", "fuzzy_fallback", "fuzzy_expanded", "next_offset", "name_matches", "note"] {
         if a[k] != b[k] { out.push(if a[k].is_string() || b[k].is_string() { k.to_string() } else { format!("{k} {} / {}", a[k], b[k]) }); }
     }
-    // L'origine « ocr_accurate » s'appelle « ocr », comme dans le filtre.
-    let facets = |v: &Value| serde_json::from_str::<BTreeMap<String, BTreeMap<String, i64>>>(&v["facets"].to_string().replace("ocr_accurate", "ocr")).ok();
+    let facets = |v: &Value| serde_json::from_value::<BTreeMap<String, BTreeMap<String, i64>>>(v["facets"].clone()).ok();
     if facets(a) != facets(b) { out.push("facettes".into()); }
     let hits = |v: &Value| v["hits"].as_array().unwrap().clone();
     let (a, b) = (hits(a), hits(b));

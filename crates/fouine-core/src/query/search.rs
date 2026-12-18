@@ -15,7 +15,7 @@ use std::time::Instant;
 
 /// En mode `auto`, les orthographes proches n'entrent que sous ce nombre de pages exactes.
 const AUTO_FUZZY_THRESHOLD: i64 = 20;
-const FUZZY_VARIANT_CAP: usize = 12;
+pub(crate) const FUZZY_VARIANT_CAP: usize = 12;
 /// Trois mots à trois formes : au-delà, la phrase ne se cherche que telle que tapée.
 const PROBE_COMBINATIONS_CAP: usize = 27;
 const PER_DOC: i64 = schema::PAGES_PER_DOC;
@@ -65,6 +65,18 @@ impl Store {
 }
 
 impl Store {
+    /// Les documents que laissent passer les filtres de `q`, ses mots mis à part : de quoi
+    /// restreindre ce qui ne passe pas par `page_fts` (le périmètre d'un serveur MCP).
+    /// `None` : aucun filtre, tous les documents.
+    pub fn doc_ids_matching_filters(&self, q: &SearchQuery) -> Result<Option<Vec<i64>>> {
+        if !q.filters_documents() && negative(q, false).is_none() { return Ok(None) }
+        let (from, args) = name_candidates(q);
+        self.read(|c| {
+            let mut st = c.prepare(&format!("SELECT d.id {from} ORDER BY d.id"))?;
+            Ok(Some(st.query_map(params_from_iter(args), |r| r.get(0))?.collect::<Result<_, _>>()?))
+        })
+    }
+
     /// Les mots de ce document que la requête a trouvés, tels qu'ils sont écrits (déclinaisons
     /// comprises) : de quoi les surligner sur la page elle-même. `pages` borne la lecture.
     pub fn marked_forms(&self, q: &SearchQuery, doc_id: i64, pages: &[u32]) -> Result<Vec<String>> {
@@ -94,7 +106,7 @@ fn language_sql(column: &str) -> String {
 }
 
 /// Ce qui se juge sur la ligne de `docs`. `a` : préfixe de colonne, « d. » ou rien.
-fn doc_clauses(q: &SearchQuery, a: &str) -> (Vec<String>, Args) {
+pub(crate) fn doc_clauses(q: &SearchQuery, a: &str) -> (Vec<String>, Args) {
     let (mut sql, mut args) = (Vec::new(), Args::new());
     if !q.folders.is_empty() { sql.push(format!("{a}top_folder IN ({})", marks(q.folders.len()))); args.extend(text_args(&q.folders)); }
     if !q.exts.is_empty() { sql.push(format!("{a}ext IN ({})", marks(q.exts.len()))); args.extend(lower_args(&q.exts)); }
@@ -127,7 +139,7 @@ fn name_match(q: &SearchQuery) -> Option<String> {
     }).collect::<Vec<_>>().join(" AND "))
 }
 
-fn name_exclude(q: &SearchQuery) -> Option<String> {
+pub(crate) fn name_exclude(q: &SearchQuery) -> Option<String> {
     (!q.name_excludes.is_empty()).then(|| q.name_excludes.iter().map(|v| quote(v)).collect::<Vec<_>>().join(" OR "))
 }
 
@@ -143,7 +155,7 @@ fn source_codes(q: &SearchQuery) -> String {
 }
 
 /// Une page absente de `page_src` est du texte natif : d'où le `LEFT JOIN` quand il est demandé.
-fn source_filter(q: &SearchQuery, rowid: &str) -> (String, String) {
+pub(crate) fn source_filter(q: &SearchQuery, rowid: &str) -> (String, String) {
     if q.keeps_all_sources() { return Default::default() }
     let on = format!("pf.doc_id = {rowid} / {PER_DOC} AND pf.page = {rowid} % {PER_DOC}");
     let codes = source_codes(q);
@@ -152,10 +164,10 @@ fn source_filter(q: &SearchQuery, rowid: &str) -> (String, String) {
     } else { (format!(" JOIN page_src pf ON {on}"), format!(" AND pf.src IN ({codes})")) }
 }
 
-struct Filter { join: String, sql: String, args: Args }
+pub(crate) struct Filter { pub(crate) join: String, pub(crate) sql: String, pub(crate) args: Args }
 
 /// Tous les filtres, sur les pages d'une table FTS désignée par son rowid.
-fn page_filter(q: &SearchQuery, rowid: &str) -> Filter {
+pub(crate) fn page_filter(q: &SearchQuery, rowid: &str) -> Filter {
     let doc = format!("({rowid} / {PER_DOC})");
     let (join, mut sql) = source_filter(q, rowid);
     let (clauses, mut args) = doc_clauses(q, "");
@@ -329,7 +341,7 @@ fn demote_tables_of_contents(c: &Connection, q: &SearchQuery, mut rows: Vec<Row>
 
 /// Trois mots au moins, peu de pages qui les portent tous, et rien que des mots nus : une
 /// phrase, un `pres:`, un préfixe ou une exclusion disent déjà ce qui est voulu.
-fn quorum_expression(q: &SearchQuery, strict_pages: i64) -> Option<String> {
+pub(crate) fn quorum_expression(q: &SearchQuery, strict_pages: i64) -> Option<String> {
     let ok = q.quorum && q.negative.is_none() && strict_pages < schema::QUORUM_TRIGGER && q.terms.len() >= 3
         && q.name_terms.is_empty() && q.keeps_all_sources() && only_bare_words(q);
     if ok { parser::quorum_fts(&q.terms) } else { None }
@@ -361,11 +373,14 @@ fn quorum_pass(c: &Connection, q: &SearchQuery, strict: &SearchResults) -> Resul
 // Les bonus de classement
 
 #[derive(Default)]
-struct Probes { phrase: Option<String>, near: Option<String>, name: Option<String>, typed: Option<String> }
+pub(crate) struct Probes {
+    pub(crate) phrase: Option<String>, pub(crate) near: Option<String>, pub(crate) name: Option<String>,
+    pub(crate) typed: Option<String>,
+}
 
 /// Vide au-delà du seuil de comptage : une phrase de mots-outils parcourrait des listes
 /// gigantesques pour départager des pages que personne ne saurait classer.
-fn probes(q: &SearchQuery, matched: i64) -> Probes {
+pub(crate) fn probes(q: &SearchQuery, matched: i64) -> Probes {
     let none = Probes::default();
     if !(q.ranking_boosts || q.typed_form_boost) || q.terms.is_empty() || matched >= q.approximate_threshold
         || !only_bare_words(q) { return none }
@@ -408,7 +423,7 @@ impl Probes {
     }
 }
 
-fn probe_ctes(p: &Probes) -> String {
+pub(crate) fn probe_ctes(p: &Probes) -> String {
     p.each().map(|(t, _, _, doc)| {
         let fts = if doc { "docs_fts" } else { "page_fts" };
         format!(", {t} AS (SELECT rowid AS id FROM {fts} WHERE {fts} MATCH ?)")
@@ -416,11 +431,11 @@ fn probe_ctes(p: &Probes) -> String {
 }
 fn probe_args(p: &Probes) -> impl Iterator<Item = Value> { p.each().map(|e| Value::Text(e.1.clone())) }
 
-struct Layers { ctes: String, source: &'static str, score: String }
+pub(crate) struct Layers { pub(crate) ctes: String, source: &'static str, pub(crate) score: String }
 
 /// Les bonus multiplient un score NÉGATIF : plus grand, plus haut. Puis la diversité : les
 /// pages d'un même document au-delà de la troisième perdent la moitié de leur score.
-fn layers(base: &'static str, p: &Probes, diversity: bool) -> Layers {
+pub(crate) fn layers(base: &'static str, p: &Probes, diversity: bool) -> Layers {
     let mut l = Layers { ctes: String::new(), source: base, score: "r".into() };
     let terms: String = p.each().map(|(t, _, weight, doc)| {
         let id = if doc { "doc_id".into() } else { format!("(doc_id * {PER_DOC} + page)") };
@@ -510,7 +525,7 @@ fn name_carries(forms: &[Vec<String>], rel_path: &str) -> bool {
     forms.iter().all(|list| list.iter().any(|f| name.contains(f.as_str())))
 }
 
-fn documents_matching_name(c: &Connection, q: &SearchQuery, limit: usize) -> Result<Vec<DocumentListing>> {
+pub(crate) fn documents_matching_name(c: &Connection, q: &SearchQuery, limit: usize) -> Result<Vec<DocumentListing>> {
     if !q.name_boost || !q.terms.iter().any(|t| text::char_count(t) >= 3) { return Ok(vec![]) }
     let forms = term_forms(q);
     if forms.iter().any(|f| f.iter().all(String::is_empty)) { return Ok(vec![]) }
@@ -635,7 +650,11 @@ fn facets(c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String,
         GROUP BY k ORDER BY n DESC, k"))?;
     let rows = st.query_map(params_from_iter(args), |r| {
         let k = match r.get(0)? {
-            Value::Integer(n) => place::source_label(PageSource::from_code(n).unwrap_or(PageSource::Native)).to_owned(),
+            // Le mot de la facette du Swift, que les scripts lisent : `ocr_accurate`, pas `ocr`.
+            Value::Integer(n) => match PageSource::from_code(n) {
+                Some(PageSource::Ocr) => "ocr_accurate".to_owned(),
+                s => place::source_label(s.unwrap_or(PageSource::Native)).to_owned(),
+            },
             Value::Text(t) => t,
             _ => String::new(),
         };

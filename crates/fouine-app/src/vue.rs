@@ -29,6 +29,8 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
     let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref());
     s.lect.echelle.set(cx.env().scale);
     let (l, _) = cx.window_size();
+    // Un index qui ne s'ouvre pas passe avant l'accueil : ses dossiers ne se lisent pas.
+    if let Some(e) = s.panne() { return dit(s, &t, crate::ouverture::vue(s, &t, l, e)) }
     let large = (l * 0.23).clamp(250., 400.);
     let fond = || col().w_full().h_full().fill(t.bureau).transition(Transition::none());
     if s.accueil() { return dit(s, &t, fond().child(crate::racines::accueil(s, &t, l))) }

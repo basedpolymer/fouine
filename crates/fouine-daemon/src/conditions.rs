@@ -1,0 +1,149 @@
+//! Les conditions d'un lot de reconnaissance, décidées de nouveau avant chaque lot :
+//!
+//!   secteur · pas d'économie d'énergie · vitesse permise ≥ 70 % · ni « serious » ni « critical »
+//!   · verrou d'écriture libre · chaque racine branchée lisible · personne devant · machine pas pleine
+//!
+//! Les six premières sont celles du Swift. Les deux dernières n'y étaient pas : un ordinateur de
+//! bureau sous Linux reste allumé, et la carte graphique se partage mal avec qui s'en sert.
+use fouine_core::settings::{self, Settings};
+use fouine_core::LockStatus;
+use fouine_engine::machine::{CPU_SPEED_FLOOR, Machine, Thermal};
+
+/// Celles que l'utilisateur peut désarmer. Le verrou et les racines lisibles ne sont pas des
+/// préférences : sans eux, la reconnaissance ne ferait que des dégâts ou des échecs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Policy { pub require_ac: bool, pub pause_on_low_power: bool, pub pause_on_thermal: bool, pub pause_while_in_use: bool }
+
+impl Policy {
+    pub fn from(s: &Settings) -> Self {
+        Self { require_ac: s.bool(&settings::AGENT_REQUIRE_AC), pause_on_low_power: s.bool(&settings::AGENT_PAUSE_LOW_POWER),
+               pause_on_thermal: s.bool(&settings::AGENT_PAUSE_THERMAL), pause_while_in_use: s.bool(&settings::AGENT_PAUSE_IN_USE) }
+    }
+
+    /// Pour le journal : un démon qui lit sur batterie parce qu'on le lui a demandé ne doit pas passer
+    /// pour un démon qui ignore les règles.
+    pub fn relaxed(&self) -> Vec<&'static str> {
+        [(self.require_ac, "AC power not required"), (self.pause_on_low_power, "power saver mode ignored"),
+         (self.pause_on_thermal, "thermal guard turned off"), (self.pause_while_in_use, "runs while the computer is in use")]
+            .into_iter().filter(|(armed, _)| !armed).map(|(_, what)| what).collect()
+    }
+}
+
+/// Ce que valent les sondes en ce moment. Rempli par [`Probe::read`], ou à la main dans les essais.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Probe {
+    pub on_ac: bool,
+    pub power_saver: Option<bool>,
+    pub speed: Option<u32>,
+    pub heat: Option<fouine_engine::machine::Heat>,
+    pub in_use: Option<bool>,
+    /// Charge de la dernière minute par processeur.
+    pub load: Option<f64>,
+    /// Le verrou d'écriture, tel que le voit un autre descripteur.
+    pub lock: Option<String>,
+    pub unreadable: Vec<String>,
+}
+
+impl Probe {
+    /// Les sondes de la machine ne se paient que si la politique les demande.
+    pub fn read(policy: &Policy, m: &Machine, in_use: impl FnOnce() -> Option<bool>, lock: LockStatus, unreadable: Vec<String>) -> Self {
+        let me = std::process::id() as i32;
+        Self {
+            on_ac: !policy.require_ac || m.on_ac_power(),
+            power_saver: if policy.pause_on_low_power { m.power_saver() } else { None },
+            speed: if policy.pause_on_thermal { m.cpu_speed_limit() } else { None },
+            heat: if policy.pause_on_thermal { m.heat() } else { None },
+            in_use: if policy.pause_while_in_use { in_use() } else { None },
+            load: if policy.pause_while_in_use { m.load() } else { None },
+            lock: match lock { LockStatus::Held(h) if h.pid != me => Some(h.phrase()), _ => None },
+            unreadable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Verdict {
+    /// Ce qui bloque, en clair, dans l'ordre. Vide : on peut.
+    pub blockers: Vec<String>,
+    /// Les mêmes, NATURE seule : le journal ne reparle que quand elle change, pas quand un
+    /// pourcentage bouge d'un tour à l'autre.
+    pub kinds: Vec<String>,
+}
+
+impl Verdict {
+    pub fn ok(&self) -> bool { self.blockers.is_empty() }
+    pub fn signature(&self) -> String { if self.ok() { "ok".into() } else { self.kinds.join(" · ") } }
+    pub fn reason(&self) -> String { self.blockers.join("; ") }
+}
+
+pub(crate) fn evaluate(policy: &Policy, p: &Probe) -> Verdict {
+    let mut v = Verdict::default();
+    let mut block = |blocker: String, kind: &str| { v.blockers.push(blocker); v.kinds.push(kind.into()); };
+    if policy.require_ac && !p.on_ac { block("no AC power".into(), "no AC power"); }
+    if policy.pause_on_low_power && p.power_saver == Some(true) { block("power saver mode is on".into(), "power saver mode is on"); }
+    if policy.pause_on_thermal {
+        if let Some(s) = p.speed.filter(|s| *s < CPU_SPEED_FLOOR) {
+            block(format!("CPU speed limit {s}% (< {CPU_SPEED_FLOOR}%)"), "CPU speed limit below floor");
+        }
+        // L'état, lui, reste dans la signature : passer de « serious » à « critical » change la nature.
+        if let Some(h) = p.heat.as_ref().filter(|h| h.state >= Thermal::Serious) {
+            block(format!("thermal state {} ({h})", h.state.name()), &format!("thermal state {}", h.state.name()));
+        }
+    }
+    if let Some(who) = &p.lock { block(format!("the write lock is held: {who}"), "write lock held by another process"); }
+    if !p.unreadable.is_empty() {
+        let list = format!("unreadable root(s): {}", p.unreadable.join(", "));
+        block(list.clone(), &list);
+    }
+    if policy.pause_while_in_use {
+        if p.in_use == Some(true) { block("the computer is in use".into(), "the computer is in use"); }
+        if let Some(l) = p.load.filter(|l| *l >= 1.0) {
+            let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+            block(format!("the computer is busy (load {:.1} on {cpus} processors)", l * cpus as f64), "the computer is busy");
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fouine_engine::machine::Heat;
+
+    const STRICT: Policy = Policy { require_ac: true, pause_on_low_power: true, pause_on_thermal: true, pause_while_in_use: true };
+    const LOOSE: Policy = Policy { require_ac: false, pause_on_low_power: false, pause_on_thermal: false, pause_while_in_use: false };
+    fn calm() -> Probe { Probe { on_ac: true, power_saver: Some(false), speed: Some(100), load: Some(0.1), in_use: Some(false), ..Default::default() } }
+
+    #[test]
+    fn une_sonde_illisible_ne_bloque_rien() {
+        assert!(evaluate(&STRICT, &calm()).ok());
+        let blind = Probe { on_ac: true, ..Default::default() };
+        assert_eq!(evaluate(&STRICT, &blind).signature(), "ok");
+    }
+
+    #[test]
+    fn dans_l_ordre_et_sans_les_nombres_qui_bougent() {
+        let hot = Heat { state: Thermal::Serious, sensor: "k10temp Tctl".into(), celsius: 96.0 };
+        let p = Probe { on_ac: false, power_saver: Some(true), speed: Some(33), heat: Some(hot), in_use: Some(true), load: Some(1.5),
+                        lock: Some("the database is being written by the fouine command (pid 12) since 10:32".into()),
+                        unreadable: vec!["Livres".into(), "Cours".into()] };
+        let v = evaluate(&STRICT, &p);
+        assert_eq!(v.kinds, ["no AC power", "power saver mode is on", "CPU speed limit below floor", "thermal state serious",
+                             "write lock held by another process", "unreadable root(s): Livres, Cours", "the computer is in use", "the computer is busy"]);
+        assert!(v.blockers[2].contains("33%") && !v.signature().contains("33") && v.blockers[3].contains("96 °C"));
+        let cooler = evaluate(&STRICT, &Probe { speed: Some(28), ..p.clone() });
+        assert_eq!(cooler.signature(), v.signature(), "le pourcentage bouge, la nature non");
+    }
+
+    #[test]
+    fn desarmees_elles_se_taisent_sauf_verrou_et_racines() {
+        let p = Probe { on_ac: false, power_saver: Some(true), speed: Some(10), in_use: Some(true), load: Some(9.0), unreadable: vec!["Livres".into()],
+                        ..Default::default() };
+        let v = evaluate(&LOOSE, &p);
+        assert_eq!(v.kinds, ["unreadable root(s): Livres"]);
+        assert_eq!(LOOSE.relaxed().len(), 4);
+        assert!(STRICT.relaxed().is_empty());
+        let s = Settings::load(None);
+        assert_eq!(Policy::from(&s), STRICT, "tout est armé d'office");
+    }
+}

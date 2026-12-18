@@ -3,7 +3,7 @@ use crate::etat::{Etat, Panneau};
 use crate::export::{self, Format};
 use crate::memoire::{Memoire, Session};
 use crate::moteur::{Ailleurs, Carnet, Contenu, Dehors, Doc, Moteur, Nouvelle, Ouvre, mots_tapes};
-use crate::resultats::{Demande, Filtre, Genre, PLAFOND_TRI, Portee, Reponse, TRANCHE, Tri, reference};
+use crate::resultats::{Demande, Filtre, Genre, PLAFOND_TRI, Parcours, Portee, Reponse, TRANCHE, Tri, reference};
 use fouine_core::{FuzzyMode, Passage};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use std::collections::HashSet;
@@ -31,6 +31,10 @@ pub struct Recherche {
     reprise: Option<(i64, u32)>,
     /// La requête validée : seule elle est retenue pour le lancement suivant.
     validee: Option<String>,
+    /// L'écran d'un index qui ne s'ouvre pas.
+    pub panne: crate::ouverture::Panne,
+    /// Sans mots, tous les documents : leur ordre, et seulement les illisibles.
+    pub parcours: Parcours, pub illisibles: bool,
 }
 
 impl Recherche {
@@ -41,7 +45,7 @@ impl Recherche {
             copies: HashSet::new(), passages: vec![], ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
-            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire,
+            portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false,
         };
         // Reprendre où on en était : la dernière recherche validée, ses filtres, sa page.
         if depart.trim().is_empty() && let Some(s) = r.memoire.session.clone().filter(|s| !s.texte.trim().is_empty()) {
@@ -58,7 +62,8 @@ impl Recherche {
         r
     }
     fn demande(&self, depart: usize, limite: usize, suite: bool) -> Demande {
-        Demande { texte: self.tape.clone(), filtres: self.filtres.clone(), portee: self.portee.ids(), fautes: self.fautes, depart, limite, generation: self.generation, suite }
+        Demande { texte: self.tape.clone(), filtres: self.filtres.clone(), portee: self.portee.ids(), fautes: self.fautes, depart, limite, generation: self.generation, suite,
+                  parcours: self.parcours, illisibles: self.illisibles }
     }
     pub fn a_des_filtres(&self) -> bool { !self.filtres.is_empty() || self.portee != Portee::Tout }
     /// Le texte de la dernière recherche faite.
@@ -132,6 +137,11 @@ impl Etat {
     // Les tranches
 
     /// La suite de la liste, quand elle se montre ou qu'on la demande.
+    /// Sans mots : l'ordre des documents, ou seulement ceux que Fouine n'a pas pu lire.
+    pub fn parcourt(&mut self, p: Parcours, illisibles: bool) {
+        (self.rech.parcours, self.rech.illisibles) = (p, illisibles);
+        self.relance();
+    }
     pub fn charge_plus(&mut self) {
         let r = &mut self.rech;
         if !r.reponse.plus() || r.reponse.en_route { return }
@@ -141,7 +151,7 @@ impl Etat {
     /// Trier par date les 200 premiers ne rend pas les 200 plus récents : tout se charge d'abord,
     /// jusqu'au plafond.
     fn charge_pour_trier(&mut self) {
-        if self.rech.tri != Tri::Pertinence && self.rech.reponse.bruts < PLAFOND_TRI { self.charge_plus(); }
+        if self.rech.tri != Tri::Pertinence && !self.rech.reponse.vide && self.rech.reponse.bruts < PLAFOND_TRI { self.charge_plus(); }
     }
     pub fn trie_en_cours(&self) -> bool { self.rech.tri != Tri::Pertinence && self.rech.reponse.en_route }
 
@@ -177,6 +187,7 @@ impl Etat {
             Nouvelle::Carnet(p) => self.rech.passages = p,
             Nouvelle::Erreur(e) => self.dire(e, tx),
             Nouvelle::Calque { doc, page, lignes } => self.calque(doc, page, &lignes, tx),
+            Nouvelle::Diagnostic(d) => { self.rech.panne.en_cours = false; self.rech.panne.diagnostic = Some(d) }
             Nouvelle::Ailleurs(mots, v) => if mots == self.rech.tape || v.is_empty() { self.rech.ailleurs = v },
         }
     }
@@ -313,7 +324,7 @@ impl Etat {
     /// Rien dans les pages : les noms se montrent d'eux-mêmes.
     pub fn rien_trouve(&self) -> bool { let r = &self.rech.reponse; r.requete.is_some() && r.groupes.is_empty() && r.noms.is_empty() }
     pub fn ouvre_ailleurs(&self, i: usize, dossier: bool) {
-        if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier }); }
+        if let Some(a) = self.rech.ailleurs.get(i) { self.moteur.dehors(Dehors { chemin: a.chemin.clone(), page: None, dossier, temps: None }); }
     }
 
     // Le clavier

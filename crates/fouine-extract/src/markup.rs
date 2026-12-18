@@ -9,9 +9,9 @@ fn load(path: &Path, o: &ExtractOptions) -> Result<Vec<u8>> { Ok(guard::read_up_
 /// Le texte des NŒUDS ; les attributs sont des identifiants et des chemins. Mal formé : le texte brut.
 pub fn read_xml(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let data = load(path, o)?;
-    let listed = if ext == "plist" { Value::from_reader(std::io::Cursor::new(&data)).ok() } else { None };
+    let listed = if ext == "plist" { plist_text(&data, o.limits.max_text_bytes) } else { None };
     let text = match listed {
-        Some(value) => { let mut out = String::new(); render(&value, None, 0, o.limits.max_text_bytes, &mut out); out }
+        Some(text) => text,
         None => match nodes(&data, o.limits.max_text_bytes) { Some(t) => t, None => decode::decode_or_fail(&data, None)? },
     };
     let text = tidy(&text);
@@ -48,37 +48,101 @@ fn tidy(text: &str) -> String {
     out
 }
 
-/// « clé : valeur », une par ligne.
-fn render(value: &Value, key: Option<&str>, depth: usize, max: usize, out: &mut String) {
-    if depth > 32 || out.len() > max { return; }
-    let text = match value {
-        Value::Dictionary(d) => {
-            if let Some(k) = key { out.extend([k, " :\n"]); }
-            let mut entries: Vec<_> = d.iter().collect();
-            entries.sort_by_key(|e| e.0);
-            for (k, v) in entries { render(v, Some(k), depth + 1, max, out); }
-            return;
+/// Au-delà, un plist binaire qui cite cent fois les mêmes objets ne s'étend plus.
+const PLIST_EVENTS: usize = 10_000_000;
+
+/// « clé : valeur », une par ligne, les clés d'un dictionnaire dans l'ordre. Lu comme une suite
+/// d'événements, sans récursion : un emboîtement sans fond ne fait pas déborder la pile.
+fn plist_text(data: &[u8], max: usize) -> Option<String> {
+    use plist::stream::{Event, Reader};
+    enum Node { Dict(Vec<(String, usize)>), Array(Vec<usize>), Leaf(String) }
+    let mut nodes: Vec<Node> = vec![];
+    // Les collections ouvertes, et la clé qui attend sa valeur dans un dictionnaire.
+    let mut open: Vec<(usize, Option<String>)> = vec![];
+    let mut root = None;
+    let mut size = 0;
+    for (n, event) in Reader::new(std::io::Cursor::new(data)).enumerate() {
+        if n > PLIST_EVENTS || size > max { break }
+        let event = event.ok()?;
+        // Dans un dictionnaire, une chaîne sans clé en attente EST la clé.
+        if let (Event::String(k), Some((parent, key @ None))) = (&event, open.last_mut()) && matches!(nodes[*parent], Node::Dict(_)) {
+            *key = Some(k.to_string());
+            continue;
         }
-        Value::Array(a) => {
-            if let Some(k) = key { out.extend([k, " :\n"]); }
-            for v in a { render(v, None, depth + 1, max, out); }
-            return;
+        let node = match event {
+            Event::StartArray(_) => Some(Node::Array(vec![])),
+            Event::StartDictionary(_) => Some(Node::Dict(vec![])),
+            Event::EndCollection => { open.pop(); continue }
+            Event::String(t) => Some(Node::Leaf(t.into_owned())),
+            Event::Boolean(b) => Some(Node::Leaf(b.to_string())),
+            Event::Integer(i) => Some(Node::Leaf(i.to_string())),
+            Event::Real(r) => Some(Node::Leaf(r.to_string())),
+            Event::Date(d) => Some(Node::Leaf(d.to_xml_format())),
+            _ => None,
+        };
+        let container = matches!(node, Some(Node::Array(_) | Node::Dict(_)));
+        let key = match open.last_mut() { Some((_, key)) => key.take(), None => None };
+        let Some(node) = node else { continue };
+        if let Node::Leaf(t) = &node { size += t.len(); }
+        let id = nodes.len();
+        nodes.push(node);
+        match open.last() {
+            None => root = root.or(Some(id)),
+            Some((parent, _)) => match &mut nodes[*parent] {
+                Node::Dict(entries) => entries.push((key.unwrap_or_default(), id)),
+                Node::Array(items) => items.push(id),
+                Node::Leaf(_) => {}
+            },
         }
-        Value::String(s) => s.clone(),
-        Value::Boolean(b) => b.to_string(),
-        Value::Integer(n) => n.to_string(),
-        Value::Real(n) => n.to_string(),
-        Value::Date(d) => d.to_xml_format(),
-        _ => return,
-    };
-    if let Some(k) = key { out.extend([k, " : "]); }
-    out.extend([&text, "\n"]);
+        if container { open.push((id, None)); }
+    }
+    let mut out = String::new();
+    let mut todo: Vec<(usize, Option<&str>, usize)> = root.map(|r| (r, None, 0)).into_iter().collect();
+    while let Some((id, key, depth)) = todo.pop() {
+        if depth > 32 || out.len() > max { continue }
+        match &nodes[id] {
+            Node::Dict(entries) => {
+                if let Some(k) = key { out.extend([k, " :\n"]); }
+                let mut sorted: Vec<&(String, usize)> = entries.iter().collect();
+                sorted.sort_by(|a, b| a.0.cmp(&b.0));
+                todo.extend(sorted.into_iter().rev().map(|(k, child)| (*child, Some(k.as_str()), depth + 1)));
+            }
+            Node::Array(items) => {
+                if let Some(k) = key { out.extend([k, " :\n"]); }
+                todo.extend(items.iter().rev().map(|child| (*child, None, depth + 1)));
+            }
+            Node::Leaf(text) => {
+                if let Some(k) = key { out.extend([k, " : "]); }
+                out.extend([text.as_str(), "\n"]);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Peu profond et de taille raisonnable : une archive de Safari a trois niveaux et quelques objets.
+fn shallow(data: &[u8]) -> bool {
+    use plist::stream::{Event, Reader};
+    let mut depth = 0usize;
+    for (n, event) in Reader::new(std::io::Cursor::new(data)).enumerate() {
+        match event {
+            _ if n > 1_000_000 || depth > 64 => return false,
+            Ok(Event::StartArray(_) | Event::StartDictionary(_)) => depth += 1,
+            Ok(Event::EndCollection) => depth = depth.saturating_sub(1),
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+    }
+    true
 }
 
 /// La page principale d'une archive de Safari ; ses images et ses scripts restent dedans.
 pub fn read_webarchive(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let bad = |e: String| FouineError::Extraction(format!("unreadable webarchive: {e}"));
-    let root = Value::from_reader(std::io::Cursor::new(load(path, o)?)).map_err(|e| bad(e.to_string()))?;
+    let data = load(path, o)?;
+    // L'arbre se bâtit en s'appelant lui-même : on mesure d'abord, sans rien bâtir.
+    if !shallow(&data) { return Err(bad("too deeply nested".into())) }
+    let root = Value::from_reader(std::io::Cursor::new(data)).map_err(|e| bad(e.to_string()))?;
     let main = root.as_dictionary().and_then(|d| d.get("WebMainResource")?.as_dictionary());
     let body = main.and_then(|m| m.get("WebResourceData")?.as_data()).ok_or_else(|| bad("no main page".into()))?;
     let charset = main.and_then(|m| m.get("WebResourceTextEncodingName")?.as_string()).map(str::to_string).or_else(|| html::charset(body));

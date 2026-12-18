@@ -19,8 +19,11 @@ pub use language::LanguageReport;
 pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder, Stats};
 pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, inspect as inspect_lock, is_busy};
 pub(crate) use ocr::page_meta;
+#[cfg(test)]
+pub(crate) use {maintenance::verify_backup, ocr::page_meta_sql, roots::probe_root};
+pub use roots::{READ_DENIED, ROOT_MISSING, is_permission_denial};
 pub use passages::Passage;
-pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step};
+pub use maintenance::{BackupReport, DeepCheckReport, DocNameCheck, MaintainOptions, MaintainReport, Step, deep_check_seconds, megabytes};
 pub use ocr::{OcrFilter, OcrPopulation, OcrRequeue, PageMeta, PendingOcr, decode_layout, encode_layout};
 
 use crate::{FouineError, Result, paths, schema, text};
@@ -118,6 +121,10 @@ impl Store {
     }
 
     pub fn path(&self) -> &Path { &self.path }
+
+    /// Relue maintenant : un programme plus récent a pu migrer l'index sous un lecteur ouvert.
+    /// Une autre version est refusée avec la même phrase qu'à l'ouverture.
+    pub fn schema_version(&self) -> Result<Option<i64>> { self.read(check_version) }
     pub fn is_read_only(&self) -> bool { self.writer.is_none() }
 
     /// Prend le verrou d'écriture ; il est rendu quand la garde est lâchée.

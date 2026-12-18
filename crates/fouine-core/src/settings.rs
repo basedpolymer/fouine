@@ -23,8 +23,9 @@ specs! {
     OCR_LANGUAGES = "ocr.languages", Kind::List, "fr-FR,en-US", "FOUINE_OCR_LANGUAGES",
         "OCR recognition languages, in order of preference (BCP-47 codes, separated by commas).";
     OCR_JOBS = "ocr.jobs", int(1, 4), "4", "FOUINE_OCR_JOBS", "OCR recognition threads (1 to 4).";
-    EXTRACT_JOBS = "extract.jobs", int(1, 32), "4", "FOUINE_EXTRACT_JOBS",
-        "Reader processes for the command line and the application (1 to 32).";
+    // Quatre, comme le Swift : la lecture est bornée par la mémoire (un lecteur peut prendre 2 Go).
+    EXTRACT_JOBS = "extract.jobs", int(1, 4), "4", "FOUINE_EXTRACT_JOBS",
+        "Reader processes for the command line and the application (1 to 4; up to 2 GB of peaks each).";
     EXTRACT_IMAGES = "extract.images", Kind::Bool, "true", "FOUINE_EXTRACT_IMAGES",
         "Index standalone images (photos, scans, Photoshop and camera RAW files) and queue them for OCR (enabled by default).";
     EXTRACT_MEDIA = "extract.media", Kind::Bool, "true", "FOUINE_EXTRACT_MEDIA",
@@ -33,8 +34,8 @@ specs! {
         "Transcribe the speech of audio and video files on this computer (enabled by default; needs `extract.media`; nothing is ever sent out).";
     TRANSCRIBE_MAX_MINUTES = "transcribe.max_minutes", int(1, 600), "120", "FOUINE_TRANSCRIBE_MAX_MINUTES",
         "Longest recording that will be transcribed, in minutes. Beyond it, only the metadata is indexed.";
-    AGENT_EXTRACT_JOBS = "agent.extractJobs", int(1, 32), "2", "FOUINE_AGENT_JOBS",
-        "Reader processes of the background agent (2 by default: it shares the machine with you).";
+    AGENT_EXTRACT_JOBS = "agent.extractJobs", int(1, 4), "2", "FOUINE_AGENT_JOBS",
+        "Reader processes of the background agent (2 by default, not 4: it shares the machine with you).";
     AGENT_OCR_BUDGET_MINUTES = "agent.ocrBudgetMinutes", int(1, 120), "10", "FOUINE_AGENT_OCR_BUDGET_MINUTES",
         "Length of one OCR batch of the agent, in minutes. Its conditions are checked again before every batch.";
     AGENT_POLL_SECONDS = "agent.pollSeconds", int(5, 3600), "60", "FOUINE_AGENT_POLL_SECONDS",
@@ -45,10 +46,20 @@ specs! {
         "Suspend OCR while the power saver profile is on.";
     AGENT_PAUSE_THERMAL = "agent.pauseOnThermal", Kind::Bool, "true", "FOUINE_AGENT_PAUSE_ON_THERMAL",
         "Suspend OCR while the machine is hot.";
+    AGENT_PAUSE_IN_USE = "agent.pauseWhileInUse", Kind::Bool, "true", "FOUINE_AGENT_PAUSE_IN_USE",
+        "Suspend OCR while you are using the computer (keyboard or mouse in the last two minutes, a video playing) or while it is busy.";
+    AGENT_TRANSCRIBE = "agent.transcribe", Kind::Bool, "false", "FOUINE_AGENT_TRANSCRIBE",
+        "Let the background agent also write down the speech of recordings (off by default: a music library would be transcribed too). `fouine ocr` always does.";
     PINNED_ROOTS = "roots.pinned", Kind::Ids, "", "FOUINE_PINNED_ROOTS",
         "Identifiers of the roots that come first for OCR (their pages go ahead of every other page).";
     NOTIFY_QUEUE_DRAINED = "notifications.onQueueDrained", Kind::Bool, "false", "FOUINE_NOTIFY_QUEUE_DRAINED",
         "Send a notification when the OCR queue runs empty.";
+    SOURCES_NOTES = "sources.notes", Kind::Bool, "false", "FOUINE_SOURCE_NOTES",
+        "Index the notes of Apple Notes: their text is copied into Fouine's own folder (macOS only; disabled by default).";
+    SOURCES_BEAR = "sources.bear", Kind::Bool, "false", "FOUINE_SOURCE_BEAR",
+        "Index the notes of Bear: their text is copied into Fouine's own folder (macOS only; disabled by default).";
+    SOURCES_ANKI = "sources.anki", Kind::Bool, "false", "FOUINE_SOURCE_ANKI",
+        "Index the flashcards of Anki: the text of each card is copied into Fouine's own folder, one file per deck (disabled by default).";
 }
 
 pub fn parse_bool(s: &str) -> Option<bool> {
@@ -78,6 +89,34 @@ impl Spec {
     }
 }
 
+/// Les codes ISO 639-1 : une langue qui n'y est pas ne sera reconnue par aucun moteur.
+const ISO_639_1: &str = "aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee \
+    el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj \
+    kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om \
+    or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw \
+    ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu";
+
+/// `ocr.languages` sous sa forme canonique (`fr-fr` → `fr-FR`), ou les codes qu'aucun moteur ne
+/// lirait. Vérifié à l'écriture, pas des jours plus tard à la passe suivante.
+pub fn canonical_languages(value: &str) -> std::result::Result<String, Vec<String>> {
+    let (mut kept, mut unknown) = (Vec::new(), Vec::new());
+    for token in tokens(value) {
+        let parts: Vec<&str> = token.split(['-', '_']).collect();
+        let lang = parts[0].to_lowercase();
+        let rest: Option<Vec<String>> = parts[1..].iter().map(|p| match p.len() {
+            2 if p.chars().all(|c| c.is_ascii_alphabetic()) => Some(p.to_uppercase()),
+            3 if p.chars().all(|c| c.is_ascii_digit()) => Some(p.to_string()),
+            4 if p.chars().all(|c| c.is_ascii_alphabetic()) => Some(p[..1].to_uppercase() + &p[1..].to_lowercase()),
+            _ => None,
+        }).collect();
+        match rest.filter(|r| r.len() <= 2 && ISO_639_1.split_whitespace().any(|c| c == lang)) {
+            Some(r) => kept.push(std::iter::once(lang).chain(r).collect::<Vec<_>>().join("-")),
+            None => unknown.push(token.to_owned()),
+        }
+    }
+    if unknown.is_empty() { Ok(kept.join(",")) } else { Err(unknown) }
+}
+
 pub fn spec(key: &str) -> Result<&'static Spec> {
     ALL.iter().copied().find(|s| s.key == key).ok_or_else(|| FouineError::Usage(format!(
         "unknown setting: “{key}”. Valid keys: {}", ALL.iter().map(|s| s.key).collect::<Vec<_>>().join(", "))))
@@ -98,7 +137,7 @@ pub struct Settings { rows: HashMap<String, String>, env: HashMap<&'static str, 
 impl Settings {
     /// Sans index, ou si la base est illisible : l'environnement et les défauts suffisent.
     pub fn load(store: Option<&Store>) -> Self {
-        let env = ALL.iter().filter_map(|s| Some((s.env, std::env::var(s.env).ok().filter(|v| !v.is_empty())?))).collect();
+        let env = ALL.iter().filter_map(|s| Some((s.env, std::env::var(s.env).ok()?))).collect();
         match store.map(Store::settings_rows) {
             None => Self::new(HashMap::new(), env),
             Some(Ok(rows)) => Self::new(rows, env),
@@ -110,7 +149,9 @@ impl Settings {
         }
     }
 
-    fn new(rows: HashMap<String, String>, env: HashMap<&'static str, String>) -> Self {
+    /// Une variable vide ne compte pas : `FOUINE_AGENT_JOBS=` ne doit pas masquer la base.
+    pub(crate) fn new(rows: HashMap<String, String>, mut env: HashMap<&'static str, String>) -> Self {
+        env.retain(|_, v| !v.is_empty());
         let mut warnings = Vec::new();
         for s in ALL {
             if let Some(raw) = rows.get(s.key).filter(|r| s.normalize(r).is_err()) {
@@ -135,6 +176,8 @@ impl Settings {
     pub fn ids(&self, s: &Spec) -> BTreeSet<i64> { tokens(&self.get(s).0).filter_map(|t| t.parse().ok()).collect() }
     /// Transcrire suppose de lire les enregistrements.
     pub fn transcribes(&self) -> bool { self.bool(&EXTRACT_MEDIA) && self.bool(&EXTRACT_TRANSCRIBE) }
+    /// L'agent ne transcrit qu'à la demande : rien ne distingue encore une conférence d'un disque.
+    pub fn agent_transcribes(&self) -> bool { self.transcribes() && self.bool(&AGENT_TRANSCRIBE) }
 }
 
 impl Store {
@@ -162,6 +205,12 @@ mod tests {
         assert_eq!(PINNED_ROOTS.normalize("3, 1,3").unwrap(), "1,3");
         for (s, v) in [(&OCR_JOBS, "x"), (&EXTRACT_MEDIA, "peut-être"), (&PINNED_ROOTS, "0")] { assert_eq!(s.normalize(v).unwrap_err().exit_code(), 64); }
         assert!(spec("rien").unwrap_err().to_string().contains("ocr.languages"));
+    }
+    #[test]
+    fn langues() {
+        assert_eq!(canonical_languages(" fr-fr, EN_us ,zh-hant-tw,de").unwrap(), "fr-FR,en-US,zh-Hant-TW,de");
+        assert_eq!(canonical_languages("zz-ZZ,fr,en-USA,x").unwrap_err(), ["zz-ZZ", "en-USA", "x"]);
+        assert_eq!(canonical_languages(OCR_LANGUAGES.default).unwrap(), OCR_LANGUAGES.default);
     }
     #[test]
     fn environnement_puis_base_puis_defaut() {

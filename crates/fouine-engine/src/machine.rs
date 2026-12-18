@@ -1,0 +1,384 @@
+//! Ce que la machine peut donner en ce moment (secteur, économie d'énergie, chaleur, charge), et le
+//! garde-fou qui ralentit puis suspend la reconnaissance quand elle chauffe.
+//!
+//! Lu dans `/sys` et `/proc` ; le profil d'énergie, que seul D-Bus connaît, par `busctl`, borné. Une
+//! sonde illisible ne bloque jamais : refuser de travailler faute de thermomètre serait un plus grand mal.
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// Sous cette vitesse permise au processeur, pas de nouveau lot (et le garde-fou réduit la cadence).
+pub const CPU_SPEED_FLOOR: u32 = 70;
+
+/// Comme `ProcessInfo.ThermalState` : seuls `Serious` et `Critical` arrêtent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Thermal { Nominal, Fair, Serious, Critical }
+
+impl Thermal {
+    pub fn name(self) -> &'static str {
+        match self { Self::Nominal => "nominal", Self::Fair => "fair", Self::Serious => "serious", Self::Critical => "critical" }
+    }
+}
+
+/// Le capteur le plus près de sa limite.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Heat { pub state: Thermal, pub sensor: String, pub celsius: f64 }
+
+impl std::fmt::Display for Heat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {:.0} °C ({})", self.sensor, self.celsius, self.state.name())
+    }
+}
+
+/// La reconnaissance chauffe le processeur et la carte graphique : un disque chaud n'est pas son affaire.
+const CHIPS: &[&str] = &["k10temp", "zenpower", "coretemp", "cpu_thermal", "soc_thermal", "amdgpu", "radeon", "nouveau", "i915", "xe"];
+/// Ces processeurs ne disent pas leur limite : AMD les bride vers 95 °C.
+const UNSPOKEN_LIMIT: f64 = 95.0;
+/// « fair » : à moins de dix degrés de la limite.
+const FAIR_MARGIN: f64 = 10.0;
+
+/// Où lire. Les essais en posent un faux.
+#[derive(Debug, Clone)]
+pub struct Machine { sys: PathBuf, proc: PathBuf }
+
+impl Default for Machine { fn default() -> Self { Self { sys: "/sys".into(), proc: "/proc".into() } } }
+
+fn read(p: &Path) -> Option<String> { std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned()) }
+fn number(p: &Path) -> Option<f64> { read(p)?.parse().ok() }
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+impl Machine {
+    pub fn at(sys: impl Into<PathBuf>, proc: impl Into<PathBuf>) -> Self { Self { sys: sys.into(), proc: proc.into() } }
+
+    /// Une alimentation extérieure branchée, ou aucune batterie de la machine qui se vide. Une batterie
+    /// de souris (`scope` = `Device`) ne compte pas ; un ordinateur sans batterie est sur secteur.
+    pub fn on_ac_power(&self) -> bool {
+        let mut discharging = false;
+        for s in entries(&self.sys.join("class/power_supply")) {
+            if read(&s.join("type")).as_deref() == Some("Battery") {
+                if read(&s.join("scope")).as_deref() == Some("Device") { continue }
+                discharging |= read(&s.join("status")).as_deref() == Some("Discharging");
+            } else if read(&s.join("online")).as_deref() == Some("1") {
+                return true;
+            }
+        }
+        !discharging
+    }
+
+    /// Le profil « économie d'énergie » de power-profiles-daemon (ou de tuned), sinon celui du
+    /// micrologiciel. `None` : rien ne le dit.
+    pub fn power_saver(&self) -> Option<bool> {
+        let asked = [("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"), ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles")]
+            .into_iter().find_map(|(name, path)| busctl(&["--system", "get-property", name, path, name, "ActiveProfile"]).and_then(|o| dbus_string(&o)));
+        if let Some(p) = asked { return Some(p == "power-saver") }
+        read(&self.sys.join("firmware/acpi/platform_profile")).map(|p| p == "low-power")
+    }
+
+    /// La vitesse permise au processeur, en pour cent de son maximum : le plafond que le noyau lui
+    /// pose (bridage thermique, limite de puissance) et l'état de ses dispositifs de refroidissement.
+    /// `None` : rien de lisible, ou `FOUINE_DISABLE_THERMAL_GOVERNOR`.
+    pub fn cpu_speed_limit(&self) -> Option<u32> {
+        if std::env::var_os("FOUINE_DISABLE_THERMAL_GOVERNOR").is_some() { return None }
+        let caps = entries(&self.sys.join("devices/system/cpu/cpufreq")).into_iter().filter_map(|p| {
+            let (now, max) = (number(&p.join("scaling_max_freq"))?, number(&p.join("cpuinfo_max_freq"))?);
+            (max > 0.0).then(|| now / max)
+        });
+        let cooling = entries(&self.sys.join("class/thermal")).into_iter()
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("cooling_device")) && read(&p.join("type")).as_deref() == Some("Processor"))
+            .filter_map(|p| {
+                let (cur, max) = (number(&p.join("cur_state"))?, number(&p.join("max_state"))?);
+                (max > 0.0).then(|| 1.0 - cur / max)
+            });
+        caps.chain(cooling).map(|r| (r.clamp(0.0, 1.0) * 100.0).round() as u32).min()
+    }
+
+    /// L'état du capteur le plus chaud, rapporté à ses limites : celles des zones thermiques (points
+    /// `passive`, `hot`, `critical`), et celles des puces du processeur et de la carte graphique.
+    pub fn heat(&self) -> Option<Heat> {
+        let mut found: Vec<(Heat, f64)> = vec![];
+        let mut judge = |sensor: String, celsius: f64, serious: Option<f64>, critical: Option<f64>| {
+            let Some(serious) = serious.or(critical.map(|c| c - FAIR_MARGIN)) else { return };
+            let state = if critical.is_some_and(|c| celsius >= c) { Thermal::Critical } else if celsius >= serious { Thermal::Serious }
+                        else if celsius >= serious - FAIR_MARGIN { Thermal::Fair } else { Thermal::Nominal };
+            found.push((Heat { state, sensor, celsius }, celsius - serious));
+        };
+        let sane = |t: f64| (1.0..=150.0).contains(&t);
+        for z in entries(&self.sys.join("class/thermal")).into_iter().filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("thermal_zone"))) {
+            let Some(t) = number(&z.join("temp")).map(|t| t / 1000.0).filter(|t| sane(*t)) else { continue };
+            let (mut serious, mut critical) = (None::<f64>, None::<f64>);
+            for n in 0.. {
+                let Some(kind) = read(&z.join(format!("trip_point_{n}_type"))) else { break };
+                let Some(at) = number(&z.join(format!("trip_point_{n}_temp"))).map(|t| t / 1000.0).filter(|t| sane(*t)) else { continue };
+                let slot = match kind.as_str() { "passive" => &mut serious, "hot" | "critical" => &mut critical, _ => continue };
+                *slot = Some(slot.map_or(at, |s| s.min(at)));
+            }
+            judge(read(&z.join("type")).unwrap_or_else(|| "thermal zone".into()), t, serious, critical);
+        }
+        for h in entries(&self.sys.join("class/hwmon")) {
+            let Some(chip) = read(&h.join("name")).filter(|c| CHIPS.contains(&c.as_str())) else { continue };
+            for n in 1..=32 {
+                let at = |what: &str| number(&h.join(format!("temp{n}_{what}"))).map(|t| t / 1000.0).filter(|t| sane(*t));
+                let Some(t) = at("input") else { continue };
+                let (max, crit) = (at("max"), at("crit"));
+                let unspoken = max.is_none() && crit.is_none() && matches!(chip.as_str(), "k10temp" | "zenpower");
+                judge(read(&h.join(format!("temp{n}_label"))).map_or(chip.clone(), |l| format!("{chip} {l}")), t,
+                      max.filter(|m| crit.is_none_or(|c| *m < c)).or(unspoken.then_some(UNSPOKEN_LIMIT)), crit);
+            }
+        }
+        found.into_iter().max_by(|a, b| (a.0.state, a.1).partial_cmp(&(b.0.state, b.1)).unwrap_or(std::cmp::Ordering::Equal)).map(|f| f.0)
+    }
+
+    /// La charge moyenne de la dernière minute, rapportée au nombre de processeurs : 1, tout est pris.
+    pub fn load(&self) -> Option<f64> {
+        let one: f64 = read(&self.proc.join("loadavg"))?.split_whitespace().next()?.parse().ok()?;
+        Some(one / std::thread::available_parallelism().map_or(1, |n| n.get()) as f64)
+    }
+}
+
+/// `busctl`, cinq secondes au plus : un bus qui ne répond pas ne fige pas qui le demande.
+pub fn busctl(args: &[&str]) -> Option<String> {
+    let mut child = Command::new("busctl").args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => break,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return None }
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    Some(out)
+}
+
+/// `s "balanced"` → `balanced`.
+pub fn dbus_string(answer: &str) -> Option<String> {
+    let rest = answer.trim().strip_prefix("s ")?.trim();
+    Some(rest.strip_prefix('"')?.strip_suffix('"')?.replace("\\\"", "\""))
+}
+
+/// Un relevé du garde-fou.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Sample { pub speed: Option<u32>, pub heat: Option<Heat> }
+
+impl Sample {
+    pub fn read(m: &Machine) -> Self { Self { speed: m.cpu_speed_limit(), heat: m.heat() } }
+    fn blind(&self) -> bool { self.speed.is_none() && self.heat.is_none() }
+    fn state(&self) -> Thermal { self.heat.as_ref().map_or(Thermal::Nominal, |h| h.state) }
+    fn reduced(&self) -> bool { self.speed.is_some_and(|s| s < Governor::REDUCE_BELOW) || self.state() >= Thermal::Serious }
+    fn low(&self) -> bool { self.speed.is_some_and(|s| s < Governor::SUSPEND_BELOW) || self.state() == Thermal::Critical }
+    fn describe(&self) -> String {
+        let mut parts = vec![];
+        if let Some(s) = self.speed { parts.push(format!("CPU speed limit {s}%")); }
+        if let Some(h) = &self.heat { parts.push(h.to_string()); }
+        parts.join(" · ")
+    }
+}
+
+/// Le garde-fou thermique de la reconnaissance, relevé toutes les 30 s :
+/// - vitesse permise sous 70 %, ou une puce « serious » : deux pages préparées à la fois au plus ;
+/// - sous 50 %, ou une puce « critical », DEUX relevés de suite : tout s'arrête jusqu'au retour ;
+/// - rien de lisible : on continue sans lui, en le disant une fois.
+pub struct Governor { nominal: usize, probe: Box<dyn Fn() -> Sample + Send + Sync>, state: Mutex<State> }
+
+#[derive(Default)]
+struct State { last: Option<Instant>, sample: Sample, low: u32, suspended: bool, blind: bool, told: Option<String>, notes: Vec<String>,
+               waited: Duration }
+
+impl Governor {
+    pub const SAMPLE_EVERY: Duration = Duration::from_secs(30);
+    pub const REDUCE_BELOW: u32 = 70;
+    pub const SUSPEND_BELOW: u32 = 50;
+    pub const THROTTLED: usize = 2;
+    const WAIT_STEP: Duration = Duration::from_millis(500);
+
+    pub fn new(nominal: usize, probe: impl Fn() -> Sample + Send + Sync + 'static) -> Self {
+        Self { nominal: nominal.max(1), probe: Box::new(probe), state: Mutex::default() }
+    }
+    pub fn of_this_machine(nominal: usize) -> Self { let m = Machine::default(); Self::new(nominal, move || Sample::read(&m)) }
+
+    fn lock(&self) -> MutexGuard<'_, State> { self.state.lock().unwrap_or_else(PoisonError::into_inner) }
+
+    /// Attend que la machine puisse accueillir le préparateur `worker`. Faux : arrêt demandé, ou
+    /// échéance passée pendant l'attente (sinon une suspension doublée d'un budget ne finirait jamais).
+    pub fn admit(&self, worker: usize, deadline: Option<Instant>, halt: &dyn Fn() -> bool) -> bool {
+        let mut since = None;
+        let admitted = loop {
+            if halt() { break false }
+            let (concurrency, suspended) = self.current();
+            if !suspended && worker < concurrency { break true }
+            if deadline.is_some_and(|d| Instant::now() >= d) { break false }
+            since.get_or_insert_with(Instant::now);
+            std::thread::sleep(Self::WAIT_STEP);
+        };
+        if let Some(t) = since { self.lock().waited += t.elapsed(); }
+        admitted
+    }
+
+    /// Ce qu'il y a à dire depuis la dernière fois : un message par changement d'état, jamais par page.
+    pub fn notes(&self) -> Vec<String> { std::mem::take(&mut self.lock().notes) }
+    /// Le temps passé à attendre que la machine refroidisse.
+    pub fn waited(&self) -> Duration { self.lock().waited }
+
+    fn current(&self) -> (usize, bool) {
+        // Un seul fil relève : l'échéance est réservée sous le verrou, le relevé se fait hors de lui.
+        let due = {
+            let mut s = self.lock();
+            if s.blind { return (self.nominal, false) }
+            let due = s.last.is_none_or(|t| t.elapsed() >= Self::SAMPLE_EVERY);
+            if due { s.last = Some(Instant::now()); }
+            due
+        };
+        let sample = due.then(|| (self.probe)());
+        let mut s = self.lock();
+        if let Some(sample) = sample {
+            if sample.blind() {
+                s.blind = true;
+                s.notes.push("thermal guard off: neither the speed limit of the processor nor a temperature can be read — the run continues without it".into());
+                return (self.nominal, false);
+            }
+            s.low = if sample.low() { s.low + 1 } else { 0 };
+            // « Durablement » : deux relevés de suite ; et l'on repart dès qu'un relevé remonte.
+            s.suspended = s.low >= 2;
+            s.sample = sample;
+        }
+        let concurrency = if s.sample.reduced() { self.nominal.min(Self::THROTTLED) } else { self.nominal };
+        // Le premier relevé est en route dans un autre fil : rien à dire encore.
+        if s.sample.blind() { return (concurrency, s.suspended) }
+        let label = if s.suspended { "suspended".to_owned() } else if concurrency < self.nominal { format!("reduced to {concurrency}") } else { "nominal".into() };
+        if s.told.as_deref() != Some(label.as_str()) {
+            let what = s.sample.describe();
+            let note = match label.as_str() {
+                "suspended" => format!("thermal: {what} on two samples — OCR SUSPENDED until it is back at {}%", Self::SUSPEND_BELOW),
+                "nominal" => format!("thermal: {what}, nominal concurrency ({concurrency})"),
+                _ => format!("thermal: {what} — concurrency {label}"),
+            };
+            s.notes.push(note);
+            s.told = Some(label);
+        }
+        (concurrency, s.suspended)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn put(root: &Path, rel: &str, value: &str) {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, format!("{value}\n")).unwrap();
+    }
+
+    #[test]
+    fn secteur_ou_batterie() {
+        let d = tempfile::tempdir().unwrap();
+        let m = Machine::at(d.path(), d.path());
+        assert!(m.on_ac_power(), "sans batterie : secteur");
+        put(d.path(), "class/power_supply/hidpp_battery_0/type", "Battery");
+        put(d.path(), "class/power_supply/hidpp_battery_0/scope", "Device");
+        put(d.path(), "class/power_supply/hidpp_battery_0/status", "Discharging");
+        assert!(m.on_ac_power(), "une souris qui se vide ne compte pas");
+        put(d.path(), "class/power_supply/BAT0/type", "Battery");
+        put(d.path(), "class/power_supply/BAT0/status", "Discharging");
+        put(d.path(), "class/power_supply/AC/type", "Mains");
+        put(d.path(), "class/power_supply/AC/online", "0");
+        assert!(!m.on_ac_power());
+        put(d.path(), "class/power_supply/ucsi-source-psy-USBC000:001/type", "USB");
+        put(d.path(), "class/power_supply/ucsi-source-psy-USBC000:001/online", "1");
+        assert!(m.on_ac_power(), "un chargeur USB-C");
+        fs::remove_dir_all(d.path().join("class/power_supply/ucsi-source-psy-USBC000:001")).unwrap();
+        put(d.path(), "class/power_supply/BAT0/status", "Full");
+        assert!(m.on_ac_power());
+    }
+
+    #[test]
+    fn vitesse_permise() {
+        let d = tempfile::tempdir().unwrap();
+        let m = Machine::at(d.path(), d.path());
+        assert_eq!(m.cpu_speed_limit(), None);
+        for (n, now) in [(0, "3850000"), (1, "1950000")] {
+            put(d.path(), &format!("devices/system/cpu/cpufreq/policy{n}/scaling_max_freq"), now);
+            put(d.path(), &format!("devices/system/cpu/cpufreq/policy{n}/cpuinfo_max_freq"), "3900000");
+        }
+        assert_eq!(m.cpu_speed_limit(), Some(50), "le cœur le plus bridé");
+        put(d.path(), "class/thermal/cooling_device0/type", "Processor");
+        put(d.path(), "class/thermal/cooling_device0/cur_state", "7");
+        put(d.path(), "class/thermal/cooling_device0/max_state", "10");
+        put(d.path(), "class/thermal/cooling_device1/type", "Fan");
+        put(d.path(), "class/thermal/cooling_device1/cur_state", "10");
+        put(d.path(), "class/thermal/cooling_device1/max_state", "10");
+        assert_eq!(m.cpu_speed_limit(), Some(30));
+    }
+
+    #[test]
+    fn chaleur_rapportee_aux_limites() {
+        let d = tempfile::tempdir().unwrap();
+        let m = Machine::at(d.path(), d.path());
+        assert_eq!(m.heat(), None);
+        // Un disque chaud n'est pas l'affaire de la reconnaissance.
+        put(d.path(), "class/hwmon/hwmon3/name", "nvme");
+        put(d.path(), "class/hwmon/hwmon3/temp1_input", "84000");
+        put(d.path(), "class/hwmon/hwmon3/temp1_crit", "85000");
+        assert_eq!(m.heat(), None);
+        put(d.path(), "class/hwmon/hwmon0/name", "k10temp");
+        put(d.path(), "class/hwmon/hwmon0/temp1_input", "61000");
+        put(d.path(), "class/hwmon/hwmon0/temp1_label", "Tctl");
+        assert_eq!(m.heat().unwrap().state, Thermal::Nominal);
+        put(d.path(), "class/hwmon/hwmon0/temp1_input", "96000");
+        assert_eq!(m.heat().unwrap().to_string(), "k10temp Tctl 96 °C (serious)");
+        put(d.path(), "class/thermal/thermal_zone0/type", "acpitz");
+        put(d.path(), "class/thermal/thermal_zone0/temp", "99000");
+        put(d.path(), "class/thermal/thermal_zone0/trip_point_0_type", "critical");
+        put(d.path(), "class/thermal/thermal_zone0/trip_point_0_temp", "98000");
+        put(d.path(), "class/thermal/thermal_zone0/trip_point_1_type", "passive");
+        put(d.path(), "class/thermal/thermal_zone0/trip_point_1_temp", "0");
+        assert_eq!(m.heat().unwrap().state, Thermal::Critical, "un point de déclenchement nul est ignoré");
+        put(d.path(), "class/thermal/thermal_zone0/temp", "80000");
+        put(d.path(), "class/hwmon/hwmon0/temp1_input", "70000");
+        assert_eq!(m.heat().unwrap().state, Thermal::Fair, "dix degrés sous la limite");
+    }
+
+    #[test]
+    fn charge_et_profil() {
+        let d = tempfile::tempdir().unwrap();
+        let m = Machine::at(d.path(), d.path());
+        assert_eq!(m.load(), None);
+        put(d.path(), "loadavg", "0.00 0.01 0.05 1/835 15188");
+        assert_eq!(m.load(), Some(0.0));
+        assert_eq!(dbus_string("s \"power-saver\"\n").as_deref(), Some("power-saver"));
+        assert_eq!(dbus_string("b true"), None);
+    }
+
+    #[test]
+    fn le_garde_fou_ralentit_puis_suspend() {
+        let speeds = Mutex::new(vec![100, 65, 45, 45, 55, 80]);
+        let g = Governor::new(4, move || {
+            let mut v = speeds.lock().unwrap();
+            Sample { speed: Some(if v.len() > 1 { v.remove(0) } else { v[0] }), heat: None }
+        });
+        let state = |g: &Governor| { g.lock().last = None; g.current() };
+        assert_eq!(state(&g), (4, false));
+        assert_eq!(state(&g), (2, false), "sous 70 % : deux à la fois");
+        assert!(!g.admit(3, None, &|| true), "l'arrêt l'emporte");
+        assert_eq!(state(&g), (2, false), "un seul relevé sous 50 % ne suspend pas");
+        assert_eq!(state(&g), (2, true));
+        assert!(!g.admit(0, Some(Instant::now()), &|| false), "l'échéance passe pendant la suspension");
+        assert_eq!(state(&g), (2, false), "on repart dès 50 %");
+        assert_eq!(state(&g), (4, false));
+        let notes = g.notes();
+        assert_eq!(notes.len(), 5, "{notes:?}");
+        assert!(notes[2].contains("CPU speed limit 45% on two samples — OCR SUSPENDED"), "{notes:?}");
+        assert!(g.notes().is_empty());
+
+        let blind = Governor::new(3, Sample::default);
+        assert!(blind.admit(2, None, &|| false));
+        assert!(blind.notes()[0].starts_with("thermal guard off"));
+    }
+}

@@ -69,8 +69,8 @@ fn opf_into(data: &[u8], opf: &str, a: &Archive, p: &mut Package) {
             },
             Node::Start("spine", e) => toc = xml::attr(e, "toc"),
             Node::Start("itemref", e) => spine.extend(xml::attr(e, "idref")),
-            Node::Start(name @ ("title" | "creator" | "date" | "identifier"), _) => {
-                field = match name { "title" => "title", "creator" => "creator", "date" => "date", _ => "identifier" };
+            Node::Start(name @ ("title" | "creator" | "date" | "identifier" | "language"), _) => {
+                field = match name { "title" => "title", "creator" => "creator", "date" => "date", "language" => "language", _ => "identifier" };
                 text.clear();
             }
             Node::Text(t) if !field.is_empty() => text.push_str(t),
@@ -80,6 +80,8 @@ fn opf_into(data: &[u8], opf: &str, a: &Archive, p: &mut Package) {
                     _ if value.is_empty() => {}
                     "title" => { p.meta.title.get_or_insert_with(|| value.into()); }
                     "creator" => { p.meta.author.get_or_insert_with(|| value.into()); }
+                    // Celle que le livre annonce ; `docs.lang` reste celle qu'on détecte, comme le Swift.
+                    "language" => { p.meta.lang.get_or_insert_with(|| value.into()); }
                     "date" => if p.meta.doc_date.is_none() { p.meta.doc_date = date::parse(value); },
                     _ => {
                         if p.meta.isbn.is_none() { p.meta.isbn = cite::isbn(value.rsplit(':').next().unwrap_or(value)); }

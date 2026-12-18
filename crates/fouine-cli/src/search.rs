@@ -1,9 +1,11 @@
 //! `fouine search`, `fouine list`, `fouine read`. Lecture seule : jamais d'index créé, jamais de verrou.
 use crate::{names, open_reader, out, say, usage};
 use clap::{Args, ValueEnum};
+pub use fouine_core::query::entry::state_word;
+use fouine_core::query::entry::DocumentEntry;
 use fouine_core::query::{AGENT_SNIPPET_WORDS, UNDETERMINED_LANGUAGE, dates, digest::DigestOptions, explain, folders};
-use fouine_core::{DocState, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FuzzyMode, FuzzyScope, PageSource, Result,
-    SearchQuery, Store, parse, schema, volumes::Mounts};
+use fouine_core::{DocState, DocumentFilter, DocumentOrder, FacetKey, FuzzyMode, FuzzyScope, PageSource, QueryError,
+    Result, SearchQuery, Store, parse, schema, volumes::Mounts};
 use serde_json::{Value, json};
 
 const SYNTAX: &str = "\
@@ -84,7 +86,7 @@ const LIVE: (&str, &str) = ("\u{E0F1}", "\u{E0F2}");
 pub fn search(a: SearchArgs) -> Result<()> {
     // Une requête refusée l'est avant d'ouvrir l'index.
     let mut q = if a.raw_fts { SearchQuery { fts: a.query.clone(), morphology: false, ..Default::default() } }
-                else { parse(&a.query)?.into_query() };
+                else { parse(&a.query).unwrap_or_else(|e| refuse(e)).into_query() };
     let store = open_reader()?;
     check_filters(&store, &mut q, &a)?;
     let live = out::fancy() && !a.json;
@@ -125,6 +127,16 @@ pub fn search(a: SearchArgs) -> Result<()> {
         for f in files { say!("{}", names::line(f)); }
     }
     Ok(())
+}
+
+/// Une requête que l'analyseur refuse est une faute d'argument : dite comme les autres, avec l'usage.
+fn refuse(e: QueryError) -> ! {
+    use clap::CommandFactory;
+    let mut fouine = crate::Cli::command();
+    fouine.build();
+    let search = fouine.find_subcommand_mut("search").expect("la sous-commande search");
+    let _ = search.error(clap::error::ErrorKind::ValueValidation, e).print();
+    std::process::exit(64)
 }
 
 /// Une valeur que l'index contredit rendrait zéro résultat, comme un corpus muet sur le sujet.
@@ -170,10 +182,6 @@ pub struct ListArgs {
     #[arg(long)] json: bool,
 }
 
-pub fn state_word(s: DocState) -> &'static str {
-    match s { DocState::Discovered => "pending", DocState::Extracted => "indexed", DocState::Failed => "failed", DocState::Skipped => "skipped" }
-}
-
 pub fn list(a: ListArgs) -> Result<()> {
     let store = open_reader()?;
     if let Some(f) = a.folder.as_ref().filter(|f| !f.is_empty()) {
@@ -193,37 +201,23 @@ pub fn list(a: ListArgs) -> Result<()> {
     rows.truncate(limit);
     let ocr = store.ocr_page_counts(&rows.iter().map(|r| r.id).collect::<Vec<_>>())?;
     let mounts = Mounts::now();
-    let entries: Vec<_> = rows.iter().map(|r| entry(r, &mounts, ocr.get(&r.id).copied().unwrap_or(0))).collect();
+    let entries: Vec<_> = rows.iter()
+        .map(|r| DocumentEntry::new(r, mounts.absolute(&r.vol_uuid, &r.rel_path), ocr.get(&r.id).copied().unwrap_or(0), false)).collect();
     if a.json {
-        let mut out = json!({"documents": entries.iter().map(|e| e.0.clone()).collect::<Vec<_>>(), "total": total});
+        let mut out = json!({"documents": entries.iter().map(|e| e.json.clone()).collect::<Vec<_>>(), "total": total});
         if let Some(n) = next { out["next_offset"] = n.into(); }
         out::json(&out);
         return Ok(());
     }
-    for e in &entries { say!("{}", e.1); }
+    for e in &entries { say!("{}", line(e)); }
     say!("{} of {total} documents{}", entries.len(), next.map(|n| format!(" — more: --offset {n}")).unwrap_or_default());
     Ok(())
 }
 
-fn entry(r: &DocumentListing, mounts: &Mounts, ocr_pages: i64) -> (Value, String) {
-    let absolute = mounts.absolute(&r.vol_uuid, &r.rel_path);
-    let path = absolute.as_ref().map_or_else(|| r.rel_path.clone(), |p| p.to_string_lossy().into_owned());
-    let modified = dates::day(r.mtime);
-    let mut out = json!({"doc_id": r.id, "path": path, "pages": r.n_pages, "modified": modified});
-    let shown = absolute.as_ref().map_or_else(|| out::plain(&path), |p| out::link(p, &out::plain(&path)));
-    let mut parts = vec![format!("[{}] {shown}", r.id), format!("{} p.", r.n_pages), format!("modified {modified}")];
-    if absolute.is_none() { out["unmounted"] = true.into(); parts.push("volume not mounted".into()); }
-    if let Some(d) = r.doc_date.map(dates::day) { parts.push(format!("dated {d}")); out["doc_date"] = d.into(); }
-    if ocr_pages > 0 {
-        out["ocr_pages"] = ocr_pages.into();
-        parts.push(format!("{ocr_pages} OCR page{}", if ocr_pages == 1 { "" } else { "s" }));
-    }
-    if r.state != DocState::Extracted {
-        out["state"] = state_word(r.state).into();
-        parts.push(format!("{}{}", state_word(r.state), r.err.as_ref().map(|e| format!(": {}", out::plain(e))).unwrap_or_default()));
-    }
-    if let Some(e) = &r.err { out["error"] = e.as_str().into(); }
-    (out, parts.join(" · "))
+/// La ligne de `fouine list` : le chemin cliquable dans un terminal, le reste débarrassé des contrôles.
+fn line(e: &DocumentEntry) -> String {
+    let shown = e.absolute.as_ref().map_or_else(|| out::plain(&e.path), |p| out::link(p, &out::plain(&e.path)));
+    std::iter::once(format!("[{}] {shown}", e.id)).chain(e.details.iter().map(|d| out::plain(d))).collect::<Vec<_>>().join(" · ")
 }
 
 #[derive(Args)]
@@ -242,7 +236,25 @@ pub struct ReadArgs {
 }
 
 pub fn read(a: ReadArgs) -> Result<()> {
-    let page = open_reader()?.read_page(a.doc_id, a.page, a.max_chars as usize, a.offset, a.context)?;
+    let store = open_reader()?;
+    let Some(doc) = store.doc_row(a.doc_id)? else {
+        return usage(format!("no document {} in this index — `fouine list` shows what is indexed", a.doc_id));
+    };
+    let mut page = store.read_page(a.doc_id, a.page, a.max_chars as usize, a.offset, a.context)?;
+    if doc.record.ext == "pdf" && store.doc_info(a.doc_id)? == Default::default() { read_printed_numbers(&mut page); }
     if a.json { out::json(&page.json()); } else { say!("{}", out::plain(&page.text())); }
     Ok(())
+}
+
+/// Un PDF lu par le Mac n'a pas ses numéros imprimés dans l'index (ni rien de ce que range la
+/// lecture Rust) : un lecteur les relit dans le fichier, comme le Swift à chaque lecture. Sans
+/// fichier ou sans réponse, la page garde son rang.
+fn read_printed_numbers(r: &mut fouine_core::PageReading) {
+    let Some(path) = r.path.clone() else { return };
+    let pages: Vec<&mut fouine_core::Page> = std::iter::once(&mut r.page).chain(r.context.iter_mut()).collect();
+    if pages.iter().any(|p| p.label.is_some()) { return }
+    let numbers: Vec<u32> = pages.iter().map(|p| p.number).collect();
+    let Ok(readers) = crate::index::this_program().and_then(|me| fouine_extract::WorkerPool::new(&me, 1, Default::default())) else { return };
+    let Ok(labels) = readers.page_labels(&path, &numbers, &|| false) else { return };
+    for p in pages { p.label = labels.iter().find(|l| l.0 == p.number).map(|l| l.1.clone()); }
 }

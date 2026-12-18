@@ -53,36 +53,40 @@ pub fn daemon(a: DaemonArgs) -> Result<()> {
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Starting => "starting up", Phase::Idle => "idle", Phase::Crawl => "walking the folders", Phase::Extract => "extracting text",
-        Phase::Optimize => "optimizing the index", Phase::Waiting => "waiting", Phase::Stopped => "stopped",
+        Phase::Optimize => "optimizing the index", Phase::Ocr => "text recognition (OCR)", Phase::Waiting => "waiting", Phase::Stopped => "stopped",
     }
 }
 
-/// L'état du démon, s'il tourne.
-pub fn state() -> Option<Status> { client()?.ask(&Request::Status).ok() }
+/// L'état du démon, s'il tourne et répond dans la demi-seconde.
+pub fn state() -> Option<Status> { Client::probe(&paths::database())?.ask(&Request::Status).ok() }
 
 pub fn line(s: &Status) -> String {
     let mut parts = vec![phase(s.phase).to_owned()];
     if !s.detail.is_empty() { parts.push(out::plain(&s.detail)); }
-    if s.total > 0 { parts.push(format!("{}/{}", s.done, s.total)); }
+    if s.total > 0 { parts.push(format!("{}/{}{}", s.done, s.total, if s.phase == Phase::Ocr { " page(s)" } else { "" })); }
     parts.push(format!("pid {}", s.pid));
     parts.join(" · ")
 }
 
 fn status(as_json: bool) -> Result<()> {
     let state = state();
-    let unit = unit_path().is_some_and(|p| p.is_file());
+    let unit = unit_path().is_some_and(|p| p.is_file()) || packaged(None).is_some();
     if as_json {
-        let mut v = json!({"running": state.is_some(), "installed": unit});
+        let running = state.is_some() || fouine_daemon::is_running(&paths::database());
+        let mut v = json!({"running": running, "installed": unit});
+        if running && state.is_none() { v["answering"] = false.into(); }
         if let Some(s) = &state { v["state"] = serde_json::to_value(s).expect("un état"); }
         out::json(&v);
         return Ok(());
     }
     let Some(s) = state else {
-        say!("fouined is not running{}", if unit { " (installed: `systemctl --user start fouined`)" } else { " — `fouine daemon install` starts it with your session" });
+        if fouine_daemon::is_running(&paths::database()) { say!("fouined is running but does not answer (busy or stuck) — `systemctl --user restart fouined`"); }
+        else { say!("fouined is not running{}", if unit { " (installed: `systemctl --user start fouined`)" } else { " — `fouine daemon install` starts it with your session" }); }
         return Ok(());
     };
     say!("fouined     {}", line(&s));
     say!("database    {}", s.database.display());
+    if s.ocr_queue > 0 { say!("OCR queue   {} page(s)", s.ocr_queue); }
     say!("watching    {} folder(s){}", s.watch.folders, if s.watch.complete { "" } else { " — the system refuses more (fs.inotify.max_user_watches): regular passes make up for it" });
     match &s.names {
         Some(n) if n.entries > 0 => say!("names       {} · {} new since the last walk{}", n.entries, n.recent, if n.walking { " · walking again" } else { "" }),
@@ -109,7 +113,7 @@ pub fn pass(request: &Request, mut show: impl FnMut(&Status)) -> Option<Report> 
 /// Les réglages ont changé. Sans démon, rien à prévenir.
 pub fn reload() { if let Some(mut c) = client() { let _ = c.ask::<Value>(&Request::Reload); } }
 
-fn unit_path() -> Option<PathBuf> {
+pub fn unit_path() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map_or_else(|| paths::home().join(".config"), PathBuf::from);
     config.is_absolute().then(|| config.join("systemd/user").join(NAME))
 }
@@ -134,10 +138,34 @@ fn unit(program: &Path) -> Result<String> {
     Ok(text)
 }
 
+/// L'unité posée par un paquet, pour ce programme-là (ou n'importe lequel). L'activer suffit : une
+/// copie dans `~/.config` la masquerait aux mises à jour du paquet.
+fn packaged(program: Option<&Path>) -> Option<PathBuf> {
+    let data = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let dirs = data.split(':').map(|d| Path::new(d).join("systemd/user"))
+        .chain(["/etc/systemd/user", "/usr/local/lib/systemd/user", "/usr/lib/systemd/user"].map(PathBuf::from));
+    dirs.map(|d| d.join(NAME)).find(|p| std::fs::read_to_string(p).is_ok_and(|t| t.lines().any(|l| {
+        l.strip_prefix("ExecStart=").is_some_and(|e| program.is_none_or(|p| e.trim().trim_matches('"') == p.to_string_lossy()))
+    })))
+}
+
 fn install(print: bool) -> Result<()> {
     let here = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| FouineError::Usage(format!("cannot find the fouine program: {e}")))?;
     let program = here.with_file_name("fouined");
     if !program.is_file() { return usage(format!("fouined is not next to fouine: {} is missing", program.display())) }
+    let custom = ["FOUINE_DB", "FOUINE_PDFIUM"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
+    if let Some(unit) = packaged(Some(&program)).filter(|_| !custom) {
+        if print {
+            say!("# {} (installed with Fouine)\n# then:\n#   systemctl --user enable --now {NAME}", unit.display());
+            return Ok(());
+        }
+        socket_path(&paths::database())?;
+        systemctl(&["daemon-reload"])?;
+        systemctl(&["enable", NAME])?;
+        systemctl(&["restart", NAME])?;
+        say!("fouined starts with your session from now on\n  service  {}\n  log      {}\n  undo     fouine daemon uninstall", unit.display(), paths::log().display());
+        return Ok(());
+    }
     let text = unit(&program)?;
     let path = unit_path().ok_or_else(|| FouineError::Usage("XDG_CONFIG_HOME is not an absolute path".into()))?;
     if print {
@@ -153,14 +181,16 @@ fn install(print: bool) -> Result<()> {
     systemctl(&["enable", NAME])?;
     // `restart` : une mise à jour remplace aussi celui qui tourne.
     systemctl(&["restart", NAME])?;
-    say!("fouined starts with your session from now on\n  service  {}\n  log      journalctl --user -u fouined\n  undo     fouine daemon uninstall", path.display());
+    say!("fouined starts with your session from now on\n  service  {}\n  log      {}\n  undo     fouine daemon uninstall", path.display(), paths::log().display());
     Ok(())
 }
 
 fn uninstall() -> Result<()> {
-    let path = unit_path().filter(|p| p.is_file()).ok_or_else(|| FouineError::Usage("the fouined service is not installed".into()))?;
+    let path = unit_path().filter(|p| p.is_file());
+    if path.is_none() && packaged(None).is_none() { return usage("the fouined service is not installed") }
     systemctl(&["disable", "--now", NAME])?;
-    std::fs::remove_file(&path).map_err(|e| FouineError::Usage(format!("cannot remove {}: {e}", path.display())))?;
+    // Celle du paquet reste, désactivée : elle appartient au paquet.
+    if let Some(path) = path { std::fs::remove_file(&path).map_err(|e| FouineError::Usage(format!("cannot remove {}: {e}", path.display())))?; }
     systemctl(&["daemon-reload"])?;
     say!("fouined stopped and removed; the index stays at {}", paths::database().display());
     Ok(())

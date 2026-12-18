@@ -4,6 +4,8 @@ pub mod contracts;
 pub mod deeplink;
 pub mod disk;
 pub mod error;
+#[cfg(test)]
+mod essais;
 pub mod open;
 pub mod paths;
 pub mod query;
@@ -13,6 +15,7 @@ pub mod schema;
 pub mod settings;
 pub mod store;
 pub mod text;
+pub mod tool;
 pub mod volumes;
 
 pub use contracts::*;

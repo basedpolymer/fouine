@@ -43,6 +43,12 @@ pub struct Digest {
     pub results: SearchResults,
     pub facet: Option<(FacetKey, Vec<(String, i64)>)>,
     pub next_offset: Option<usize>,
+    /// Pour un assistant : la suite par un curseur opaque, à la place du décalage.
+    pub cursor: Option<String>,
+    /// Raccourci pour tenir dans une réponse : il faut le dire.
+    pub truncated: bool,
+    /// Le temps moteur, que la commande publie (le banc de mesure le lit).
+    pub timed: bool,
     pub notes: Vec<&'static str>,
 }
 
@@ -100,7 +106,7 @@ impl Store {
                 why: explain::explain(words, &hit.snippet, hit.fuzzy_distance, evidence), hit,
             });
         }
-        Ok(Digest { hits: out, documents, results, facet, next_offset, notes })
+        Ok(Digest { hits: out, documents, results, facet, next_offset, cursor: None, truncated: false, timed: true, notes })
     }
 
     /// Deux copies du même livre montrent les mêmes pages : on garde celles de la première.
@@ -205,8 +211,10 @@ impl Digest {
             let counts: Map<String, Value> = counts.iter().filter(|c| !c.0.is_empty()).map(|c| (c.0.clone(), c.1.into())).collect();
             out["facets"] = json!({k.name(): counts});
         }
+        if self.truncated { out["truncated"] = true.into(); }
         if let Some(n) = self.next_offset { out["next_offset"] = n.into(); }
-        out["elapsed_ms"] = ((r.elapsed_ms * 100.0).round() / 100.0).into();
+        if let Some(c) = &self.cursor { out["next_cursor"] = c.as_str().into(); }
+        if self.timed { out["elapsed_ms"] = crate::rounded(r.elapsed_ms, 2).into(); }
         out
     }
 
@@ -214,7 +222,9 @@ impl Digest {
         let r = &self.results;
         let count = |n: i64, one: &str| if r.totals_approximate { format!("more than {} {one}s", grouped(n)) }
                                         else { format!("{n} {one}{}", if n == 1 { "" } else { "s" }) };
-        let mut lines = vec![format!("{} in {} ({:.0} ms)", count(r.total_pages, "page"), count(r.total_docs, "document"), r.elapsed_ms)];
+        let mut head = format!("{} in {}", count(r.total_pages, "page"), count(r.total_docs, "document"));
+        if self.timed { head += &format!(" ({:.0} ms)", r.elapsed_ms); }
+        let mut lines = vec![head];
         lines.extend(self.notes.iter().map(|n| format!("note: {n}")));
         let find = |id: i64| self.documents.iter().find(|d| d.id == id);
         if !r.name_matches.is_empty() {
@@ -231,7 +241,9 @@ impl Digest {
             let counts: Vec<_> = counts.iter().filter(|c| !c.0.is_empty()).map(|c| format!("{} {}", c.0, c.1)).collect();
             lines.push(format!("facet {}: {}", k.name(), counts.join(" · ")));
         }
+        if self.truncated { lines.push("(shortened to fit the size limit)".into()); }
         lines.extend(self.next_offset.map(|n| format!("more: --offset {n}")));
+        lines.extend(self.cursor.as_ref().map(|c| format!("more: cursor=\"{c}\"")));
         lines.join("\n")
     }
 }

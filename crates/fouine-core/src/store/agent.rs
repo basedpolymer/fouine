@@ -51,16 +51,24 @@ impl AgentStatus {
     /// Secondes depuis la dernière nouvelle.
     pub fn age(&self) -> Option<f64> { self.updated_at.map(|t| now() - t.as_millisecond() as f64 / 1000.0) }
 
+    /// Le processus nommé vit-il encore ?
+    pub fn is_alive(&self) -> bool { self.pid > 0 && pid_alive(self.pid) }
+
+    /// Le jeton en anglais ; un jeton inconnu (d'une autre version) passe tel quel.
     pub fn detail_text(&self) -> String {
-        let (name, payload) = self.detail.strip_suffix(')').and_then(|d| d.split_once('(')).unwrap_or((&self.detail, ""));
+        let (name, payload) = match self.detail.strip_suffix(')').and_then(|d| d.split_once('(')) {
+            Some((n, p)) => (n, Some(p)),
+            None => (self.detail.as_str(), None),
+        };
+        let count = payload.and_then(|p| p.parse::<i64>().ok());
         match (name, payload) {
-            ("queue-drained", _) => "OCR queue empty".into(),
-            ("starting", _) => "starting up".into(),
-            ("signal-received", "") => "shutdown signal received".into(),
-            ("signal-received", p) => format!("{p} received"),
-            ("pages-queued", p) if !p.is_empty() => format!("{p} page(s) queued"),
-            ("pages-left", p) if !p.is_empty() => format!("{p} page(s) left"),
-            ("document", p) if !p.is_empty() => p.into(),
+            ("queue-drained", None) => "OCR queue empty".into(),
+            ("starting", None) => "starting up".into(),
+            ("signal-received", None | Some("")) => "shutdown signal received".into(),
+            ("signal-received", Some(p)) => format!("{p} received"),
+            ("pages-queued", _) if count.is_some() => format!("{} page(s) queued", count.unwrap_or(0)),
+            ("pages-left", _) if count.is_some() => format!("{} page(s) left", count.unwrap_or(0)),
+            ("document", Some(p)) => p.into(),
             _ => self.detail.clone(),
         }
     }
@@ -105,7 +113,12 @@ mod tests {
         assert_eq!((r.phase, r.done, r.total, r.detail_text().as_str(), r.is_stale()), (AgentPhase::Ocr, 3, 9, "6 page(s) left", false));
         s.updated_at = Some("2026-01-01T00:00:00Z".parse().unwrap());
         assert!(s.is_stale());
-        s.detail = "reading a (copy)".into();
-        assert_eq!(s.detail_text(), "reading a (copy)");
+        for (token, text) in [("reading a (copy)", "reading a (copy)"), ("pages-left(x)", "pages-left(x)"), ("queue-drained(1)", "queue-drained(1)"),
+                              ("document()", ""), ("signal-received(SIGTERM)", "SIGTERM received"), ("signal-received", "shutdown signal received"),
+                              ("pages-queued(20226)", "20226 page(s) queued"), ("starting", "starting up")] {
+            s.detail = token.into();
+            assert_eq!(s.detail_text(), text);
+        }
+        assert!(s.is_alive() && !AgentStatus { pid: 0, ..s.clone() }.is_alive());
     }
 }

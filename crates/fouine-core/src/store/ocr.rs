@@ -90,6 +90,17 @@ impl Store {
         })
     }
 
+    /// Combien de pages de la file voit `filter`.
+    pub fn pending_ocr_count(&self, filter: &OcrFilter) -> Result<i64> {
+        let list = |v: &[String]| serde_json::to_string(v).expect("des mots");
+        self.read(|c| Ok(c.prepare_cached(
+            "SELECT count(*) FROM ocr_queue q JOIN docs d ON d.id = q.doc_id
+             WHERE (?1 IS NULL OR q.doc_id = ?1) AND (?2 IS NULL OR d.top_folder = ?2)
+               AND (?3 = '[]' OR d.ext IN (SELECT value FROM json_each(?3)))
+               AND d.ext NOT IN (SELECT value FROM json_each(?4)) AND d.vol_uuid NOT IN (SELECT value FROM json_each(?5))")?
+            .query_row((filter.document, &filter.folder, list(&filter.only_ext), list(&filter.not_ext), list(&filter.not_volumes)), |r| r.get(0))?))
+    }
+
     pub fn ocr_pages_to_revisit(&self, which: OcrPopulation, below: Option<f64>, limit: usize) -> Result<Vec<PendingOcr>> {
         self.read(|c| {
             let mut st = c.prepare(&format!(
@@ -154,17 +165,17 @@ impl Store {
     /// Accorde la file au réglage de la transcription (`max_minutes` nul : éteinte). Les enregistrements
     /// lus quand elle l'était, ou jugés trop longs pour une autre limite, redeviennent à lire ; éteinte,
     /// ceux qui attendaient sortent de la file. Ce qui est déjà écrit reste. Rend le nombre de
-    /// documents changés.
+    /// documents changés. L'extension se compare sans la casse : un index venu d'ailleurs peut en avoir.
     pub fn refresh_transcription(&self, media: &[&str], max_minutes: u32) -> Result<usize> {
         let media = serde_json::to_string(media).expect("des mots");
         let waiting = "id IN (SELECT doc_id FROM ocr_queue)";
         self.write(|c| {
             if max_minutes == 0 {
-                let n = c.execute(&format!("UPDATE docs SET ocr_state = 0 WHERE ext IN (SELECT value FROM json_each(?1)) AND {waiting}"), [&media])?;
-                c.execute("DELETE FROM ocr_queue WHERE doc_id IN (SELECT id FROM docs WHERE ext IN (SELECT value FROM json_each(?1)))", [&media])?;
+                let n = c.execute(&format!("UPDATE docs SET ocr_state = 0 WHERE lower(ext) IN (SELECT value FROM json_each(?1)) AND {waiting}"), [&media])?;
+                c.execute("DELETE FROM ocr_queue WHERE doc_id IN (SELECT id FROM docs WHERE lower(ext) IN (SELECT value FROM json_each(?1)))", [&media])?;
                 return Ok(n)
             }
-            Ok(c.execute(&format!("UPDATE docs SET state = 0, err = NULL WHERE ext IN (SELECT value FROM json_each(?1)) AND state IN (1, 3)
+            Ok(c.execute(&format!("UPDATE docs SET state = 0, err = NULL WHERE lower(ext) IN (SELECT value FROM json_each(?1)) AND state IN (1, 3)
                 AND (state = 1 AND coalesce(err, '') NOT LIKE '%not transcribed:%' OR err = 'no metadata'
                      OR err LIKE '%longer than % min%' AND err NOT LIKE ?2)
                 AND NOT {waiting} AND NOT EXISTS (SELECT 1 FROM page_src s WHERE s.doc_id = docs.id AND s.src = 3)"),
@@ -216,6 +227,12 @@ impl Store {
         })
     }
 
+    /// La page attend-elle encore ? Une passe qui ne garde pas le verrou entre deux pages le
+    /// demande avant d'écrire : le document a pu être relu, ou effacé, entre-temps.
+    pub fn ocr_queued(&self, doc_id: i64, page: u32) -> Result<bool> {
+        self.read(|c| Ok(c.prepare_cached("SELECT 1 FROM ocr_queue WHERE doc_id = ? AND page = ?")?.exists((doc_id, page))?))
+    }
+
     pub fn ocr_queue_length(&self) -> Result<i64> {
         self.read(|c| Ok(c.query_row("SELECT count(*) FROM ocr_queue", [], |r| r.get(0))?))
     }
@@ -245,6 +262,12 @@ impl Store {
     }
 }
 
+/// Par la clé primaire de `page_src` : `(doc_id * 100000 + page) IN (…)` la balaierait toute.
+pub(crate) fn page_meta_sql(keys: &[(i64, u32)]) -> String {
+    let values = keys.iter().map(|(d, p)| format!("({d},{p})")).collect::<Vec<_>>().join(",");
+    format!("SELECT doc_id, page, src, engine, conf FROM page_src WHERE (doc_id, page) IN (VALUES {values})")
+}
+
 /// Une page lue ou entendue ; `text` vide : rien à indexer.
 struct Recognized<'a> { text: &'a str, source: PageSource, engine: OcrEngineId, revision: &'a str, confidence: Option<f64>, layout: Vec<u8> }
 
@@ -270,9 +293,7 @@ fn complete(c: &Connection, doc_id: i64, page: u32, r: &Recognized) -> Result<()
 
 pub(crate) fn page_meta(c: &Connection, keys: &[(i64, u32)]) -> Result<HashMap<i64, PageMeta>> {
     if keys.is_empty() { return Ok(HashMap::new()) }
-    let values = keys.iter().map(|(d, p)| format!("({d},{p})")).collect::<Vec<_>>().join(",");
-    let mut st = c.prepare(&format!(
-        "SELECT doc_id, page, src, engine, conf FROM page_src WHERE (doc_id, page) IN (VALUES {values})"))?;
+    let mut st = c.prepare(&page_meta_sql(keys))?;
     let rows = st.query_map([], |r| Ok((schema::rowid(r.get(0)?, r.get(1)?), PageMeta {
         source: PageSource::from_code(r.get(2)?).unwrap_or(PageSource::Native),
         engine: OcrEngineId::from_code(r.get(3)?).unwrap_or(OcrEngineId::None),

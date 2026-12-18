@@ -1,6 +1,6 @@
 //! `fouine ocr` : lire les scans, écouter les enregistrements, et les échanges avec un autre moteur.
 use crate::index::{Progress, reading, document, jobs, stop_on_signal, this_program};
-use crate::{expand, open_reader, open_writer, out, roots, say, usage};
+use crate::{expand, open_reader, open_writer, out, roots, say};
 use clap::{Args, Subcommand};
 use fouine_core::{FouineError, LockRole, OcrEngineId, OcrFilter, OcrLine, OcrPage, OcrPopulation, Result, Settings, Store, paths, schema,
     settings, volumes::Mounts};
@@ -86,6 +86,8 @@ pub fn run(store: &Store, asked: Option<usize>, budget_minutes: Option<u64>, fir
     let end = Recognition { store, readers: &readers, stop: &stop }.run(&options, &mut |e| match e {
         RecognitionEvent::Ready { what, device } => { progress.clear(); say!("{what} on the {device}"); }
         RecognitionEvent::Warning(w) => { progress.clear(); out::warn(w); }
+        RecognitionEvent::Thermal(t) => { progress.clear(); say!("{t}"); }
+        RecognitionEvent::Waiting(w) => { progress.clear(); out::warn(w); }
         RecognitionEvent::Done { counters: c, .. } => progress.show(|| format!("{} of {total} page(s)", c.pages + c.recordings)),
         RecognitionEvent::Failed { page, why, .. } => {
             progress.clear();
@@ -103,6 +105,7 @@ pub fn run(store: &Store, asked: Option<usize>, budget_minutes: Option<u64>, fir
              c.sound / c.listening.as_secs_f64().max(0.001));
     }
     if c.pages + c.recordings + c.failed > 0 { say!("{} characters · {} failure(s) · {} page(s) left", c.characters, c.failed, sum.left); }
+    if sum.paused >= Duration::from_secs(1) { say!("thermal pause: {:.0} s", sum.paused.as_secs_f64()); }
     if sum.cancelled {
         eprintln!("fouine: stopped — {} page(s) left, run again to resume", sum.left);
         exit(130);
@@ -140,9 +143,15 @@ fn export(a: ExportArgs) -> Result<()> {
     };
     let mut lines = String::new();
     for p in &pages {
-        let mut o = json!({"doc_id": p.doc_id, "page": p.page, "vol_uuid": p.vol_uuid, "rel_path": p.rel_path});
-        if a.pending { o["prio"] = p.priority.into(); } else if let Some(c) = p.conf { o["conf"] = c.into(); }
-        lines += &format!("{o}\n");
+        // Clés dans l'ordre alphabétique, comme le Swift : un script peut comparer deux exports.
+        let mut o = serde_json::Map::new();
+        if let (false, Some(c)) = (a.pending, p.conf) { o.insert("conf".into(), c.into()); }
+        o.insert("doc_id".into(), p.doc_id.into());
+        o.insert("page".into(), p.page.into());
+        if a.pending { o.insert("prio".into(), p.priority.into()); }
+        o.insert("rel_path".into(), p.rel_path.clone().into());
+        o.insert("vol_uuid".into(), p.vol_uuid.clone().into());
+        lines += &format!("{}\n", serde_json::Value::Object(o));
     }
     let cannot = |path: &std::path::Path, e: std::io::Error| FouineError::Ocr(format!("cannot write {}: {e}", path.display()));
     let target = expand(&a.out);
@@ -166,7 +175,7 @@ fn export(a: ExportArgs) -> Result<()> {
             Err(e) => out::warn(&format!("page {} of document {} was not drawn: {e}", p.page, p.doc_id)),
         }
     }
-    say!("{written} PNG file(s) in {}", dir.display());
+    say!("{written} PNG render(s) in {}", dir.display());
     Ok(())
 }
 
@@ -201,6 +210,5 @@ fn import(file: &str) -> Result<()> {
     say!("{imported} page(s) imported");
     if unknown > 0 { out::warn(&format!("{unknown} line(s) ignored: unknown document (no match for vol_uuid + rel_path)")); }
     if invalid > 0 { out::warn(&format!("{invalid} invalid line(s) ignored")); }
-    if imported == 0 && invalid > 0 { return usage("nothing could be imported from this file") }
     Ok(())
 }

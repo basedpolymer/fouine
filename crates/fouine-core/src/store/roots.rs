@@ -173,15 +173,22 @@ fn unique_label(c: &Connection, wanted: &str, vol: &str, rel: &str) -> Result<St
     Ok((2..).map(|n| format!("{wanted} {n}")).find(|l| !taken.contains(l)).unwrap())
 }
 
+/// Motif d'une racine que les droits refusent : le seul qui appelle un geste sur les droits.
+pub const READ_DENIED: &str = "read denied (file permissions)";
+/// Motif d'une racine disparue : pas question d'envoyer l'utilisateur régler des droits.
+pub const ROOT_MISSING: &str = "folder not found (moved, renamed or deleted)";
+
+pub fn is_permission_denial(reason: &str) -> bool { reason == READ_DENIED }
+
 /// Ce dossier se laisse-t-il lister ? AUCUN fichier n'est ouvert : le premier venu peut être un secret.
-pub(super) fn probe_root(path: &Path) -> Result<()> {
+pub(crate) fn probe_root(path: &Path) -> Result<()> {
     let tried = std::fs::metadata(path).and_then(|m| {
         if m.is_dir() { std::fs::read_dir(path)?.next().transpose().map(drop) }
         else { Ok(rustix::fs::access(path, rustix::fs::Access::READ_OK)?) }
     });
     tried.map_err(|e| FouineError::RootUnreadable { path: path.display().to_string(), reason: match e.kind() {
-        std::io::ErrorKind::PermissionDenied => "read denied (file permissions)".into(),
-        std::io::ErrorKind::NotFound => "folder not found (moved, renamed or deleted)".into(),
+        std::io::ErrorKind::PermissionDenied => READ_DENIED.into(),
+        std::io::ErrorKind::NotFound => ROOT_MISSING.into(),
         _ => e.to_string(),
     } })
 }

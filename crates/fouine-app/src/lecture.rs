@@ -240,6 +240,7 @@ impl Etat {
             Contenu::Texte { pages, mise } => pages.get(self.rang(page)).filter(|p| p.0 == page).map_or(0, |p| match mise {
                 // Compté comme c'est dessiné : sans les adresses des liens ni les marques.
                 Mise::Markdown => crate::markdown::blocs(&p.1).iter().flat_map(|b| crate::markdown::morceaux(b).into_iter().map(|m| d.formes.dans(m).len()).collect::<Vec<_>>()).sum(),
+                Mise::Transcription => crate::transcription::blocs(&p.1).iter().map(|b| d.formes.dans(&b.1).len()).sum(),
                 _ => d.formes.dans(&p.1).len(),
             }),
             Contenu::Attente => 0,
@@ -308,12 +309,30 @@ impl Etat {
     }
     pub fn bibtex(&self) -> String { self.lect.doc.as_ref().map(|d| cite::bibtex(std::slice::from_ref(&d.reference))).unwrap_or_default() }
 
+    /// Un enregistrement s'ouvre au moment de ce qu'on lit : le paragraphe du mot trouvé.
+    fn moment_lu(&self) -> Option<u32> {
+        let d = self.lect.doc.as_ref().filter(|d| d.duree)?;
+        let page = self.lect.page;
+        let debut = crate::transcription::debut(page, d.premiere);
+        let Contenu::Texte { pages, .. } = &d.contenu else { return Some(debut) };
+        let Some((_, texte)) = pages.get(self.rang(page)).filter(|p| p.0 == page) else { return Some(debut) };
+        Some(crate::transcription::tete(texte, d.formes.dans(texte).first().map(|r| r.start), debut))
+    }
+    /// Le lecteur du bureau, à ce moment de l'enregistrement.
+    pub fn ecoute(&mut self, secondes: u32, tx: &mut Tx) {
+        match self.lect.doc.as_ref().map(|d| d.chemin.clone()) {
+            Some(Some(c)) => self.moteur.dehors(Dehors { chemin: c, page: None, dossier: false, temps: Some(secondes) }),
+            Some(None) => self.dire("Le fichier n’est pas là : son disque est-il branché ?".into(), tx),
+            None => {}
+        }
+    }
     pub fn ouvre_dehors(&mut self, tx: &mut Tx) {
+        if let Some(s) = self.moment_lu() { return self.ecoute(s, tx) }
         match self.lect.doc.as_ref().map(|d| d.chemin.clone()) {
             Some(Some(c)) => {
                 // Les pages d'un texte sont les nôtres : son application ne les connaît pas.
                 let pages = c.extension().and_then(|e| e.to_str()).is_some_and(|e| PAGINES.contains(&e.to_lowercase().as_str()));
-                self.moteur.dehors(Dehors { page: pages.then_some(self.lect.page), chemin: c, dossier: false });
+                self.moteur.dehors(Dehors { page: pages.then_some(self.lect.page), chemin: c, dossier: false, temps: None });
             }
             Some(None) => self.dire("Le fichier n’est pas là : son disque est-il branché ?".into(), tx),
             None => {}

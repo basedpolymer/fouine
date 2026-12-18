@@ -12,9 +12,10 @@ pub struct BackupArgs { /// File to create, outside the folder of the index
 pub fn backup(a: BackupArgs) -> Result<()> {
     let r = open_reader()?.backup(&expand(&a.destination), a.force)?;
     if a.json { out::json(&serde_json::to_value(&r).expect("un rapport")); return Ok(()) }
-    say!("backup completed successfully:\n  destination   : {}\n  size          : {} bytes ({:.2} MB)\n  duration      : {} ms\n  \
+    say!("backup completed successfully:\n  destination   : {}\n  size          : {} bytes ({:.2} MB)\n  duration      : {:.1} ms\n  \
           quick_check   : {}\n  fts_integrity : {}", r.destination.display(), r.bytes, r.bytes as f64 / f64::from(1 << 20), r.elapsed_ms,
          r.quick_check, r.fts_integrity);
+    if let Some(n) = &r.notebook { say!("  notebook      : {}", n.display()); }
     Ok(())
 }
 
@@ -23,7 +24,7 @@ pub struct MaintainArgs {
     /// Give back to the disk the space the index no longer uses
     #[arg(long)] vacuum: bool,
     /// With --vacuum: even if there is nothing to give back
-    #[arg(long, requires = "vacuum")] force: bool,
+    #[arg(long)] force: bool,
     /// Rebuild the table of document names, clear groundless recognition failures
     #[arg(long)] repair: bool,
     /// Detect the language of the documents that have none
@@ -43,7 +44,12 @@ pub fn maintain(a: MaintainArgs) -> Result<()> {
         if a.redetect_languages { store.reset_all_languages()?; }
         let r = store.backfill_languages(usize::MAX, SAMPLE_CHARS, |pages| Some(fouine_extract::detect_language(pages)))?;
         if !a.json {
-            say!("language detection: {} document(s) read, {} with a language, {} left, {} ms", r.scanned, r.determined, r.remaining, r.elapsed_ms);
+            if a.redetect_languages {
+                say!("language detection: {} document(s) read, {} with a language, {} undetermined, {} ms", r.scanned, r.determined,
+                     r.scanned - r.determined, r.elapsed_ms);
+            } else {
+                say!("language detection: {} document(s) read, {} left", r.scanned, r.remaining);
+            }
             if r.scanned > 0 { say!("  languages                 : {}", r.distribution()); }
         }
         Some(r)
@@ -55,8 +61,8 @@ pub fn maintain(a: MaintainArgs) -> Result<()> {
         out::json(&out);
         return Ok(());
     }
-    say!("maintenance completed in {} ms:", r.elapsed_ms);
-    for s in &r.steps { say!("  - {:26} : {} ms", s.name, s.elapsed_ms); }
+    say!("maintenance completed in {:.1} ms:", r.elapsed_ms);
+    for s in &r.steps { say!("  - {:26} : {:.1} ms", s.name, s.elapsed_ms); }
     if r.vacuum_executed {
         say!("  reclaimed                 : {} bytes ({:.2} MB)", r.bytes_reclaimed, r.bytes_reclaimed as f64 / f64::from(1 << 20));
         say!("  freelist pages            : {} -> {}", r.freelist_before, r.freelist_after);

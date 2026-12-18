@@ -106,8 +106,48 @@ pub fn pourquoi(e: &Explanation) -> String {
     }
 }
 
+/// Ce que lit un lecteur d'écran (le Swift : AccessibilityText). Un nombre dit à voix haute ne
+/// porte pas de séparateur de milliers : la synthèse couperait « 1 203 » en deux nombres.
+pub fn a_voix_haute(texte: &str) -> String {
+    let c: Vec<char> = texte.chars().collect();
+    c.iter().enumerate().filter(|(i, x)| !(matches!(x, '\u{202f}' | '\u{a0}') && *i > 0 && c[i - 1].is_ascii_digit() && c.get(i + 1).is_some_and(char::is_ascii_digit)))
+        .map(|x| *x.1).collect()
+}
+
+/// Une ligne de résultat : ce que l'œil voit d'un coup, le « ≈ » et la mention « scannée » compris.
+pub fn ligne_dite(titre: &str, lieu: &str, origine: Option<&str>, distance: u32) -> String {
+    let mut v = vec![titre.to_owned(), lieu.to_owned()];
+    v.extend(origine.map(str::to_owned));
+    v.push(match distance {
+        0 => "trouvé par recherche exacte".into(),
+        1 => "résultat approchant, orthographe proche, 1 lettre d’écart".into(),
+        n => format!("résultat approchant, orthographe proche, {n} lettres d’écart"),
+    });
+    a_voix_haute(&v.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "))
+}
+
+/// L'extrait, sans ses retours à la ligne.
+pub fn extrait_dit(extrait: &str) -> String {
+    let t = extrait.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.is_empty() { "extrait vide".into() } else { format!("extrait : {t}") }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_voix_haute_les_nombres_sans_separateur() {
+        assert_eq!(super::a_voix_haute(&format!("Résultats {}", crate::vue::milliers(1203))), "Résultats 1203");
+        assert_eq!(super::a_voix_haute("Charger plus (120 / 1\u{202f}203)"), "Charger plus (120 / 1203)");
+        // Une espace qui n'est pas entre deux chiffres reste : « Tri\u{202f}: ».
+        assert_eq!(super::a_voix_haute("Tri\u{202f}: 3 pages"), "Tri\u{202f}: 3 pages");
+        assert_eq!(super::ligne_dite("Clayden", "p. 247", Some("texte tapé"), 0), "Clayden, p. 247, texte tapé, trouvé par recherche exacte");
+        assert_eq!(super::ligne_dite("scan", "p. 12", Some("scanné, reconnu par Fouine"), 2),
+            "scan, p. 12, scanné, reconnu par Fouine, résultat approchant, orthographe proche, 2 lettres d’écart");
+        assert_eq!(super::ligne_dite("notes", "", None, 1), "notes, résultat approchant, orthographe proche, 1 lettre d’écart");
+        assert_eq!(super::extrait_dit("…la thermodynamique\ndes  gaz…"), "extrait : …la thermodynamique des gaz…");
+        assert_eq!(super::extrait_dit("   "), "extrait vide");
+    }
+
     use super::*;
 
     #[test]

@@ -148,12 +148,15 @@ fn fautes_d_usage_et_codes() {
         (&["list", "--folder", "X"], "folders in this index: D"), (&["list", "--limit", "501"], "500"), (&["read", "1", "9"], "it has 1 page"),
         (&["read", "99", "1"], "no document 99"), (&["read", "1", "1", "--context", "3"], "0..=2"), (&["config", "set", "x", "1"], "Valid keys"),
         (&["config", "set", "extract.images", "peut-être"], "not a boolean"), (&["config", "set", "roots.pinned", "9"], "nothing was written"),
+        (&["config", "set", "ocr.languages", "fr-FR,zz-ZZ"], "unknown: zz-ZZ"),
         (&["root", "ignore", "add", "D", "!a"], "negation"), (&["root", "ignore", "remove", "D", "*.md"], "does not skip"),
         (&["extract", "--only", "absent.pdf"], "no indexed document"), (&["why", "absent"], "No such file"), (&["nimporte"], "unrecognized"),
     ] {
         let (code, why) = b.refused(args);
         assert!(code == 64 && why.contains(say), "{args:?}: {code} {why}");
     }
+    assert_eq!(b.ok(&["config", "get", "ocr.languages"]), "fr-FR,en-US\n", "rien n'a été écrit");
+    assert_eq!(b.ok(&["config", "set", "ocr.languages", "de-de, fr_fr"]), "ocr.languages = de-DE,fr-FR\n");
     assert_eq!(b.refused(&["root", "remove", "X"]).0, 5);
     assert_eq!(b.ok(&["--version"]), format!("{}\n", env!("CARGO_PKG_VERSION")));
     assert_eq!(b.ok(&["search", "--version"]), b.ok(&["--version"]));
@@ -197,7 +200,7 @@ fn budget_verrou_et_echec_de_racine() {
     b.ok(&["root", "add", "home/D"]);
     b.ok(&["root", "add", "home/E"]);
     let (code, why) = b.refused(&["index", "--budget-minutes", "0"]);
-    assert!(code == 4 && why.contains("2 left"), "{why}");
+    assert!(code == 4 && why.contains("budget exhausted, 2 item(s) left in the queue"), "{why}");
     // Une racine disparue n'empêche pas l'autre, et le code le dit.
     fs::rename(b.home().join("D"), b.home().join("D2")).unwrap();
     let (code, why) = b.refused(&["index"]);
@@ -208,7 +211,7 @@ fn budget_verrou_et_echec_de_racine() {
     let store = fouine_core::Store::open(&b.db()).unwrap();
     let _held = store.write_lock(fouine_core::LockRole::App).unwrap();
     let (code, why) = b.refused(&["index"]);
-    assert!(code == 3 && why.contains("the app (pid"), "{why}");
+    assert!(code == 3 && why.contains("fouine: database locked by another process — the database is being written by the app (pid"), "{why}");
     assert_eq!(b.json(&["search", "azote", "--json"])["total_docs"], 1);
     assert_eq!(b.json(&["status", "--json"])["write_lock"]["role"], "app");
 }
@@ -265,6 +268,7 @@ fn la_file_attend_son_modele_et_s_echange() {
     let (jsonl, png) = (jsonl.to_str().unwrap(), png.to_str().unwrap());
     assert!(b.ok(&["ocr", "export", "--pending", "--out", jsonl, "--render-png", png]).contains("2 PNG"));
     let mut lines: Vec<Value> = fs::read_to_string(jsonl).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["doc_id", "page", "prio", "rel_path", "vol_uuid"], "l'ordre du Swift");
     for (n, l) in lines.iter_mut().enumerate() {
         let line = |t: &str, c: f64| serde_json::json!({"t": t, "x": 0.1, "y": 0.8, "w": 0.5, "h": 0.1, "c": c});
         l["lines"] = serde_json::json!([line("la sublimation de l'iode violet", if n == 0 { 0.9 } else { 0.5 }), line("illisible", 0.1), {"t": "sans place"}]);
@@ -343,6 +347,18 @@ fn le_demon_fait_le_travail_des_commandes() {
     assert_eq!(b.refused(&["names", "--update"]).0, 64);
     b.ok(&["root", "remove", "Cours", "--purge"]);
     assert_eq!(b.json(&["list", "--json"])["total"], 0);
+    // Un démon figé : les sondes rendent la main en une demi-seconde, l'état écrit en base fait foi.
+    let pid = _daemon.0.id().to_string();
+    assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+    let start = std::time::Instant::now();
+    let d = b.json(&["daemon", "status", "--json"]);
+    assert_eq!((&d["running"], &d["answering"]), (&true.into(), &false.into()), "{d}");
+    assert!(b.ok(&["daemon", "status"]).contains("does not answer"));
+    assert!(b.json(&["status", "--json"])["agent"].is_object());
+    assert!(b.json(&["doctor", "--json"])["background_agent"].is_object());
+    let took = start.elapsed();
+    assert!(Command::new("kill").args(["-CONT", &pid]).status().unwrap().success());
+    assert!(took < std::time::Duration::from_secs(6), "{took:?}");
 }
 
 #[test]
@@ -372,28 +388,103 @@ fn l_unite_s_installe_et_s_enleve() {
     assert!(!unit.exists());
     let asked = fs::read_to_string(bin.join("systemctl.log")).unwrap();
     assert!(asked.lines().all(|l| l.starts_with("--user ")) && asked.contains("enable fouined.service") && asked.contains("disable --now"), "{asked}");
+
+    // L'unité du paquet, pour ce même programme : on l'active sans en écrire de copie.
+    let shared = b.dir.path().join("partage");
+    fs::create_dir_all(shared.join("systemd/user")).unwrap();
+    let program = bin.canonicalize().unwrap().join("fouined");
+    fs::write(shared.join("systemd/user/fouined.service"), format!("[Service]\nExecStart={}\n", program.display())).unwrap();
+    let packaged = |args: &[&str]| {
+        let like = b.command(args);
+        let o = Command::new(bin.join("fouine")).args(args).envs(like.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .env_remove("FOUINE_DB").env_remove("FOUINE_PDFIUM").env("HOME", b.home()).env("XDG_DATA_HOME", b.dir.path().join("donnees")).env("XDG_DATA_DIRS", &shared).env("PATH", format!("{}:/usr/bin:/bin", bin.display())).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    assert!(packaged(&["daemon", "install", "--print"]).contains("(installed with Fouine)"));
+    fs::remove_file(bin.join("systemctl.log")).unwrap();
+    packaged(&["daemon", "install"]);
+    assert!(!unit.exists(), "aucune copie dans ~/.config");
+    assert!(fs::read_to_string(bin.join("systemctl.log")).unwrap().contains("enable fouined.service"));
+    packaged(&["daemon", "uninstall"]);
+    assert!(shared.join("systemd/user/fouined.service").exists(), "celle du paquet reste");
 }
 
 #[test]
 fn ouvrir_a_la_bonne_page() {
     let b = Bench::new();
     b.put("Cours/a b.pdf", "x");
+    b.put("Cours/cours.mp3", "x");
     let bin = b.dir.path().join("outils");
-    fs::create_dir(&bin).unwrap();
+    let apps = b.dir.path().join("partage/applications");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(apps.join("org/kde")).unwrap();
     use std::os::unix::fs::PermissionsExt;
+    let tool = |name: &str, script: &str| {
+        fs::write(bin.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // Des lecteurs installés pour de faux, comme leurs paquets les décrivent.
+    for (file, exec) in [("okularApplication_pdf.desktop", "okular %U"), ("org/kde/papers.desktop", "papers %U"),
+                         ("org.gnome.Evince.desktop", "/usr/bin/flatpak run --branch=stable --command=evince --file-forwarding org.gnome.Evince @@u %U @@"),
+                         ("com.google.Chrome.desktop", "/usr/bin/google-chrome-stable %U"), ("mpv.desktop", "mpv --player-operation-mode=pseudo-gui -- %U")] {
+        fs::write(apps.join(file), format!("[Desktop Entry]\nType=Application\nName=X\nExec={exec}\n[Desktop Action New]\nExec=autre\n")).unwrap();
+    }
+    tool("busctl", "case \"$*\" in *NameHasOwner*) echo 'b false';; *ListActivatableNames*) echo 'as 1 \"org.freedesktop.FileManager1\"';; *) exit 1;; esac");
     let open = |desktop: &str, args: &[&str]| {
-        fs::write(bin.join("xdg-mime"), format!("#!/bin/sh\n[ $2 = filetype ] && echo application/pdf || echo {desktop}\n")).unwrap();
-        fs::set_permissions(bin.join("xdg-mime"), fs::Permissions::from_mode(0o755)).unwrap();
-        let path = b.home().join("Cours/a b.pdf");
-        let o = b.command(&["open", path.to_str().unwrap(), "--print"]).args(args).env("PATH", format!("{}:/usr/bin:/bin", bin.display())).output().unwrap();
+        tool("xdg-mime", &format!("[ $2 = filetype ] && echo application/pdf || echo {desktop}"));
+        let o = b.command(&["open"]).args(args).arg("--print").env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("XDG_DATA_DIRS", b.dir.path().join("partage")).env("XDG_DATA_HOME", b.dir.path().join("rien")).output().unwrap();
         String::from_utf8(o.stdout).unwrap().lines().map(str::to_owned).collect::<Vec<_>>()
     };
     let path = b.home().join("Cours/a b.pdf").to_str().unwrap().to_owned();
-    assert_eq!(open("org.kde.okular.desktop", &["--page", "12"]), ["okular", "--page", "12", &path]);
-    let chrome = open("com.google.Chrome.desktop", &["--page", "12"]);
-    assert!(chrome[0] == "google-chrome-stable" && chrome[1].starts_with("file:///") && chrome[1].ends_with("/a%20b.pdf#page=12"), "{chrome:?}");
-    assert_eq!(open("inconnu.desktop", &["--page", "12"]), ["xdg-open", &path]);
-    assert_eq!(open("org.kde.okular.desktop", &[]), ["xdg-open", &path]);
-    assert_eq!(open("x", &["--folder"])[1], b.home().join("Cours").to_str().unwrap());
+    let p = path.as_str();
+    assert_eq!(open("okularApplication_pdf.desktop", &[p, "--page", "12"]), ["okular", "--page", "12", p]);
+    assert_eq!(open("org.kde.papers.desktop", &[p, "--page", "12"]), ["papers", "--page-index=12", p]);
+    let flatpak = open("org.gnome.Evince.desktop", &[p, "--page", "3"]);
+    assert_eq!(flatpak[flatpak.len() - 5..], ["org.gnome.Evince", "--page-index=3", "@@u", p, "@@"]);
+    let chrome = open("com.google.Chrome.desktop", &[p, "--page", "12"]);
+    assert!(chrome[0] == "/usr/bin/google-chrome-stable" && chrome[1].starts_with("file:///") && chrome[1].ends_with("/a%20b.pdf#page=12"), "{chrome:?}");
+    let sound = b.home().join("Cours/cours.mp3").to_str().unwrap().to_owned();
+    assert_eq!(open("mpv.desktop", &[&sound, "--time", "90"]), ["mpv", "--player-operation-mode=pseudo-gui", "--start=90", "--", &sound]);
+    assert_eq!(open("inconnu.desktop", &[p, "--page", "12"]), ["xdg-open", p]);
+    assert_eq!(open("okularApplication_pdf.desktop", &[p]), ["xdg-open", p]);
+    // Un lien : la page qu'il porte, celle de la commande d'abord.
+    let link = format!("fouine://open?path={}&page=4&q=gaz", p.replace(' ', "%20"));
+    assert_eq!(open("okularApplication_pdf.desktop", &[&link]), ["okular", "--page", "4", p]);
+    assert_eq!(open("okularApplication_pdf.desktop", &[&link, "--page", "5"])[2], "5");
+    let shown = open("x", &[p, "--folder"]);
+    assert_eq!(shown[..7], ["busctl", "--user", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems"]);
+    assert!(shown[9].ends_with("/Cours/a%20b.pdf") && shown[10].is_empty(), "{shown:?}");
+    tool("busctl", "exit 1");
+    assert_eq!(open("x", &[p, "--folder"])[1], b.home().join("Cours").to_str().unwrap());
     assert_eq!(b.refused(&["open", "/nulle/part"]).0, 64);
+    assert_eq!(b.refused(&["open", "https://exemple.org"]).0, 64);
+    // Une recherche s'ouvre dans l'application installée à côté de la commande.
+    fs::copy(env!("CARGO_BIN_EXE_fouine"), bin.join("fouine")).unwrap();
+    tool("fouine-app", "exit 0");
+    let like = b.command(&[]);
+    let o = Command::new(bin.join("fouine")).args(["open", "fouine://search?q=azote%20liquide", "--print"])
+        .envs(like.get_envs().filter_map(|(k, v)| Some((k, v?)))).output().unwrap();
+    assert_eq!(String::from_utf8(o.stdout).unwrap(), format!("{}\nazote liquide\n", bin.join("fouine-app").canonicalize().unwrap().display()));
+}
+
+#[test]
+fn les_notes_d_autres_applications() {
+    let b = Bench::new();
+    b.put("docs/a.txt", TEXT);
+    b.ok(&["root", "add", b.home().join("docs").to_str().unwrap()]);
+    let list = b.json(&["sources", "list", "--json"]);
+    let ids: Vec<_> = list["sources"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["notes", "bear", "anki"]);
+    assert_eq!((&list["sources"][0]["available"], &list["sources"][2]["present"]), (&false.into(), &false.into()));
+    assert!(b.ok(&["sources"]).contains("not available on this system"));
+    for (name, says) in [("anki", "Anki: not installed on this computer"), ("notes", "Apple Notes: not available on this system")] {
+        let (code, why) = b.refused(&["sources", "enable", name]);
+        assert!(code == 1 && why.contains(says) && why.contains("Setting left unchanged."), "{name}: {code} {why}");
+    }
+    assert_eq!(b.json(&["config", "get", "sources.anki", "--json"])["value"], "false");
+    assert_eq!(b.refused(&["sources", "enable", "evernote"]).0, 64);
+    assert!(b.ok(&["sources", "sync"]).starts_with("no application source enabled"));
+    assert_eq!(b.ok(&["sources", "disable", "anki"]), "Anki: disabled, 0 copied note(s) deleted\n");
 }

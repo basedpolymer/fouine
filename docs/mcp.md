@@ -35,6 +35,32 @@ the full path works just as well and needs no administrator password:
 /Applications/Fouine.app/Contents/Helpers/fouine mcp install
 ```
 
+### On Linux
+
+The command is `fouine`, wherever it was installed (`~/.local/bin`, for
+instance), and the index is `~/.local/share/fouine/fouine.db` unless `FOUINE_DB`
+says otherwise. `fouine mcp install` registers the `fouine` found on your `PATH`
+when it is this same program, so that the configuration survives updates, and
+the program's own path otherwise. The clients, and where their configuration
+lives:
+
+- Claude Code: `claude mcp add --scope user fouine -- <path> mcp --stdio`. A
+  user entry that points elsewhere, or serves other folders, is replaced.
+- Cursor: `~/.cursor/mcp.json`.
+- Codex: `$CODEX_HOME/config.toml`, that is `~/.codex/config.toml` by default.
+- Antigravity: `~/.gemini/config/mcp_config.json`, or
+  `~/.gemini/antigravity/mcp_config.json` on an installation that has not
+  migrated.
+- Claude Desktop has no official Linux version. It is reported as not installed
+  unless `~/.config/Claude` exists, where unofficial builds keep
+  `claude_desktop_config.json`.
+
+`fouine_status.agent` describes `fouined` (see [the daemon](demon.md)):
+`registered` means its systemd user service is installed (`fouine daemon
+install`). Search hits also carry `page_label` and `chapter` there, read from the
+index rather than from the PDF, and a document can list its `copies`: documents
+with the same text, whose pages are not repeated.
+
 ### If you are an assistant asked to "install the Fouine MCP"
 
 Run the command above (or `fouine mcp install` when `fouine` is on the `PATH`).

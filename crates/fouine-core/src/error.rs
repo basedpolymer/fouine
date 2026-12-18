@@ -20,6 +20,8 @@ pub enum FouineError {
     Ocr(String),
     /// Arrêt demandé pendant la lecture : le document reste `discovered`.
     Cancelled,
+    /// Une opération refusée ou manquée qui n'est ni l'index, ni l'usage : sauvegarde, entretien.
+    Failed(String),
 }
 
 impl FouineError {
@@ -42,14 +44,17 @@ impl FouineError {
 impl fmt::Display for FouineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::VolumeNotMounted { uuid } => write!(f, "volume {uuid} is not mounted"),
-            Self::RootUnreadable { path, reason } => write!(f, "cannot read {path}: {reason}"),
+            Self::VolumeNotMounted { uuid } => write!(f, "volume not mounted (UUID {uuid}) — plug it back in and try again"),
+            Self::RootUnreadable { path, reason } => write!(f, "unreadable root: {path} — {reason}"),
+            Self::Database(m) if crate::store::is_busy(self) => f.write_str(m),
             Self::Database(m) => write!(f, "database: {m}"),
-            Self::BudgetExhausted { remaining } => write!(f, "budget exhausted, {remaining} left; run again to resume"),
-            Self::Usage(m) | Self::Skipped(m) | Self::Extraction(m) | Self::Ocr(m) => f.write_str(m),
-            Self::Unsupported { ext } => write!(f, "unsupported format: {ext}"),
-            Self::FileTooLarge { bytes } => write!(f, "file too large: {bytes} bytes"),
-            Self::Cancelled => f.write_str("cancelled"),
+            Self::BudgetExhausted { remaining } => write!(f, "budget exhausted, {remaining} item(s) left in the queue"),
+            // `Ocr` porte aussi les modèles et les moteurs : sans préfixe, contrairement au Swift.
+            Self::Usage(m) | Self::Skipped(m) | Self::Ocr(m) | Self::Failed(m) => f.write_str(m),
+            Self::Extraction(m) => write!(f, "extraction: {m}"),
+            Self::Unsupported { ext } => write!(f, "unsupported format: .{ext}"),
+            Self::FileTooLarge { bytes } => write!(f, "file too large ({bytes} B)"),
+            Self::Cancelled => f.write_str("stopped before this document was read"),
         }
     }
 }

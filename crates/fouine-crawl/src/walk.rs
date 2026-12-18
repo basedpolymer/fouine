@@ -34,7 +34,13 @@ pub struct Found {
     pub size: i64,
     pub mtime: f64,
     pub inode: i64,
+    /// Aucun bloc sur le disque pour un fichier qui a une taille : un fichier « en ligne
+    /// seulement » laissé par un client de synchronisation.
+    pub hollow: bool,
 }
+
+/// En dessous, un système de fichiers peut ranger le contenu dans ses métadonnées (btrfs, ext4).
+const HOLLOW_FROM: u64 = 64 << 10;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts([usize; Rule::ALL.len()]);
@@ -73,7 +79,8 @@ impl Scan<'_> {
 
     /// Lit VRAIMENT un octet d'un document : un dossier peut se lister et refuser ses fichiers.
     /// Borné, et sous les mêmes exclusions que le parcours : jamais un secret n'est ouvert ici.
-    pub(crate) fn probe(&self) -> Result<()> {
+    /// `files` faux : la liste seulement. Sur un nuage monté, lire un octet téléchargerait le fichier.
+    pub(crate) fn probe(&self, files: bool) -> Result<()> {
         let refuse = |e: std::io::Error| {
             let reason = match e.kind() {
                 ErrorKind::PermissionDenied => "read denied (file permissions)".into(),
@@ -83,6 +90,7 @@ impl Scan<'_> {
             FouineError::RootUnreadable { path: self.root.display().to_string(), reason }
         };
         std::fs::read_dir(self.root).map_err(refuse)?;
+        if !files { return Ok(()) }
         let mut queue = VecDeque::from([(self.root.to_path_buf(), String::new())]);
         let (mut out, mut tried, mut denied) = (Walked::default(), 0, None);
         for _ in 0..64 {
@@ -150,7 +158,8 @@ impl Scan<'_> {
             if kind.is_dir() && !exclusions::is_package(ext) { children.push((e.path(), join(sub, &name))); continue }
             let Ok(m) = e.metadata() else { continue };
             out.files.push(Found { sub: join(sub, &name), ext: ext.to_owned(), size: m.len() as i64,
-                mtime: m.mtime() as f64 + m.mtime_nsec() as f64 / 1e9, inode: m.ino() as i64 });
+                mtime: m.mtime() as f64 + m.mtime_nsec() as f64 / 1e9, inode: m.ino() as i64,
+                hollow: m.blocks() == 0 && m.len() >= HOLLOW_FROM });
         }
         children
     }
