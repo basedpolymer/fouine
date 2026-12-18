@@ -65,7 +65,8 @@ fn un_document_qui_echoue_n_arrete_rien() {
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     let s = b.run(&options());
     assert_eq!((s.counters.done, s.counters.extracted), (3, 1), "{:?}", b.docs());
-    assert!(b.doc("b.txt").record.err.is_some_and(|e| e.contains("cannot read")));
+    assert!(b.doc("b.txt").record.err.is_some_and(|e| e.starts_with("extraction: cannot read")));
+    assert!(b.doc("c.pdf").record.err.is_some_and(|e| e.starts_with("extraction: ")), "la phrase du Swift");
     // Réparé, il se relit à la demande.
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o644)).unwrap();
     let only = Options { crawl: false, only: Some(b.doc("b.txt").id), ..options() };
@@ -144,4 +145,51 @@ fn volume_absent_les_autres_racines_passent() {
     let s = b.run(&options());
     assert_eq!(s.counters.extracted, 1);
     assert!(matches!(&s.root_failures[..], [(l, FouineError::VolumeNotMounted { .. })] if l == "Livres"));
+}
+
+#[test]
+fn la_langue_manquante_se_rattrape_en_fin_de_passe() {
+    let b = bench();
+    for n in 0..3 { b.put(&format!("a{n}.txt"), &TEXT.repeat(3)); }
+    b.run(&options());
+    let db = rusqlite::Connection::open(b.store.path()).unwrap();
+    let forget = || db.execute("UPDATE docs SET lang = NULL", []).unwrap();
+    forget();
+    // Arrêtée ou à court de temps, la passe ne fait pas attendre pour un confort.
+    b.put("neuf.txt", TEXT);
+    let s = b.run(&Options { deadline: Some(Instant::now()), ..options() });
+    assert_eq!((s.languages, s.counters.left), (0, 1));
+    let mut notes = vec![];
+    let s = b.run_with(&options(), &|| false, &mut |e| if let Event::Note(n) = e { notes.push(n.to_owned()) }).unwrap();
+    assert_eq!((s.counters.extracted, s.languages), (1, 3));
+    assert_eq!(notes, ["language detected for 3 document(s), 0 left"]);
+    assert!(b.docs().iter().all(|d| d.record.lang.as_deref() == Some("fr")));
+}
+
+/// Une seconde passe de reconnaissance refuse tout de suite, sans toucher à la file ; une écriture
+/// tenue ailleurs aussi, avant de charger quoi que ce soit.
+#[test]
+fn une_seule_passe_de_reconnaissance() {
+    use fouine_index::{Recognition, RecognitionOptions};
+    let b = bench();
+    b.put("a.txt", TEXT);
+    b.run(&options());
+    let id = b.doc("a.txt").id;
+    b.store.enqueue_ocr(id, &[1], 1).unwrap();
+    let options = RecognitionOptions { only: None, first: None, jobs: 1, threads: 1, deadline: None, languages: vec![], transcribe: false, role: LockRole::Cli };
+    let run = || Recognition { store: &b.store, readers: &b.pool, stop: &|| false }.run(&options, &mut |_| {});
+
+    let held = fs::File::create(b.dir.path().join("base.ocr.lock")).unwrap();
+    held.try_lock().unwrap();
+    fs::write(b.dir.path().join("base.ocr.lock"), format!("fouine-lock 1 pid={} role=agent\n", std::process::id())).unwrap();
+    let e = run().unwrap_err();
+    assert!(fouine_core::is_busy(&e) && e.exit_code() == 3 && e.to_string().contains("the agent (pid"), "{e}");
+    drop(held);
+
+    let other = Store::open(b.store.path()).unwrap();
+    let guard = other.write_lock(LockRole::App).unwrap();
+    assert!(fouine_core::is_busy(&run().unwrap_err()));
+    drop(guard);
+    assert_eq!(b.store.ocr_queue_length().unwrap(), 1, "la file est intacte");
+    assert!(b.store.ocr_queued(id, 1).unwrap() && !b.store.ocr_queued(id, 2).unwrap());
 }

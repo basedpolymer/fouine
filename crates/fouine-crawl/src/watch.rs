@@ -96,7 +96,7 @@ impl State {
         for path in self.names.iter().filter(|n| !known.iter().any(|k| n.starts_with(k))) {
             self.places.push(Place { root: RootRecord { id: NAMES_ONLY, vol_uuid: String::new(), rel_path: String::new(),
                 label: String::new(), enabled: true }, path: path.clone(), stable_inodes: false, ignore: IgnoreRules::default(),
-                others: known.iter().filter(|k| k.starts_with(path)).cloned().collect() });
+                others: known.iter().filter(|k| k.starts_with(path)).cloned().collect(), online: None });
         }
         for p in &self.places { self.cover(p, &p.path); }
         Ok(())

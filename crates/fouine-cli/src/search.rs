@@ -1,8 +1,10 @@
 //! `fouine search`, `fouine list`, `fouine read`. Lecture seule : jamais d'index créé, jamais de verrou.
 use crate::{names, open_reader, out, say, usage};
 use clap::{Args, ValueEnum};
+pub use fouine_core::query::entry::state_word;
+use fouine_core::query::entry::DocumentEntry;
 use fouine_core::query::{AGENT_SNIPPET_WORDS, UNDETERMINED_LANGUAGE, dates, digest::DigestOptions, explain, folders};
-use fouine_core::{DocState, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FuzzyMode, FuzzyScope, PageSource, QueryError,
+use fouine_core::{DocState, DocumentFilter, DocumentOrder, FacetKey, FuzzyMode, FuzzyScope, PageSource, QueryError,
     Result, SearchQuery, Store, parse, schema, volumes::Mounts};
 use serde_json::{Value, json};
 
@@ -180,10 +182,6 @@ pub struct ListArgs {
     #[arg(long)] json: bool,
 }
 
-pub fn state_word(s: DocState) -> &'static str {
-    match s { DocState::Discovered => "pending", DocState::Extracted => "indexed", DocState::Failed => "failed", DocState::Skipped => "skipped" }
-}
-
 pub fn list(a: ListArgs) -> Result<()> {
     let store = open_reader()?;
     if let Some(f) = a.folder.as_ref().filter(|f| !f.is_empty()) {
@@ -203,37 +201,23 @@ pub fn list(a: ListArgs) -> Result<()> {
     rows.truncate(limit);
     let ocr = store.ocr_page_counts(&rows.iter().map(|r| r.id).collect::<Vec<_>>())?;
     let mounts = Mounts::now();
-    let entries: Vec<_> = rows.iter().map(|r| entry(r, &mounts, ocr.get(&r.id).copied().unwrap_or(0))).collect();
+    let entries: Vec<_> = rows.iter()
+        .map(|r| DocumentEntry::new(r, mounts.absolute(&r.vol_uuid, &r.rel_path), ocr.get(&r.id).copied().unwrap_or(0), false)).collect();
     if a.json {
-        let mut out = json!({"documents": entries.iter().map(|e| e.0.clone()).collect::<Vec<_>>(), "total": total});
+        let mut out = json!({"documents": entries.iter().map(|e| e.json.clone()).collect::<Vec<_>>(), "total": total});
         if let Some(n) = next { out["next_offset"] = n.into(); }
         out::json(&out);
         return Ok(());
     }
-    for e in &entries { say!("{}", e.1); }
+    for e in &entries { say!("{}", line(e)); }
     say!("{} of {total} documents{}", entries.len(), next.map(|n| format!(" — more: --offset {n}")).unwrap_or_default());
     Ok(())
 }
 
-fn entry(r: &DocumentListing, mounts: &Mounts, ocr_pages: i64) -> (Value, String) {
-    let absolute = mounts.absolute(&r.vol_uuid, &r.rel_path);
-    let path = absolute.as_ref().map_or_else(|| r.rel_path.clone(), |p| p.to_string_lossy().into_owned());
-    let modified = dates::day(r.mtime);
-    let mut out = json!({"doc_id": r.id, "path": path, "pages": r.n_pages, "modified": modified});
-    let shown = absolute.as_ref().map_or_else(|| out::plain(&path), |p| out::link(p, &out::plain(&path)));
-    let mut parts = vec![format!("[{}] {shown}", r.id), format!("{} p.", r.n_pages), format!("modified {modified}")];
-    if absolute.is_none() { out["unmounted"] = true.into(); parts.push("volume not mounted".into()); }
-    if let Some(d) = r.doc_date.map(dates::day) { parts.push(format!("dated {d}")); out["doc_date"] = d.into(); }
-    if ocr_pages > 0 {
-        out["ocr_pages"] = ocr_pages.into();
-        parts.push(format!("{ocr_pages} OCR page{}", if ocr_pages == 1 { "" } else { "s" }));
-    }
-    if r.state != DocState::Extracted {
-        out["state"] = state_word(r.state).into();
-        parts.push(format!("{}{}", state_word(r.state), r.err.as_ref().map(|e| format!(": {}", out::plain(e))).unwrap_or_default()));
-    }
-    if let Some(e) = &r.err { out["error"] = e.as_str().into(); }
-    (out, parts.join(" · "))
+/// La ligne de `fouine list` : le chemin cliquable dans un terminal, le reste débarrassé des contrôles.
+fn line(e: &DocumentEntry) -> String {
+    let shown = e.absolute.as_ref().map_or_else(|| out::plain(&e.path), |p| out::link(p, &out::plain(&e.path)));
+    std::iter::once(format!("[{}] {shown}", e.id)).chain(e.details.iter().map(|d| out::plain(d))).collect::<Vec<_>>().join(" · ")
 }
 
 #[derive(Args)]

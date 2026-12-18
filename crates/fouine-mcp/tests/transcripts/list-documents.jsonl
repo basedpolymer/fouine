@@ -1,0 +1,32 @@
+# list-documents.jsonl — le listage ordinaire et sa pagination.
+#
+# `state` vaut `"indexed"` par DÉFAUT, et c'est ce qui rend l'outil utile sans
+# argument : « qu'est-ce que Fouine sait ? » est la question qu'un agent pose en
+# premier, et elle ne porte pas sur les échecs.
+
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fouine","title":"Fouine","version":"1.0.0-test"},"instructions":"<any>"}}
+
+# 1. Sans argument : les documents indexés, par chemin.
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fouine_list_documents","arguments":{}}}
+< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":[{"doc_id":1,"modified":"2023-11-14","pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true},{"doc_id":2,"modified":"2023-11-14","pages":3,"path":"Users/essai/Livres/document-2.pdf","unmounted":true}],"total":2}}}
+
+# 2. `limit: 1` : `total` reste le nombre RÉEL de documents filtrés, et la
+#    suite (`next_cursor`) est OBSERVÉE (une ligne de plus demandée à SQLite),
+#    pas déduite de `offset + limit < total` — les deux requêtes peuvent être
+#    séparées par une écriture concurrente.
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fouine_list_documents","arguments":{"limit":1}}}
+< {"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":[{"doc_id":1,"modified":"2023-11-14","pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true}],"next_cursor":"eyJmIjoiZThiYzdjOGJmZWViOTc0NDFmM2M0MzFlIiwibyI6MSwidiI6MX0","total":2}}}
+
+# 3. La page suivante par le curseur : le second document, et plus rien après.
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fouine_list_documents","arguments":{"limit":1,"cursor":"eyJmIjoiZThiYzdjOGJmZWViOTc0NDFmM2M0MzFlIiwibyI6MSwidiI6MX0"}}}
+< {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":[{"doc_id":2,"modified":"2023-11-14","pages":3,"path":"Users/essai/Livres/document-2.pdf","unmounted":true}],"total":2}}}
+
+# 4. `path_contains` cherche un fragment LITTÉRAL : les jokers `%` et `_` de
+#    LIKE sont échappés, sans quoi `path_contains: "%"` rendrait tout l'index.
+> {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"fouine_list_documents","arguments":{"path_contains":"document-2"}}}
+< {"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":[{"doc_id":2,"modified":"2023-11-14","pages":3,"path":"Users/essai/Livres/document-2.pdf","unmounted":true}],"total":1}}}
+
+# 5. Un `%` seul ne rend donc RIEN : aucun chemin ne contient ce caractère.
+> {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"fouine_list_documents","arguments":{"path_contains":"%"}}}
+< {"id":6,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":[],"total":0}}}

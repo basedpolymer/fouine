@@ -14,6 +14,7 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 | `fouine-ocr`, `fouine-speech` | deux programmes à part : lire une image, écouter du son |
 | `fouine-names` | les noms de tous les fichiers de la machine |
 | `fouine-daemon` | le démon `fouined` et sa prise (`docs/demon.md`) |
+| `fouine-mcp` | le serveur d'un assistant, `fouine mcp` (`docs/mcp.md`), et la configuration de ses clients |
 | `fouine-cli` | la commande `fouine` (`docs/cli.md` fait foi) |
 
 ## Décisions
@@ -36,6 +37,34 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   venu du Mac ne les a pas : il se lit quand même.
 - Ligatures (ﬁ) et chiffres en indice (H₂SO₄) s'écrivent en caractères simples, dans l'index comme
   dans la requête.
+
+## Lecture et passe
+
+- Langue : `whatlang` remplace `NLLanguageRecognizer`, avec les mêmes tranches (10, 50, 90 %, ou une
+  par groupe de pages), le même vote et les mêmes seuils. Sur l'index réel, 78 % des documents ont la
+  même langue que sous le Swift ; là où les mots-outils tranchent entre français et anglais, c'est la
+  version Rust qui a raison, dix fois sur onze. Sous 200 caractères, elle dit plus souvent `und`.
+  Mesure : exemple `langues` de `fouine-index`.
+- `docs.err` porte les phrases du Swift : `extraction: …` pour un échec, le motif seul pour un refus,
+  `file too large (N B)`, `unsupported format`.
+- Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du
+  suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre ;
+  `--only` relit aussi un document en échec.
+- Parité prouvée par les essais du Swift, portés fichier par fichier (`fouine-extract/src/parite`,
+  avec les mêmes données et les mêmes attentes). Écarts qu'ils gardent, voulus :
+  - l'UTF-16 sans BOM se lit, reconnu à ses zéros alternés ; le Swift le refusait faute de
+    l'attribut macOS `com.apple.TextEncoding` qui le déclare ;
+  - l'échéance d'une lecture tue tout le processus lecteur et ses outils ; elle croît avec la taille
+    du fichier (deux minutes, plus deux secondes par Mio, trente minutes au plus) et non avec le
+    nombre de pages, que le parent ne connaît pas avant la lecture. `FOUINE_PDF_TIMEOUT`,
+    `FOUINE_RENDER_TIMEOUT` et `FOUINE_READ_TIMEOUT` la forcent ;
+  - un outil qui ignore SIGTERM est tué par SIGKILL d'emblée, sans délai de grâce.
+- Notes d'autres applications : copiées dans `sources/`, à côté de l'index. Anki se lit partout
+  (`ANKI_BASE`, `~/.local/share/Anki2`, Flatpak) ; Apple Notes et Bear seulement sous macOS, leur code
+  se compile et s'essaie partout.
+- Jamais ouvert, faute de contenu sur le disque : un fichier creux (une taille, aucun bloc, 64 Kio
+  au moins) et tout fichier d'un nuage monté à la demande (rclone, onedriver…). Un partage réseau
+  (NFS, SMB, SSH) se lit, comme un disque réseau sur le Mac.
 
 ## Scans et enregistrements
 
@@ -95,6 +124,25 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   copie. La phrase « made without its -wal and -shm » reste pour une copie que SQLite refuse.
 - Les essais Swift de `Tests/FouineCoreTests` sont portés dans `fouine-core/src/essais`, un module
   par fichier, mêmes données et mêmes attentes ; un écart voulu y est dit en tête de l'essai.
+
+## Assistant (`fouine mcp`)
+
+- Une seule caisse : la partie protocole (`protocol`, `wire`) ne connaît pas Fouine, mais une
+  seconde caisse n'aurait servi qu'à elle. Mêmes outils, schémas d'entrée, messages, curseurs
+  (les jetons sont ceux du Swift), plafond de 60 000 caractères, deux révisions du protocole.
+- Ajouts du Rust : un hit porte aussi `page_label` et `chapter` (lus dans l'index, plus dans le
+  PDF), un document `copies` ; une page lue porte `chapters`. `fouine_list_documents` refuse un
+  `folder` inconnu en nommant les vrais, comme `fouine_search` (le Swift rendait une liste vide).
+- Clients sous Linux : Claude Code (`claude mcp`, une entrée périmée est remplacée, le Swift la
+  gardait), Cursor (`~/.cursor/mcp.json`), Codex (`$CODEX_HOME`, sinon `~/.codex`), Antigravity
+  (`~/.gemini/config`, sinon `~/.gemini/antigravity`). Claude Desktop n'a pas de version Linux
+  officielle : `~/.config/Claude` absent, il est sauté. Un fichier de configuration qui est un lien
+  symbolique est suivi ; ses droits sont gardés.
+- Le programme inscrit : le `fouine` du `PATH` quand c'est celui-ci (il survit aux mises à jour),
+  sinon le programme lui-même. L'agent de `fouine_status` est `fouined` : sa prise, son service
+  systemd, son dernier rapport en base.
+- Un lecteur SQLite crée un `-wal` vide à côté d'un index en WAL qui n'en a pas : le `.db`, lui,
+  ne bouge pas d'un octet.
 
 ## Style
 

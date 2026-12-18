@@ -18,8 +18,15 @@ pub fn override_variable(name: &str) -> String { format!("FOUINE_{}", name.to_up
 
 /// Les dossiers du système d'abord : une variable ne détourne jamais un outil bien installé.
 pub fn find(name: &str) -> Option<PathBuf> {
-    let forced = std::env::var_os(override_variable(name)).filter(|v| !v.is_empty()).map(PathBuf::from);
-    SEARCH_PATHS.iter().map(|d| Path::new(d).join(name)).chain(forced).find(|p| runnable(p))
+    let dirs: Vec<&Path> = SEARCH_PATHS.iter().map(Path::new).collect();
+    find_in(name, &dirs, std::env::var_os(override_variable(name)).as_deref())
+}
+
+/// `find`, les dossiers et la valeur de la variable donnés : dans l'ordre, la variable en dernier,
+/// et seulement un fichier exécutable.
+pub fn find_in(name: &str, dirs: &[&Path], forced: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let forced = forced.filter(|v| !v.is_empty()).map(PathBuf::from);
+    dirs.iter().map(|d| d.join(name)).chain(forced).find(|p| runnable(p))
 }
 
 pub fn is_installed(name: &str) -> bool { find(name).is_some() }

@@ -1,0 +1,61 @@
+# search-lexical.jsonl — `fouine_search` contre la base
+# jetable de deux documents et six pages.
+#
+# La forme COURTE (lot AG1) : chaque hit dit doc_id, page, extrait et
+# pertinence ; le chemin est écrit UNE fois par document, dans `documents`. Un
+# champ absent vaut sa valeur ordinaire (texte natif, mot exact, pas de quorum),
+# et le schéma de sortie le dit une fois pour toutes.
+
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}
+< {"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"instructions":"<any>","protocolVersion":"2025-06-18","serverInfo":{"name":"fouine","title":"Fouine","version":"1.0.0-test"}}}
+
+# 1. La première page de résultats. Le volume "TEST-VOL" n'est pas monté —
+#    c'est exactement l'état d'un disque externe débranché : le document porte
+#    son chemin DANS le volume et `unmounted: true`, et les hits sortent quand
+#    même.
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":2}}}
+< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"1":{"pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true}},"hits":[{"doc_id":1,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 1"},{"doc_id":1,"page":2,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 2 du document 1"}],"next_cursor":"eyJmIjoiZGY4YWI5MmI4NzlmM2FiMzZlNDYwNDczIiwibyI6MiwidiI6MX0","total_docs":2,"total_pages":6}}}
+
+# 2. La page suivante, par le curseur rendu ci-dessus (empreinte des arguments,
+#    défauts compris, calculée comme en Swift). Le décalage est DANS le jeton ;
+#    les autres arguments doivent être identiques, et l'empreinte le vérifie.
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":2,"cursor":"eyJmIjoiZGY4YWI5MmI4NzlmM2FiMzZlNDYwNDczIiwibyI6MiwidiI6MX0"}}}
+< {"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"1":{"pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true},"2":{"pages":3,"path":"Users/essai/Livres/document-2.pdf","unmounted":true}},"hits":[{"doc_id":1,"page":3,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 3 du document 1"},{"doc_id":2,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 2"}],"next_cursor":"eyJmIjoiZGY4YWI5MmI4NzlmM2FiMzZlNDYwNDczIiwibyI6NCwidiI6MX0","total_docs":2,"total_pages":6}}}
+
+# 2 bis. Un curseur tiré d'arguments qui ne sont plus ceux-là (ici, d'une version
+#    qui n'avait pas les mêmes défauts) est refusé.
+> {"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":2,"cursor":"eyJmIjoiYjBhYmIyNWIxOTU5NGZiYWI2YzI5ZWVkIiwibyI6MiwidiI6MX0"}}}
+< {"error":{"code":-32602,"data":{"reason":"cursor does not match these arguments"},"message":"Invalid params: cursor does not match these arguments"},"id":31,"jsonrpc":"2.0"}
+
+# 3. Sans racine enregistrée, il n'y a rien à contredire : un filtre de dossier
+#    rend zéro hit, pas une erreur (avec des racines, il serait refusé en les
+#    nommant).
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","folder":"Cours"}}}
+< {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{},"hits":[],"total_docs":0,"total_pages":0}}}
+
+# 4. `doc_ids` — « rechercher dans les résultats ». Les totaux suivent le
+#    filtre : 3 pages dans 1 document, pas 6 dans 2.
+> {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","doc_ids":[2],"limit":1}}}
+< {"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"2":{"pages":3,"path":"Users/essai/Livres/document-2.pdf","unmounted":true}},"hits":[{"doc_id":2,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 2"}],"next_cursor":"<any>","total_docs":1,"total_pages":3}}}
+
+# 5. Une requête que l'analyseur refuse est une erreur d'OUTIL (`isError`), avec
+#    le message ANGLAIS de `QueryError` — le même que la CLI, qui sort en 64.
+#    L'argument est une chaîne valide : c'est son CONTENU que le modèle doit
+#    réécrire, et un `isError` porte la phrase là où il la lit (audit A1m-07).
+> {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"-electrolyse"}}}
+< {"id":6,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"isError":true}}
+
+# 5 bis. `AND`, `OR`, `NOT` en majuscules : les mots-clés de FTS5. Ils vidaient
+#    le SQL de la requête interne et sortaient en 3 côté CLI (A1m-07).
+> {"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse OR enthalpie"}}}
+< {"id":16,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"isError":true}}
+
+# 6. Un jeton qui n'est pas un curseur de ce serveur.
+> {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","cursor":"pas-un-curseur"}}}
+< {"error":{"code":-32602,"data":{"reason":"cursor is not a cursor produced by this server"},"message":"Invalid params: cursor is not a cursor produced by this server"},"id":7,"jsonrpc":"2.0"}
+
+# 7. LE CAS QUI COMPTE : un curseur VALIDE, mais produit par une AUTRE requête.
+#    Sans ce refus, le client obtiendrait la page 2 d'une recherche appliquée
+#    aux résultats d'une autre — des trous et des doublons, sans un mot.
+> {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"enthalpie","limit":2,"cursor":"eyJmIjoiMGExZjEzY2Q5NTc1YmFlNWQ2YzliZjcwIiwibyI6MiwidiI6MX0"}}}
+< {"error":{"code":-32602,"data":{"reason":"cursor does not match these arguments"},"message":"Invalid params: cursor does not match these arguments"},"id":8,"jsonrpc":"2.0"}

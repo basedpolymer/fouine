@@ -134,19 +134,32 @@ pub fn cap_pages(out: &mut Extraction, max: usize) {
     out.page_count = max;
 }
 
-/// Ajoute la forme entière d'un mot coupé en fin de ligne, APRÈS la forme coupée : rien à
-/// trancher entre une césure et un mot composé. Minuscules exigées des deux côtés.
-pub fn rejoin(text: &str) -> String {
+/// Les coupures recollables : la position du tiret et la longueur du saut (`\n` ou `\r\n`).
+/// Minuscules exigées des deux côtés : ni « 1990-1995 », ni « A-B », ni un tiret de dialogue.
+fn cuts(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     let lower = |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() && c.is_lowercase());
+    text.match_indices('-').filter_map(move |(at, _)| {
+        let rest = &text[at + 1..];
+        let jump = if rest.starts_with("\r\n") { 3 } else if rest.starts_with('\n') { 2 } else { return None };
+        (lower(text[..at].chars().next_back()) && lower(text[at + jump..].chars().next())).then_some((at, jump))
+    })
+}
+
+/// Le nombre de mots coupés en fin de ligne (`Dehyphenation.count`).
+#[cfg(test)]
+pub fn hyphenations(text: &str) -> usize { cuts(text).count() }
+
+/// Ajoute la forme entière d'un mot coupé en fin de ligne, APRÈS la forme coupée : rien à
+/// trancher entre une césure et un mot composé.
+pub fn rejoin(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + text.len() / 64);
     let mut done = 0;
-    for (at, _) in text.match_indices("-\n") {
-        if at < done { continue; }
-        let (before, after) = (&text[done..at], &text[at + 2..]);
-        if !lower(before.chars().next_back()) || !lower(after.chars().next()) { continue; }
+    for (at, jump) in cuts(text) {
+        if at <= done && done > 0 { continue; }
+        let (before, after) = (&text[done..at], &text[at + jump..]);
         let head = &before[before.trim_end_matches(char::is_alphabetic).len()..];
         let tail = &after[..after.len() - after.trim_start_matches(char::is_alphabetic).len()];
-        let end = at + 2 + tail.len();
+        let end = at + jump + tail.len();
         out.push_str(&text[done..end]);
         out.extend([" ", head, tail]);
         done = end;

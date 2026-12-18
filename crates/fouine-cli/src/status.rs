@@ -207,6 +207,7 @@ fn last_log_line() -> Option<String> {
 fn agent_phase(p: Phase) -> AgentPhase {
     match p {
         Phase::Idle => AgentPhase::Idle, Phase::Crawl => AgentPhase::Crawl, Phase::Extract | Phase::Optimize => AgentPhase::Extract,
+        Phase::Ocr => AgentPhase::Ocr,
         Phase::Starting | Phase::Waiting => AgentPhase::Waiting, Phase::Stopped => AgentPhase::Stopped,
     }
 }

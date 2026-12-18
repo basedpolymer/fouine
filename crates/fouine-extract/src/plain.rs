@@ -3,6 +3,65 @@ use crate::{ExtractOptions, decode, guard, html, paginate::{self, Heading}};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use std::path::Path;
 
+/// Les fichiers que Fouine écrit lui-même pour les notes d'autres applications : une carte par
+/// page, et des marques que la recherche ne doit pas voir.
+pub mod copied {
+    use crate::{ExtractOptions, paginate::Pager};
+    use fouine_core::{DocMeta, Extraction};
+
+    pub const SOURCE: &str = "fouine-source:";
+    pub const OPEN: &str = "fouine-open:";
+    pub const IMAGE: &str = "fouine-image:";
+    pub const PAGE_BREAK: char = '\u{C}';
+    pub const FIELD_LINE: &str = "<!-- fouine-field -->";
+    /// Les bornes de la réponse d'un trou : l'aperçu la montre, l'index ne la voit pas.
+    pub const CLOZE_OPEN: char = '\u{E000}';
+    pub const CLOZE_CLOSE: char = '\u{E001}';
+
+    pub fn image_line(name: &str) -> String { format!("<!-- {IMAGE} {name} -->") }
+
+    pub fn is_copied(text: &str) -> bool {
+        let first = text.lines().next().unwrap_or_default().trim();
+        first.starts_with("<!--") && first.contains(SOURCE)
+    }
+
+    fn is_header(line: &str) -> bool {
+        let t = line.trim();
+        t.starts_with("<!--") && t.ends_with("-->") && (t.contains(SOURCE) || t.contains(OPEN))
+    }
+
+    /// Le nom d'une image, si la ligne en annonce une.
+    pub fn image_name(line: &str) -> Option<&str> {
+        let t = line.trim();
+        let name = t.strip_prefix("<!--")?.strip_suffix("-->")?.split_once(IMAGE)?.1.trim();
+        (!name.is_empty()).then_some(name)
+    }
+
+    pub fn without_cloze_bounds(text: &str) -> String { text.replace([CLOZE_OPEN, CLOZE_CLOSE], "") }
+
+    /// Le texte sans ses lignes d'en-tête.
+    pub fn body(text: &str) -> &str {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
+            if !is_header(line) { break }
+            rest = after;
+        }
+        rest
+    }
+
+    /// Une page par carte ; une carte trop longue se découpe comme un texte.
+    pub fn pages(text: &str, o: &ExtractOptions) -> Extraction {
+        let mut pager = Pager::new(&o.limits, DocMeta::default());
+        for segment in body(text).split(PAGE_BREAK) {
+            let kept: Vec<&str> = segment.split('\n').filter(|l| image_name(l).is_none())
+                .map(|l| if l.trim() == FIELD_LINE { "" } else { l }).collect();
+            pager.section(without_cloze_bounds(&kept.join("\n")), true);
+        }
+        pager.finish()
+    }
+}
+
 pub const DOCUMENTS: &[&str] = &["txt", "md", "markdown", "mkd", "mdx", "csv", "tsv", "tex", "json", "log"];
 pub const SOURCES: &[&str] = &[
     "js", "mjs", "cjs", "jsx", "ts", "tsx", "vue", "svelte", "java", "kt", "kts", "scala", "groovy", "gradle",
@@ -29,6 +88,7 @@ fn finish(text: String, headings: &[Heading], more: bool, o: &ExtractOptions) ->
 
 pub fn read_document(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let (mut text, more) = load(path, o)?;
+    if copied::is_copied(&text) { return Ok(copied::pages(&text, o)) }
     let run = decode::longest_run(&text);
     // Un export JSON compacté est une syntaxe, pas un vidage de données.
     if run >= MAX_RUN && !(text.len() <= JSON_PROBE && serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok()) {
@@ -131,6 +191,18 @@ mod tests {
         let chapters = |name, text: &str| read(name, text.as_bytes()).unwrap().meta.chapters.into_iter().map(|c| (c.level, c.title)).collect::<Vec<_>>();
         assert_eq!(chapters("a.md", "# Un #\n```sh\n# non\n```\n## Deux ﬁn\n#non\n"), [(1, "Un".into()), (2, "Deux fin".into())]);
         assert_eq!(chapters("a.tex", "\\section{L'\\emph{eau}}\n\\subsection*{Sel} \\sectionmark{x} \\section{ouvert"), [(1, "L'\\emph{eau}".into()), (2, "Sel".into())]);
+    }
+    #[test]
+    fn une_carte_par_page() {
+        let deck = "<!-- fouine-source: anki -->\nL'\u{E000}éthanol\u{E001} bout\n\u{C}Nom du groupe ?\n<!-- fouine-field -->\nhydroxyle\n<!-- fouine-image: oh.png -->\n\u{C}<!-- fouine-image: seule.png -->\n";
+        let out = read("Organique.md", deck.as_bytes()).unwrap();
+        assert_eq!(out.page_count, 3);
+        assert_eq!(out.pages.iter().map(|p| (p.page, p.text.as_str())).collect::<Vec<_>>(),
+                   [(1, "L'éthanol bout\n"), (2, "Nom du groupe ?\n\nhydroxyle\n")]);
+        let note = read("n.md", b"<!-- fouine-source: bear -->\n<!-- fouine-open: bear://x -->\n# Titre\n\ncorps\n").unwrap();
+        assert_eq!(note.pages[0].text, "# Titre\n\ncorps\n");
+        // Ailleurs qu'en tête, ce n'est qu'un commentaire.
+        assert!(read("a.md", b"texte\n<!-- fouine-source: anki -->\n").unwrap().pages[0].text.contains("fouine-source"));
     }
     #[test]
     fn source_minifiee() {

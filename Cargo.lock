@@ -913,9 +913,11 @@ dependencies = [
  "fouine-core",
  "fouine-crawl",
  "fouine-daemon",
+ "fouine-engine",
  "fouine-extract",
  "fouine-index",
  "fouine-names",
+ "jiff",
  "pdfium-render",
  "rune",
  "rune-kit-core",
@@ -936,6 +938,7 @@ dependencies = [
  "fouine-engine",
  "fouine-extract",
  "fouine-index",
+ "fouine-mcp",
  "fouine-names",
  "jiff",
  "rustix",
@@ -976,9 +979,11 @@ version = "2.0.0-dev"
 dependencies = [
  "fouine-core",
  "fouine-crawl",
+ "fouine-engine",
  "fouine-extract",
  "fouine-index",
  "fouine-names",
+ "jiff",
  "libc",
  "rustix",
  "serde",
@@ -1029,11 +1034,29 @@ dependencies = [
 name = "fouine-index"
 version = "2.0.0-dev"
 dependencies = [
+ "flate2",
  "fouine-core",
  "fouine-crawl",
  "fouine-engine",
  "fouine-extract",
+ "regex",
  "rusqlite",
+ "serde_json",
+ "tempfile",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "fouine-mcp"
+version = "2.0.0-dev"
+dependencies = [
+ "fouine-core",
+ "fouine-daemon",
+ "jiff",
+ "rustix",
+ "serde_json",
+ "sha2",
+ "signal-hook",
  "tempfile",
 ]
 

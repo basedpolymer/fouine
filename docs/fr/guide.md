@@ -1,0 +1,77 @@
+# Le guide de Fouine
+
+Fouine lit les documents des dossiers que tu choisis, puis y retrouve n’importe quel mot, à la page.
+Tout reste sur cet ordinateur, et aucun de tes fichiers n’est modifié.
+
+## Premier lancement
+
+Coche les dossiers que Fouine doit lire, choisis-en un autre, ou dépose des dossiers sur la fenêtre. Ce
+qui est caché, les caches, les dépendances de projets, les clés et les mots de passe ne sont jamais lus,
+même dans un dossier choisi.
+
+## Chercher
+
+Tape quelques mots dans le champ du haut. La liste de gauche donne les documents et la page de chaque
+passage ; la page elle-même s’ouvre à droite, les mots surlignés.
+
+| Touche | Ce qu’elle fait |
+|---|---|
+| ↑ ↓ | document précédent ou suivant |
+| Entrée | passage suivant dans la page |
+| Ctrl D | garder la page dans le carnet |
+| Ctrl B | montrer le carnet |
+| Échap | effacer la recherche |
+| Ctrl , | réglages |
+| Ctrl W | fermer la fenêtre |
+| Ctrl Q | quitter Fouine |
+| F1 | ce guide |
+
+Dépose sur la fenêtre un dossier que Fouine lit déjà : la recherche s’y restreint. Un dossier qu’il ne
+lit pas : Fouine demande avant de le lire.
+
+## L’index
+
+La ligne du bas ne parle que s’il y a quelque chose à dire : l’index se met à jour (avec une barre et
+Arrêter), ou quelque chose t’attend, comme un dossier sur un disque débranché. Un clic ouvre l’onglet
+Index des réglages, qui dit ce que fait Fouine et ce que contient l’index.
+
+**Mise à jour automatique.** Cochée, un petit service (`fouined`, lancé avec ta session) suit tes
+dossiers même quand Fouine est fermé, en dernière priorité. Décochée, l’index se met à jour quand tu le
+demandes, ou à chaque ouverture de Fouine si tu le choisis dans Général.
+
+## Dossiers
+
+L’onglet Dossiers liste ce que Fouine lit. Pour chaque dossier : le montrer dans le gestionnaire de
+fichiers, le retirer (tes fichiers restent où ils sont), lire d’abord ses pages scannées, et dire quoi
+sauter : un nom de fichier, un genre de fichier (`*.log`) ou un dossier (`Archives/`). Un fichier
+`.fouineignore` posé dans un dossier est suivi lui aussi.
+
+## Lecture
+
+Les images, les fichiers son et vidéo, et ce qui s’y dit, se lisent si tu le veux. Les pages scannées et
+la parole demandent un modèle de reconnaissance : installe-le depuis l’onglet Lecture, une fois ; il se
+télécharge chez son éditeur et son empreinte est vérifiée. Rien d’autre ne passe jamais par le réseau.
+
+## Zone de notification et recherche rapide
+
+Avec **Garder Fouine dans la zone de notification**, une petite icône dit ce que fait l’index et permet
+de chercher ou d’ouvrir Fouine ; fermer la fenêtre ne fait alors que la cacher. Pour chercher de
+n’importe où, lie une touche de ton bureau à la commande `fouine-app --quick` : une petite fenêtre
+s’ouvre, et Entrée ouvre Fouine sur tous les résultats.
+
+## Liens et commande
+
+Un lien `fouine://open?path=/a/b.pdf&page=3` ouvre un document à sa page ; `fouine://search?q=mots`
+lance une recherche. La commande `fouine` fait tout depuis un terminal : `fouine search`,
+`fouine status`, `fouine doctor`, `fouine help`.
+
+## Ton assistant d’IA
+
+L’onglet Assistant donne une demande à coller à ton assistant (Claude, Codex…) : elle installe le
+serveur MCP de Fouine, qui ne fait que lire. Il ne modifie jamais l’index et ne livre jamais tes
+fichiers.
+
+## Quand quelque chose cloche
+
+`fouine-app --self-test` vérifie, dans un terminal, que l’index s’ouvre, qu’une recherche répond et que
+chaque programme dont Fouine a besoin est là. `fouine doctor` en dit plus sur les dossiers et l’index.

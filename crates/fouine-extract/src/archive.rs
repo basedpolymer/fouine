@@ -4,10 +4,10 @@ use fouine_core::{FouineError, Result};
 use std::{collections::HashMap, fs::File, io::{BufReader, Read}, path::{Path, PathBuf}};
 
 /// Total décompressé pour UN document : une archive piégée gonfle mille fois.
-const MAX_BYTES: u64 = 128 << 20;
-const MAX_ENTRIES: usize = 100_000;
+pub const MAX_BYTES: u64 = 128 << 20;
+pub const MAX_ENTRIES: usize = 100_000;
 
-pub struct Archive { inner: Inner, left: u64, names: Vec<String> }
+pub struct Archive { inner: Inner, left: u64, cap: u64, names: Vec<String>, file: String }
 
 enum Inner {
     Zip(Box<zip::ZipArchive<BufReader<File>>>, HashMap<String, usize>),
@@ -15,21 +15,28 @@ enum Inner {
     Other(PathBuf),
 }
 
-fn bad(e: impl std::fmt::Display) -> FouineError { FouineError::Extraction(format!("unreadable archive: {e}")) }
+/// La liste de `bsdtar` : des noms, pas du contenu, mais une archive piégée en aligne des millions.
+pub const MAX_LISTING: usize = 16 << 20;
 
 impl Archive {
-    pub fn open(path: &Path) -> Result<Self> {
-        let mut file = File::open(path).map_err(io_error)?;
+    pub fn open(path: &Path) -> Result<Self> { Self::open_with(path, MAX_ENTRIES, MAX_LISTING) }
+
+    /// Les plafonds du Swift (`Bsdtar.list`) : au-delà, l'archive est refusée.
+    pub fn open_with(path: &Path, max_entries: usize, max_listing: usize) -> Result<Self> {
+        let file = tool::name(path);
+        let bad = |e: &dyn std::fmt::Display| FouineError::Extraction(format!("unreadable archive ({file}): {e}"));
+        let refused = |n: usize| FouineError::Extraction(format!("archive refused ({file}): {n} entries listed, cap {max_entries}"));
+        let mut handle = File::open(path).map_err(io_error)?;
         let mut head = [0; 4];
-        let is_zip = file.read_exact(&mut head).is_ok() && head.starts_with(b"PK");
+        let is_zip = handle.read_exact(&mut head).is_ok() && head.starts_with(b"PK");
         if !is_zip {
-            let list = tool::run("bsdtar", [std::ffi::OsStr::new("-tf"), path.as_os_str()], 16 << 20)?;
+            let list = tool::run("bsdtar", &file, [std::ffi::OsStr::new("-tf"), path.as_os_str(), "--".as_ref()], max_listing)?;
             let names: Vec<String> = String::from_utf8_lossy(&list).lines().map(Into::into).collect();
-            if names.len() > MAX_ENTRIES { return Err(bad(format!("{} entries, limit {MAX_ENTRIES}", names.len()))); }
-            return Ok(Self { inner: Inner::Other(path.into()), left: MAX_BYTES, names });
+            if names.len() > max_entries { return Err(refused(names.len())); }
+            return Ok(Self { inner: Inner::Other(path.into()), left: MAX_BYTES, cap: MAX_BYTES, names, file });
         }
-        let zip = zip::ZipArchive::new(BufReader::new(file)).map_err(bad)?;
-        if zip.len() > MAX_ENTRIES { return Err(bad(format!("{} entries, limit {MAX_ENTRIES}", zip.len()))); }
+        let zip = zip::ZipArchive::new(BufReader::new(handle)).map_err(|e| bad(&e))?;
+        if zip.len() > max_entries { return Err(refused(zip.len())); }
         let (mut names, mut index) = (Vec::with_capacity(zip.len()), HashMap::new());
         for i in 0..zip.len() {
             let Ok(entry) = zip.by_index_data(i) else { continue };
@@ -39,26 +46,38 @@ impl Archive {
             index.insert(name.clone(), i);
             names.push(name);
         }
-        Ok(Self { inner: Inner::Zip(Box::new(zip), index), left: MAX_BYTES, names })
+        // Ce que `bsdtar -tf` écrirait : le même plafond, que le ZIP soit lu ici ou non.
+        let listing: usize = names.iter().map(|n| n.len() + 1).sum();
+        if listing > max_listing { return Err(FouineError::Extraction(format!("output too large ({file}): the listing went past {} MiB", max_listing >> 20))); }
+        Ok(Self { inner: Inner::Zip(Box::new(zip), index), left: MAX_BYTES, cap: MAX_BYTES, names, file })
     }
 
     pub fn names(&self) -> &[String] { &self.names }
+
+    /// Un autre plafond de décompression que celui d'un document.
+    #[cfg(test)]
+    pub fn with_budget(mut self, bytes: u64) -> Self { (self.left, self.cap) = (bytes, bytes); self }
     pub fn has(&self, name: &str) -> bool { self.names.iter().any(|n| n == name) }
 
     pub fn read(&mut self, name: &str) -> Result<Vec<u8>> {
+        let file = &self.file;
+        let cap = self.cap;
+        let too_large = |mib: u64| FouineError::Extraction(format!("uncompressed entry too large ({file}): {mib} MiB to read, cap {} MiB", cap >> 20));
         let mut out = Vec::new();
         match &mut self.inner {
             Inner::Zip(zip, index) => {
-                let at = *index.get(name).ok_or_else(|| bad(format!("no {name}")))?;
-                let entry = zip.by_index(at).map_err(bad)?;
-                entry.take(self.left + 1).read_to_end(&mut out).map_err(bad)?;
+                let at = *index.get(name).ok_or_else(|| FouineError::Extraction(format!("unreadable archive ({file}): {name}: Not found in archive")))?;
+                let entry = zip.by_index(at).map_err(|e| FouineError::Extraction(format!("unreadable archive ({file}!{name}): {e}")))?;
+                // La taille annoncée d'abord ; elle peut mentir, la lecture reste plafonnée.
+                if entry.size() > self.left { return Err(too_large(entry.size() >> 20)); }
+                entry.take(self.left + 1).read_to_end(&mut out).map_err(|e| FouineError::Extraction(format!("unreadable archive ({file}!{name}): {e}")))?;
             }
             Inner::Other(path) => {
                 let literal: String = name.chars().flat_map(|c| "*?[]\\".contains(c).then_some('\\').into_iter().chain([c])).collect();
-                out = tool::run("bsdtar", [std::ffi::OsStr::new("-xOf"), path.as_os_str(), "--".as_ref(), literal.as_ref()], self.left as usize)?;
+                out = tool::run("bsdtar", &format!("{file}!{name}"), [std::ffi::OsStr::new("-xOf"), path.as_os_str(), "--".as_ref(), literal.as_ref()], self.left as usize)?;
             }
         }
-        if out.len() as u64 > self.left { return Err(bad(format!("more than {} MiB once decompressed", MAX_BYTES >> 20))); }
+        if out.len() as u64 > self.left { return Err(too_large(out.len() as u64 >> 20)); }
         self.left -= out.len() as u64;
         Ok(out)
     }

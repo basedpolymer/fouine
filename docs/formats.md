@@ -6,8 +6,10 @@ carries no text, Fouine reads it from the image with Apple's text recognition.
 Your files are never modified.
 
 Three families have their own checkbox in Settings, ticked by default: images,
-audio and video, and the transcription of what is said in recordings. One
-format needs a tool that macOS does not include: DjVu.
+audio and video, and the transcription of what is said in recordings. On Linux,
+audio and video need `ffmpeg` (with `ffprobe`) from the distribution; the old
+binary archives (`.cbr`, `.cb7`) need `bsdtar` (libarchive). Nothing else is
+required.
 
 - [Documents and office files](#documents-and-office-files)
 - [Books, comics and scans](#books-comics-and-scans)
@@ -39,7 +41,7 @@ format needs a tool that macOS does not include: DjVu.
 |---|---|
 | `.epub` | the text of every chapter, split into pages. |
 | `.cbz`, `.cbr` | one page per image in the archive, each read by text recognition. |
-| `.djvu` | one page per page of the document. It needs djvulibre: `brew install djvulibre`, then index again. Without it, the file is skipped, with a reason. |
+| `.djvu` | one page per page of the document, from its text layer, read by Fouine itself. A DjVu without a text layer is listed as unreadable. |
 
 Scanned PDFs belong here in practice. A PDF whose pages are photographs of paper
 has no text layer, so every page goes to text recognition. Spotlight finds
@@ -82,12 +84,13 @@ in the run. A compacted JSON file is indexed too: its single long line is syntax
 rather than a dump, and anything that parses as JSON is indexed whatever its
 line lengths, up to 4 MB. Above that size, it counts as a dump.
 
-Your Apple Notes and Bear notes join this family when you tick them in Settings ▸
-Folders ▸ Applications. Fouine copies their text into a folder of its own and
+On a Mac, your Apple Notes and Bear notes join this family when you tick them in Settings ▸
+Folders ▸ Applications (`fouine sources enable notes|bear`); they do not exist elsewhere. Fouine copies their text into a folder of its own and
 indexes the copy. Your notes are never modified, and nothing leaves the Mac.
 Notes locked with a password are skipped.
 
-Your Anki flashcards join it the same way. Each deck becomes one document and
+Your Anki flashcards join it the same way (`fouine sources enable anki`), on
+Linux as on a Mac, Flatpak included. Each deck becomes one document and
 each card one page of it, so a result points at the card, and decks nested
 inside other decks become folders. Fouine copies the text of every field, with
 cloze deletions shown as their answer. The pictures of a card appear in the
@@ -144,9 +147,9 @@ skipped with a message that names what is missing. One page is ten minutes of
 recording, each paragraph headed by its `[mm:ss]` timestamp. A limit (120
 minutes by default) caps the effort; beyond it, only the tags are indexed.
 
-The `.mkv`, `.avi`, `.wmv`, `.webm` and `.ogg` containers go through ffmpeg when
-it is installed (Homebrew or MacPorts). Without it, those files are skipped with
-`ffmpeg is missing`, and the next pass picks them up as soon as the tool is
+On Linux every container goes through `ffprobe` and `ffmpeg`. Without them,
+those files are skipped with `ffprobe is missing`, and the next pass picks them
+up as soon as the tool is
 there.
 
 ## What Fouine will not read
@@ -164,6 +167,18 @@ there.
 Every document Fouine could not read is listed, with the reason, in the
 **Documents Fouine could not read** window, in `fouine status --unreadable` and
 in `fouine list --state failed --state skipped`.
+
+## Files that are not on the disk
+
+A file whose content is still in the cloud is never opened: opening it would
+download it. Two cases are recognised. A file that has a size but no data on
+the disk, as a synchronisation client leaves it before the download, is listed
+as `not downloaded (no data on the disk yet) — it will be indexed once present`,
+and is read at the first pass after its content arrives. A folder on a cloud
+mounted on demand (rclone, onedriver, the Google Drive of GNOME…) is listed file
+by file as `online only (<service>)`: keep a local copy (`rclone sync`, a
+synchronised folder) to index it. A network share (NFS, SMB, SSH) is read like
+a disk. A document already indexed keeps its text in both cases.
 
 ## Excluding a folder or a file type: `.fouineignore`
 

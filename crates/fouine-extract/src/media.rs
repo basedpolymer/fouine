@@ -42,7 +42,7 @@ pub fn sound(path: &Path, start: u32, seconds: u32) -> Result<Vec<u8>> {
     let before = ["-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-ss", &start, "-t", &length, "-i"];
     let after = ["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"];
     let args = before.iter().map(OsStr::new).chain([path.as_os_str()]).chain(after.iter().map(OsStr::new));
-    let mut pcm = tool::run("ffmpeg", args, (seconds as usize + 1) * 64_000)?;
+    let mut pcm = tool::run("ffmpeg", &tool::name(path), args, (seconds as usize + 1) * 64_000)?;
     pcm.truncate(pcm.len() / 4 * 4);
     Ok(pcm)
 }
@@ -52,7 +52,7 @@ fn seconds(v: &Value) -> Option<f64> { v.as_str().and_then(|s| s.parse().ok()) }
 fn ffprobe(path: &Path) -> Result<Value> {
     // Une liste de lecture déguisée ne doit rien aller chercher ailleurs que sur le disque.
     let args = ["-v", "error", "-protocol_whitelist", "file", "-show_format", "-show_streams", "-show_chapters", "-print_format", "json", "-i"];
-    let json = tool::run("ffprobe", args.iter().map(OsStr::new).chain([path.as_os_str()]), 8 << 20)?;
+    let json = tool::run("ffprobe", &tool::name(path), args.iter().map(OsStr::new).chain([path.as_os_str()]), 8 << 20)?;
     let root: Value = serde_json::from_slice(&json).map_err(|_| FouineError::Extraction("unreadable media".into()))?;
     if root["format"].is_null() { return Err(FouineError::Extraction("unreadable media".into())); }
     Ok(root)

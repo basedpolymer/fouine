@@ -4,6 +4,7 @@ mod daemon;
 mod index;
 mod licenses;
 mod maintain;
+mod mcp;
 mod models;
 mod ocr;
 mod names;
@@ -11,6 +12,7 @@ mod open;
 mod out;
 mod roots;
 mod search;
+mod sources;
 mod status;
 mod why;
 
@@ -40,6 +42,8 @@ enum Command {
     Ocr(ocr::OcrArgs),
     /// The recognition models: list, install, remove
     Models(models::ModelsArgs),
+    /// Index the flashcards of Anki, and the notes of Apple Notes and Bear on a Mac
+    Sources(sources::SourcesArgs),
     /// Search the index
     Search(Box<search::SearchArgs>),
     /// Find any file of this computer by its name
@@ -66,6 +70,8 @@ enum Command {
     Maintain(maintain::MaintainArgs),
     /// The licence of Fouine and of the components it ships
     Licenses(licenses::LicensesArgs),
+    /// Serve the index to an MCP client (Claude, Cursor, Codex, Antigravity…)
+    Mcp(mcp::McpArgs),
     /// Print the completion script of a shell
     Completions { shell: clap_complete::Shell },
 }
@@ -88,6 +94,7 @@ fn main() {
         Command::Index(a) => index::index(a),
         Command::Ocr(a) => ocr::ocr(a),
         Command::Models(a) => models::models(a),
+        Command::Sources(a) => sources::sources(a),
         Command::Search(a) => search::search(*a),
         Command::Names(a) => names::names(a),
         Command::Open(a) => open::open(a),
@@ -101,6 +108,7 @@ fn main() {
         Command::Backup(a) => maintain::backup(a),
         Command::Maintain(a) => maintain::maintain(a),
         Command::Licenses(a) => licenses::licenses(a),
+        Command::Mcp(a) => mcp::mcp(a),
         Command::Completions { shell } => {
             let mut script = vec![];
             clap_complete::generate(shell, &mut Cli::command(), "fouine", &mut script);
