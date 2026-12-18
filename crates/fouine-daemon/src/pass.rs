@@ -206,7 +206,7 @@ impl Memory {
                 d.update(|s| s.done = before.done + counters.done);
                 told.write(d, false);
             }
-            Event::Consolidating => {}
+            _ => {}
         })?;
         for r in &roots {
             let Some(new) = crawled.remove(&r.label) else { continue };
