@@ -61,6 +61,8 @@ pub fn config(a: ConfigArgs) -> Result<()> {
         }
         ConfigCommand::Set { key, value } => {
             let spec = settings::spec(&key)?;
+            let mut value = value;
+            if spec == &settings::OCR_LANGUAGES { value = languages(&value)?; }
             let normal = spec.normalize(&value)?;
             let store = open_writer()?;
             if spec.kind == Kind::Ids { refuse_unknown_roots(&store, &normal)?; }
@@ -88,6 +90,18 @@ pub fn config(a: ConfigArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Une langue qui n'en est pas une serait ignorée des jours plus tard, sans un mot : refusée ici, et
+/// écrite sous sa forme canonique (« fr-fr » devient « fr-FR »).
+fn languages(asked: &str) -> Result<String> {
+    let tags: Vec<&str> = asked.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
+    let unknown: Vec<&str> = tags.iter().copied().filter(|t| fouine_engine::canonical_language(t).is_none()).collect();
+    if !unknown.is_empty() {
+        return usage(format!("recognition language(s) unknown: {} — expected ISO 639-1 codes such as fr-FR, en-US, de or es (nothing was written)",
+                             unknown.join(", ")));
+    }
+    Ok(tags.iter().filter_map(|t| fouine_engine::canonical_language(t)).collect::<Vec<_>>().join(","))
 }
 
 fn refuse_unknown_roots(store: &Store, ids: &str) -> Result<()> {

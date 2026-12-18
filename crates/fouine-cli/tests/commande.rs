@@ -148,12 +148,15 @@ fn fautes_d_usage_et_codes() {
         (&["list", "--folder", "X"], "folders in this index: D"), (&["list", "--limit", "501"], "500"), (&["read", "1", "9"], "it has 1 page"),
         (&["read", "99", "1"], "no document 99"), (&["read", "1", "1", "--context", "3"], "0..=2"), (&["config", "set", "x", "1"], "Valid keys"),
         (&["config", "set", "extract.images", "peut-être"], "not a boolean"), (&["config", "set", "roots.pinned", "9"], "nothing was written"),
+        (&["config", "set", "ocr.languages", "fr-FR,zz-ZZ"], "unknown: zz-ZZ"),
         (&["root", "ignore", "add", "D", "!a"], "negation"), (&["root", "ignore", "remove", "D", "*.md"], "does not skip"),
         (&["extract", "--only", "absent.pdf"], "no indexed document"), (&["why", "absent"], "No such file"), (&["nimporte"], "unrecognized"),
     ] {
         let (code, why) = b.refused(args);
         assert!(code == 64 && why.contains(say), "{args:?}: {code} {why}");
     }
+    assert_eq!(b.ok(&["config", "get", "ocr.languages"]), "fr-FR,en-US\n", "rien n'a été écrit");
+    assert_eq!(b.ok(&["config", "set", "ocr.languages", "de-de, fr_fr"]), "ocr.languages = de-DE,fr-FR\n");
     assert_eq!(b.refused(&["root", "remove", "X"]).0, 5);
     assert_eq!(b.ok(&["--version"]), format!("{}\n", env!("CARGO_PKG_VERSION")));
     assert_eq!(b.ok(&["search", "--version"]), b.ok(&["--version"]));
