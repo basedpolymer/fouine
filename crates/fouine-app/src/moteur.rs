@@ -26,6 +26,8 @@ pub struct Doc {
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
     /// Pourquoi la page ouverte est dans la liste.
     pub pourquoi: Option<String>,
+    /// Pas encore lu, ou pourquoi Fouine n'a pas pu le lire.
+    pub illisible: Option<String>,
 }
 impl Doc {
     pub fn lieu(&self, page: u32) -> String {
@@ -262,6 +264,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), chemin, n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, pourquoi: pourquoi(s, o, page)?,
+        illisible: crate::resultats::etat(d.state, d.err.as_deref()),
     }, page))
 }
 /// Sur le texte entier de la page : sur un extrait, l'absence d'un mot ne prouverait rien.

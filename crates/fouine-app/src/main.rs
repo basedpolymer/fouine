@@ -4,6 +4,7 @@ mod code;
 mod dossiers;
 mod etat;
 mod export;
+mod illisibles;
 mod lecture;
 mod markdown;
 mod liste;

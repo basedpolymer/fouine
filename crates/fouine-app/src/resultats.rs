@@ -4,7 +4,7 @@ use crate::moteur::titre;
 use crate::surligne::extrait;
 use crate::export::{Ligne, extrait_brut};
 use fouine_core::query::{dates, parser, place};
-use fouine_core::{DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, FuzzyMode, PageSource, SearchQuery, Store, cite, volumes::Mounts};
+use fouine_core::{DocState, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, FuzzyMode, PageSource, SearchQuery, Store, cite, volumes::Mounts};
 use fouine_core::deeplink::DeepLink;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -112,9 +112,21 @@ impl Portee {
     }
 }
 
+/// L'ordre de « tous les documents », quand rien n'est cherché. Pas de pertinence ici, et c'est le
+/// nom qu'on parcourt : trier par chemin garde ensemble les documents d'un dossier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Parcours { #[default] Recents, Nom, Pages }
+impl Parcours {
+    pub const TOUS: [Self; 3] = [Self::Recents, Self::Nom, Self::Pages];
+    pub fn nom(self) -> &'static str { match self { Self::Recents => "Récents", Self::Nom => "Nom", Self::Pages => "Pages" } }
+    pub fn ordre(self) -> DocumentOrder { match self { Self::Recents => DocumentOrder::Recent, Self::Nom => DocumentOrder::Path, Self::Pages => DocumentOrder::Pages } }
+}
+
 #[derive(Debug, Clone)]
 pub struct Demande {
     pub texte: String, pub filtres: Vec<Filtre>, pub portee: Vec<i64>, pub fautes: FuzzyMode,
+    /// Sans mots : l'ordre des documents, et s'il ne faut que ceux que Fouine n'a pas pu lire.
+    pub parcours: Parcours, pub illisibles: bool,
     pub depart: usize, pub limite: usize, pub generation: u64,
     /// Les mêmes mots, l'index a grandi : rien ne doit bouger sous les yeux.
     pub suite: bool,
@@ -134,6 +146,8 @@ pub struct InfoDoc {
     pub n_pages: i64, pub absolu: Option<PathBuf>,
     /// Les copies identiques, repliées sous ce document.
     pub copies: Vec<String>,
+    /// Pas encore lu, ou pourquoi il ne l'a pas été.
+    pub etat: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -147,6 +161,8 @@ pub struct Tranche {
     pub vide: bool, pub facettes: Vec<(Genre, Vec<(String, i64)>)>,
     /// L'erreur vient de l'ouverture de l'index, pas de la requête.
     pub panne: bool,
+    /// Documents que Fouine n'a pas pu lire, dans tout l'index.
+    pub illisibles: i64,
 }
 
 /// Ce qui arrive après les pages : les valeurs des filtres et les pages touchées de chaque document.
@@ -161,6 +177,7 @@ pub type Facette = (Genre, Vec<(String, i64)>, usize);
 pub struct Groupe {
     pub doc: i64, pub titre: String, pub ext: String, pub page: u32, pub lieu: String, pub extrait: String, pub marques: Vec<Range<usize>>,
     pub distance: u32, pub chargees: i64, pub touchees: Option<i64>, pub copies: Vec<String>, pub n_pages: i64, pub source: PageSource,
+    pub etat: Option<String>,
 }
 
 /// La liste telle que la fenêtre la tient : les tranches reçues, et ce qu'on en montre.
@@ -169,7 +186,7 @@ pub struct Reponse {
     pub touches: Vec<Touche>, pub infos: HashMap<i64, InfoDoc>, pub groupes: Vec<Groupe>, pub bruts: usize,
     pub pages: i64, pub docs: i64, pub environ: bool, pub flou: bool, pub quorum: bool, pub ms: f64,
     pub noms: Vec<DocumentListing>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
-    pub vide: bool, pub panne: bool,
+    pub vide: bool, pub panne: bool, pub illisibles: i64,
     /// Valeurs de chaque filtre, et combien il y en a en tout.
     pub facettes: Vec<Facette>,
     pub touchees: HashMap<i64, i64>,
@@ -186,7 +203,7 @@ impl Reponse {
     pub fn de(t: Tranche) -> Self {
         let facettes = t.facettes.into_iter().map(|(g, v)| { let n = v.len(); (g, v.into_iter().take(VALEURS).collect(), n) }).collect();
         Self { touches: t.touches, infos: t.infos, bruts: t.bruts, pages: t.pages, docs: t.docs, environ: t.environ, flou: t.flou,
-               quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne,
+               quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne, illisibles: t.illisibles,
                facettes, ..Default::default() }
     }
     /// La tranche suivante s'ajoute ; une copie déjà repliée sous un document reste repliée.
@@ -199,7 +216,12 @@ impl Reponse {
         self.bruts += t.bruts;
         (self.pages, self.docs, self.environ, self.ms) = (t.pages, t.docs, t.environ, t.ms);
     }
-    pub fn plus(&self) -> bool { !self.vide && self.requete.is_some() && (self.bruts as i64) < self.pages && self.bruts > 0 && self.erreur.is_none() }
+    pub fn plus(&self) -> bool {
+        if self.erreur.is_some() || self.bruts == 0 { return false }
+        if self.vide { (self.bruts as i64) < self.docs } else { self.requete.is_some() && (self.bruts as i64) < self.pages }
+    }
+    /// Ce que « Charger plus » compte : des documents sans mots, des pages avec.
+    pub fn total(&self) -> i64 { if self.vide { self.docs } else { self.pages } }
     pub fn comptes(&mut self, c: Comptes) {
         self.facettes = c.facettes.into_iter().map(|(g, v)| { let n = v.len(); (g, v.into_iter().take(VALEURS).collect(), n) }).collect();
         self.touchees = c.touchees;
@@ -224,10 +246,11 @@ impl Reponse {
             let (n, chargees) = par_doc[&id];
             let (h, i) = (&self.touches[n], &self.infos[&id]);
             Groupe { doc: id, titre: i.titre.clone(), ext: i.ext.clone(), page: h.page, lieu: h.lieu.clone(), extrait: h.extrait.clone(), marques: h.marques.clone(),
-                     distance: h.distance, chargees, touchees: self.touchees.get(&id).copied(), copies: i.copies.clone(), n_pages: i.n_pages, source: h.source }
+                     distance: h.distance, chargees, touchees: self.touchees.get(&id).copied(), copies: i.copies.clone(), n_pages: i.n_pages, source: h.source, etat: i.etat.clone() }
         }).collect();
         let info = |g: &Groupe| &self.infos[&g.doc];
-        match tri {
+        // Sans mots, l'ordre est celui de l'index, choisi à part.
+        match if self.vide { Tri::Pertinence } else { tri } {
             Tri::Pertinence => {}
             Tri::Recents => groupes.sort_by(|a, b| info(b).mtime.total_cmp(&info(a).mtime)),
             Tri::Anciens => groupes.sort_by(|a, b| info(a).mtime.total_cmp(&info(b).mtime)),
@@ -300,7 +323,7 @@ fn requete(d: &Demande, sans: Option<Genre>) -> fouine_core::Result<SearchQuery>
 fn info(d: fouine_core::DocRow, m: &Mounts) -> InfoDoc {
     let r = d.record;
     InfoDoc { titre: titre(&r.rel_path), absolu: m.absolute(&r.vol_uuid, &r.rel_path), ext: r.ext, racine: r.top_folder, mtime: r.mtime, date: r.doc_date,
-              n_pages: r.n_pages, rel: r.rel_path, copies: vec![] }
+              n_pages: r.n_pages, rel: r.rel_path, copies: vec![], etat: None }
 }
 
 /// `None` : une demande plus récente attend, celle-ci ne sert plus.
@@ -354,20 +377,44 @@ pub fn comptes(s: &Store, d: &Demande, faite: &SearchQuery, perimee: &dyn Fn() -
     Ok(Some(Comptes { generation: d.generation, facettes, touchees }))
 }
 
+/// Sans mots : tous les documents que Fouine connaît, lus ou non, par tranches de l'index (son
+/// ordre est total : la suite ne saute ni ne redonne une ligne si l'index grandit entre-temps).
 fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
     let un = |g| d.filtres.iter().find(|f| f.0 == g).map(|f| f.1.clone());
-    let f = DocumentFilter { folder: un(Genre::Dossier), ext: un(Genre::Type), ..Default::default() };
+    let etats = d.illisibles.then(|| vec![DocState::Failed, DocState::Skipped]);
+    let f = DocumentFilter { folder: un(Genre::Dossier), ext: un(Genre::Type), states: etats, ..Default::default() };
     let m = Mounts::now();
     let mut infos = HashMap::new();
-    let touches = s.list_documents(&f, DocumentOrder::Recent, 60, 0)?.into_iter().map(|l| {
-        let lieu = if l.n_pages > 1 { format!("{}, {} pages", l.top_folder, l.n_pages) } else { l.top_folder.clone() };
+    let liste = s.list_documents(&f, d.parcours.ordre(), d.limite, d.depart)?;
+    // Le dossier sous celui qu'on a choisi : le chemin depuis la racine du disque ne dit rien.
+    let racines: Vec<(String, String)> = s.roots()?.into_iter().map(|r| (r.vol_uuid, r.rel_path)).collect();
+    let sous = |l: &DocumentListing| {
+        let dedans = racines.iter().filter(|r| r.0 == l.vol_uuid && (r.1.is_empty() || l.rel_path.starts_with(&format!("{}/", r.1))))
+            .max_by_key(|r| r.1.len()).map_or(l.rel_path.as_str(), |r| l.rel_path[r.1.len()..].trim_start_matches('/'));
+        dedans.rsplit_once('/').map_or(String::new(), |x| x.0.replace('/', " › "))
+    };
+    let bruts = liste.len();
+    let touches = liste.into_iter().map(|l| {
+        let dossier = sous(&l);
+        let lieu = if dossier.is_empty() { l.top_folder.clone() } else { format!("{} › {dossier}", l.top_folder) };
         infos.insert(l.id, InfoDoc { titre: titre(&l.rel_path), absolu: m.absolute(&l.vol_uuid, &l.rel_path), ext: l.ext, racine: l.top_folder, mtime: l.mtime,
-                                     date: l.doc_date, n_pages: l.n_pages, rel: l.rel_path, copies: vec![] });
+                                     date: l.doc_date, n_pages: l.n_pages, rel: l.rel_path, copies: vec![], etat: etat(l.state, l.err.as_deref()) });
         Touche { doc: l.id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu }
     }).collect();
+    let st = s.stats()?;
     let facettes = vec![(Genre::Dossier, s.roots()?.into_iter().map(|r| (r.label, 0)).collect()),
                         (Genre::Type, s.document_extensions(VALEURS)?.into_iter().map(|e| (e, 0)).collect())];
-    Ok(Tranche { generation: d.generation, suite: d.suite, touches, infos, docs: s.stats()?.docs_total, vide: true, facettes, ..Default::default() })
+    Ok(Tranche { generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, docs: s.count_documents(&f)?, vide: true, facettes,
+                 illisibles: st.docs_failed + st.docs_skipped, ..Default::default() })
+}
+
+/// « Pas encore lu » n'est pas un échec ; un échec dit pourquoi.
+pub fn etat(e: DocState, err: Option<&str>) -> Option<String> {
+    match e {
+        DocState::Discovered => Some("Pas encore lu.".into()),
+        DocState::Failed | DocState::Skipped => Some(crate::illisibles::decrit(err)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -376,7 +423,7 @@ mod tests {
     use fouine_core::{DocRecord, DocState, OcrState, PageText};
 
     fn demande(texte: &str) -> Demande {
-        Demande { texte: texte.into(), filtres: vec![], portee: vec![], fautes: FuzzyMode::Auto, depart: 0, limite: TRANCHE, generation: 1, suite: false }
+        Demande { texte: texte.into(), filtres: vec![], portee: vec![], fautes: FuzzyMode::Auto, depart: 0, limite: TRANCHE, generation: 1, suite: false, parcours: Parcours::Recents, illisibles: false }
     }
 
     #[test]
@@ -432,5 +479,43 @@ mod tests {
         let un = cherche(s, &Demande { portee: vec![ids[0]], ..demande("alpha") }, &|| false).unwrap().unwrap();
         assert!(un.touches.iter().all(|h| h.doc == ids[0]));
         assert_eq!(cherche(s, &demande("alpha -encore"), &|| false).unwrap().unwrap().exclus, ["encore"]);
+    }
+
+    #[test]
+    fn tous_les_documents_par_tranches_lus_ou_non() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = &Store::open(&dir.path().join("fouine.db")).unwrap();
+        let docs = [("Livres", "physique.pdf", 5, DocState::Extracted, None), ("Livres", "chimie-IP2022.pdf", 9, DocState::Extracted, None),
+                    ("Notes", "IP2022-notes.txt", 1, DocState::Extracted, None), ("Notes", "casse.pdf", 0, DocState::Skipped, Some("password-protected PDF")),
+                    ("Notes", "neuf.txt", 0, DocState::Discovered, None)];
+        for (i, (racine, nom, n, etat, err)) in docs.into_iter().enumerate() {
+            let ext = nom.rsplit('.').next().unwrap().into();
+            s.upsert_doc(&DocRecord { vol_uuid: "ESSAI".into(), rel_path: format!("{racine}/{nom}"), ext, top_folder: racine.into(), size: 10, mtime: 1e6 * (i as f64 + 1.),
+                                      n_pages: n, state: etat, ocr_state: OcrState::NotNeeded, lang: None, err: err.map(Into::into), inode: 0, doc_date: None }).unwrap();
+        }
+        let noms = |t: &Tranche| t.touches.iter().map(|h| t.infos[&h.doc].rel.rsplit('/').next().unwrap().to_owned()).collect::<Vec<_>>();
+        // Tout, le plus récent d'abord, illisibles compris : ils portent leur raison.
+        let t = cherche(s, &demande(""), &|| false).unwrap().unwrap();
+        assert_eq!((t.docs, t.illisibles, t.vide), (5, 1, true));
+        assert_eq!(noms(&t)[0], "neuf.txt");
+        let etats: Vec<Option<String>> = t.touches.iter().map(|h| t.infos[&h.doc].etat.clone()).collect();
+        assert_eq!(etats[0].as_deref(), Some("Pas encore lu."));
+        assert_eq!(etats[1].as_deref(), Some("Protégé par un mot de passe."));
+        assert!(etats[2..].iter().all(Option::is_none));
+        // Par tranches : la suite ne redonne aucune ligne, le total reste celui du filtre.
+        let d = Demande { limite: 2, parcours: Parcours::Nom, ..demande("") };
+        let mut r = Reponse::de(cherche(s, &d, &|| false).unwrap().unwrap());
+        while r.plus() { r.ajoute(cherche(s, &Demande { depart: r.bruts, ..d.clone() }, &|| false).unwrap().unwrap()); }
+        r.regroupe(&[], Tri::Recents);
+        let vus: Vec<String> = r.groupes.iter().map(|g| r.infos[&g.doc].rel.clone()).collect();
+        assert_eq!(vus, ["Livres/chimie-IP2022.pdf", "Livres/physique.pdf", "Notes/IP2022-notes.txt", "Notes/casse.pdf", "Notes/neuf.txt"], "l'ordre de l'index, pas le tri des résultats");
+        // Les filtres de dossier et de type réduisent la liste et le compte.
+        let t = cherche(s, &Demande { filtres: vec![(Genre::Dossier, "Notes".into()), (Genre::Type, "pdf".into())], ..demande("") }, &|| false).unwrap().unwrap();
+        assert_eq!((t.docs, noms(&t)), (1, vec!["casse.pdf".to_owned()]));
+        let t = cherche(s, &Demande { parcours: Parcours::Pages, ..demande("") }, &|| false).unwrap().unwrap();
+        assert_eq!(noms(&t)[0], "chimie-IP2022.pdf");
+        // Les illisibles seuls.
+        let t = cherche(s, &Demande { illisibles: true, ..demande("") }, &|| false).unwrap().unwrap();
+        assert_eq!((t.docs, noms(&t)), (1, vec!["casse.pdf".to_owned()]));
     }
 }

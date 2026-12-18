@@ -4,7 +4,7 @@ use crate::aide::{self, Comptes, Geste};
 use crate::etat::{Etat, Panneau};
 use crate::moteur::Carnet;
 use crate::recherche::Colonne;
-use crate::resultats::{DEPUIS, Genre, Groupe, Portee, SCANS, Tri, VALEURS};
+use crate::resultats::{DEPUIS, Genre, Groupe, Parcours, Portee, SCANS, Tri, VALEURS};
 use crate::theme::{self, Theme};
 use crate::vue::{bouton, defilant, lien, marques, message, milliers, mot};
 use fouine_core::{FuzzyMode, PageSource, cite};
@@ -68,7 +68,7 @@ pub fn gauche(s: &Etat, t: &Theme, l: f32) -> El {
             .on_press(move |s: &mut Etat| s.rech.colonne = c)
     };
     let r = &s.rech.reponse;
-    let nom = if r.vide { "Récents".into() } else if r.erreur.is_some() { "Résultats".into() } else { format!("Résultats {}", milliers(r.groupes.len() as i64)) };
+    let nom = if r.vide && r.erreur.is_none() { format!("{} {}", if s.rech.illisibles { "Illisibles" } else { "Documents" }, milliers(r.docs)) } else if r.vide { "Documents".into() } else if r.erreur.is_some() { "Résultats".into() } else { format!("Résultats {}", milliers(r.groupes.len() as i64)) };
     let corps = if s.rech.colonne == Colonne::Carnet { carnet(s, t) } else { resultats(s, t) };
     col().key("gauche").w(l).h_full().fill(t.panneau).border_sides([0., 1., 0., 0.], t.trait_)
         .child(row().role("tablist").px(18.).pt(12.).gap(18.).child(onglet("o-res", nom, Colonne::Resultats)).child(onglet("o-car", format!("Carnet {}", s.rech.passages.len()), Colonne::Carnet)))
@@ -107,9 +107,11 @@ fn resultats(s: &Etat, t: &Theme) -> El {
     if rien && s.reg.avancement.is_some() {
         return message(t, "Rien encore.", "Fouine lit tes documents, les plus petits d’abord. La liste se remplit au fur et à mesure.", None)
     }
+    if rien && r.vide && rech.illisibles { return col().w_full().grow(1.).child(parcours(s, t)).child(message(t, "Aucun document illisible.", "Fouine a lu tout ce qu’il a trouvé dans tes dossiers.", None)) }
     if rien && r.vide { return message(t, "Aucun document.", "Les dossiers choisis n’en contiennent pas que Fouine sache lire.", None) }
     if rien && r.requete.is_some() { return vide(s, t) }
     let mut rangs = col().w_full();
+    if r.vide { rangs = rangs.child(parcours(s, t)); }
     if !r.vide && !r.groupes.is_empty() {
         let tri = format!("Trier : {}", rech.tri.court());
         rangs = rangs.child(row().key("commandes").w_full().px(10.).pb(8.).gap(14.).flex_wrap()
@@ -136,7 +138,7 @@ fn resultats(s: &Etat, t: &Theme) -> El {
         let auto = r.auto;
         let suite = IntersectionSpec::new().root("liste").root_margin([0., 0., 300., 0.]);
         rangs = rangs.child(row().key("plus").w_full().py(8.).justify_center()
-            .child(bouton("charger", &format!("Charger plus ({} / {})", milliers(r.bruts as i64), milliers(r.pages)), t).on_press(|s: &mut Etat| s.charge_plus()))
+            .child(bouton("charger", &format!("Charger plus ({} / {})", milliers(r.bruts as i64), milliers(r.total())), t).on_press(|s: &mut Etat| s.charge_plus()))
             .on_intersection(suite, move |s: &mut Etat, e, _| if e.is_intersecting && auto { s.charge_plus() }));
         if !auto && rech.filtres.iter().any(|f| f.0.affichage()) {
             rangs = rangs.child(note("masque", "Le filtre d’affichage masque les dernières pages chargées : la suite se charge à la demande.".into(), t));
@@ -152,6 +154,26 @@ fn resultats(s: &Etat, t: &Theme) -> El {
             }));
     }
     defilant("liste", t, rangs)
+}
+
+/// Sans mots, la liste est celle de tous les documents : son ordre, et les illisibles à part.
+fn parcours(s: &Etat, t: &Theme) -> El {
+    let (ici, illisibles) = (s.rech.parcours, s.rech.illisibles);
+    let mut e = row().key("parcours").role("group").label("Ordre des documents").w_full().px(10.).pb(8.).gap(14.).flex_wrap().items_center()
+        .children(Parcours::TOUS.into_iter().map(|p| {
+            let fort = p == ici;
+            row().key(format!("parcours-{p:?}")).role("radio").label(p.nom()).focusable(true).cursor(Cursor::Pointer)
+                .child(mot(p.nom(), if fort { theme::PETIT_FORT } else { theme::PETIT }, if fort { t.encre } else { t.doux }))
+                .on_press(move |s: &mut Etat, tx: &mut Tx| { s.parcourt(p, s.rech.illisibles); s.focus_recherche(tx) })
+        }));
+    let n = s.rech.reponse.illisibles;
+    if illisibles {
+        e = e.child(lien("tous-docs".into(), "Tous les documents", t).on_press(|s: &mut Etat, tx: &mut Tx| { s.parcourt(s.rech.parcours, false); s.focus_recherche(tx) }));
+    } else if n > 0 {
+        let nom = format!("{} illisible{}", milliers(n), if n > 1 { "s" } else { "" });
+        e = e.child(lien("illisibles".into(), nom, t).help("Les documents que Fouine n’a pas pu lire, et pourquoi").on_press(|s: &mut Etat, tx: &mut Tx| { s.parcourt(s.rech.parcours, true); s.focus_recherche(tx) }));
+    }
+    e
 }
 
 /// Rien trouvé : ce qui a été cherché, les gestes qui changent encore quelque chose, un conseil.
@@ -192,6 +214,7 @@ fn groupe(s: &Etat, g: &Groupe, t: &Theme) -> El {
     let mut e = rang(format!("g{id}"), ici, t).on_press(move |s: &mut Etat| s.choisit(id, Some(page)))
         .child(mot(g.titre.clone(), theme::FORT, t.encre).max_lines(2).w_full())
         .child(ligne.child(compte));
+    if let Some(etat) = &g.etat { e = e.child(mot(etat.clone(), theme::PETIT, t.doux).key(format!("etat{id}")).max_lines(3).w_full()); }
     if !g.extrait.is_empty() {
         e = e.child(mot(g.extrait.clone(), theme::EXTRAIT, t.encre).max_lines(2).w_full().pt(2.).text_highlights(marques(&g.marques, t.surligneur, Some(t.sur))));
     }
