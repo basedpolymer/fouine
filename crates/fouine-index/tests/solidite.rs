@@ -112,6 +112,39 @@ fn disque_plein_puis_place_faite() {
     sound_and_complete(&db, n);
 }
 
+/// Le même avec un VRAI disque plein : un tmpfs de 8 Mio monté dans un espace de noms à soi
+/// (`unshare`, sans être root), presque rempli d'un lest. La passe bute sur ENOSPC ; le lest
+/// enlevé, la suivante finit. Sans espace de noms permis, l'essai le dit et passe.
+#[test]
+fn un_vrai_disque_plein() {
+    let dir = tempfile::tempdir().unwrap();
+    let n = 600;
+    let root = notes(dir.path(), n);
+    let (disk, full, after) = (dir.path().join("disque"), dir.path().join("plein"), dir.path().join("apres"));
+    for d in [&disk, &full, &after] { fs::create_dir(d).unwrap(); }
+    let script = r#"set -e
+        mount -t tmpfs -o size=8m tmpfs "$1"
+        dd if=/dev/zero of="$1/lest" bs=1k count=7200 2>/dev/null
+        if "$4" "$1/base.db" 2 "$5" > /dev/null 2> "$2/erreur"; then exit 3; fi
+        cp "$1"/base.db* "$2"
+        rm "$1/lest"
+        "$4" "$1/base.db" 2 "$5" > /dev/null
+        cp "$1"/base.db* "$3""#;
+    let o = Command::new("unshare").args(["-rm", "sh", "-c", script, "sh"]).args([&disk, &full, &after, &example("debit"), &root]).output();
+    let Some(o) = o.ok().filter(|o| !String::from_utf8_lossy(&o.stderr).contains("unshare:")) else {
+        eprintln!("pas d'espace de noms à soi ici : essai sauté");
+        return;
+    };
+    assert!(o.status.success(), "{o:?}");
+    let err = fs::read_to_string(full.join("erreur")).unwrap();
+    assert!(err.contains("database or disk is full"), "{err}");
+    let (all, read, discovered) = states(&full.join("base.db"));
+    assert!(read < all && read + discovered == all, "{all} {read} {discovered}");
+    let check: String = rusqlite::Connection::open(full.join("base.db")).unwrap().query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap();
+    assert_eq!(check, "ok");
+    sound_and_complete(&after.join("base.db"), n);
+}
+
 /// Deux passes à la fois sur le même index : l'une attend l'autre, rien n'est lu deux fois.
 #[test]
 fn deux_passes_a_la_fois() {
