@@ -11,4 +11,4 @@ Terminal=false
 Categories=Utility;FileTools;
 Keywords=search;find;documents;pdf;ocr;full-text;recherche;
 StartupNotify=true
-StartupWMClass=fouine
+StartupWMClass=io.github.basedpolymer.fouine
