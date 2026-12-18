@@ -166,6 +166,8 @@ fn reglages() {
     assert_eq!(b.ok(&["config", "set", "agent.requireAC", "non"]), "agent.requireAC = false\n");
     let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,zz-ZZ"]);
     assert!(code == 64 && why.contains("unknown: zz-ZZ") && why.contains("nothing was written"), "{why}");
+    let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,ru-RU"]);
+    assert!(code == 64 && why.contains("unknown to the speech model: ru-RU — choose among ar, de,"), "{why}");
     assert_eq!(b.ok(&["config", "set", "ocr.languages", "fr-fr, en_us"]), "ocr.languages = fr-FR,en-US\n");
 }
 
