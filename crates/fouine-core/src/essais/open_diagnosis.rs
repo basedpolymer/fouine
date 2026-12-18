@@ -37,11 +37,15 @@ fn a_plain_copy_of_the_database_reads() {
     assert_eq!(reader.agent_status().unwrap().map(|a| a.phase), Some(AgentPhase::Idle));
     let companions = || ["-wal", "-shm"].map(|s| dir.path().join(format!("copie.db{s}")).exists());
     assert_eq!(companions(), [false, false], "décision 5 : rien n'est créé à côté de la copie");
-    // Un programme se met à y écrire : le lecteur déjà ouvert voit ce qu'il écrit.
-    let writer = Store::open(&copy).unwrap();
-    writer.write_agent_status(&AgentStatus::new(AgentPhase::Ocr, "")).unwrap();
-    assert_eq!(companions(), [true, true]);
+    // Un programme écrit puis ferme entre deux lectures : son journal est fondu dans le fichier,
+    // et le lecteur relit le fichier.
+    Store::open(&copy).unwrap().write_agent_status(&AgentStatus::new(AgentPhase::Ocr, "")).unwrap();
+    assert_eq!(companions(), [false, false]);
     assert_eq!(reader.agent_status().unwrap().map(|a| a.phase), Some(AgentPhase::Ocr));
+    // Un programme qui écrit en ce moment : le lecteur suit son journal.
+    let writer = Store::open(&copy).unwrap();
+    writer.write_agent_status(&AgentStatus::new(AgentPhase::Idle, "")).unwrap();
+    assert_eq!(reader.agent_status().unwrap().map(|a| a.phase), Some(AgentPhase::Idle));
     drop((writer, reader));
     assert_eq!(failure(&copy), None, "après une ouverture en écriture, la copie se lit");
 }

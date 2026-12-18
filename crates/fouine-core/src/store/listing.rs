@@ -116,13 +116,13 @@ impl Store {
         };
         self.read(|c| {
             let mut st = c.prepare(&format!("SELECT {} FROM docs d WHERE {clause} ORDER BY {order} LIMIT {limit} OFFSET {offset}", DocumentListing::COLUMNS))?;
-            Ok(st.query_map(params_from_iter(args), DocumentListing::from_row)?.collect::<Result<_, _>>()?)
+            Ok(st.query_map(params_from_iter(&args), DocumentListing::from_row)?.collect::<Result<_, _>>()?)
         })
     }
 
     pub fn count_documents(&self, f: &DocumentFilter) -> Result<i64> {
         let (clause, args) = clause(f);
-        self.read(|c| Ok(c.query_row(&format!("SELECT count(*) FROM docs d WHERE {clause}"), params_from_iter(args), |r| r.get(0))?))
+        self.read(|c| Ok(c.query_row(&format!("SELECT count(*) FROM docs d WHERE {clause}"), params_from_iter(&args), |r| r.get(0))?))
     }
 
     /// Échecs et refus, dossier par dossier.
