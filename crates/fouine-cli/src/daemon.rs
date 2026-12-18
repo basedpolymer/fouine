@@ -109,7 +109,7 @@ pub fn pass(request: &Request, mut show: impl FnMut(&Status)) -> Option<Report> 
 /// Les réglages ont changé. Sans démon, rien à prévenir.
 pub fn reload() { if let Some(mut c) = client() { let _ = c.ask::<Value>(&Request::Reload); } }
 
-fn unit_path() -> Option<PathBuf> {
+pub fn unit_path() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map_or_else(|| paths::home().join(".config"), PathBuf::from);
     config.is_absolute().then(|| config.join("systemd/user").join(NAME))
 }
