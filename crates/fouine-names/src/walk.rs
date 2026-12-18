@@ -23,7 +23,7 @@ pub struct Plan {
     pub home: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Report { pub entries: usize, pub dirs: usize, pub unreadable: usize, pub secrets: usize, pub snapshots: usize }
 
 const DISKS: &[&str] = &["btrfs", "ext2", "ext3", "ext4", "xfs", "f2fs", "bcachefs", "zfs", "jfs", "nilfs2", "vfat", "exfat", "msdos",
@@ -84,8 +84,8 @@ impl Plan {
 
         let mut b = Builder::default();
         let starts = self.starts.iter().enumerate().map(|(i, p)| {
-            let fold = p.file_name().map(|n| key(&n.to_string_lossy())).unwrap_or_default();
-            (i as u32, b.push(NO_PARENT, p.as_os_str().as_bytes(), fold.as_bytes(), 0, flags(true, self.class(p), 0)), 1)
+            let fold = || p.file_name().map(|n| key(&n.to_string_lossy())).unwrap_or_default();
+            (i as u32, b.push(NO_PARENT, p.as_os_str().as_bytes(), fold, 0, flags(true, self.class(p), 0)), 1)
         }).collect();
         let report = assemble(&mut b, &parts, next.into_inner(), starts);
         // Le fichier s'écrit à côté de ce qui a servi à le faire : autant le libérer d'abord.
@@ -125,11 +125,9 @@ impl Plan {
                     children.push(Job { id: child, path, class, dev: m.dev() });
                 }
             }
-            let fold = key(&name.to_string_lossy());
-            let (raw_at, fold_at) = (part.raw.len() as u32, part.fold.len() as u32);
+            let raw_at = part.raw.len() as u32;
             part.raw.extend_from_slice(name.as_bytes());
-            part.fold.extend_from_slice(fold.as_bytes());
-            part.entries.push(Entry { raw: (raw_at, part.raw.len() as u32), fold: (fold_at, part.fold.len() as u32), mtime: stamp(&m), is_dir, class, child });
+            part.entries.push(Entry { raw: (raw_at, part.raw.len() as u32), mtime: stamp(&m), is_dir, class, child });
         }
         part.dirs.push((job.id, first, part.entries.len() - first));
         children
@@ -186,8 +184,8 @@ impl Plan {
             }
         };
         // La racine n'a pas de nom à chercher ; « / » suffit à reconstruire les chemins.
-        let fold = if parent == NO_PARENT { String::new() } else { key(&lower) };
-        let id = b.push(parent, name.as_bytes(), fold.as_bytes(), stamp(&m), flags(m.is_dir(), class, path.components().count() as u32 - 1));
+        let fold = || if parent == NO_PARENT { String::new() } else { key(&lower) };
+        let id = b.push(parent, name.as_bytes(), fold, stamp(&m), flags(m.is_dir(), class, path.components().count() as u32 - 1));
         Some(Place { id, class, markers: None })
     }
 }
@@ -241,8 +239,9 @@ fn assemble(b: &mut Builder, parts: &[Part], dirs: u32, starts: Vec<(u32, u32, u
         let Some((k, first, count)) = listed[dir as usize] else { continue };
         let p = &parts[k];
         for e in &p.entries[first..first + count] {
-            let (name, fold) = (&p.raw[e.raw.0 as usize..e.raw.1 as usize], &p.fold[e.fold.0 as usize..e.fold.1 as usize]);
-            let id = b.push(parent, name, fold, e.mtime, flags(e.is_dir, e.class, depth));
+            // La forme repliée se calcule ici, pour les seuls noms neufs : les parties ne la portent pas.
+            let name = &p.raw[e.raw.0 as usize..e.raw.1 as usize];
+            let id = b.push(parent, name, || key(&String::from_utf8_lossy(name)), e.mtime, flags(e.is_dir, e.class, depth));
             if e.child != NO_PARENT { queue.push_back((e.child, id, depth + 1)); }
         }
     }
@@ -251,9 +250,9 @@ fn assemble(b: &mut Builder, parts: &[Part], dirs: u32, starts: Vec<(u32, u32, u
 }
 
 struct Job { id: u32, path: PathBuf, class: Class, dev: u64 }
-struct Entry { raw: (u32, u32), fold: (u32, u32), mtime: u32, is_dir: bool, class: Class, child: u32 }
+struct Entry { raw: (u32, u32), mtime: u32, is_dir: bool, class: Class, child: u32 }
 #[derive(Default)]
-struct Part { raw: Vec<u8>, fold: Vec<u8>, entries: Vec<Entry>, /// Numéro, première entrée, nombre.
+struct Part { raw: Vec<u8>, entries: Vec<Entry>, /// Numéro, première entrée, nombre.
     dirs: Vec<(u32, usize, usize)>, report: Report }
 
 /// La racine d'un sous-volume btrfs porte l'inode 256 ; celui d'un instantané a un parent.

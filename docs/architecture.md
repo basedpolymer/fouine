@@ -248,7 +248,12 @@ Letting source code in would let whole project trees in. A `dist`, `build`,
 `site-packages` or `__snapshots__` folder is therefore excluded **under a
 software project**, that is a folder carrying `package.json`, `Cargo.toml`,
 `pyproject.toml`, `go.mod`, `Package.swift`, `Gemfile` or `.git`, and only
-there: `~/Documents/House/build` is an ordinary folder of documents.
+there: `~/Documents/House/build` is an ordinary folder of documents. Installed
+games are skipped the same way, by what they hold: a Steam library
+(`steamapps`), a Wine prefix (`drive_c` beside `system.reg` or `user.reg`, as
+Lutris, Heroic and Bottles make them), a game installed by Heroic or Legendary
+(`.egstore`) or by GOG (`goggame-*.info`). Hidden folders, where Steam, Wine and
+Flatpak keep theirs by default, were already skipped.
 
 **Extraction limits**: 2 GiB per file, 50 MiB of text per document, 4 000
 characters per page for unpaginated formats, **5 000 pages** at most for those

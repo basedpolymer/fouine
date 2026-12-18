@@ -7,7 +7,7 @@
 use crate::crawl::{Crawler, Place};
 use crate::{IgnoreRules, exclusions, ignore};
 use fouine_core::{FouineError, Result, RootRecord, Store};
-use notify::event::{EventKind, EventKindMask, ModifyKind, RemoveKind};
+use notify::event::{AccessKind, AccessMode, EventKind, EventKindMask, ModifyKind, RemoveKind, RenameMode};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher as _};
 use std::collections::BTreeSet;
 use std::ops::Bound;
@@ -26,6 +26,45 @@ pub struct Batch {
     pub paths: BTreeSet<PathBuf>,
     /// Le noyau a perdu des événements : tout est à revoir.
     pub overflow: bool,
+    /// Quelques fichiers d'un seul dossier d'une racine, écrits puis fermés : `(racine, dossier)`.
+    /// Ce dossier seul est à reparcourir, et le lot est parti sans attendre le calme.
+    pub quick: Option<(i64, PathBuf)>,
+}
+
+/// Un fichier seul, écrit puis fermé, part après ce court silence de sa racine plutôt qu'après le
+/// calme : le temps de voir venir le renommage d'un enregistrement atomique, ou d'autres fichiers.
+/// Le reste de la machine, que les noms surveillent, ne compte pas : il n'est jamais muet.
+const QUICK: Duration = Duration::from_millis(150);
+/// Au-delà, c'est une rafale.
+const QUICK_FILES: usize = 4;
+
+/// Ce que dit le lot en cours : rien encore, quelques fichiers d'un même dossier, ou plus.
+#[derive(Default)]
+enum Lone { #[default] Nothing, Files { root: i64, dir: PathBuf, files: BTreeSet<PathBuf>, written: bool, last: Instant }, Burst }
+
+impl Lone {
+    fn see(&mut self, root: i64, path: &Path, is_dir: bool, kind: &EventKind) {
+        let file = !is_dir && matches!(kind, EventKind::Create(_) | EventKind::Access(_) | EventKind::Remove(_)
+            | EventKind::Modify(ModifyKind::Name(_) | ModifyKind::Data(_)));
+        // La fin d'une écriture, ou le renommage qui l'achève.
+        let written = matches!(kind, EventKind::Access(AccessKind::Close(AccessMode::Write))
+            | EventKind::Modify(ModifyKind::Name(RenameMode::To | RenameMode::Both)));
+        let Some(parent) = path.parent().filter(|_| file) else { *self = Self::Burst; return };
+        match self {
+            Self::Nothing => *self = Self::Files { root, dir: parent.into(), files: BTreeSet::from([path.into()]), written, last: Instant::now() },
+            Self::Files { root: r, dir, files, written: w, last } if *r == root && dir == parent => {
+                files.insert(path.into());
+                *w |= written;
+                *last = Instant::now();
+                if files.len() > QUICK_FILES { *self = Self::Burst }
+            }
+            _ => *self = Self::Burst,
+        }
+    }
+    /// Ce qui reste à attendre avant de partir, si le lot peut partir vite.
+    fn due(&self) -> Option<Duration> {
+        match self { Self::Files { written: true, last, .. } => Some(QUICK.saturating_sub(last.elapsed())), _ => None }
+    }
 }
 
 enum Message { Event(notify::Result<Event>), Stop }
@@ -115,7 +154,7 @@ impl State {
         self.names.iter().filter(|n| !known.iter().any(|k| n.starts_with(k))).map(|path| Place {
             root: RootRecord { id: NAMES_ONLY, vol_uuid: String::new(), rel_path: String::new(), label: String::new(), enabled: true },
             path: path.clone(), stable_inodes: false, ignore: IgnoreRules::default(),
-            others: known.iter().filter(|k| k.starts_with(path)).cloned().collect(), online: None,
+            others: known.iter().filter(|k| k.starts_with(path)).cloned().collect(), below: None, online: None,
         }).collect()
     }
 
@@ -153,20 +192,29 @@ impl State {
 
     fn run(&mut self, receive: &Receiver<Message>, latency: Duration, on_batch: &dyn Fn(Batch)) {
         let (mut batch, mut since, mut rules_changed) = (Batch::default(), None::<Instant>, false);
+        let (mut lone, mut quick_at) = (Lone::Nothing, None::<Instant>);
         loop {
+            // Pas deux lots rapides de suite : une suite d'enregistrements attend le calme.
+            let quick = lone.due().filter(|_| !batch.overflow && !rules_changed && quick_at.is_none_or(|t| t.elapsed() >= latency));
             let message = match since {
                 None => receive.recv().map_err(|_| RecvTimeoutError::Disconnected),
                 Some(t) if t.elapsed() >= latency * 10 => Err(RecvTimeoutError::Timeout),
-                Some(_) => receive.recv_timeout(latency),
+                Some(_) if quick.is_some_and(|d| d.is_zero()) => Err(RecvTimeoutError::Timeout),
+                Some(_) => receive.recv_timeout(quick.unwrap_or(latency)),
             };
             match message {
                 Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Ok(Message::Event(Ok(e))) => {
                     rules_changed |= self.places.iter().any(|p| e.paths.contains(&p.path.join(ignore::FILE_NAME)));
-                    self.see(&e, &mut batch);
+                    self.see(&e, &mut batch, &mut lone);
                 }
                 Ok(Message::Event(Err(_))) => batch.overflow = true,
                 Err(RecvTimeoutError::Timeout) => {
+                    if quick.is_some() && let Lone::Files { root, dir, .. } = std::mem::take(&mut lone) {
+                        batch.quick = Some((root, dir));
+                        quick_at = Some(Instant::now());
+                    }
+                    lone = Lone::Nothing;
                     if batch.overflow || std::mem::take(&mut rules_changed) {
                         // Des dossiers ont pu apparaître sans qu'on le sache, ou cesser d'être exclus.
                         let roots: Vec<_> = self.places.iter().filter(|p| p.root.id != NAMES_ONLY).map(|p| p.root.clone()).collect();
@@ -187,7 +235,7 @@ impl State {
     /// Un renommage arrive en trois événements : `From`, `To`, puis `Both`. Regarder le DISQUE à
     /// chacun, dans l'ordre, rend les trois idempotents ; et l'ancien nom est oublié avant que le
     /// nouveau soit surveillé.
-    fn see(&self, e: &Event, batch: &mut Batch) {
+    fn see(&self, e: &Event, batch: &mut Batch, lone: &mut Lone) {
         if e.need_rescan() { batch.overflow = true; return }
         for path in &e.paths {
             let Some(place) = self.places.iter().filter(|p| path.starts_with(&p.path))
@@ -204,7 +252,10 @@ impl State {
             let appeared = exists && matches!(e.kind, EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)));
             if appeared && named(path, is_dir) { batch.paths.insert(path.clone()); }
             if !self.concerns(place, path, is_dir) { continue }
-            if place.root.id != NAMES_ONLY { batch.roots.insert(place.root.id); }
+            if place.root.id != NAMES_ONLY {
+                batch.roots.insert(place.root.id);
+                lone.see(place.root.id, path, is_dir, &e.kind);
+            }
             if is_dir && appeared { self.cover(place, path); }
         }
     }

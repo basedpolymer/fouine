@@ -16,6 +16,7 @@ mod presence;
 pub mod protocol;
 mod state;
 
+pub use names::{WALK_ARG as NAMES_WALK_ARG, walk_main as names_walk_main};
 pub use protocol::{Client, Request, Status, socket_path};
 
 use fouine_core::settings::{self, Origin, Settings};
@@ -26,7 +27,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// `program` : l'exécutable qui sait être un lecteur ([`fouine_extract::WORKER_ARG`]).
+/// `program` : l'exécutable qui sait être un lecteur ([`fouine_extract::WORKER_ARG`]) et le parcours des
+/// noms ([`NAMES_WALK_ARG`]).
 /// Revient quand un signal d'arrêt est reçu.
 pub fn run(database: &Path, program: PathBuf) -> Result<()> {
     journal::open(&paths::log());

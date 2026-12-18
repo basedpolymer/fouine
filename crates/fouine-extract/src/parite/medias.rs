@@ -76,7 +76,7 @@ fn un_enregistrement_trop_long_nomme_le_plafond() {
 
 #[test]
 fn chaque_forme_de_sans_balise_est_un_refus() {
-    // Les cinq formes du Swift. « no speech » se décide ici à la lecture (moins d'une seconde de son) ;
+    // Les cinq formes du Swift. « no speech » se décide ici à la lecture (moins de trois secondes de son) ;
     // le Swift le décidait après l'écoute. « unknown duration » : un flux sans durée annoncée.
     let d = tmp();
     if let Some(path) = made(d.path(), "bref.aiff", &["-i", "sine=duration=0.4:sample_rate=8000"]) {

@@ -138,12 +138,15 @@ pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     Ok(out)
 }
 
+const SHORTEST: f64 = 3.0;
+
 /// Le nombre de morceaux à écouter, ou pourquoi aucun.
 pub(crate) fn to_hear(m: Media, max_minutes: u32) -> std::result::Result<u32, String> {
     if !m.audio { return Err("no audio track".into()) }
     if m.seconds <= 0.0 { return Err("unknown duration".into()) }
     if m.seconds > f64::from(max_minutes) * 60.0 { return Err(format!("longer than {max_minutes} min")) }
-    if m.seconds < 1.0 { return Err("no speech".into()) }
+    // Moins de trois secondes : un bruit de jeu, un effet, un bip, pas une parole à écrire.
+    if m.seconds < SHORTEST { return Err("no speech".into()) }
     Ok(windows(m.seconds))
 }
 
@@ -296,8 +299,8 @@ mod tests {
     #[test]
     fn ce_qui_s_ecoute() {
         let m = |seconds, audio| to_hear(Media { seconds, audio }, 60);
-        assert_eq!([5.0, 600.0, 629.0, 640.0, 1230.0, 3600.0].map(|s| m(s, true).unwrap()), [1, 1, 1, 2, 2, 6]);
-        for (s, audio, why) in [(60.0, false, "no audio"), (0.0, true, "unknown"), (3601.0, true, "longer than 60 min"), (0.4, true, "no speech")] {
+        assert_eq!([3.0, 600.0, 629.0, 640.0, 1230.0, 3600.0].map(|s| m(s, true).unwrap()), [1, 1, 1, 2, 2, 6]);
+        for (s, audio, why) in [(60.0, false, "no audio"), (0.0, true, "unknown"), (3601.0, true, "longer than 60 min"), (0.4, true, "no speech"), (2.9, true, "no speech")] {
             assert!(m(s, audio).unwrap_err().starts_with(why));
         }
     }

@@ -260,6 +260,8 @@ impl Store {
 
 const BULK_CACHE_KIB: i64 = 64 << 10;
 const DEFAULT_CACHE_KIB: i64 = 2_000;
+/// Ce que le journal garde de place entre deux écritures.
+const WAL_LIMIT: i64 = 64 << 20;
 
 /// Taille et date du fichier : un programme qui écrit puis ferme l'index y fond son journal et
 /// les change. `fixed` : une copie déclarée immuable, jamais revue.
@@ -313,6 +315,9 @@ fn connect(path: &Path, access: Access) -> Result<Connection> {
     if write {
         c.pragma_update(None, "journal_mode", "WAL")?;
         c.pragma_update(None, "synchronous", "NORMAL")?;
+        // La fusion de fin de passe réécrit tout l'index plein texte d'un coup : sans limite, le
+        // journal gardait sa taille ensuite (380 Mo pour un index de 1 Go d'un dossier personnel).
+        c.pragma_update(None, "journal_size_limit", WAL_LIMIT)?;
     }
     c.create_scalar_function("fold", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| Ok(ctx.get_raw(0).as_str_or_null()?.map(text::fold)))?;

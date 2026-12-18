@@ -525,7 +525,7 @@ When on, each recording gives one metadata page (title, artist, album, author,
 description, comment, lyrics, date, duration, chapters) of origin `native`. A
 recording with no tag at all and no transcription is skipped cleanly (`no
 metadata`; with transcription on, the reason takes a parenthesised form: `(no
-audio track)`, `(longer than N min)`, `(unknown duration)`, `(no speech)`). The
+audio track)`, `(longer than N min)`, `(unknown duration)`, `(no speech)` for less than three seconds). The
 `mkv`, `avi`, `wmv`, `webm` and `ogg` containers go through ffmpeg when it is
 installed (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, then
 `FOUINE_FFMPEG`); without it, `docs.err` says `ffmpeg is missing`, and the crawl

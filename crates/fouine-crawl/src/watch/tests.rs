@@ -3,15 +3,20 @@ use std::fs;
 
 struct Bench { dir: tempfile::TempDir, store: Arc<Store>, root: RootRecord, batches: Receiver<Batch>, _watcher: Watcher }
 
-fn bench() -> Bench {
+fn bench() -> Bench { bench_waiting(Duration::from_millis(40)) }
+
+/// La racine `D`, et `N` dont seuls les noms sont surveillés.
+fn bench_waiting(latency: Duration) -> Bench {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("base.db")).unwrap());
     fs::create_dir_all(dir.path().join("D/sous")).unwrap();
     fs::create_dir_all(dir.path().join("D/node_modules/m")).unwrap();
+    fs::create_dir_all(dir.path().join("N")).unwrap();
     store.add_root(&dir.path().join("D"), None).unwrap();
     let root = store.roots().unwrap().remove(0);
     let (send, batches) = channel();
-    let w = Watcher::start(store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&root), &[], Duration::from_millis(40),
+    let names = [dir.path().join("N").canonicalize().unwrap()];
+    let w = Watcher::start(store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&root), &names, latency,
                            move |b| { let _ = send.send(b); }).unwrap();
     assert!(w.is_complete());
     assert_eq!(w.dirs(), 2, "les dépendances ne coûtent pas de surveillance");
@@ -43,6 +48,45 @@ fn ecriture_suppression_et_silence() {
     assert!(b.silent());
     fs::remove_file(b.d("sous/a.txt")).unwrap();
     assert!(b.heard());
+}
+
+/// Un fichier seul, écrit puis fermé, part sans attendre le calme, avec son dossier. Juste après,
+/// ou dans une rafale, on attend le calme.
+#[test]
+fn un_fichier_seul_part_vite() {
+    let b = bench_waiting(Duration::from_secs(2));
+    let next = || { let t = Instant::now(); (b.batches.recv_timeout(Duration::from_secs(10)).unwrap(), t.elapsed()) };
+    let sous = b.d("sous").canonicalize().unwrap();
+    fs::write(b.d("sous/a.txt"), "x").unwrap();
+    let (batch, took) = next();
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    assert_eq!(batch.quick, Some((b.root.id, sous.clone())));
+    fs::write(b.d("sous/b.txt"), "x").unwrap();
+    let (batch, took) = next();
+    assert!(took >= Duration::from_secs(2) && batch.quick.is_none(), "deux de suite : {took:?}");
+    std::thread::sleep(Duration::from_secs(2));
+    for n in 0..3 { fs::write(b.d(&format!("sous/r{n}.txt")), "x").unwrap(); }
+    fs::write(b.d("d.txt"), "x").unwrap();
+    let (batch, took) = next();
+    assert!(took >= Duration::from_secs(2) && batch.quick.is_none() && batch.roots.contains(&b.root.id), "une rafale : {took:?}");
+    // Un enregistrement atomique : écrit à côté, puis renommé par-dessus.
+    std::thread::sleep(Duration::from_secs(2));
+    fs::write(b.d("sous/.a.txt.tmp"), "y").unwrap();
+    fs::rename(b.d("sous/.a.txt.tmp"), b.d("sous/a.txt")).unwrap();
+    let (batch, took) = next();
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    assert_eq!(batch.quick, Some((b.root.id, sous.clone())));
+    // Ailleurs sur la machine, ça ne se tait jamais : le fichier seul part quand même.
+    std::thread::sleep(Duration::from_secs(2));
+    let quiet = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let noise = { let (n, q) = (b.dir.path().join("N/bruit.log"), quiet.clone());
+                  std::thread::spawn(move || while !q.load(Ordering::Relaxed) { fs::write(&n, "x").unwrap(); std::thread::sleep(Duration::from_millis(20)) }) };
+    std::thread::sleep(Duration::from_millis(100));
+    fs::write(b.d("sous/c.txt"), "x").unwrap();
+    let got = b.batches.recv_timeout(Duration::from_secs(1));
+    quiet.store(true, Ordering::Relaxed);
+    noise.join().unwrap();
+    assert_eq!(got.expect("le lot rapide attend le silence de toute la machine").quick, Some((b.root.id, sous)));
 }
 
 #[test]

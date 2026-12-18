@@ -2,11 +2,56 @@
 use crate::protocol::NamesState;
 use crate::state::Daemon;
 use crate::{give_memory_back, log, lower_priority};
-use fouine_core::FouineError;
-use fouine_names::{Names, path_for};
+use fouine_core::{FouineError, Result};
+use fouine_names::{Names, Report, path_for};
 use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// L'argument qui fait de `fouined` le parcours des noms, dans un processus à part : ses quelque
+/// 250 Mo s'en vont avec lui, au lieu de rester morcelés dans le tas du démon (de 28 à 51 Mo
+/// gardés au repos selon les fois).
+pub const WALK_ARG: &str = "--walk-names";
+
+/// Le processus du parcours : il écrit le fichier, dit son bilan sur la sortie, et s'en va.
+pub fn walk_main(file: &Path) -> ! {
+    // Le démon parti (tué net), le parcours n'a plus de raison d'être.
+    // SAFETY: deux entiers en argument, aucun pointeur.
+    unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) };
+    let done = Names::walk(1, &|| false).and_then(|(n, r)| { n.save(file)?; Ok(r) });
+    match done {
+        Ok(r) => { println!("{}", serde_json::to_string(&r).unwrap_or_default()); std::process::exit(0) }
+        Err(e) => { eprintln!("{e}"); std::process::exit(1) }
+    }
+}
+
+/// Le parcours dans son processus. L'arrêt du démon le tue : le fichier ne se remplace qu'une
+/// fois écrit en entier.
+fn walk_apart(d: &Daemon, file: &Path) -> Result<(Names, Report)> {
+    let fail = |m: String| FouineError::Database(format!("names walk: {m}"));
+    let mut child = Command::new(&d.program).arg(WALK_ARG).arg(file).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|e| fail(e.to_string()))?;
+    let status = loop {
+        if d.is_quitting() {
+            let _ = child.kill();
+            let _ = child.wait();
+            // Tué pendant qu'il écrivait : son fichier partiel resterait.
+            let _ = std::fs::remove_file(file.with_extension(format!("partial-{}", child.id())));
+            return Err(FouineError::Cancelled)
+        }
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            Err(e) => return Err(fail(e.to_string())),
+        }
+    };
+    let out = child.wait_with_output().map_err(|e| fail(e.to_string()))?.stdout;
+    if !status.success() { return Err(fail(format!("ended with {status}"))) }
+    let report: Report = serde_json::from_slice(&out).map_err(|e| fail(e.to_string()))?;
+    Ok((Names::open(file).ok_or_else(|| fail("unreadable file".into()))?, report))
+}
 
 /// Ce qui n'est pas surveillé (le système, les caches) se revoit à ce rythme.
 const REVIEW: Duration = Duration::from_secs(6 * 3600);
@@ -33,7 +78,7 @@ pub(crate) fn run(d: &Arc<Daemon>) {
             due = false;
             seen = system();
             tell(d, true);
-            match Names::walk(1, &|| d.is_quitting()).and_then(|(n, r)| { n.save(&file)?; Ok((Names::open(&file).unwrap_or(n), r)) }) {
+            match walk_apart(d, &file) {
                 Ok((n, r)) => {
                     log(&format!("{} names in {} folders", r.entries, r.dirs));
                     *d.names_mut() = Some(n);

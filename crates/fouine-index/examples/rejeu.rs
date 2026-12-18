@@ -28,8 +28,15 @@ fn main() {
     let _lock = store.write_lock(fouine_core::LockRole::Cli).unwrap();
     if std::env::var_os("REJEU_EN_GROS").is_some() { store.bulk_writes(true).unwrap(); }
     let start = Instant::now();
-    let records: Vec<DocRecord> = docs.iter().map(|d| d.0.clone()).collect();
-    let ids: Vec<i64> = records.chunks(1000).flat_map(|c| store.upsert_docs(c).unwrap()).collect();
+    // Comme une vraie passe : les numéros suivent l'ordre des chemins (le parcours), la lecture
+    // celui des tailles. FTS5 vide sa mémoire dès qu'un rowid recule.
+    let mut by_path: Vec<usize> = (0..docs.len()).collect();
+    by_path.sort_by(|a, b| docs[*a].0.rel_path.cmp(&docs[*b].0.rel_path));
+    let mut ids = vec![0; docs.len()];
+    for chunk in by_path.chunks(1000) {
+        let records: Vec<DocRecord> = chunk.iter().map(|&i| docs[i].0.clone()).collect();
+        for (&i, id) in chunk.iter().zip(store.upsert_docs(&records).unwrap()) { ids[i] = id; }
+    }
     let crawl = start.elapsed();
     let wrote_before = std::fs::read_to_string("/proc/self/io").unwrap().lines().find_map(|l| l.strip_prefix("wchar: ")?.parse::<u64>().ok()).unwrap();
     // Le temps de processeur résiste mieux que l'horloge aux autres programmes qui tournent.
