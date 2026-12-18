@@ -13,21 +13,25 @@ pub fn pdf(pages: &[Vec<String>]) -> Vec<u8> {
 
 /// Des lignes posées où l'on veut (x, y en points depuis le bas), dans l'ordre donné.
 pub fn placed(pages: &[Vec<(u32, u32, String)>]) -> Vec<u8> {
+    drawn(&pages.iter().map(|lines| lines.iter().map(|(x, y, line)| format!("1 0 0 1 {x} {y} Tm ({}) Tj", escaped(line))).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>())
+}
+
+/// Une chaîne PDF en WinAnsi : les lettres accentuées en octal.
+pub fn escaped(line: &str) -> String {
+    line.chars().map(|c| match c {
+        '(' | ')' | '\\' => format!("\\{c}"),
+        c if c.is_ascii() => c.to_string(),
+        c => format!("\\{:03o}", u32::from(c).min(255)),
+    }).collect()
+}
+
+/// Des pages écrites en opérateurs de texte (`Tf`, `Ts`, `Tm`, `Tj`…), Helvetica 12 en `F1` au départ.
+pub fn drawn(pages: &[String]) -> Vec<u8> {
     let font = 3 + 2 * pages.len();
     let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string(),
                            format!("<</Type/Pages/Kids[{}]/Count {}>>", (0..pages.len()).map(|i| format!("{} 0 R", 3 + 2 * i)).collect::<Vec<_>>().join(" "), pages.len())];
-    for (i, lines) in pages.iter().enumerate() {
-        let mut show = String::from("BT /F1 12 Tf");
-        for (x, y, line) in lines {
-            // WinAnsi : les lettres accentuées en octal.
-            let text: String = line.chars().map(|c| match c {
-                '(' | ')' | '\\' => format!("\\{c}"),
-                c if c.is_ascii() => c.to_string(),
-                c => format!("\\{:03o}", u32::from(c).min(255)),
-            }).collect();
-            show.push_str(&format!(" 1 0 0 1 {x} {y} Tm ({text}) Tj"));
-        }
-        show.push_str(" ET");
+    for (i, ops) in pages.iter().enumerate() {
+        let show = format!("BT /F1 12 Tf {ops} ET");
         objects.push(format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {} 0 R/Resources<</Font<</F1 {font} 0 R>>>>>>", 4 + 2 * i));
         objects.push(format!("<</Length {}>>stream\n{show}\nendstream", show.len()));
     }

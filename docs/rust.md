@@ -42,6 +42,13 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   du document : une page en colonnes dessinée ligne à ligne en travers se relit colonne par colonne
   d'après la place des lettres (les « segments » de PDFium ne la donnent pas). Des colonnes étroites
   ou à moitié vides restent lues ligne à ligne : c'est un tableau.
+- Articles LaTeX (tectonic, 24 articles inventés à une et deux colonnes, notes, tableaux, formules) :
+  un appel de note collé à son mot s'en détache (« rule³ » → « rule 3 », le mot se trouve) ; une
+  ligne coupée par PDFium à chaque exposant garde son ordre ; dans une page à colonnes, les notes du
+  bas et le numéro de page passent après les colonnes, et le mot coupé d'une colonne à l'autre se
+  rejoint. Paires de mots voisins retrouvées : 99,06 → 99,67 % (deux colonnes 98,40 → 99,68 %,
+  notes 97,13 → 100 %), formules 94 → 100 %, mots coupés non rejoints 21 → 4 sur 314 (les 4 : fin de
+  page). Livre LaTeX de 462 pages : 46 appels de note détachés, rien d'autre ne change ; débit égal.
 
 - **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet

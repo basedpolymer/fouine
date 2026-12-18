@@ -7,7 +7,7 @@ use std::{io::Write, path::{Path, PathBuf}};
 #[path = "../../tests/aide/pdf.rs"]
 mod pdf;
 #[allow(unused_imports)]
-pub use pdf::{filler, pdf, placed};
+pub use pdf::{drawn, escaped, filler, pdf, placed};
 
 mod ancien_office;
 mod archives;
