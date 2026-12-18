@@ -2,20 +2,26 @@
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
-fn start(d: Date) -> Option<f64> {
-    d.to_zoned(TimeZone::system()).ok().map(|z| z.timestamp().as_second() as f64)
+fn start(d: Date, tz: &TimeZone) -> Option<f64> {
+    d.to_zoned(tz.clone()).ok().map(|z| z.timestamp().as_second() as f64)
 }
 
 /// Minuit du jour écrit `AAAA-MM-JJ`.
-pub fn start_of_day(text: &str) -> Option<f64> {
+pub fn start_of_day(text: &str) -> Option<f64> { start_of_day_in(text, &TimeZone::system()) }
+
+pub(crate) fn start_of_day_in(text: &str, tz: &TimeZone) -> Option<f64> {
     let b = text.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' { return None }
-    start(Date::strptime("%Y-%m-%d", text).ok()?)
+    start(Date::strptime("%Y-%m-%d", text).ok()?, tz)
 }
 
 /// Le premier janvier de l'année en cours, ou d'il y a `years_back` ans.
 pub fn start_of_year(years_back: i16) -> Option<f64> {
-    start(Date::new(jiff::Zoned::now().year() - years_back, 1, 1).ok()?)
+    start_of_year_in(jiff::Zoned::now().date(), years_back, &TimeZone::system())
+}
+
+pub(crate) fn start_of_year_in(today: Date, years_back: i16, tz: &TimeZone) -> Option<f64> {
+    start(Date::new(today.year() - years_back, 1, 1).ok()?, tz)
 }
 
 /// Jour civil (UTC) d'un instant en base, `AAAA-MM-JJ`.

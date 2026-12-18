@@ -2,6 +2,7 @@
 //! données et les mêmes attentes : la parité se prouve ici. Un nom de test reprend celui du Swift.
 mod diversity_morphology;
 mod fuzzy;
+mod lang_date_filter;
 mod morphology;
 mod name_channel_filter;
 mod name_prefix_search;
