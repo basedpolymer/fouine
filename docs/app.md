@@ -50,10 +50,16 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`. La base ne donne
   que la boîte des lignes ; la place des mots y est estimée, à quelques lettres près.
 - **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`) : apparence,
-  zone de notification, mise à jour à l'ouverture, surligneur. Les réglages de lecture vont dans l'index
-  (`fouine config`) ; une variable d'environnement qui en impose un le grise.
+  zone de notification, mise à jour à l'ouverture (allumée d'office, sans effet quand `fouined`
+  tourne), surligneur (jaune d'office, l'accent de Noctalia sur demande, quelles que soient les
+  couleurs). Les réglages de lecture vont dans l'index (`fouine config`) ; une variable
+  d'environnement qui en impose un le grise.
 - **Mise à jour automatique** : la case de l'onglet Index lance `fouine daemon install` ou `uninstall`.
-  Sans elle, l'index n'est mis à jour qu'à la demande, ou à l'ouverture si on l'a demandé.
+  Sans elle, l'index est mis à jour à l'ouverture de la fenêtre et à la demande.
+- **Premier lancement** : le dossier personnel est coché d'office (caches, dépendances et secrets n'y
+  sont jamais lus), puis Documents, Bureau, Téléchargements, décochés.
+- **Identifiant** : `io.github.basedpolymer.fouine`, celui du paquet, pour la fenêtre (Wayland
+  `app_id`), le lanceur et l'ouverture avec la session.
 - **Une seule Fouine** par index : une seconde passe sa requête ou son lien à la première et s'en va.
   `fouine-app --quick` ouvre la petite fenêtre de recherche (à lier à une touche du bureau : le
   portail GlobalShortcuts existe, mais il demanderait à l'ouverture et laisserait une liaison derrière
@@ -79,7 +85,8 @@ système, lue comme gettext (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`) ; les 
 (`LC_NUMERIC`) : « 1 527 » en France même avec une interface anglaise. `LANGUAGE=fr fouine-app` force le
 français. Dans le code : `t!("Settings")`, `t!("Remove {name}?", name = x)`, `tn!(n, "{n} page", "{n} pages")`,
 `cle!("…")` pour une clé rangée dans une table. `cargo test -p fouine-app textes` refuse une clé non traduite,
-une clé morte, un texte affiché sans `t!`, une apostrophe droite ou une espace ordinaire avant « : ; ? ! ».
+une clé morte, un texte affiché sans `t!`, une lettre accentuée ou un guillemet hors d'une clé, une
+apostrophe droite ou une espace ordinaire avant « : ; ? ! ».
 Ajouter une langue : son `.po`, une ligne dans `textes.rs`.
 
 ## Voir sans écran

@@ -1654,3 +1654,8 @@ msgstr "Cet enregistrement dure plus longtemps que ce que Fouine met par écrit,
 
 msgid "Fouine could not read this file, for an unknown reason."
 msgstr "Fouine n’a pas pu lire ce fichier, pour une raison inconnue."
+
+# carte.rs : la mise à jour à l'ouverture
+
+msgid "Fouine updates the index each time it opens, and when you ask."
+msgstr "Fouine met l’index à jour à chaque ouverture, et quand tu le demandes."

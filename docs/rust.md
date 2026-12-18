@@ -144,6 +144,14 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Un lecteur SQLite crée un `-wal` vide à côté d'un index en WAL qui n'en a pas : le `.db`, lui,
   ne bouge pas d'un octet.
 
+## Application : écarts voulus avec le Swift
+
+- Sans `fouined`, la fenêtre met l'index à jour à son ouverture, d'office (le Swift attendait qu'on le
+  demande) ; avec lui, jamais : il le tient déjà à jour.
+- Premier lancement : le dossier personnel est coché d'office (le Swift ne cochait rien).
+- Le surligneur reste jaune sous toutes les couleurs ; l'accent de Noctalia sur demande.
+- Textes : anglais dans le code, français par `fr.po` (gettext) ; la voix française tutoie.
+
 ## Style
 
 Commentaires en français, courts : le pourquoi, jamais l'historique ni le numéro de lot. Sortie de

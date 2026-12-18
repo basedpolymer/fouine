@@ -12,6 +12,9 @@ use rune::{Cursor, Cx, El, LaunchArgs, Tray, TrayEvent, TrayIcon, TrayItem, Tray
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// L'identifiant de l'application auprès du bureau, celui du paquet.
+pub const ID: &str = "io.github.basedpolymer.fouine";
+
 // Une seule instance
 
 /// L'identifiant de l'instance : un essai, qui a son propre index, ne parle pas à la Fouine de tous les jours.
@@ -215,7 +218,7 @@ impl Etat {
 }
 
 fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
-    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref());
+    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);
     let r = &s.rech.reponse;
     let lignes = r.groupes.iter().take(6).map(|g| {
         let doc = g.doc;
@@ -235,7 +238,7 @@ fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
 
 // L'ouverture avec la session
 
-fn connexion() -> rune::LoginItemOptions { rune::LoginItemOptions::new().app_id("fouine").display_name("Fouine").arg("--background") }
+fn connexion() -> rune::LoginItemOptions { rune::LoginItemOptions::new().app_id(ID).display_name("Fouine").arg("--background") }
 /// `None` : le système ne sait pas le faire (sandbox, plateforme).
 pub fn a_la_connexion() -> Option<bool> {
     let s = rune::login_item::status_with(&connexion());

@@ -5,8 +5,9 @@ Everything stays on this computer, and none of your files is changed.
 
 ## First launch
 
-Tick the folders Fouine should read, or choose another one, or drop folders on the window. Hidden
-files, caches, project dependencies, keys and passwords are never read, even inside a chosen folder.
+Your home folder is ticked already; untick it to read only your documents, choose another folder, or
+drop folders on the window. Hidden files, caches, project dependencies, keys and passwords are never
+read, even inside a chosen folder.
 
 ## Searching
 
@@ -36,7 +37,7 @@ the Index tab of the settings, which says what Fouine is doing and what the inde
 
 **Automatic updates.** Ticked, a small background service (`fouined`, started with your session)
 follows your folders even when Fouine is closed, at the lowest priority. Unticked, the index is
-updated when you ask, or each time Fouine opens if you choose so in General.
+updated when you ask and each time Fouine opens (General lets you turn that off).
 
 ## Folders
 

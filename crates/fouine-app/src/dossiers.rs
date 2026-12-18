@@ -362,21 +362,20 @@ pub fn permis(p: &Path) -> std::result::Result<PathBuf, String> {
     })
 }
 
-/// Ce qu'on propose au premier lancement, et si c'est coché : les dossiers de documents d'un
-/// bureau, puis le dossier personnel entier.
-/// Rien n'est coché d'office : le Swift ne lisait que ce que l'on avait choisi. À trancher par Mathis.
-const DOCUMENTS_COCHES: bool = false;
-
+/// Ce qu'on propose au premier lancement, et si c'est coché : le dossier personnel entier, coché
+/// d'office (les caches, les dépendances et les secrets n'y sont jamais lus), puis les dossiers de
+/// documents d'un bureau, pour qui préfère n'en lire qu'une part.
 pub fn proposes() -> Vec<(PathBuf, bool)> {
     let home = fouine_core::paths::home();
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
-    let noms = std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
-    let mut out: Vec<(PathBuf, bool)> = vec![];
+    proposes_dans(&home, &std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default())
+}
+fn proposes_dans(home: &Path, noms: &str) -> Vec<(PathBuf, bool)> {
+    let mut out: Vec<(PathBuf, bool)> = vec![(home.to_path_buf(), true)];
     for (cle, defaut) in [("DOCUMENTS", "Documents"), ("DESKTOP", "Desktop"), ("DOWNLOAD", "Downloads")] {
-        let p = dossier_xdg(&noms, cle, &home).unwrap_or_else(|| home.join(defaut));
-        if p != home && p.is_dir() && !out.iter().any(|x| x.0 == p) { out.push((p, DOCUMENTS_COCHES && cle == "DOCUMENTS")); }
+        let p = dossier_xdg(noms, cle, home).unwrap_or_else(|| home.join(defaut));
+        if p.is_dir() && !out.iter().any(|x| x.0 == p) { out.push((p, false)); }
     }
-    out.push((home, false));
     out
 }
 fn dossier_xdg(noms: &str, cle: &str, home: &Path) -> Option<PathBuf> {
@@ -395,6 +394,13 @@ mod tests {
         assert_eq!(dossier_xdg(noms, "DESKTOP", h), Some("/home/a/Bureau".into()));
         assert_eq!(dossier_xdg(noms, "DOCUMENTS", h), Some("/data/docs".into()));
         assert_eq!(dossier_xdg(noms, "DOWNLOAD", h), None);
+    }
+    #[test]
+    fn le_dossier_personnel_coche_d_office() {
+        let d = tempfile::tempdir().unwrap();
+        for n in ["Documents", "Bureau"] { std::fs::create_dir(d.path().join(n)).unwrap(); }
+        let v = proposes_dans(d.path(), "XDG_DESKTOP_DIR=\"$HOME/Bureau\"\nXDG_DOWNLOAD_DIR=\"$HOME/Absent\"\n");
+        assert_eq!(v, [(d.path().to_path_buf(), true), (d.path().join("Documents"), false), (d.path().join("Bureau"), false)]);
     }
     #[test]
     fn ce_que_dit_le_demon() {

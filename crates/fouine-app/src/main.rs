@@ -51,6 +51,8 @@ fn main() {
     // Une seule Fouine par index : une seconde lui passe sa demande et s'en va.
     let demande = systeme::demande(args.iter().map(String::as_str));
     let ecran = !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script"));
+    // Le nom du paquet : le bureau y rattache la fenêtre, son icône et son lanceur.
+    rune::set_app_id(systeme::ID);
     rune::url_schemes(["fouine"]);
     if ecran && !rune::single_instance(&systeme::identifiant()) { return }
     let spec = AppSpec {
@@ -69,7 +71,7 @@ fn main() {
         let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
         let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
         Etat::new(moteur, file, dossiers, &depart)
-    }).app_id("fouine").on_key_capture(Etat::touche);
+    }).on_key_capture(Etat::touche);
     let app = systeme::branche(app, &demande, ecran);
     app.run();
 }

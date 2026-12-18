@@ -5,9 +5,9 @@ Tout reste sur cet ordinateur, et aucun de tes fichiers n’est modifié.
 
 ## Premier lancement
 
-Coche les dossiers que Fouine doit lire, choisis-en un autre, ou dépose des dossiers sur la fenêtre. Ce
-qui est caché, les caches, les dépendances de projets, les clés et les mots de passe ne sont jamais lus,
-même dans un dossier choisi.
+Ton dossier personnel est coché d’office ; décoche-le pour ne lire que tes documents, choisis un autre
+dossier, ou dépose des dossiers sur la fenêtre. Ce qui est caché, les caches, les dépendances de
+projets, les clés et les mots de passe ne sont jamais lus, même dans un dossier choisi.
 
 ## Chercher
 
@@ -37,7 +37,7 @@ Index des réglages, qui dit ce que fait Fouine et ce que contient l’index.
 
 **Mise à jour automatique.** Cochée, un petit service (`fouined`, lancé avec ta session) suit tes
 dossiers même quand Fouine est fermé, en dernière priorité. Décochée, l’index se met à jour quand tu le
-demandes, ou à chaque ouverture de Fouine si tu le choisis dans Général.
+demandes et à chaque ouverture de Fouine (Général permet de l’éviter).
 
 ## Dossiers
 
