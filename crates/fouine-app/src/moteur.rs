@@ -35,8 +35,8 @@ pub struct Doc {
 impl Doc {
     pub fn lieu(&self, page: u32) -> String {
         // La page des balises précède la parole : elle n'a pas de moment.
-        if self.duree && page < self.premiere { return "description".into() }
-        if self.duree { return format!("à {}", crate::transcription::moment(crate::transcription::debut(page, self.premiere))) }
+        if self.duree && page < self.premiere { return t!("description").into() }
+        if self.duree { return t!("at {time}", time = crate::transcription::moment(crate::transcription::debut(page, self.premiere))) }
         cite::locator(page, self.etiquettes.get(&page).map(String::as_str), None)
     }
     pub fn chapitre(&self, page: u32) -> Option<&Chapter> { self.chapitres.iter().rfind(|c| c.page <= page) }
@@ -97,7 +97,7 @@ impl Moteur {
             let fouine = std::env::current_exe().ok().map(|p| p.with_file_name("fouine")).filter(|p| p.exists()).unwrap_or_else(|| "fouine".into());
             let dit = match std::process::Command::new(fouine).arg("doctor").stdin(std::process::Stdio::null()).output() {
                 Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim_end().to_owned(),
-                Err(x) => format!("L’outil de diagnostic n’est pas disponible : {x}"),
+                Err(x) => t!("The diagnostic tool is not available: {error}", error = x),
             };
             e(Nouvelle::Diagnostic(dit));
         });
@@ -124,7 +124,7 @@ impl Moteur {
             match open::launch(&c) {
                 // Ramassé quand il finit, sans retenir la suite.
                 Ok(mut p) => fil("lecteur", move || { let _ = p.wait(); }),
-                Err(x) => e(Nouvelle::Erreur(format!("Impossible d’ouvrir : {x}"))),
+                Err(x) => e(Nouvelle::Erreur(t!("It does not open: {error}", error = x))),
             }
         });
         let (e, d) = (envoie.clone(), base.clone());
@@ -247,7 +247,7 @@ pub fn titre(rel: &str) -> String {
 }
 
 fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
-    let d = s.doc_row(o.doc)?.ok_or_else(|| FouineError::Usage("ce document n’est plus dans l’index".into()))?.record;
+    let d = s.doc_row(o.doc)?.ok_or_else(|| FouineError::Usage(t!("This document is no longer in the index.").into()))?.record;
     let touches = match &o.requete { Some(q) => s.matched_pages(q, o.doc)?, None => vec![] };
     let page = o.page.or_else(|| touches.first().copied()).unwrap_or(1).max(1);
     let mut formes = o.mots.clone();

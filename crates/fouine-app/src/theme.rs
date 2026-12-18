@@ -8,7 +8,7 @@ pub static POLICES: &[&[u8]] = &[include_bytes!("../polices/interface.ttf"), inc
 pub const FAMILLES: (&str, &str) = ("Atkinson Hyperlegible Next", "Atkinson Hyperlegible Mono");
 const LIVRE: Family = Family::Named("Literata");
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     pub bureau: Color, pub panneau: Color, pub papier: Color, pub encre: Color, pub doux: Color, pub trait_: Color,
     pub choix: Color, pub surligneur: Color, pub sur: Color, pub sombre: bool,
@@ -29,12 +29,18 @@ fn sombre() -> Theme { Theme { bureau: hex(0x101517), panneau: hex(0x171d20), pa
     trait_: hex(0x2f3a3e), choix: hex(0x273135), surligneur: hex(0xf2c53a), sur: hex(0x15191a), sombre: true } }
 
 impl Theme {
-    pub fn de(choix: Choix, sombre: bool, noctalia: Option<&[Theme; 2]>) -> Self {
-        match choix {
-            Choix::Clair => clair(), Choix::Sombre => self::sombre(),
-            Choix::Noctalia if noctalia.is_some() => noctalia.unwrap()[sombre as usize],
+    /// Le surligneur est jaune d'office, quelles que soient les couleurs ; `accent` lui fait suivre
+    /// l'accent de Noctalia, s'il est là.
+    pub fn de(choix: Choix, sombre: bool, noctalia: Option<&[Theme; 2]>, accent: bool) -> Self {
+        let mut t = match (choix, noctalia) {
+            (Choix::Clair, _) => clair(), (Choix::Sombre, _) => self::sombre(),
+            (Choix::Noctalia, Some(n)) => n[sombre as usize],
             _ => if sombre { self::sombre() } else { clair() },
-        }
+        };
+        let jaune = if t.sombre { self::sombre() } else { clair() };
+        let (surligneur, sur) = match noctalia.filter(|_| accent) { Some(n) => (n[t.sombre as usize].surligneur, n[t.sombre as usize].sur), None => (jaune.surligneur, jaune.sur) };
+        (t.surligneur, t.sur) = (surligneur, sur);
+        t
     }
 }
 
@@ -93,3 +99,24 @@ pub const LECTURE: TextStyle = TextStyle { family: LIVRE, ..ui(18., 400., 30.) }
 pub const CITATION: TextStyle = TextStyle { family: LIVRE, ..ui(15., 400., 23.) };
 pub const CODE: TextStyle = TextStyle { family: Family::Mono, ..ui(14.5, 400., 22.) };
 pub const PETIT_CODE: TextStyle = TextStyle { family: Family::Mono, ..ui(12.5, 400., 19.) };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn jaune_d_office_l_accent_de_noctalia_sur_demande() {
+        let mut n = [clair(), sombre()];
+        for t in &mut n { t.surligneur = hex(0x9c6c4f); t.bureau = hex(0x2a2018); }
+        for choix in [Choix::Systeme, Choix::Clair, Choix::Sombre, Choix::Noctalia] {
+            for fonce in [false, true] {
+                let t = Theme::de(choix, fonce, Some(&n), false);
+                assert_eq!(t.surligneur, if t.sombre { sombre().surligneur } else { clair().surligneur }, "{choix:?}");
+                assert_eq!(Theme::de(choix, fonce, Some(&n), true).surligneur, hex(0x9c6c4f), "{choix:?}");
+                // Sans Noctalia, l'accent demandé ne change rien.
+                assert_eq!(Theme::de(choix, fonce, None, true).surligneur, t.surligneur);
+            }
+        }
+        // Les couleurs de Noctalia gardent leur fond, seul le surligneur redevient jaune.
+        assert_eq!(Theme::de(Choix::Noctalia, false, Some(&n), false).bureau, hex(0x2a2018));
+    }
+}

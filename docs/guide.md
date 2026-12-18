@@ -5,8 +5,9 @@ Everything stays on this computer, and none of your files is changed.
 
 ## First launch
 
-Tick the folders Fouine should read, or choose another one, or drop folders on the window. Hidden
-files, caches, project dependencies, keys and passwords are never read, even inside a chosen folder.
+Your home folder is ticked already; untick it to read only your documents, choose another folder, or
+drop folders on the window. Hidden files, caches, project dependencies, keys and passwords are never
+read, even inside a chosen folder.
 
 ## Searching
 
@@ -16,14 +17,24 @@ each passage is; the page itself opens on the right, with the words highlighted.
 | Key | What it does |
 |---|---|
 | ↑ ↓ | previous or next document |
-| Return | next passage in the page |
-| Ctrl D | keep the page in the notebook |
+| Tab | next control; the list of documents is a single stop, the open document |
+| Return | next passage (Shift Return: the previous one) |
+| Page Up, Page Down | previous or next page |
+| Ctrl G | next highlighted word in the page (Shift Ctrl G: the previous one) |
+| Ctrl D | keep the selected sentence, or the passage, in the notebook |
 | Ctrl B | show the notebook |
-| Esc | clear the search |
+| Ctrl I | the reference of the page, to cite |
+| Ctrl O | open the document at this page in its application |
+| Ctrl E | export the results |
+| Ctrl F | back to the search field |
+| Ctrl + , Ctrl - , Ctrl 0 | zoom in, out, back to normal |
+| Esc | clear the search; on an empty field, remove the filters |
 | Ctrl , | settings |
 | Ctrl W | close the window |
 | Ctrl Q | quit Fouine |
 | F1 | this guide |
+
+Fouine searches as you type; in General, it can wait for Return instead.
 
 Drop a folder that Fouine already reads on the window: the search narrows to it. Drop a folder it
 does not read: Fouine asks before reading it.
@@ -36,13 +47,14 @@ the Index tab of the settings, which says what Fouine is doing and what the inde
 
 **Automatic updates.** Ticked, a small background service (`fouined`, started with your session)
 follows your folders even when Fouine is closed, at the lowest priority. Unticked, the index is
-updated when you ask, or each time Fouine opens if you choose so in General.
+updated when you ask and each time Fouine opens (General lets you turn that off).
 
 ## Folders
 
-The Folders tab lists what Fouine reads. For each folder: show it in the file manager, remove it (your
-files stay where they are), read its scanned pages first, and say what to skip: a file name, a kind of
-file (`*.log`) or a folder (`Archives/`). A `.fouineignore` file in a folder is obeyed too.
+The Folders tab lists what Fouine reads. For each folder: rename it (the name the results and the
+`folder:` filter use), show it in the file manager, remove it (your files stay where they are), read
+its scanned pages first, and say what to skip: a file name, a kind of file (`*.log`) or a folder
+(`Archives/`). A `.fouineignore` file in a folder is obeyed too.
 
 ## Reading
 

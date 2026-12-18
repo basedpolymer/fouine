@@ -20,7 +20,7 @@ pub fn diagnostique(erreur: &str, verrou: &LockStatus) -> Diagnostic {
     let un = |v: &[&str]| v.iter().any(|m| e.contains(m));
     if un(&["malformed", "not a database", "corrupt"]) { return Diagnostic::Abime }
     if let LockStatus::Held(h) = verrou { return Diagnostic::Occupe(qui(h)) }
-    if un(&["the index is locked", "database is locked"]) { return Diagnostic::Occupe("un autre programme".into()) }
+    if un(&["the index is locked", "database is locked"]) { return Diagnostic::Occupe(t!("another program").into()) }
     if e.contains("newer version") { return Diagnostic::PlusRecent }
     if un(&["too old", "predates 1.0.0"]) { return Diagnostic::TropAncien }
     if un(&["database or disk is full", "no space left", "enospc"]) { return Diagnostic::Plein }
@@ -32,23 +32,23 @@ pub fn diagnostique(erreur: &str, verrou: &LockStatus) -> Diagnostic {
 pub fn qui(h: &LockHolder) -> String {
     let heure = h.since.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string();
     let qui = match h.role {
-        LockRole::Daemon => "mise à jour automatique de l’index",
-        LockRole::Cli => "ligne de commande",
-        LockRole::App => "cette application",
-        LockRole::Mcp => "serveur de l’assistant",
+        LockRole::Daemon => t!("automatic index updates"),
+        LockRole::Cli => t!("the command line"),
+        LockRole::App => t!("this application"),
+        LockRole::Mcp => t!("the assistant’s server"),
     };
-    format!("{qui}, depuis {heure}")
+    t!("{who}, since {time}", who = qui, time = heure)
 }
 
 impl Diagnostic {
     pub fn message(&self) -> String {
         match self {
-            Self::Abime => "Le fichier de l’index est abîmé. Restaure une sauvegarde si tu en as une ; sinon refais l’index : Fouine relira tes dossiers (cela peut être long).".into(),
-            Self::Occupe(qui) => format!("Réessaie dans un instant : l’index se met à jour ({qui})."),
-            Self::PlusRecent => "Cet index a été créé par une version plus récente de Fouine. Mets Fouine à jour.".into(),
-            Self::TropAncien => "Cet index vient d’une ancienne version de Fouine et ne peut plus servir. Fouine doit le refaire à partir de tes dossiers.".into(),
-            Self::Plein => "Le disque est plein. Libère de l’espace disque, puis réessaie.".into(),
-            Self::Inaccessible => "Fouine ne peut ni lire ni créer son fichier d’index. Vérifie que le disque n’est pas en lecture seule et que Fouine a accès à son dossier.".into(),
+            Self::Abime => t!("The index file is damaged. Restore a backup if you have one; otherwise build the index again: Fouine will read your folders again (this can take a long time).").into(),
+            Self::Occupe(qui) => t!("Try again in a moment: the index is being updated ({who}).", who = qui),
+            Self::PlusRecent => t!("This index was created by a newer version of Fouine. Update Fouine.").into(),
+            Self::TropAncien => t!("This index comes from an older version of Fouine and can no longer be used. Fouine has to build it again from your folders.").into(),
+            Self::Plein => t!("The disk is full. Free up some disk space, then try again.").into(),
+            Self::Inaccessible => t!("Fouine cannot read or create its index file. Check that the disk is not read-only and that Fouine is allowed to access its folder.").into(),
             Self::Autre(e) => e.clone(),
         }
     }
@@ -135,23 +135,23 @@ impl Etat {
                 Ok(ecarte) => {
                     let nom = nom(&p);
                     let dit = match ecarte {
-                        Some(e) => format!("La sauvegarde « {nom} » sert maintenant. L’ancien index est gardé à côté, sous le nom « {} » ; tu pourras l’effacer quand tout fonctionne.", self::nom(&e)),
-                        None => format!("La sauvegarde « {nom} » sert maintenant."),
+                        Some(e) => t!("The backup “{backup}” is now in use. The previous index was kept next to it, as “{previous}”; you can delete it once everything works.", backup = nom, previous = self::nom(&e)),
+                        None => t!("The backup “{backup}” is now in use.", backup = nom),
                     };
                     self.reessaie();
                     self.dire(dit, tx);
                 }
-                Err(e) => self.rech.panne.avis = Some(format!("Sauvegarde non restaurée. La copie a échoué : {e}. L’index actuel est resté en place. Vérifie qu’il reste de la place sur le disque, puis réessaie.")),
+                Err(e) => self.rech.panne.avis = Some(t!("Backup not restored. The copy failed: {error}. The current index stayed in place. Check that there is room left on the disk, then try again.", error = e)),
             },
             Some(Confirme::Refait) => match refait(&base) {
                 Ok(()) => self.reessaie(),
-                Err(e) => self.rech.panne.avis = Some(format!("Index non supprimé. Fouine n’a pas pu supprimer l’ancien index : {e}. Choisis « Montrer le fichier », quitte Fouine, mets l’index à la corbeille, puis rouvre Fouine.")),
+                Err(e) => self.rech.panne.avis = Some(t!("Index not deleted. Fouine could not delete the old index: {error}. Choose “Show the file”, quit Fouine, move the index to the trash, then open Fouine again.", error = e)),
             },
             None => {}
         }
     }
     fn choisit_sauvegarde(&mut self, tx: &mut Tx) {
-        let o = FileDialogOptions { title: "Restaurer une sauvegarde".into(), confirm_label: Some("Restaurer".into()), ..Default::default() };
+        let o = FileDialogOptions { title: t!("Restore a backup").into(), confirm_label: Some(t!("Restore").into()), ..Default::default() };
         tx.open_file(o, |s: &mut Etat, r, tx| match r {
             Ok(Some(p)) => s.rech.panne.confirme = Some(Confirme::Restaure(p)),
             Ok(None) => {}
@@ -167,33 +167,33 @@ pub fn vue(s: &Etat, t: &Theme, l: f32, brut: &str) -> El {
     let base = fouine_core::paths::database();
     let d = diagnostique(brut, &inspect_lock(&fouine_core::paths::lock(&base)));
     let p = &s.rech.panne;
-    let mut page = col().key("panne").role("alert").label("Impossible d’ouvrir l’index").w((l - 48.).min(640.)).fill(t.papier).radius(3.)
+    let mut page = col().key("panne").role("alert").label(t!("Cannot open the index")).w((l - 48.).min(640.)).fill(t.papier).radius(3.)
         .shadow(1., 3., Color::BLACK.alpha(0.16)).px(44.).py(38.).gap(16.)
-        .child(mot("Impossible d’ouvrir l’index", theme::TITRE, t.encre))
+        .child(mot(t!("Cannot open the index"), theme::TITRE, t.encre))
         .child(mot(d.message(), theme::CORPS, t.encre).wrap().w_full().selectable(true))
         .child(col().w_full().gap(4.)
-            .child(mot(format!("Fichier de l’index : {}", base.display()), theme::PETIT_CODE, t.doux).wrap().w_full().selectable(true))
+            .child(mot(t!("Index file: {path}", path = base.display()), theme::PETIT_CODE, t.doux).wrap().w_full().selectable(true))
             .children((d.message() != brut).then(|| mot(brut.to_owned(), theme::PETIT_CODE, t.doux).wrap().w_full().selectable(true).max_lines(2))));
     if let Some(c) = &p.confirme {
         let (titre, texte, oui) = match c {
-            Confirme::Restaure(f) => (format!("Restaurer la sauvegarde « {} » ?", nom(f)), "Elle remplace l’index actuel, qui est gardé à côté.".to_owned(), "Restaurer"),
-            Confirme::Refait => ("Refaire l’index ?".into(), "Tout ce que Fouine a lu dans tes documents sera supprimé, y compris le texte reconnu sur les pages scannées. Il faudra tout relire, ce qui peut prendre plusieurs heures. Tes documents eux-mêmes ne sont jamais touchés.".into(), "Refaire"),
+            Confirme::Restaure(f) => (t!("Restore the backup “{backup}”?", backup = nom(f)), t!("It replaces the current index, which is kept next to it."), t!("Restore")),
+            Confirme::Refait => (t!("Build the index again?").into(), t!("Everything Fouine read in your documents will be deleted, including the text recognised on scanned pages. Everything will have to be read again, which can take several hours. Your documents themselves are never touched."), t!("Build again")),
         };
         page = page.child(col().key("confirme").role("alertdialog").label(titre.clone()).w_full().gap(10.).padding(16.).radius(6.).border(1., t.trait_)
             .child(mot(titre, theme::FORT, t.encre).wrap().w_full())
             .child(mot(texte, theme::CORPS, t.doux).wrap().w_full())
             .child(row().gap(10.).pt(4.)
                 .child(bouton("oui", oui, t).on_press(|s: &mut Etat, tx: &mut Tx| s.confirme(tx)))
-                .child(bouton("non", "Annuler", t).on_press(|s: &mut Etat| s.rech.panne.confirme = None))));
+                .child(bouton("non", t!("Cancel"), t).on_press(|s: &mut Etat| s.rech.panne.confirme = None))));
     } else {
         let mut gestes = row().key("gestes").w_full().flex_wrap().gap(10.).pt(6.);
-        if d.a_refaire() { gestes = gestes.child(bouton("refaire", "Refaire l’index…", t).on_press(|s: &mut Etat| s.rech.panne.confirme = Some(Confirme::Refait))); }
-        gestes = gestes.child(bouton("reessayer", "Réessayer", t).on_press(|s: &mut Etat| s.reessaie()))
-            .child(bouton("montrer", "Montrer le fichier", t).on_press(|s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: fouine_core::paths::database(), page: None, dossier: true, temps: None })))
-            .child(bouton("diagnostic", if p.en_cours { "Diagnostic…" } else { "Diagnostic" }, t).on_press(|s: &mut Etat| if !s.rech.panne.en_cours { s.rech.panne.en_cours = true; s.moteur.diagnostic() }));
+        if d.a_refaire() { gestes = gestes.child(bouton("refaire", t!("Build the index again…"), t).on_press(|s: &mut Etat| s.rech.panne.confirme = Some(Confirme::Refait))); }
+        gestes = gestes.child(bouton("reessayer", t!("Try again"), t).on_press(|s: &mut Etat| s.reessaie()))
+            .child(bouton("montrer", t!("Show the file"), t).on_press(|s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: fouine_core::paths::database(), page: None, dossier: true, temps: None })))
+            .child(bouton("diagnostic", if p.en_cours { t!("Diagnostic in progress…") } else { t!("Diagnostic") }, t).on_press(|s: &mut Etat| if !s.rech.panne.en_cours { s.rech.panne.en_cours = true; s.moteur.diagnostic() }));
         gestes = match sauvegarde_voisine(&base) {
-            Some(f) => gestes.child(bouton("restaurer", &format!("Restaurer la sauvegarde « {} »", nom(&f)), t).on_press(move |s: &mut Etat| s.rech.panne.confirme = Some(Confirme::Restaure(f.clone())))),
-            None => gestes.child(bouton("restaurer", "Restaurer une sauvegarde…", t).on_press(|s: &mut Etat, tx: &mut Tx| s.choisit_sauvegarde(tx))),
+            Some(f) => gestes.child(bouton("restaurer", &t!("Restore the backup “{backup}”", backup = nom(&f)), t).on_press(move |s: &mut Etat| s.rech.panne.confirme = Some(Confirme::Restaure(f.clone())))),
+            None => gestes.child(bouton("restaurer", t!("Restore a backup…"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.choisit_sauvegarde(tx))),
         };
         page = page.child(gestes);
     }
@@ -201,10 +201,10 @@ pub fn vue(s: &Etat, t: &Theme, l: f32, brut: &str) -> El {
     if let Some(sortie) = &p.diagnostic {
         let copie = sortie.clone();
         page = page.child(col().key("sortie").w_full().gap(8.)
-            .child(mot("Voici ce que dit l’outil de diagnostic de Fouine. Copie-le dans un rapport de bogue si tu as besoin d’aide.", theme::PETIT, t.doux).wrap().w_full())
+            .child(mot(t!("This is what Fouine’s diagnostic tool reports. Copy it into a bug report if you need help."), theme::PETIT, t.doux).wrap().w_full())
             .child(col().w_full().max_h(260.).scroll(ScrollSpec { stick_bottom: false }).padding(10.).radius(6.).fill(t.bureau)
                 .child(mot(sortie.clone(), theme::PETIT_CODE, t.encre).wrap().w_full().selectable(true)))
-            .child(row().child(bouton("copier", "Copier", t).on_press(move |s: &mut Etat, tx: &mut Tx| s.copie(copie.clone(), "Diagnostic copié.", tx)))));
+            .child(row().child(bouton("copier", t!("Copy"), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.copie(copie.clone(), t!("Diagnostic copied."), tx)))));
     }
     let fond = col().w_full().h_full().fill(t.bureau).transition(Transition::none());
     fond.child(col().w_full().grow(1.).min_h(0.).scroll(ScrollSpec { stick_bottom: false }).items_center().py(40.).child(page))
@@ -228,10 +228,10 @@ mod tests {
     fn un_verrou_tenu_dit_qui_sans_pid() {
         let h = LockHolder { pid: 4321, role: LockRole::Daemon, since: jiff::Timestamp::now() };
         let Diagnostic::Occupe(qui) = diagnostique("database is locked", &LockStatus::Held(h)) else { panic!() };
-        assert!(qui.starts_with("mise à jour automatique de l’index, depuis "), "{qui}");
+        assert!(qui.starts_with(t!("automatic index updates")), "{qui}");
         assert!(!qui.contains("4321"));
-        assert_eq!(d("the index is locked: the agent"), Diagnostic::Occupe("un autre programme".into()));
-        assert_eq!(d("SQLite error 5: database is locked"), Diagnostic::Occupe("un autre programme".into()));
+        assert_eq!(d("the index is locked: the agent"), Diagnostic::Occupe(t!("another program").into()));
+        assert_eq!(d("SQLite error 5: database is locked"), Diagnostic::Occupe(t!("another program").into()));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! L'aide à la requête : ce qui cloche dans ce qui vient d'être tapé, ce qu'on propose quand rien
 //! n'est trouvé, ce que disent les comptes d'un document.
-use crate::vue::milliers;
+use crate::textes::nombre;
 use fouine_core::FuzzyMode;
 use fouine_core::query::explain::Explanation;
 use fouine_core::query::parser::{normalize_quotes, unknown_prefix};
@@ -13,20 +13,20 @@ pub fn diagnostic(tape: &str) -> Option<String> {
     let texte = texte.trim();
     if texte.is_empty() { return None }
     // Le moteur ignore en silence un guillemet seul : il rend des pages, mais pas celles demandées.
-    if texte.matches('"').count() % 2 == 1 { return Some("Un guillemet n’est pas fermé.".into()) }
+    if texte.matches('"').count() % 2 == 1 { return Some(t!("A quote is not closed.").into()) }
     let mots: Vec<&str> = texte.split_whitespace().collect();
     // La règle vient du moteur : deux grammaires finiraient par diverger.
     if let Some(p) = mots.iter().find_map(|m| unknown_prefix(m)) {
-        return Some(format!("« {p} » n’est pas un filtre : les filtres sont dossier:, ext:, pres:, nom:, texte: et chemin:."));
+        return Some(t!("“{prefix}” is not a filter: the filters are folder:, ext:, near:, name:, body: and path:.", prefix = p));
     }
     let proximite = |m: &str| { let m = m.to_lowercase(); m.starts_with("pres:") || m.starts_with("near:") };
     if let Some(i) = mots.iter().position(|m| proximite(m)) {
         // Les mots nus qui suivent : c'est ce que le moteur prend, et il lui en faut deux.
         let membres = mots[i + 1..].iter().take_while(|m| !m.starts_with('-') && !proximite(m) && !m.contains(':')).count();
-        if membres < 2 { return Some("« pres: » attend deux mots.".into()) }
+        if membres < 2 { return Some(t!("“near:” expects two words.").into()) }
     }
     let exclus = mots.iter().filter(|m| m.starts_with('-') && m.chars().count() > 1).count();
-    if exclus > 0 && exclus == mots.len() { return Some("Une recherche qui ne fait qu’exclure ne trouve rien.".into()) }
+    if exclus > 0 && exclus == mots.len() { return Some(t!("A search that only excludes finds nothing.").into()) }
     None
 }
 
@@ -34,7 +34,7 @@ pub fn diagnostic(tape: &str) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Geste { Fautes, Filtres }
 impl Geste {
-    pub fn nom(self) -> &'static str { match self { Self::Fautes => "Tolérer les fautes de frappe", Self::Filtres => "Retirer les filtres" } }
+    pub fn nom(self) -> &'static str { match self { Self::Fautes => t!("Tolerate typos"), Self::Filtres => t!("Remove the filters") } }
 }
 /// Ce que la liste vide propose, dans cet ordre : la faute de frappe est la cause la plus fréquente,
 /// le filtre oublié la plus facile à défaire. Hors « jamais », le moteur a déjà toléré les fautes.
@@ -45,11 +45,11 @@ pub fn gestes(fautes: FuzzyMode, filtres: bool) -> Vec<Geste> {
     v
 }
 /// Elle vaut toujours, même sans geste à proposer.
-pub const CONSEIL: &str = "Essaie moins de mots, ou vérifie l’orthographe.";
+pub const CONSEIL: &str = cle!("Try fewer words, or check the spelling.");
 
 /// La ligne au-dessus des documents trouvés par leur nom.
 pub fn noms_trouves(n: usize, requete: &str) -> String {
-    format!("{} dont le nom contient « {requete} »", if n > 1 { format!("{n} documents") } else { format!("{n} document") })
+    tn!(n, "{n} document whose name contains “{query}”", "{n} documents whose name contains “{query}”", query = requete)
 }
 
 /// Le compte de pages d'un document de la liste. La liste montre d'abord les meilleures pages de
@@ -71,18 +71,18 @@ impl Comptes {
     }
     pub fn nom(self) -> String {
         match self {
-            Self::Chargees(n) => format!("{} p. chargée{}", milliers(n), if n > 1 { "s" } else { "" }),
-            Self::Toutes(n) => format!("{} p.", milliers(n)),
-            Self::Partie { chargees, touchees } => format!("{} / {} p.", milliers(chargees), milliers(touchees)),
-            Self::Geste { chargees, touchees } => format!("{} sur {} pages · Toutes les voir", milliers(chargees), milliers(touchees)),
+            Self::Chargees(n) => tn!(n, "{n} p. loaded", "{n} p. loaded"),
+            Self::Toutes(n) => format!("{} p.", nombre(n)),
+            Self::Partie { chargees, touchees } => format!("{} / {} p.", nombre(chargees), nombre(touchees)),
+            Self::Geste { chargees, touchees } => t!("{loaded} of {total} pages · See them all", loaded = nombre(chargees), total = nombre(touchees)),
         }
     }
     pub fn aide(self) -> String {
         match self {
-            Self::Chargees(_) => "Pages chargées pour ce document. Le nombre de pages trouvées paraît une fois les filtres chargés.".into(),
-            Self::Toutes(_) => "Pages trouvées dans ce document.".into(),
-            Self::Partie { chargees, touchees } => format!("{} chargées sur {} trouvées dans ce document.", milliers(chargees), milliers(touchees)),
-            Self::Geste { .. } => "Fouine montre d’abord les meilleures pages de chaque document, pour qu’un seul ne remplisse pas la liste. Clique pour voir toutes celles de ce document.".into(),
+            Self::Chargees(_) => t!("Pages loaded for this document. The number of pages found appears once the filters are loaded.").into(),
+            Self::Toutes(_) => t!("Pages found in this document.").into(),
+            Self::Partie { chargees, touchees } => t!("{loaded} loaded out of {total} found in this document.", loaded = nombre(chargees), total = nombre(touchees)),
+            Self::Geste { .. } => t!("Fouine shows the best pages of each document first, so that one document does not fill the list. Click to see all the pages of this one.").into(),
         }
     }
     pub fn est_geste(self) -> bool { matches!(self, Self::Geste { .. }) }
@@ -90,19 +90,21 @@ impl Comptes {
 
 /// « a », « b » et « c ».
 fn liste(mots: &[String]) -> String {
-    let v: Vec<String> = mots.iter().map(|m| format!("« {m} »")).collect();
-    match v.split_last() { Some((d, [])) => d.clone(), Some((d, tete)) => format!("{} et {d}", tete.join(", ")), None => String::new() }
+    let v: Vec<String> = mots.iter().map(|m| t!("“{word}”", word = m)).collect();
+    match v.split_last() { Some((d, [])) => d.clone(), Some((d, tete)) => t!("{list} and {last}", list = tete.join(", "), last = d), None => String::new() }
 }
 
 /// Pourquoi cette page est dans la liste, en une phrase.
 pub fn pourquoi(e: &Explanation) -> String {
-    let contient = |m: &[String]| format!("Trouvé parce que cette page contient {}.", liste(m));
+    let contient = |m: &[String]| t!("Found because this page contains {words}.", words = liste(m));
     match e {
         Explanation::Exact { terms } => contient(terms),
         Explanation::Partial { found, missing } if missing.is_empty() => contient(found),
+        Explanation::Partial { found, missing } if missing.len() == 1 =>
+            t!("Found because this page contains {found}; {missing} is not on it.", found = liste(found), missing = liste(missing)),
         Explanation::Partial { found, missing } =>
-            format!("Trouvé parce que cette page contient {} ; {} n’y {}.", liste(found), liste(missing), if missing.len() == 1 { "figure pas" } else { "figurent pas" }),
-        Explanation::Fuzzy { typed, found, .. } => format!("Trouvé par une orthographe proche : « {typed} » → « {found} »."),
+            t!("Found because this page contains {found}; {missing} are not on it.", found = liste(found), missing = liste(missing)),
+        Explanation::Fuzzy { typed, found, .. } => t!("Found by a close spelling: “{typed}” → “{found}”.", typed = typed, found = found),
     }
 }
 
@@ -119,9 +121,8 @@ pub fn ligne_dite(titre: &str, lieu: &str, origine: Option<&str>, distance: u32)
     let mut v = vec![titre.to_owned(), lieu.to_owned()];
     v.extend(origine.map(str::to_owned));
     v.push(match distance {
-        0 => "trouvé par recherche exacte".into(),
-        1 => "résultat approchant, orthographe proche, 1 lettre d’écart".into(),
-        n => format!("résultat approchant, orthographe proche, {n} lettres d’écart"),
+        0 => t!("found by exact search").into(),
+        n => tn!(n, "close result, similar spelling, {n} letter off", "close result, similar spelling, {n} letters off"),
     });
     a_voix_haute(&v.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "))
 }
@@ -129,52 +130,57 @@ pub fn ligne_dite(titre: &str, lieu: &str, origine: Option<&str>, distance: u32)
 /// L'extrait, sans ses retours à la ligne.
 pub fn extrait_dit(extrait: &str) -> String {
     let t = extrait.split_whitespace().collect::<Vec<_>>().join(" ");
-    if t.is_empty() { "extrait vide".into() } else { format!("extrait : {t}") }
+    if t.is_empty() { t!("empty excerpt").into() } else { t!("excerpt: {text}", text = t) }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_voix_haute_les_nombres_sans_separateur() {
-        assert_eq!(super::a_voix_haute(&format!("Résultats {}", crate::vue::milliers(1203))), "Résultats 1203");
-        assert_eq!(super::a_voix_haute("Charger plus (120 / 1\u{202f}203)"), "Charger plus (120 / 1203)");
+        assert_eq!(a_voix_haute("Résultats 1\u{202f}203"), "Résultats 1203");
+        assert_eq!(a_voix_haute("Charger plus (120 / 1\u{202f}203)"), "Charger plus (120 / 1203)");
         // Une espace qui n'est pas entre deux chiffres reste : « Tri\u{202f}: ».
-        assert_eq!(super::a_voix_haute("Tri\u{202f}: 3 pages"), "Tri\u{202f}: 3 pages");
-        assert_eq!(super::ligne_dite("Clayden", "p. 247", Some("texte tapé"), 0), "Clayden, p. 247, texte tapé, trouvé par recherche exacte");
-        assert_eq!(super::ligne_dite("scan", "p. 12", Some("scanné, reconnu par Fouine"), 2),
-            "scan, p. 12, scanné, reconnu par Fouine, résultat approchant, orthographe proche, 2 lettres d’écart");
-        assert_eq!(super::ligne_dite("notes", "", None, 1), "notes, résultat approchant, orthographe proche, 1 lettre d’écart");
-        assert_eq!(super::extrait_dit("…la thermodynamique\ndes  gaz…"), "extrait : …la thermodynamique des gaz…");
-        assert_eq!(super::extrait_dit("   "), "extrait vide");
+        assert_eq!(a_voix_haute("Tri\u{202f}: 3 pages"), "Tri\u{202f}: 3 pages");
+        let exacte = t!("found by exact search");
+        assert_eq!(ligne_dite("Clayden", "p. 247", Some("tapé"), 0), format!("Clayden, p. 247, tapé, {exacte}"));
+        assert_eq!(ligne_dite("scan", "p. 12", Some("scanné"), 2), format!("scan, p. 12, scanné, {}", tn!(2, "close result, similar spelling, {n} letter off", "close result, similar spelling, {n} letters off")));
+        // Le lieu vide ne laisse pas deux virgules.
+        assert!(!ligne_dite("notes", "", None, 1).contains(", ,"));
+        assert_eq!(extrait_dit("…la thermodynamique\ndes  gaz…"), t!("excerpt: {text}", text = "…la thermodynamique des gaz…"));
+        assert_eq!(extrait_dit("   "), t!("empty excerpt"));
     }
-
-    use super::*;
 
     #[test]
     fn la_phrase_du_pourquoi() {
         let v = |m: &[&str]| m.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(pourquoi(&Explanation::Exact { terms: v(&["azote", "urée"]) }), "Trouvé parce que cette page contient « azote » et « urée ».");
+        let q = |m: &str| t!("“{word}”", word = m);
+        let deux = t!("{list} and {last}", list = q("azote"), last = q("urée"));
+        assert_eq!(pourquoi(&Explanation::Exact { terms: v(&["azote", "urée"]) }), t!("Found because this page contains {words}.", words = deux));
+        let trois = t!("{list} and {last}", list = format!("{}, {}", q("a"), q("b")), last = q("c"));
         assert_eq!(pourquoi(&Explanation::Partial { found: v(&["a", "b", "c"]), missing: v(&["d"]) }),
-                   "Trouvé parce que cette page contient « a », « b » et « c » ; « d » n’y figure pas.");
-        assert!(pourquoi(&Explanation::Partial { found: v(&["a"]), missing: v(&["d", "e"]) }).ends_with("« d » et « e » n’y figurent pas."));
-        assert_eq!(pourquoi(&Explanation::Partial { found: v(&["a"]), missing: vec![] }), "Trouvé parce que cette page contient « a ».");
-        assert_eq!(pourquoi(&Explanation::Fuzzy { typed: "azot".into(), found: "azote".into(), distance: 1 }), "Trouvé par une orthographe proche : « azot » → « azote ».");
+                   t!("Found because this page contains {found}; {missing} is not on it.", found = trois, missing = q("d")));
+        assert!(pourquoi(&Explanation::Partial { found: v(&["a"]), missing: v(&["d", "e"]) }).contains(&t!("{list} and {last}", list = q("d"), last = q("e"))));
+        assert_eq!(pourquoi(&Explanation::Partial { found: v(&["a"]), missing: vec![] }), t!("Found because this page contains {words}.", words = q("a")));
+        assert_eq!(pourquoi(&Explanation::Fuzzy { typed: "azot".into(), found: "azote".into(), distance: 1 }), t!("Found by a close spelling: “{typed}” → “{found}”.", typed = "azot", found = "azote"));
     }
 
     #[test]
     fn guillemet_ouvert_prefixes_et_exclusions() {
-        assert_eq!(diagnostic("\"energie").as_deref(), Some("Un guillemet n’est pas fermé."));
+        let ouvert = Some(t!("A quote is not closed.").to_owned());
+        assert_eq!(diagnostic("\"energie"), ouvert);
         // Ceux qu'écrit un clavier français comptent pareil.
-        assert_eq!(diagnostic("« energie").as_deref(), Some("Un guillemet n’est pas fermé."));
+        assert_eq!(diagnostic("« energie"), ouvert);
         for rien in ["« energie libre »", "“energie libre”", "nom:rapport texte:azote", "\"energie libre\"", "a", "", "   ", "energie libre",
                      "pres:5 azote carbone", "pres: azote carbone", "energie -nucleaire"] {
             assert_eq!(diagnostic(rien), None, "{rien}");
         }
-        for pres in ["pres:", "pres: azote", "near:"] { assert_eq!(diagnostic(pres).as_deref(), Some("« pres: » attend deux mots."), "{pres}"); }
+        for pres in ["pres:", "pres: azote", "near:"] { assert_eq!(diagnostic(pres).as_deref(), Some(t!("“near:” expects two words.")), "{pres}"); }
         for seul in ["-energie", "-energie -chaleur"] {
-            assert_eq!(diagnostic(seul).as_deref(), Some("Une recherche qui ne fait qu’exclure ne trouve rien."));
+            assert_eq!(diagnostic(seul).as_deref(), Some(t!("A search that only excludes finds nothing.")));
         }
-        assert!(diagnostic("type:pdf azote").is_some_and(|d| d.starts_with("« type: » n’est pas un filtre")));
+        assert_eq!(diagnostic("type:pdf azote"), Some(t!("“{prefix}” is not a filter: the filters are folder:, ext:, near:, name:, body: and path:.", prefix = "type:")));
     }
 
     #[test]
@@ -192,8 +198,8 @@ mod tests {
         assert_eq!(Comptes::decide(3, Some(2), false), Comptes::Toutes(3));
         assert!(Comptes::decide(3, Some(40), false).est_geste());
         assert_eq!(Comptes::decide(3, Some(40), true), Comptes::Partie { chargees: 3, touchees: 40 });
-        assert_eq!(Comptes::decide(3, Some(1200), false).nom(), "3 sur 1\u{202f}200 pages · Toutes les voir");
-        assert_eq!(Comptes::decide(1, None, false).nom(), "1 p. chargée");
-        assert_eq!(noms_trouves(2, "plan"), "2 documents dont le nom contient « plan »");
+        assert_eq!(Comptes::decide(3, Some(1200), false).nom(), t!("{loaded} of {total} pages · See them all", loaded = 3, total = nombre(1200)));
+        assert_eq!(Comptes::decide(1, None, false).nom(), tn!(1, "{n} p. loaded", "{n} p. loaded"));
+        assert_eq!(noms_trouves(2, "plan"), tn!(2, "{n} document whose name contains “{query}”", "{n} documents whose name contains “{query}”", query = "plan"));
     }
 }

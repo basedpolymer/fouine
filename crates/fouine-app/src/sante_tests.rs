@@ -233,3 +233,10 @@ fn le_recompte_suit_le_travail() {
     assert!(r.faut_il(false, 12.));
     assert!(!r.faut_il(false, 30.));
 }
+
+#[test]
+fn a_la_main_les_scans_attendent_le_service_ou_la_commande() {
+    // La passe de la fenêtre ne lit pas les scans : le dire, au lieu de promettre une lecture au repos.
+    assert!(detail(&Statut::Repos { auto: false, scans: 3, derniere: None }, 0.).is_some_and(|d| d.contains("fouine ocr")));
+    assert!(detail(&Statut::Repos { auto: true, scans: 3, derniere: None }, 0.).is_some_and(|d| !d.contains("fouine ocr")));
+}

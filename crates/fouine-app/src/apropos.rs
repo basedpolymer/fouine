@@ -56,12 +56,15 @@ const COMPOSANTS: &[(&str, &str)] = &[
     ("PP-OCRv6, Cohere Transcribe 2", "Apache-2.0"),
 ];
 
+/// Le pseudonyme : ce que Fouine livre ne porte pas de nom réel.
+pub const COPYRIGHT: &str = "Copyright © 2026 basedpolymer";
+
 pub fn onglet(s: &Etat, t: &Theme) -> El {
     let lignes = COMPOSANTS.iter().map(|(n, l)| row().w_full().gap(10.).child(mot(*n, theme::PETIT, t.encre).grow(1.)).child(mot(*l, theme::PETIT, t.doux)));
     let mut c = col().w_full().gap(10.)
         .child(mot("Fouine", theme::TITRE, t.encre)).child(mot(t!("Version {version}", version = env!("CARGO_PKG_VERSION")), theme::CORPS, t.doux))
         .child(aide(t!("Fouine reads your documents on this computer and nothing leaves it."), t))
-        .child(mot("Copyright © 2026 Mathis Demory", theme::PETIT, t.doux))
+        .child(mot(COPYRIGHT, theme::PETIT, t.doux))
         .child(aide(t!("Source-available licence: you may read, build and modify Fouine for your own use, or to propose a contribution. You may not redistribute it."), t))
         .child(row().gap(8.).flex_wrap()
             .child(bouton("ouvre-guide", t!("Fouine Guide"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.guide(tx)))
