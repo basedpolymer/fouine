@@ -18,7 +18,8 @@ pub fn bouton(cle: &str, nom: &str, t: &Theme) -> El {
 }
 pub fn lien(cle: String, nom: impl Into<String>, t: &Theme) -> El {
     let nom = nom.into();
-    row().key(cle).role("button").focusable(true).radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.doux))
+    // 24 points de haut au moins : une cible qu'on touche sans viser.
+    row().key(cle).role("button").focusable(true).min_h(24.).items_center().radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.doux))
 }
 pub fn barre(e: El, t: &Theme) -> El {
     let k = rune_kit_core::Kit::neutral(t.sombre);
@@ -26,7 +27,7 @@ pub fn barre(e: El, t: &Theme) -> El {
 }
 
 pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
-    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref());
+    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);
     s.lect.echelle.set(cx.env().scale);
     let (l, _) = cx.window_size();
     // Un index qui ne s'ouvre pas passe avant l'accueil : ses dossiers ne se lisent pas.
@@ -41,7 +42,8 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
         .on_drop_files(|s: &mut Etat, p: &[std::path::PathBuf], tx: &mut Tx| s.depose(p, tx));
     if let Some(p) = s.panneau {
         let voile = if p == Panneau::Reglages { Color::BLACK.alpha(0.35) } else { Color::BLACK.alpha(0.) };
-        racine = racine.child(el().key("dehors").absolute(0., 0.).w_full().h_full().fill(voile).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx)))
+        // Le voile se clique pour fermer ; un lecteur d'écran a Échap et le bouton Fermer.
+        racine = racine.child(el().key("dehors").role("presentation").absolute(0., 0.).w_full().h_full().fill(voile).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx)))
             .child(panneau(s, p, &t, cx.window_size()));
     }
     dit(s, &t, racine)
@@ -56,13 +58,6 @@ fn dit(s: &Etat, t: &Theme, mut racine: El) -> El {
     }
     racine
 }
-
-pub fn milliers(n: i64) -> String {
-    let s = n.to_string();
-    s.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join("\u{202f}")
-}
-
-pub fn pluriel(n: i64, nom: &str) -> String { format!("{} {nom}{}", milliers(n), if n > 1 { "s" } else { "" }) }
 
 pub fn defilant(cle: &str, t: &Theme, contenu: El) -> El {
     barre(col().key(cle).scroll(ScrollSpec { stick_bottom: false }).grow(1.).min_h(0.).w_full().p8().child(contenu), t).grow(1.).min_h(0.).w_full()
@@ -79,11 +74,14 @@ fn bas(s: &Etat, t: &Theme, l: f32) -> El {
     let touche = |k: &str, dit: &str| row().gap(6.).items_center().child(row().px(5.).radius(4.).border(1., t.trait_).child(mot(k, theme::PETIT, t.doux))).child(mot(dit, theme::PETIT, t.doux));
     let mut r = row().key("bas").w_full().px(16.).py(5.).gap(16.).items_center().fill(t.panneau).border_sides([1., 0., 0., 0.], t.trait_);
     let index = crate::carte::ligne(s, t);
-    if l >= if index.is_some() { 1250. } else { 820. } { r = r.child(touche("↑ ↓", "document")).child(touche("Entrée", "passage suivant")).child(touche("Ctrl D", "garder")).child(touche("Ctrl B", "carnet")).child(touche("Échap", "effacer")); }
-    let compte = if s.rech.reponse.requete.is_some() { format!("{}{}, {:.0} ms", if s.rech.reponse.environ { "≈ " } else { "" }, pluriel(s.rech.reponse.pages, "page"), s.rech.reponse.ms) }
-                 else if s.rech.reponse.vide && s.rech.reponse.docs > 0 { pluriel(s.rech.reponse.docs, "document") } else { String::new() };
+    if l >= if index.is_some() { 1250. } else { 820. } {
+        r = r.child(touche("↑ ↓", t!("document"))).child(touche(t!("Return"), t!("next passage"))).child(touche("Ctrl D", t!("keep")))
+            .child(touche("Ctrl B", t!("notebook"))).child(touche(t!("Esc"), t!("clear")));
+    }
+    let compte = if s.rech.reponse.requete.is_some() { format!("{}{}, {:.0} ms", if s.rech.reponse.environ { "≈ " } else { "" }, tn!(s.rech.reponse.pages, "{n} page", "{n} pages"), s.rech.reponse.ms) }
+                 else if s.rech.reponse.vide && s.rech.reponse.docs > 0 { tn!(s.rech.reponse.docs, "{n} document", "{n} documents") } else { String::new() };
     r.child(el().key("ressort").grow(1.)).children(index)
-        .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), "Réglages", t).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
+        .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), t!("Settings"), t).shortcut_hint("Ctrl+,").help(t!("Settings (Ctrl ,); the guide: F1")).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
 }
 
 // Ce qui s'ouvre par-dessus
@@ -97,10 +95,4 @@ fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
         Panneau::Recherches => liste::recherches(s, t, boite(col())),
         Panneau::Tri => liste::tri(s, t, boite(col())),
     }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn milliers_separes_par_une_espace_fine() { assert_eq!(super::milliers(1234567), "1\u{202f}234\u{202f}567"); }
 }

@@ -16,9 +16,10 @@ pub struct Reference {
 
 impl Reference {
     fn year(&self) -> Option<String> { self.doc_date.map(dates::day).and_then(|d| Some(d.split('-').next()?.to_owned())) }
-    /// À défaut de titre, le nom du fichier sans son extension.
+    /// À défaut de titre, le nom du fichier sans son extension. Un titre que le logiciel a posé tout
+    /// seul (« untitled », « Document1 », « Microsoft Word - x.docx ») n'en est pas un.
     pub fn display_title(&self) -> &str {
-        self.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or_else(|| schema::strip_extension(&self.file_name))
+        self.title.as_deref().map(str::trim).filter(|t| !t.is_empty() && !placeholder(t)).unwrap_or_else(|| schema::strip_extension(&self.file_name))
     }
     fn authors(&self) -> Vec<String> {
         self.author.as_deref().unwrap_or("").replace(" and ", ";").replace(" et ", ";").split([';', '&', '\n'])
@@ -118,9 +119,24 @@ pub fn locator(page: u32, label: Option<&str>, time: Option<u32>) -> String {
     time.map_or_else(|| format!("p. {}", label.map_or_else(|| page.to_string(), str::to_owned)), place::clock)
 }
 
+fn placeholder(title: &str) -> bool {
+    let t = title.to_lowercase();
+    let document = t.strip_prefix("document").is_some_and(|n| n.trim().chars().all(|c| c.is_ascii_digit()));
+    matches!(t.as_str(), "untitled" | "sans titre" | "titre" | "title" | "none" | "unknown") || document
+        || ["microsoft word - ", "microsoft powerpoint - ", "microsoft excel - "].iter().any(|p| t.starts_with(p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn un_titre_pose_par_le_logiciel_cede_au_nom_du_fichier() {
+        let r = |t: &str| Reference { title: Some(t.into()), file_name: "herbier.pdf".into(), ..Default::default() };
+        for t in ["untitled", "Untitled", "Document1", "document", "Microsoft Word - brouillon.docx", "  "] {
+            assert_eq!(r(t).display_title(), "herbier", "{t}");
+        }
+        assert_eq!(r("Documents de 1923").display_title(), "Documents de 1923");
+    }
     #[test]
     fn entrees_bibtex() {
         let r = Reference { title: Some("Chimie & {physique} 100 %".into()), author: Some("Peter Atkins; de Paula, Julio".into()),

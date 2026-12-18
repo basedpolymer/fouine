@@ -172,6 +172,14 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   sinon le programme lui-même. L'agent de `fouine_status` est `fouined` : sa prise, son service
   systemd, son dernier rapport en base.
 
+## Application : écarts voulus avec le Swift
+
+- Sans `fouined`, la fenêtre met l'index à jour à son ouverture, d'office (le Swift attendait qu'on le
+  demande) ; avec lui, jamais : il le tient déjà à jour.
+- Premier lancement : le dossier personnel est coché d'office (le Swift ne cochait rien).
+- Le surligneur reste jaune sous toutes les couleurs ; l'accent de Noctalia sur demande.
+- Textes : anglais dans le code, français par `fr.po` (gettext) ; la voix française tutoie.
+
 ## Style
 
 Commentaires en français, courts : le pourquoi, jamais l'historique ni le numéro de lot. Sortie de

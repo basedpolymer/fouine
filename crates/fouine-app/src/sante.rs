@@ -248,6 +248,8 @@ pub fn detail(s: &Statut, maintenant: f64) -> Option<String> {
         Statut::Travail { detail: Some(d), .. } => Some(d.clone()),
         Statut::Travail { activite: Activite::Ailleurs, .. } => Some(t!("Another program is writing to the index; searching still works.").into()),
         Statut::Travail { .. } => None,
+        // La passe de la fenêtre ne lit pas les scans : seuls le service et la commande le font.
+        Statut::Repos { auto: false, scans, .. } if *scans > 0 => Some(t!("Automatic index updates read them while the computer is idle; without them, the command “fouine ocr” reads them.").into()),
         Statut::Repos { auto: false, .. } => Some(t!("Fouine only updates the index when you ask.").into()),
         Statut::Repos { scans, .. } if *scans > 0 => Some(t!("They are read automatically while the computer is idle.").into()),
         Statut::Repos { derniere: Some(d), .. } => Some(t!("Updated {age} ago", age = age(maintenant - d))),

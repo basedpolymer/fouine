@@ -93,7 +93,10 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
         c = c.child(mot(t!("They wait for the model that reads scans: install it in the Reading tab."), theme::CORPS, t.doux).wrap().w_full().key("detail"))
             .child(lien("vers-lecture".into(), t!("Go to Reading"), t).self_start().on_press(|s: &mut Etat| s.reg.onglet = Onglet::Contenus));
     } else if let Some(d) = sante::detail(&statut, maintenant()) {
-        let d = if s.reg.arret && statut.travaille() { t!("Stopping: the document being read finishes first.").into() } else { d };
+        let d = if s.reg.arret && statut.travaille() { t!("Stopping: the document being read finishes first.").into() }
+            // Sans service, la fenêtre met l'index à jour à son ouverture, si on ne l'a pas décoché.
+            else if s.reg.prefs.au_lancement && matches!(statut, Statut::Repos { auto: false, scans: 0, .. }) { t!("Fouine updates the index each time it opens, and when you ask.").into() }
+            else { d };
         c = c.child(mot(d, theme::CORPS, t.doux).wrap().w_full().key("detail"));
     }
     if let Statut::Travail { progres, .. } = &statut {

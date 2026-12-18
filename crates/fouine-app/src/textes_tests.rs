@@ -6,11 +6,8 @@ use std::path::{Path, PathBuf};
 
 const PO: &str = include_str!("../textes/fr.po");
 
-/// Fichiers dont les textes ne passent pas encore par le catalogue : à vider au fil de leur traduction.
 /// Ce qui s'affiche tel quel dans toutes les langues.
-const SANS_LANGUE: &[&str] = &["Fouine", "fouine-app --quick", "Copyright © 2026 Mathis Demory"];
-const PAS_ENCORE: &[&str] = &["vue.rs", "etat.rs", "moteur.rs", "pdf.rs", "surligne.rs", "lecture.rs", "liste.rs", "page.rs", "recherche.rs",
-    "aide.rs", "code.rs", "export.rs", "markdown.rs", "memoire.rs", "occurrences.rs", "resultats.rs"];
+const SANS_LANGUE: &[&str] = &["Fouine", "fouine-app --quick", crate::apropos::COPYRIGHT];
 
 fn sources() -> Vec<(PathBuf, String)> {
     fn parcourt(d: &Path, out: &mut Vec<(PathBuf, String)>) {
@@ -114,7 +111,6 @@ fn les_textes_visibles_passent_par_le_catalogue() {
     let mut nus = vec![];
     for (p, src) in sources() {
         let nom = p.file_name().unwrap().to_string_lossy().into_owned();
-        if PAS_ENCORE.contains(&nom.as_str()) { continue }
         for (n, l) in src.lines().enumerate() {
             if l.trim_start().starts_with("//") { continue }
             for m in puits {
@@ -131,6 +127,52 @@ fn les_textes_visibles_passent_par_le_catalogue() {
     assert!(nus.is_empty(), "textes affichés sans t!() :\n{}", nus.join("\n"));
 }
 
+/// Les littéraux du code hors des modules d'essai et des commentaires, chacun avec sa ligne et ce
+/// qui le précède : de quoi savoir s'il est une clé du catalogue.
+fn litteraux(src: &str) -> Vec<(usize, String, String)> {
+    let code = src.find("#[cfg(test)]\nmod").map_or(src, |i| &src[..i]);
+    let (mut out, mut i, b) = (vec![], 0, code.as_bytes());
+    while i < b.len() {
+        if code[i..].starts_with("//") { i = code[i..].find('\n').map_or(b.len(), |j| i + j); continue }
+        // Un caractère entre apostrophes : '"' n'ouvre pas de chaîne.
+        if b[i] == b'\'' && let Some(j) = code[i + 1..].char_indices().take(12).find(|(_, c)| *c == '\'').map(|x| x.0)
+            && (j == 1 || code[i + 1..].starts_with('\\') || code[i + 1..i + 1 + j].chars().count() == 1) { i += j + 2; continue }
+        if b[i] == b'"' {
+            let Some((s, reste)) = litteral(&code[i..]) else { break };
+            let avant = code[..i].trim_end().to_owned();
+            out.push((code[..i].matches('\n').count() + 1, s, avant));
+            i = code.len() - reste.len();
+            continue
+        }
+        i += code[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    out
+}
+
+#[test]
+fn aucun_texte_francais_hors_du_catalogue() {
+    // Le code écrit l'anglais : une lettre accentuée, des guillemets français ou typographiques hors d'une
+    // clé, c'est un texte qui s'afficherait sans traduction.
+    let marques = |s: &str| s.chars().any(|c| "éèêëàâçôîïûùœÉÈÀÇ«»’“”".contains(c));
+    let mut fautes = vec![];
+    // Les fichiers d'essais (`*_tests.rs`) parlent la langue qu'ils veulent.
+    for (p, src) in sources().into_iter().filter(|(p, _)| !p.to_string_lossy().ends_with("_tests.rs")) {
+        let nom = p.file_name().unwrap().to_string_lossy().into_owned();
+        let mut pluriel = false;
+        for (n, s, avant) in litteraux(&src) {
+            // Le singulier d'un tn! suit son compte, son pluriel le suit.
+            let singulier = avant.rsplit_once("tn!(").is_some_and(|(_, r)| !r.contains(['"', ';']));
+            let cle = avant.ends_with("t!(") || avant.ends_with("cle!(") || singulier || (pluriel && avant.ends_with(','));
+            pluriel = singulier;
+            if !cle && marques(&s) && !SANS_LANGUE.contains(&s.as_str()) { fautes.push(format!("{nom}:{n} « {s} »")); }
+        }
+    }
+    assert!(fautes.is_empty(), "textes hors du catalogue :\n{}", fautes.join("\n"));
+}
+
+/// Les filtres de la requête, qui portent leur deux-points collé.
+const FILTRES: [&str; 11] = ["dossier", "folder", "ext", "pres", "near", "nom", "name", "texte", "body", "chemin", "path"];
+
 #[test]
 fn typographie_francaise() {
     let mut fautes = vec![];
@@ -144,6 +186,9 @@ fn typographie_francaise() {
                 if !":;?!".contains(*c) || i == 0 { continue }
                 let (avant, apres) = (v[i - 1], v.get(i + 1).copied());
                 if apres == Some('/') { continue }
+                // Un filtre de la requête s'écrit collé : « texte: et chemin: ».
+                let mot: String = v[..i].iter().rev().take_while(|c| c.is_alphabetic()).collect::<Vec<_>>().into_iter().rev().collect();
+                if *c == ':' && FILTRES.contains(&mot.as_str()) { continue }
                 if avant == ' ' || avant == '\u{a0}' { fautes.push(faute("espace ordinaire avant une ponctuation double, il faut U+202F")); }
                 else if avant != '\u{202f}' && apres.is_none_or(char::is_whitespace) { fautes.push(faute("ponctuation double collée, il faut U+202F")); }
             }

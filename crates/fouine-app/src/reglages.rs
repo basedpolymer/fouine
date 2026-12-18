@@ -22,12 +22,15 @@ pub struct Preferences {
     pub au_lancement: bool,
     /// L'icône de la zone de notification ; tant qu'elle est là, fermer la fenêtre ne quitte pas.
     pub zone: bool,
-    /// Avec les couleurs de Noctalia, surligner de son accent plutôt qu'en jaune.
+    /// Surligner de l'accent de Noctalia plutôt qu'en jaune, quelles que soient les couleurs.
     pub accent: bool,
+    /// Chercher pendant la frappe ; sinon, Entrée cherche. Absent : allumé, comme le Swift.
+    pub frappe: bool,
 }
 
 impl Default for Preferences {
-    fn default() -> Self { Self { apparence: Choix::Systeme, au_lancement: false, zone: true, accent: false } }
+    /// Sans service, la fenêtre met l'index à jour à son ouverture ; avec lui, c'est déjà fait.
+    fn default() -> Self { Self { apparence: Choix::Systeme, au_lancement: true, zone: true, accent: false, frappe: true } }
 }
 
 impl Preferences {
@@ -39,9 +42,10 @@ impl Preferences {
         Self {
             apparence: Choix::TOUS.into_iter().find(|c| v["apparence"] == format!("{:?}", c.0)).map_or(d.apparence, |c| c.0),
             au_lancement: oui("au_lancement", d.au_lancement), zone: oui("zone", d.zone), accent: oui("accent", d.accent),
+            frappe: oui("frappe", d.frappe),
         }
     }
-    fn json(&self) -> Value { json!({ "apparence": format!("{:?}", self.apparence), "au_lancement": self.au_lancement, "zone": self.zone, "accent": self.accent }) }
+    fn json(&self) -> Value { json!({ "apparence": format!("{:?}", self.apparence), "au_lancement": self.au_lancement, "zone": self.zone, "accent": self.accent, "frappe": self.frappe }) }
     pub fn garde(&self) -> std::io::Result<()> { std::fs::write(Self::fichier(), self.json().to_string()) }
 }
 
@@ -67,6 +71,8 @@ pub struct Reglages {
     pub deplie: Option<i64>, pub a_retirer: Option<i64>, pub regle: TextEdit,
     /// Des dossiers déposés sur la fenêtre, hors des dossiers lus : on demande avant de les lire.
     pub deposes: Vec<PathBuf>,
+    /// Le dossier qu'on renomme, et son nouveau nom en cours.
+    pub renomme: Option<i64>, pub nom: TextEdit,
     /// L'arrêt de la passe est demandé, elle finit son document.
     pub arret: bool,
     /// Quand l'application a allumé la mise à jour automatique, et ce qu'a répondu le dernier geste.
@@ -85,23 +91,12 @@ pub struct Reglages {
 impl Reglages {
     pub fn new(ecrit: Dossiers) -> Self {
         let prefs = Preferences::lues();
-        Self { prefs, apparence: prefs.apparence, noctalia: theme::noctalia().map(|n| surligneur(n, prefs.accent)), dossiers: None, avancement: None, ecrit,
+        Self { prefs, apparence: prefs.apparence, noctalia: theme::noctalia(), dossiers: None, avancement: None, ecrit,
                proposes: dossiers::proposes(), demon: false, etat_demon: None, comptes: None, base: None, onglet: Onglet::General,
-               deplie: None, a_retirer: None, regle: TextEdit::new(""), deposes: vec![], arret: false, allumee_a: None, reponse_service: None, service_en_cours: false,
+               deplie: None, a_retirer: None, regle: TextEdit::new(""), deposes: vec![], renomme: None, nom: TextEdit::new(""), arret: false, allumee_a: None, reponse_service: None, service_en_cours: false,
                a_la_connexion: None, notifications: systeme::Notifications::default(), modele: contenus::Installation::default(),
                zone: None, fenetre_rapide: None, fenetre_guide: None, licence: false, bureau: !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script")) }
     }
-}
-
-/// Le surligneur jaune garde sa couleur sous les palettes de Noctalia, sauf si l'on veut leur accent.
-fn surligneur(mut n: [Theme; 2], accent: bool) -> [Theme; 2] {
-    if !accent {
-        for (i, t) in n.iter_mut().enumerate() {
-            let j = Theme::de(if i == 1 { Choix::Sombre } else { Choix::Clair }, i == 1, None);
-            (t.surligneur, t.sur) = (j.surligneur, j.sur);
-        }
-    }
-    n
 }
 
 impl Etat {
@@ -152,7 +147,6 @@ impl Etat {
     pub fn change(&mut self, f: impl FnOnce(&mut Preferences), tx: &mut Tx) {
         let avant = self.reg.prefs;
         f(&mut self.reg.prefs);
-        if self.reg.prefs.accent != avant.accent { self.reg.noctalia = theme::noctalia().map(|n| surligneur(n, self.reg.prefs.accent)); }
         if self.reg.prefs.zone != avant.zone { self.zone_change(tx); }
         if let Err(e) = self.reg.prefs.garde() { self.dire(t!("Choice not saved: {error}", error = e), tx); }
     }
@@ -174,6 +168,7 @@ impl Etat {
             return Some(true)
         }
         match (&e.key, e.mods.cmd) {
+            (Key::Escape, _) if self.reg.renomme.is_some() => self.reg.renomme = None,
             (Key::Command(','), _) | (Key::Escape, _) if !self.accueil() => {
                 if self.reg.a_retirer.take().is_none() { self.ferme_reglages(tx); }
             }
@@ -183,11 +178,16 @@ impl Etat {
     }
     /// La palette a pu changer depuis le lancement, l'ouverture avec la session aussi.
     pub fn ouvre_reglages(&mut self) {
-        self.reg.noctalia = theme::noctalia().map(|n| surligneur(n, self.reg.prefs.accent));
+        self.reg.noctalia = theme::noctalia();
         self.rech.saisie.focused = false;
         self.reg.reponse_service = None;
-        self.reg.a_la_connexion = systeme::a_la_connexion();
-        self.reg.notifications.relis();
+        // Le bureau répond en quelques dizaines de ms : la fenêtre s'ouvre sans l'attendre.
+        if let Some(h) = crate::poignee() {
+            std::thread::spawn(move || {
+                let (connexion, serveur) = (systeme::a_la_connexion(), systeme::Notifications::serveur());
+                h.update(move |s: &mut Etat, _| { s.reg.a_la_connexion = connexion; s.reg.notifications.serveur = serveur; });
+            });
+        }
         self.ordonne(Ordre::Recompte);
     }
     /// Ouvre les réglages sur un onglet.
@@ -198,6 +198,7 @@ impl Etat {
     pub fn ferme_reglages(&mut self, tx: &mut Tx) {
         (self.panneau, self.reg.deplie, self.reg.a_retirer) = (None, None, None);
         self.reg.deposes.clear();
+        self.reg.renomme = None;
         self.focus_recherche(tx);
     }
 }
@@ -217,7 +218,7 @@ pub fn trait_(t: &Theme) -> El { el().w_full().h(1.).fill(t.trait_) }
 /// Une case à cocher, son libellé et, dessous, ce qu'elle fait. `actif` faux : grisée.
 pub fn case(cle: &str, nom: &str, oui: bool, actif: bool, t: &Theme) -> El {
     let encre = if actif { t.encre } else { t.doux };
-    row().key(cle).role("checkbox").label(nom).focusable(actif).w_full().py(4.).gap(10.).items_center().cursor(if actif { Cursor::Pointer } else { Cursor::Default })
+    row().key(cle).role("checkbox").label(nom).checked(oui).aria_disabled(!actif).focusable(actif).w_full().py(4.).gap(10.).items_center().cursor(if actif { Cursor::Pointer } else { Cursor::Default })
         .child(row().size(18., 18.).center().radius(4.).border(1.5, if oui { encre } else { t.doux }).fill(if oui { encre } else { t.papier })
             .children(oui.then(|| mot("✓", theme::PETIT_FORT, t.papier))))
         .child(mot(nom, theme::CORPS, encre).wrap().grow(1.).min_w(0.))
@@ -225,7 +226,7 @@ pub fn case(cle: &str, nom: &str, oui: bool, actif: bool, t: &Theme) -> El {
 
 /// Un choix parmi quelques-uns, en pastilles.
 pub fn pastille(cle: String, nom: &str, ici: bool, t: &Theme) -> El {
-    row().key(cle).role("radio").label(nom).focusable(true).h(32.).px(13.).center().radius(6.).cursor(Cursor::Pointer)
+    row().key(cle).role("radio").label(nom).checked(ici).focusable(true).h(32.).px(13.).center().radius(6.).cursor(Cursor::Pointer)
         .fill(if ici { t.encre } else { t.papier }).border(1., if ici { t.encre } else { t.trait_ })
         .child(mot(nom, theme::CORPS, if ici { t.papier } else { t.encre }))
 }
@@ -245,7 +246,7 @@ pub fn panneau(s: &Etat, t: &Theme, boite: El, (l, h): (f32, f32)) -> El {
     let haut = (h - 60.).min(780.);
     let onglets = Onglet::TOUS.into_iter().map(|(o, nom)| {
         let ici = s.reg.onglet == o;
-        col().key(format!("onglet-{nom}")).role("tab").label(texte(nom)).focusable(true).pb(6.).cursor(Cursor::Pointer)
+        col().key(format!("onglet-{nom}")).role("tab").label(texte(nom)).checked(ici).focusable(true).pb(6.).cursor(Cursor::Pointer)
             .border_sides([0., 0., 2., 0.], if ici { t.encre } else { t.encre.alpha(0.) })
             .child(mot(texte(nom), if ici { theme::FORT } else { theme::CORPS }, if ici { t.encre } else { t.doux }))
             .on_press(move |s: &mut Etat| s.reg.onglet = o)
@@ -275,10 +276,14 @@ fn general(s: &Etat, t: &Theme) -> El {
     });
     let mut c = col().w_full().gap(10.)
         .child(titre(t!("Appearance"), t)).child(row().role("radiogroup").gap(8.).flex_wrap().children(habits));
-    if s.reg.apparence == Choix::Noctalia {
+    // Le jaune d'office ; l'accent de Noctalia sur demande, avec ses couleurs ou non.
+    if s.reg.noctalia.is_some() {
         c = c.child(case("accent", t!("Highlight with the Noctalia accent instead of yellow"), p.accent, true, t)
             .on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.accent ^= true, tx)));
     }
+    c = c.child(trait_(t)).child(titre(t!("Search"), t))
+        .child(case("frappe", t!("Search as I type"), p.frappe, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.frappe ^= true, tx)))
+        .child(aide(t!("Off, the search starts when you press Return."), t));
     c = c.child(trait_(t)).child(titre(t!("Fouine on this computer"), t))
         .child(case("zone", t!("Keep Fouine in the system tray"), p.zone, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.zone ^= true, tx)))
         .child(aide(t!("The small icon lets you search your documents and open Fouine. It also shows what the index is doing. While it is there, closing the window no longer quits Fouine."), t))
@@ -292,4 +297,19 @@ fn general(s: &Etat, t: &Theme) -> El {
         .child(trait_(t)).child(systeme::reglage_notifications(s, t))
         .child(trait_(t)).child(systeme::reglage_raccourci(t));
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Preferences;
+
+    #[test]
+    fn une_preference_jamais_ecrite_garde_sa_valeur_d_office() {
+        // Une installation neuve cherche pendant la frappe ; une mise à jour n'éteint rien.
+        let p = Preferences::de(&serde_json::json!({ "zone": false }));
+        assert!(p.frappe && p.au_lancement && !p.zone && !p.accent);
+        let p = Preferences::de(&serde_json::json!({ "frappe": false }));
+        assert!(!p.frappe);
+        assert!(!Preferences::de(&p.json()).frappe, "le choix survit à la fermeture");
+    }
 }

@@ -12,6 +12,9 @@ use rune::{Cursor, Cx, El, LaunchArgs, Tray, TrayEvent, TrayIcon, TrayItem, Tray
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// L'identifiant de l'application auprès du bureau, celui du paquet.
+pub const ID: &str = "io.github.basedpolymer.fouine";
+
 // Une seule instance
 
 /// L'identifiant de l'instance : un essai, qui a son propre index, ne parle pas à la Fouine de tous les jours.
@@ -104,15 +107,18 @@ pub fn action(lien: &str, trouve: &dyn Fn(&Target) -> Option<i64>, pages: &dyn F
 
 impl Etat {
     /// Un lien `fouine://` reçu : le fil des dossiers cherche le document, puis `suit_lien` agit.
-    pub fn lien(&mut self, url: &str, _tx: &mut Tx) {
+    pub fn lien(&mut self, url: &str, tx: &mut Tx) {
         if let Some(h) = crate::poignee() { h.open(); h.focus(); }
+        // Ce que le lien montre passe devant : réglages et panneaux se ferment.
+        if self.panneau.is_some() { self.ferme_reglages(tx); }
         let requete = match DeepLink::parse(url) { Some(DeepLink::Open { query, .. }) => query, _ => None };
         if let Some(q) = requete { self.remplace(&q); }
         self.ordonne(Ordre::Lien(url.to_owned()));
     }
     pub fn suit_lien(&mut self, a: Action, tx: &mut Tx) {
         match a {
-            Action::Cherche(q) => self.remplace(&q),
+            // Le lien dit toute la recherche : un filtre resté posé cacherait ce qu'elle trouve.
+            Action::Cherche(q) => { (self.rech.filtres, self.rech.portee) = (vec![], crate::resultats::Portee::Tout); self.remplace(&q) }
             Action::Document(d) => self.ouvre(d, None),
             Action::Page { doc, page, manquante } => {
                 self.ouvre(doc, Some(page));
@@ -209,13 +215,15 @@ impl Etat {
     /// Entrée dans la petite fenêtre : la grande prend le relais, sur tous les résultats.
     fn tout_voir(&mut self, doc: Option<i64>) {
         self.ferme_rapide();
+        // Sans recherche pendant la frappe, c'est ici qu'elle part.
+        if *self.rech.saisie.text != *self.rech.faite() { self.relance(); }
         if let Some(d) = doc { self.montre(d); }
         if let Some(h) = crate::poignee() { h.open(); h.focus(); }
     }
 }
 
 fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
-    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref());
+    let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);
     let r = &s.rech.reponse;
     let lignes = r.groupes.iter().take(6).map(|g| {
         let doc = g.doc;
@@ -235,7 +243,7 @@ fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
 
 // L'ouverture avec la session
 
-fn connexion() -> rune::LoginItemOptions { rune::LoginItemOptions::new().app_id("fouine").display_name("Fouine").arg("--background") }
+fn connexion() -> rune::LoginItemOptions { rune::LoginItemOptions::new().app_id(ID).display_name("Fouine").arg("--background") }
 /// `None` : le système ne sait pas le faire (sandbox, plateforme).
 pub fn a_la_connexion() -> Option<bool> {
     let s = rune::login_item::status_with(&connexion());
@@ -275,9 +283,11 @@ fn gdbus(args: &[&str]) -> Option<String> {
 }
 
 impl Notifications {
-    pub fn relis(&mut self) {
-        self.serveur = gdbus(&["--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.freedesktop.Notifications"])
-            .map(|s| s.contains("true"));
+    pub fn relis(&mut self) { self.serveur = Self::serveur(); }
+    /// Un service de notifications répond-il ? `gdbus` met quelques dizaines de ms : hors du fil de la fenêtre.
+    pub fn serveur() -> Option<bool> {
+        gdbus(&["--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.freedesktop.Notifications"])
+            .map(|s| s.contains("true"))
     }
 }
 
