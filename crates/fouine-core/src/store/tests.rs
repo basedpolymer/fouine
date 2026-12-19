@@ -394,8 +394,9 @@ fn listes() {
     assert_eq!(db.indexed_page_counts(&[a, b, 77]).unwrap(), [(a, 2), (b, 1)].into());
     assert_eq!((db.text_pages(a).unwrap(), db.page_texts(a, 2, 9).unwrap()), (vec![1, 2], vec![(2, "deux".to_owned())]));
     assert_eq!(db.documents_changed(0.0, 9).unwrap().len(), 2);
-    assert_eq!(db.warm_vocabulary_with(&["mot neuf".into()]).unwrap(), 2);
-    assert_eq!(db.warm_vocabulary_with(&["mot neuf".into()]).unwrap(), 0);
+    // Ni les mots de moins de quatre lettres ni ceux qui portent un chiffre.
+    assert_eq!(db.warm_vocabulary_with(&["mot neuf tout nouveau, 123456 et h2so4".into()]).unwrap(), 3);
+    assert_eq!(db.warm_vocabulary_with(&["mot neuf tout nouveau".into()]).unwrap(), 0);
 }
 
 #[test]

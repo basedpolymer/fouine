@@ -65,6 +65,9 @@ pub fn by_name(lower: &str, is_dir: bool, parent: &str) -> Option<Rule> {
         | "cacheddata" | "shadercache" | "dawncache" | "service worker") { return Some(Rule::Cache) }
     // Une bibliothèque de jeux Steam, où qu'elle soit (un disque externe en a souvent une).
     if is_dir && lower == "steamapps" { return Some(Rule::Package) }
+    // « ~$rapport.docx » : le témoin qu'Office pose à côté d'un document ouvert, qui en porte
+    // l'extension sans en être un.
+    if !is_dir && lower.starts_with("~$") { return Some(Rule::System) }
     lower.starts_with('.').then_some(Rule::Hidden)
 }
 
@@ -259,6 +262,7 @@ mod tests {
                   "carthage - histoire.epub", "node_modules"] {
             assert_eq!(by_name(n, false, "d"), None, "{n}");
         }
+        assert_eq!((by_name("~$rapport.docx", false, "d"), by_name("~$archives", true, "d")), (Some(Rule::System), None));
         // Un dossier caché est laissé, sans être compté comme une exclusion.
         assert_eq!(by_name(".hidden-but-fine.txt", false, "d"), Some(Rule::Hidden));
         assert!(!Rule::Hidden.is_reported() && Rule::Dependency.is_reported());

@@ -171,9 +171,10 @@ pub fn rejoin(text: &str) -> String {
 }
 
 /// Ligatures en lettres simples, et indices en chiffres après une lettre, une parenthèse
-/// fermante ou un autre indice (H₂SO₄ → H2SO4). L'analyse de requête replie pareil.
+/// fermante ou un autre indice (H₂SO₄ → H2SO4). L'analyse de requête replie pareil. Les lettres et
+/// chiffres de formule (𝛼, 𝑘, 𝟐 : l'italique mathématique de Word) redeviennent α, k, 2.
 pub fn fold_typography(text: &mut String) {
-    if !text.contains(|c| matches!(c, '\u{FB00}'..='\u{FB06}' | '₀'..='₉')) { return; }
+    if !text.contains(|c| matches!(c, '\u{FB00}'..='\u{FB06}' | '₀'..='₉' | '\u{1D400}'..='\u{1D7FF}')) { return; }
     let mut out = String::with_capacity(text.len());
     let mut after = false;
     for c in text.chars() {
@@ -183,6 +184,7 @@ pub fn fold_typography(text: &mut String) {
         };
         let index = matches!(c, '₀'..='₉') && after;
         if index { out.push((b'0' + (c as u32 - '₀' as u32) as u8) as char); }
+        else if matches!(c, '\u{1D400}'..='\u{1D7FF}') { unicode_normalization::char::decompose_compatible(c, |plain| out.push(plain)); }
         else if folded.is_empty() { out.push(c); }
         else { out.push_str(folded); }
         after = index || c.is_alphabetic() || c == ')';

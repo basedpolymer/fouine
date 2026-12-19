@@ -28,7 +28,7 @@ pages need `ddjvu` (djvulibre). Nothing else is required.
 
 | Extension | What Fouine reads |
 |---|---|
-| `.pdf` | the text layer, page by page, columns in reading order even when the file draws them line by line across the page. Words cut at a line end are found whole too. Pages without a text layer go to text recognition, and pictures inside a page are recognised too. |
+| `.pdf` | the text layer, page by page, columns in reading order even when the file draws them line by line across the page. Words cut at a line end are found whole too. Accents that an old LaTeX draws apart from their letter are put back on it (`´e` is read `é`), and the italic letters of Word and PowerPoint formulas (𝛼, 𝑘) are read as plain ones. Pages without a text layer go to text recognition, and pictures inside a page are recognised too. |
 | `.docx`, `.xlsx`, `.pptx` | the text, plus the pictures embedded in the file, which go to text recognition. |
 | `.odt`, `.ods`, `.odp` | the text of OpenDocument files, read the same way as their OOXML counterparts. |
 | `.doc`, `.xls`, `.ppt` | the old binary Microsoft formats, fully read. The type is decided on the first bytes, so a `.doc` that is really an RTF or a `.docx` is read as what it is. Password-protected files are skipped, with a reason. |
@@ -45,7 +45,8 @@ pages need `ddjvu` (djvulibre). Nothing else is required.
 
 Scanned PDFs belong here in practice. A PDF whose pages are photographs of paper
 has no text layer, so every page goes to text recognition. Spotlight finds
-nothing in such a file.
+nothing in such a file. A scan in columns, or two pages scanned side by side,
+is read column by column, like a PDF that has its text.
 
 ## Mail
 

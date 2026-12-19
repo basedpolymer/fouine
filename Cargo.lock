@@ -1054,6 +1054,7 @@ dependencies = [
  "image",
  "imagesize",
  "kamadak-exif",
+ "libc",
  "pdfium-render",
  "plist",
  "quick-xml",

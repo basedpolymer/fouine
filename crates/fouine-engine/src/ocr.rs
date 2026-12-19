@@ -1,7 +1,7 @@
 //! Lire une image : `fouine-ocr`, et ce qu'on garde de sa réponse.
 use crate::{Answered, link::{Link, program}, models};
 use fouine_core::{OcrEngineId, OcrLine, OcrPage, Result};
-use fouine_extract::{Raster, fold_typography, rejoin};
+use fouine_extract::{Line, Raster, column_order, fold_typography, rejoin};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -54,10 +54,26 @@ impl Ocr {
 }
 
 /// Une ligne lue, une ligne de texte. Un mot coupé en fin de ligne s'y écrit aussi entier, comme
-/// dans un PDF qui a son texte.
+/// dans un PDF qui a son texte. Le moteur rend les lignes de haut en bas à travers toute la page :
+/// celles d'une page en colonnes, ou de deux pages scannées côte à côte, se relisent colonne par
+/// colonne.
 pub fn assemble(lines: Vec<OcrLine>) -> OcrPage {
     let kept: Vec<_> = lines.iter().filter(|l| l.confidence >= MIN_CONFIDENCE && !l.text.trim().is_empty()).collect();
-    let mut text = rejoin(&kept.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join("\n"));
+    // Une page de 612 points sur 792 : les seuils des colonnes sont en points. La hauteur des
+    // lettres n'est pas dite : celle d'une ligne lue varie avec ses jambages, pas avec sa fonte.
+    let boxes: Vec<Line> = kept.iter().map(|l| {
+        let (x, y, w, h) = (l.x as f32 * 612.0, l.y as f32 * 792.0, l.w as f32 * 612.0, l.h as f32 * 792.0);
+        Line { edges: [x, x + w, y, y + h], size: 1.0 }
+    }).collect();
+    // Peu de lignes pleines suffisent : une page de cours scannée a ses titres, ses listes et ses
+    // légendes, et la lire en travers hache bien plus de phrases qu'elle ne sauve de tableaux.
+    let order = column_order(&boxes, 0.15).unwrap_or_else(|| (0..kept.len()).map(|i| (i, false)).collect());
+    let mut text = String::new();
+    for (i, follows) in order {
+        if !text.is_empty() { text.push(if follows { ' ' } else { '\n' }); }
+        text.push_str(kept[i].text.trim());
+    }
+    let mut text = rejoin(&text);
     fold_typography(&mut text);
     let mean_confidence = kept.iter().map(|l| l.confidence).sum::<f64>() / kept.len().max(1) as f64;
     OcrPage { text, mean_confidence, engine: OcrEngineId::PaddleOcr, engine_rev: REVISION.into(), lines }
@@ -73,5 +89,33 @@ mod tests {
         assert_eq!((p.text.as_str(), p.lines.len()), ("La dispen-\nser dispenser du H2O", 4));
         assert!((p.mean_confidence - 0.8).abs() < 1e-9);
         assert_eq!((assemble(vec![]).text.as_str(), assemble(vec![]).mean_confidence), ("", 0.0));
+    }
+
+    /// Deux pages d'un polycopié scannées côte à côte : le moteur rend les lignes de haut en bas, une
+    /// de gauche, une de droite. La page de droite a peu de lignes pleines (une liste, un tableau).
+    #[test]
+    fn deux_pages_cote_a_cote_se_lisent_l_une_apres_l_autre() {
+        let line = |text: String, x: f64, w: f64, row: usize, shift: f64| OcrLine { text, x, y: 0.9 - 0.04 * row as f64 - shift, w, h: 0.018, confidence: 0.95, words: vec![] };
+        let mut lines = vec![];
+        for row in 0..14 {
+            let left = match row { 5 => "gauche5 il faut dispen-".into(), 6 => "ser gauche6 la solution".into(), _ => format!("gauche{row} la chromatographie sépare les solutés") };
+            lines.push(line(left, 0.08, 0.38, row, 0.0));
+            let width = if row < 3 { 0.37 } else { 0.03 + 0.01 * row as f64 };
+            lines.push(line(format!("droite{row} item"), 0.56, width, row, 0.011));
+        }
+        let text = assemble(lines).text;
+        let at = |w: &str| text.find(w).unwrap_or_else(|| panic!("{w} : {text}"));
+        assert!((0..13).all(|r| at(&format!("gauche{r} ")) < at(&format!("gauche{} ", r + 1)) && at(&format!("droite{r} ")) < at(&format!("droite{} ", r + 1))), "{text}");
+        assert!(at("gauche13") < at("droite0"), "{text}");
+        assert!(text.contains("dispen-\nser dispenser gauche6"), "{text}");
+    }
+
+    /// Une seule colonne, ou un tableau de cellules courtes : l'ordre du moteur est gardé.
+    #[test]
+    fn sans_colonnes_l_ordre_du_moteur_reste() {
+        let line = |text: String, x: f64, w: f64, row: usize| OcrLine { text, x, y: 0.9 - 0.04 * row as f64, w, h: 0.018, confidence: 0.95, words: vec![] };
+        let table: Vec<_> = (0..12).flat_map(|row| [line(format!("terme{row}"), 0.08, 0.06 + 0.02 * (row % 3) as f64, row), line(format!("valeur{row}"), 0.56, 0.05, row)]).collect();
+        let text = assemble(table).text;
+        assert!(text.starts_with("terme0\nvaleur0\nterme1\nvaleur1"), "{text}");
     }
 }

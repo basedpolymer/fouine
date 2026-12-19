@@ -16,14 +16,13 @@ const DOCUMENTS_PER_READER: usize = 500;
 enum Task { Text, /// L'image d'une page.
     Image(u32), /// Durée et pistes d'un enregistrement.
     Media, /// Un morceau de son : début et durée, en secondes.
-    Sound(u32, u32), /// Les numéros imprimés de ces pages d'un PDF.
-    Labels(Vec<u32>) }
+    Sound(u32, u32) }
 
 #[derive(Serialize, Deserialize)]
 struct Request { path: OsString, ext: String, options: ExtractOptions, task: Task }
 
 #[derive(Serialize, Deserialize)]
-enum Answer { Text(Box<Extraction>), Image { width: u32, height: u32 }, Media(Media), Sound, Labels(Vec<(u32, String)>) }
+enum Answer { Text(Box<Extraction>), Image { width: u32, height: u32 }, Media(Media), Sound }
 
 /// Boucle du lecteur : demandes sur l'entrée standard, réponses sur la sortie standard.
 pub fn worker_main() -> ! {
@@ -36,7 +35,6 @@ pub fn worker_main() -> ! {
             Task::Image(page) => render(path, ext, page, &request.options).map(|r| (Answer::Image { width: r.width, height: r.height }, r.pixels)),
             Task::Media => media::probe(path).map(|m| (Answer::Media(m), vec![])),
             Task::Sound(start, seconds) => media::sound(path, start, seconds).map(|pcm| (Answer::Sound, pcm)),
-            Task::Labels(pages) => crate::pdf::labels(path, &pages).map(|l| (Answer::Labels(l), vec![])),
         }).unwrap_or_else(|panic| {
             let why = panic.downcast_ref::<String>().map(String::as_str).or(panic.downcast_ref::<&str>().copied()).unwrap_or("unknown");
             Err(FouineError::Extraction(format!("internal error in the reader: {why}")))
@@ -88,14 +86,9 @@ impl WorkerPool {
         match self.ask(path, "", Task::Sound(start, seconds), stop)? { (Answer::Sound, pcm) => Ok(pcm), _ => Err(mixed_up()) }
     }
 
-    /// Les numéros imprimés de ces pages d'un PDF, quand ils diffèrent du rang.
-    pub fn page_labels(&self, path: &Path, pages: &[u32], stop: &(dyn Fn() -> bool + Sync)) -> Result<Vec<(u32, String)>> {
-        match self.ask(path, "pdf", Task::Labels(pages.to_vec()), stop)?.0 { Answer::Labels(l) => Ok(l), _ => Err(mixed_up()) }
-    }
-
     fn ask(&self, path: &Path, ext: &str, task: Task, stop: &(dyn Fn() -> bool + Sync)) -> Result<(Answer, Vec<u8>)> {
         // La phrase du Swift ; l'image et le son relèvent de la reconnaissance.
-        let (what, ocr) = match task { Task::Text | Task::Media | Task::Labels(_) => ("reading", false), Task::Image(_) => ("rendering", true), Task::Sound(..) => ("decoding the sound of", true) };
+        let (what, ocr) = match task { Task::Text | Task::Media => ("reading", false), Task::Image(_) => ("rendering", true), Task::Sound(..) => ("decoding the sound of", true) };
         let limit = self.timeout.unwrap_or_else(|| deadline(path, ext, matches!(task, Task::Image(_))));
         let late = |limit: Duration| {
             let message = format!("deadline exceeded ({} s): {what} {}", shown(limit), crate::tool::name(path));

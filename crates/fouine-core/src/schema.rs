@@ -144,11 +144,17 @@ CREATE TABLE IF NOT EXISTS agent_status(
 /// queue de trois lettres y trouve des centaines de milliers de mots, dont seule une bande de
 /// longueurs sert.
 pub const VOCAB_LENGTH_SLOTS: i64 = 64;
+/// Ce qui entre dans le vocabulaire de la recherche tolérante : un mot d'au moins quatre lettres
+/// (le plus court voisin d'un mot de six), sans chiffre. Un nombre à un chiffre près est un autre
+/// nombre, et les tableaux de mesures d'un dossier de cours en apportent des millions : les trois
+/// quarts du vocabulaire, un cinquième de l'index.
+pub const VOCAB_WORD: &str = "length(term) >= 4 AND term NOT GLOB '*[0-9]*'";
 /// `?1` : le rang du dernier mot (`next_vocab_rank`).
 pub const VOCAB_REFILL_TRI: &str = "INSERT INTO vocab_tri(rowid, term)
   SELECT (?1 + row_number() OVER ()) * 64 + min(length(term), 63), term FROM vocab
-  WHERE term NOT IN (SELECT term FROM vocab_seen)";
-pub const VOCAB_REFILL_SEEN: &str = "INSERT OR IGNORE INTO vocab_seen(term) SELECT term FROM vocab";
+  WHERE length(term) >= 4 AND term NOT GLOB '*[0-9]*' AND term NOT IN (SELECT term FROM vocab_seen)";
+pub const VOCAB_REFILL_SEEN: &str = "INSERT OR IGNORE INTO vocab_seen(term) SELECT term FROM vocab
+  WHERE length(term) >= 4 AND term NOT GLOB '*[0-9]*'";
 pub const VOCAB_LAST_RANK: &str = "SELECT coalesce(max(id), 0) / 64 FROM vocab_tri_content";
 
 /// Vocabulaire des seules pages qu'on vient de reconnaître, sans relire tout l'index.
@@ -161,9 +167,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS temp.ocr_harvest_vocab
 DELETE FROM temp.ocr_harvest;";
 pub const HARVEST_TRI: &str = "INSERT INTO vocab_tri(rowid, term)
   SELECT (?1 + row_number() OVER ()) * 64 + min(length(v.term), 63), v.term FROM temp.ocr_harvest_vocab v
-  WHERE NOT EXISTS (SELECT 1 FROM vocab_seen s WHERE s.term = v.term)";
+  WHERE length(v.term) >= 4 AND v.term NOT GLOB '*[0-9]*' AND NOT EXISTS (SELECT 1 FROM vocab_seen s WHERE s.term = v.term)";
 pub const HARVEST_SEEN: &str = "INSERT OR IGNORE INTO vocab_seen(term)
-  SELECT term FROM temp.ocr_harvest_vocab";
+  SELECT term FROM temp.ocr_harvest_vocab WHERE length(term) >= 4 AND term NOT GLOB '*[0-9]*'";
 
 #[cfg(test)]
 mod tests {
