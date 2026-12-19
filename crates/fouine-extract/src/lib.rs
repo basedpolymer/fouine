@@ -169,6 +169,7 @@ fn mislabeled(path: &Path, options: &ExtractOptions) -> Option<(&'static Format,
     guard::check(path, options.limits.max_file_bytes).ok()?;
     let format = FORMATS.iter().find(|f| f.exts.contains(&ext))?;
     let mut out = (format.read)(path, ext, options).ok().filter(|out| !out.pages.is_empty())?;
+    // `Store::refresh_transcription` reconnaît cette note : un tel « .mp3 » n'est pas à écouter.
     paginate::add_note(&mut out.meta, &format!("read as {ext}: the content does not match the extension"));
     Some((format, out))
 }
