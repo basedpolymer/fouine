@@ -15,7 +15,8 @@ pub(crate) fn max_distance(term: &str, scope: FuzzyScope) -> usize {
 /// Voisins de `term` dans l'index, du plus proche au plus lointain, lui-même en tête.
 pub(crate) fn expand(c: &Connection, term: &str, cap: usize, max: usize) -> Result<Vec<(usize, String)>> {
     let term = text::fold(term);
-    if text::char_count(&term) < MIN_LENGTH { return Ok(if term.is_empty() { vec![] } else { vec![(0, term)] }) }
+    // Un nombre, une référence ou une formule à une lettre près en est une autre.
+    if text::char_count(&term) < MIN_LENGTH || term.contains(|c: char| c.is_ascii_digit()) { return Ok(if term.is_empty() { vec![] } else { vec![(0, term)] }) }
     let source: Vec<char> = term.chars().collect();
     let (head, tail) = halves(&term);
     let (lo, hi) = (source.len().saturating_sub(max) as i64, (source.len() + max) as i64);

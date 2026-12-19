@@ -65,7 +65,9 @@ fn targeted_warm_feeds_the_same_terms_as_the_global_scan() {
     let text = "Élément de Chimie Physique — l'énergie d'activation";
     db.replace_pages(doc, &[scanned(1, text)]).unwrap();
     assert!(db.warm_vocabulary_with(&[text.into()]).unwrap() > 0);
-    let global = strings(&db, "SELECT term FROM vocab ORDER BY term");
+    // Écart voulu : ni les mots de moins de quatre lettres ni ceux qui portent un chiffre.
+    let words = format!("SELECT term FROM vocab WHERE {} ORDER BY term", crate::schema::VOCAB_WORD);
+    let global = strings(&db, &words);
     assert_eq!(strings(&db, "SELECT term FROM vocab_seen ORDER BY term"), global, "même normalisation que page_fts");
     assert_eq!(strings(&db, "SELECT term FROM vocab_tri ORDER BY term"), global);
     assert!(global.contains(&"energie".to_string()), "{global:?}");
@@ -75,7 +77,7 @@ fn targeted_warm_feeds_the_same_terms_as_the_global_scan() {
     let more = "spectroscopie infrarouge";
     db.replace_pages(doc, &[scanned(1, text), scanned(2, more)]).unwrap();
     assert_eq!(db.warm_vocabulary_with(&[more.into()]).unwrap(), 2);
-    assert_eq!(strings(&db, "SELECT term FROM vocab_seen ORDER BY term"), strings(&db, "SELECT term FROM vocab ORDER BY term"));
+    assert_eq!(strings(&db, "SELECT term FROM vocab_seen ORDER BY term"), strings(&db, &words));
 }
 
 #[test]
