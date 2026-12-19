@@ -61,7 +61,7 @@ pub fn maintain(a: MaintainArgs) -> Result<()> {
         out::json(&out);
         return Ok(());
     }
-    say!("maintenance completed in {:.1} ms:", r.elapsed_ms);
+    say!("{}", crate::signe::Signe::Fini.line(out::ink(), &format!("maintenance completed in {:.1} ms:", r.elapsed_ms)));
     for s in &r.steps { say!("  - {:26} : {:.1} ms", s.name, s.elapsed_ms); }
     if r.vacuum_executed {
         say!("  reclaimed                 : {} bytes ({:.2} MB)", r.bytes_reclaimed, r.bytes_reclaimed as f64 / f64::from(1 << 20));

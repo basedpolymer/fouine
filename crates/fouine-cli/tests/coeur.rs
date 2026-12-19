@@ -349,3 +349,50 @@ fn l_aide_et_la_documentation_s_accordent() {
     }
     assert!(missing.is_empty(), "absent de docs/cli.md : {missing:?}");
 }
+
+/// Le signe, le cartouche et les couleurs : dans un terminal seulement (`script` en prête un),
+/// jamais dans une sortie redirigée, en JSON ou sous `NO_COLOR`.
+#[test]
+fn l_identite_ne_parait_que_dans_un_terminal() {
+    if !std::path::Path::new("/usr/bin/script").exists() { return }
+    let b = Bench::indexed();
+    let terminal = |args: &str, env: &[(&str, &str)]| {
+        let mut c = Command::new("/usr/bin/script");
+        c.args(["-qec", &format!("{} {args}", env!("CARGO_BIN_EXE_fouine")), "/dev/null"]).env("FOUINE_DB", b.db()).env("HOME", b.home())
+            .env("XDG_RUNTIME_DIR", b.dir.path()).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("COLORFGBG", "15;0")
+            .env_remove("NO_COLOR").stdin(std::process::Stdio::null());
+        for (k, v) in env { c.env(k, v); }
+        String::from_utf8(c.output().unwrap().stdout).unwrap()
+    };
+    let bare = |s: &str| {
+        let (mut out, mut chars) = (String::new(), s.chars());
+        while let Some(c) = chars.next() {
+            if c != '\x1b' { out.push(c); continue }
+            match chars.next() { Some(']') => { for d in chars.by_ref() { if d == '\\' { break } } } _ => { for d in chars.by_ref() { if d.is_ascii_alphabetic() { break } } } }
+        }
+        out
+    };
+    let found = terminal("search enthalpie", &[]);
+    assert!(found.contains("\x1b[22;38;2;207;174;122m°"), "{found:?}");
+    assert!(bare(&found).starts_with("~~(__°>___  1 page, 1 document, "), "{found:?}");
+    assert!(bare(&terminal("search zzzzqq", &[])).starts_with("~~(__°>?  no page found, "));
+    assert!(bare(&terminal("search 'chr*'", &[])).starts_with("~~(__x>  prefix too short"));
+    assert!(bare(&terminal("index", &[])).contains("~~(__-> z z  no document to extract"));
+    let version = bare(&terminal("--version", &[]));
+    assert!(version.contains("F O U I N E      ~~(__°>") && version.contains(concat!("Martes foina, version ", env!("CARGO_PKG_VERSION"))), "{version}");
+    assert_eq!(terminal("-V", &[]).trim(), env!("CARGO_PKG_VERSION"));
+    // Fond clair : l'autre or.
+    assert!(terminal("search enthalpie", &[("COLORFGBG", "0;15")]).contains("38;2;146;108;51m°"));
+    // Rien de tout cela pour un script.
+    for (args, env) in [("search enthalpie", &[("NO_COLOR", "1")][..]), ("search enthalpie --json", &[]), ("--version", &[("NO_COLOR", "1")])] {
+        let out = terminal(args, env);
+        assert!(!out.contains('\x1b') && !out.contains("~~("), "{args}: {out:?}");
+    }
+    for args in [&["search", "enthalpie"][..], &["--version"], &["list"], &["index"]] {
+        let out = b.ok(args);
+        assert!(!out.contains('\x1b') && !out.contains("~~("), "{args:?}: {out:?}");
+    }
+    assert_eq!(b.ok(&["--version"]).trim(), env!("CARGO_PKG_VERSION"));
+    let (code, said) = b.refused(&["search", "chr*"]);
+    assert!(code == 64 && said.starts_with("error: prefix too short") && !said.contains('\x1b'), "{said}");
+}

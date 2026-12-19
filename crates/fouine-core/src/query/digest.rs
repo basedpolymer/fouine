@@ -145,11 +145,16 @@ impl DigestHit {
         out
     }
 
-    fn line(&self) -> String {
-        let h = &self.hit;
+    /// Ce que la page est vraiment, quand son rang ne le dit pas : « printed “xi”, slide 12 ».
+    pub fn about(&self) -> Option<String> {
         let mut about: Vec<String> = self.page_label.iter().map(|l| format!("printed “{l}”")).collect();
         about.extend(self.place.phrase());
-        let about = if about.is_empty() { String::new() } else { format!(" ({})", about.join(", ")) };
+        (!about.is_empty()).then(|| about.join(", "))
+    }
+
+    /// Ce qui distingue ce résultat d'un mot exact dans un texte tapé : « ocr », « partial »…
+    pub fn tags(&self) -> Vec<String> {
+        let h = &self.hit;
         let mut tags = Vec::new();
         if h.source == PageSource::Ocr { tags.push("ocr".to_owned()); }
         match self.telling() {
@@ -159,8 +164,17 @@ impl DigestHit {
             _ => {}
         }
         if h.table_of_contents { tags.push("contents page".into()); }
+        tags
+    }
+
+    /// L'extrait sur une ligne.
+    pub fn snippet(&self) -> String { self.hit.snippet.replace("\r\n", " ").replace('\n', " ") }
+
+    fn line(&self) -> String {
+        let about = self.about().map(|a| format!(" ({a})")).unwrap_or_default();
+        let tags = self.tags();
         let tags = if tags.is_empty() { String::new() } else { format!(" [{}]", tags.join(", ")) };
-        format!("  p.{}{about} {}% {}{tags}", h.page, self.relevance, h.snippet.replace("\r\n", " ").replace('\n', " "))
+        format!("  p.{}{about} {}% {}{tags}", self.hit.page, self.relevance, self.snippet())
     }
 }
 
@@ -172,14 +186,16 @@ impl DigestDocument {
         if !self.copies.is_empty() { out["copies"] = json!(self.copies); }
         out
     }
-    fn line(&self) -> String {
-        let mut out = format!("[{}] {} ({} p.)", self.id, self.path, self.pages);
+    /// Ce qui suit le chemin et le nombre de pages, quand il y a quelque chose à dire.
+    pub fn remarks(&self) -> String {
+        let mut out = String::new();
         if !self.mounted { out += " — volume not mounted"; }
         if !self.copies.is_empty() {
             out += &format!(" — same text as {}", self.copies.iter().map(|c| format!("[{c}]")).collect::<Vec<_>>().join(", "));
         }
         out
     }
+    fn line(&self) -> String { format!("[{}] {} ({} p.){}", self.id, self.path, self.pages, self.remarks()) }
 }
 
 /// `50 000`.
@@ -218,11 +234,25 @@ impl Digest {
         out
     }
 
-    pub fn text(&self) -> String {
+    /// « 58 pages », « 7 documents » ; « more than 50 000 pages » quand le compte s'est arrêté au seuil.
+    pub fn totals(&self) -> (String, String) {
         let r = &self.results;
         let count = |n: i64, one: &str| if r.totals_approximate { format!("more than {} {one}s", grouped(n)) }
                                         else { format!("{n} {one}{}", if n == 1 { "" } else { "s" }) };
-        let mut head = format!("{} in {}", count(r.total_pages, "page"), count(r.total_docs, "document"));
+        (count(r.total_pages, "page"), count(r.total_docs, "document"))
+    }
+
+    /// La ligne des facettes, s'il y en a une.
+    pub fn facet_line(&self) -> Option<String> {
+        let (k, counts) = self.facet.as_ref().filter(|f| !f.1.is_empty())?;
+        let counts: Vec<_> = counts.iter().filter(|c| !c.0.is_empty()).map(|c| format!("{} {}", c.0, c.1)).collect();
+        Some(format!("facet {}: {}", k.name(), counts.join(" · ")))
+    }
+
+    pub fn text(&self) -> String {
+        let r = &self.results;
+        let (pages, docs) = self.totals();
+        let mut head = format!("{pages} in {docs}");
         if self.timed { head += &format!(" ({:.0} ms)", r.elapsed_ms); }
         let mut lines = vec![head];
         lines.extend(self.notes.iter().map(|n| format!("note: {n}")));
@@ -237,10 +267,7 @@ impl Digest {
             lines.extend(d.link.iter().map(|l| format!("  link: {l}")));
             lines.extend(self.hits.iter().filter(|h| h.hit.doc_id == d.id).map(DigestHit::line));
         }
-        if let Some((k, counts)) = self.facet.as_ref().filter(|f| !f.1.is_empty()) {
-            let counts: Vec<_> = counts.iter().filter(|c| !c.0.is_empty()).map(|c| format!("{} {}", c.0, c.1)).collect();
-            lines.push(format!("facet {}: {}", k.name(), counts.join(" · ")));
-        }
+        lines.extend(self.facet_line());
         if self.truncated { lines.push("(shortened to fit the size limit)".into()); }
         lines.extend(self.next_offset.map(|n| format!("more: --offset {n}")));
         lines.extend(self.cursor.as_ref().map(|c| format!("more: cursor=\"{c}\"")));

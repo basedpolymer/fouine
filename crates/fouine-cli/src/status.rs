@@ -1,6 +1,7 @@
 //! `fouine status`, `fouine doctor`.
 use crate::roots::Report;
 use crate::search::state_word;
+use crate::signe::Signe;
 use crate::{config, daemon, names, open_reader, open_writer, out, say};
 use clap::Args;
 use fouine_engine::models;
@@ -90,6 +91,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
         return Ok(());
     }
     for w in &settings.warnings { out::warn(w); }
+    if let Some(ink) = out::ink() { say!("{}", state_line(&s, agent.as_ref(), ink)); }
     say!("documents   total {} · extracted {} · failed {} · skipped {} · waiting {} · language unknown {unknown}", s.docs_total,
          s.docs_extracted, s.docs_failed, s.docs_skipped, s.docs_discovered);
     say!("pages       indexed {} · native {} · ocr {} · transcript {}", s.pages_indexed, s.pages_native, s.pages_ocr, s.pages_transcript);
@@ -103,7 +105,7 @@ pub fn status(a: StatusArgs) -> Result<()> {
     say!("roots:");
     let pinned = settings.ids(&settings::PINNED_ROOTS);
     for r in &reports {
-        say!("  [{}] {}  {}{}", r.root.id, r.root.label, r.shown(), if pinned.contains(&r.root.id) { "  ★ first for OCR" } else { "" });
+        say!("  {} {}  {}{}", out::number(r.root.id), r.root.label, r.shown(), if pinned.contains(&r.root.id) { "  ★ first for OCR" } else { "" });
         say!("        enabled={} mounted={} readable={}{}", r.root.enabled, r.mounted, r.reason.is_none(), r.why());
     }
     say!("effective settings (`fouine config list` for the details):");
@@ -121,6 +123,20 @@ pub fn status(a: StatusArgs) -> Result<()> {
         if more > 0 { say!("  … and {more} more (`fouine status --unreadable --json` lists them all)"); }
     }
     Ok(())
+}
+
+/// L'état de l'index en un signe, en tête de `fouine status` dans un terminal : au travail (avec la
+/// jauge quand l'agent dit où il en est), à jour, ou en attente d'une passe.
+fn state_line(s: &fouine_core::Stats, agent: Option<&AgentStatus>, ink: &out::Ink) -> String {
+    let working = agent.filter(|a| a.is_alive() && !a.is_stale() && matches!(a.phase, AgentPhase::Crawl | AgentPhase::Extract | AgentPhase::Ocr));
+    if let Some(a) = working {
+        let gauge = if a.total > 0 { crate::signe::gauge(a.done.max(0) as usize, a.total as usize, ink) + "  " } else { String::new() };
+        return Signe::Travail.line(Some(ink), &format!("{gauge}{}", a.phase.english()))
+    }
+    let mut waiting = Vec::new();
+    if s.docs_discovered > 0 { waiting.push(format!("{} document(s) waiting to be read", s.docs_discovered)); }
+    if s.ocr_queue_len > 0 { waiting.push(format!("{} page(s) in the OCR queue", s.ocr_queue_len)); }
+    if waiting.is_empty() { Signe::Dort.line(Some(ink), "the index is up to date") } else { Signe::Repos.line(Some(ink), &waiting.join(" · ")) }
 }
 
 #[derive(Args)]

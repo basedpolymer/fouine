@@ -12,6 +12,7 @@ mod open;
 mod out;
 mod roots;
 mod search;
+mod signe;
 mod sources;
 mod status;
 mod why;
@@ -79,10 +80,9 @@ enum Command {
 fn main() {
     if std::env::args_os().nth(1).is_some_and(|a| a == fouine_extract::WORKER_ARG) { fouine_extract::worker_main(); }
     let cli = Cli::try_parse().unwrap_or_else(|e| {
-        // Le numéro seul : des scripts le lisent.
-        if e.kind() == ErrorKind::DisplayVersion { say!("{}", env!("CARGO_PKG_VERSION")); exit(0) }
-        let _ = e.print();
-        if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) { exit(0) }
+        if e.kind() == ErrorKind::DisplayVersion { version(); exit(0) }
+        if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) { let _ = e.print(); exit(0) }
+        signe::usage_error(&e);
         if let Some(hint) = dashed_query_hint(&std::env::args().collect::<Vec<_>>()) { eprintln!("{hint}"); }
         exit(64)
     });
@@ -117,9 +117,16 @@ fn main() {
         }
     };
     if let Err(e) = done {
-        eprintln!("fouine: {e}");
+        signe::error(&e.to_string());
         exit(e.exit_code());
     }
+}
+
+/// Le cartouche dans un terminal ; le numéro seul pour un script (sortie redirigée, ou `-V`).
+fn version() {
+    let version = env!("CARGO_PKG_VERSION");
+    let short = std::env::args().any(|a| a == "-V");
+    match out::ink().filter(|_| !short) { Some(ink) => say!("{}", signe::cartouche(version, Some(ink))), None => say!("{version}") }
 }
 
 /// Crée l'index s'il n'existe pas : réservé aux commandes qui ont de quoi le remplir.

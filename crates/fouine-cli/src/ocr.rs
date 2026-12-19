@@ -1,5 +1,6 @@
 //! `fouine ocr` : lire les scans, écouter les enregistrements, et les échanges avec un autre moteur.
 use crate::index::{Progress, reading, document, jobs, stop_on_signal, this_program};
+use crate::signe::Signe;
 use crate::{expand, open_reader, open_writer, out, roots, say};
 use clap::{Args, Subcommand};
 use fouine_core::{FouineError, LockRole, OcrEngineId, OcrFilter, OcrLine, OcrPage, OcrPopulation, Result, Settings, Store, paths, schema,
@@ -88,7 +89,7 @@ pub fn run(store: &Store, asked: Option<usize>, budget_minutes: Option<u64>, fir
         RecognitionEvent::Warning(w) => { progress.clear(); out::warn(w); }
         RecognitionEvent::Thermal(t) => { progress.clear(); say!("{t}"); }
         RecognitionEvent::Waiting(w) => { progress.clear(); out::warn(w); }
-        RecognitionEvent::Done { counters: c, .. } => progress.show(|| format!("{} of {total} page(s)", c.pages + c.recordings)),
+        RecognitionEvent::Done { counters: c, .. } => progress.show(c.pages + c.recordings, total as usize, || format!("{} of {total} page(s)", c.pages + c.recordings)),
         RecognitionEvent::Failed { page, why, .. } => {
             progress.clear();
             out::warn(&format!("page {} of {}: {}", page.page, out::plain(&page.rel_path), out::plain(why)));
@@ -104,13 +105,19 @@ pub fn run(store: &Store, asked: Option<usize>, budget_minutes: Option<u64>, fir
         say!("{:.0} min of recordings written down in {:.0} s ({:.0} times faster than real time)", c.sound / 60.0, c.listening.as_secs_f64(),
              c.sound / c.listening.as_secs_f64().max(0.001));
     }
-    if c.pages + c.recordings + c.failed > 0 { say!("{} characters · {} failure(s) · {} page(s) left", c.characters, c.failed, sum.left); }
+    if c.pages + c.recordings + c.failed > 0 {
+        say!("{}", Signe::Fini.line(out::ink(), &format!("{} characters · {} failure(s) · {} page(s) left", c.characters, c.failed, sum.left)));
+    }
     if sum.paused >= Duration::from_secs(1) { say!("thermal pause: {:.0} s", sum.paused.as_secs_f64()); }
     if sum.cancelled {
-        eprintln!("fouine: stopped — {} page(s) left, run again to resume", sum.left);
+        crate::signe::error(&format!("stopped — {} page(s) left, run again to resume", sum.left));
         exit(130);
     }
     let nothing = c.pages + c.recordings == 0;
+    // Dans un terminal seulement : fouined et l'application rappellent la passe en boucle, sans rien lire.
+    if nothing && sum.left == 0 && sum.blocked.is_empty() && sum.absent_volumes.is_empty() && let Some(ink) = out::ink() {
+        say!("{}", Signe::Dort.line(Some(ink), "nothing is waiting to be read"));
+    }
     // Une partie de la file seulement était empêchée : le dire, sans faire échouer le reste.
     let mut why: Vec<_> = sum.blocked;
     why.extend(sum.absent_volumes.into_iter().map(|uuid| FouineError::VolumeNotMounted { uuid }));
