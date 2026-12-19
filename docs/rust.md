@@ -81,6 +81,14 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 
 ## Lecture et passe
 
+- **Un lecteur amélioré relit ce qu'il a déjà lu** (`fouine_extract::READER_MARKS`, gardés dans
+  `meta.reader_marks`) : on augmente le numéro d'une extension quand son lecteur rend du texte en
+  plus, plus juste ou autrement paginé, et la passe suivante remet ces documents à lire. Leur texte
+  reste cherchable en attendant, et un fichier inchangé garde ses pages reconnues (des heures de
+  carte graphique) tant que son nombre de pages ne bouge pas ; un fichier modifié les perd, comme
+  avant. Un index neuf prend la table telle quelle. Essai sur une copie de l'index réel, pptx, ppt,
+  docx et key à 1 : 227 documents relus, passe entière 10 s, 8 641 pages reconnues toutes gardées.
+
 - Langue : cld2 (Compact Language Detector 2, compilé avec la caisse), whatlang quand cld2 ne dit
   rien, remplace `NLLanguageRecognizer`, avec les mêmes tranches (10, 50, 90 %, ou une par groupe de
   pages) et le même vote, dès 20 caractères (40 avant). Choisi sur 10 600 textes étiquetés en 30

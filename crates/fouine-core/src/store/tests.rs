@@ -455,3 +455,55 @@ fn vocabulaire_au_fil_des_passes() {
     db.warm_vocabulary().unwrap();
     assert_eq!(db.ints("SELECT count(*) FROM vocab_tri"), [3]);
 }
+
+#[test]
+fn un_lecteur_change_fait_relire_ses_extensions_seulement() {
+    let db = db();
+    let a = db.doc("a.pptx", &["diapositive"]);
+    let b = db.doc("b.PPTX", &["diapositive"]);
+    let c = db.doc("c.pdf", &["page"]);
+    for id in [a, b, c] { db.set_doc_state(id, DocState::Extracted, None).unwrap(); }
+    let states = || db.ints("SELECT state FROM docs ORDER BY id");
+    // Un index qui ne garde pas encore de numéros les prend sans rien relire.
+    assert_eq!(db.reread_for_readers(&[("pptx", 1)]).unwrap(), 0);
+    assert_eq!(db.reread_for_readers(&[("pptx", 1)]).unwrap(), 0);
+    assert_eq!(states(), [1, 1, 1]);
+    assert_eq!(db.reread_for_readers(&[("pptx", 2)]).unwrap(), 2, "l'extension se compare sans la casse");
+    assert_eq!(states(), [0, 0, 1]);
+    // Une extension qui entre dans la table est relue, pas celle dont le numéro n'a pas bougé ; le
+    // texte reste cherchable en attendant.
+    db.set_doc_state(a, DocState::Extracted, None).unwrap();
+    assert_eq!(db.reread_for_readers(&[("pptx", 2), ("pdf", 1)]).unwrap(), 1);
+    assert_eq!(states(), [1, 0, 0]);
+    assert_eq!(db.ints("SELECT count(*) FROM page_fts"), [3]);
+}
+
+#[test]
+fn une_relecture_garde_les_scans_d_un_fichier_inchange() {
+    let db = db();
+    let id = db.upsert_doc(&record("s.pdf")).unwrap();
+    let lecture = |count: u32| Extraction { pages: vec![page(1, "texte natif")], page_count: count, ocr_candidates: vec![2, 3], ..Default::default() };
+    db.store_extraction(id, &lecture(3), 1).unwrap();
+    db.complete_ocr(id, 2, &ocr_page("une page bien reconnue ici", 0.9)).unwrap();
+    let queue = || db.ints("SELECT page FROM ocr_queue ORDER BY page");
+    let recognized = || db.ints("SELECT page FROM page_src WHERE src = 2 ORDER BY page");
+    let words = |w: &str| db.ints(&format!("SELECT count(*) FROM page_fts WHERE page_fts MATCH '{w}'"))[0];
+    // Relu pour un lecteur nouveau : la page 2 reste, seule la 3 attend.
+    db.set_doc_state(id, DocState::Discovered, None).unwrap();
+    db.store_extraction(id, &lecture(3), 1).unwrap();
+    assert_eq!((queue(), recognized(), words("reconnue"), words("natif")), (vec![3], vec![2], 1, 1));
+    assert_eq!(db.ints("SELECT count(*) FROM ocr_layout"), [1]);
+    // Tout reconnu, puis relu : rien n'attend, le document reste fini.
+    db.complete_ocr(id, 3, &ocr_page("une autre page reconnue", 0.9)).unwrap();
+    db.store_extraction(id, &lecture(3), 1).unwrap();
+    assert_eq!((queue(), recognized()), (vec![], vec![2, 3]));
+    assert_eq!(db.doc_row(id).unwrap().unwrap().record.ocr_state, OcrState::Done);
+    // Un autre nombre de pages : les numéros ne désignent peut-être plus les mêmes images.
+    db.store_extraction(id, &lecture(4), 1).unwrap();
+    assert_eq!((queue(), recognized(), words("reconnue")), (vec![2, 3], vec![], 0));
+    // Un fichier modifié perd ce qui en avait été reconnu.
+    db.complete_ocr(id, 2, &ocr_page("une page bien reconnue ici", 0.9)).unwrap();
+    db.upsert_doc(&DocRecord { size: 2_000, ..record("s.pdf") }).unwrap();
+    db.store_extraction(id, &lecture(4), 1).unwrap();
+    assert_eq!((queue(), recognized(), words("reconnue")), (vec![2, 3], vec![], 0));
+}

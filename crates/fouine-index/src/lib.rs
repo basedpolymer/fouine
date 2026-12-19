@@ -170,6 +170,7 @@ impl Pass<'_> {
         }
         if options.extract && options.only.is_none() && below.is_none() {
             self.store.refresh_transcription(fouine_extract::MEDIA_EXTENSIONS, self.readers.options().transcribe_minutes)?;
+            self.store.reread_for_readers(fouine_extract::READER_MARKS)?;
         }
         if options.extract {
             let roots: Vec<_> = roots.iter().filter(|r| !failed_roots.contains(&r.id)).collect();

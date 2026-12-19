@@ -1,8 +1,9 @@
 //! Documents et pages natives.
 use super::{Store, now};
-use crate::{DocRecord, DocRelocation, DocRow, DocState, Extraction, FouineError, OcrState, PageText, Result};
+use crate::{DocRecord, DocRelocation, DocRow, DocState, Extraction, FouineError, OcrState, PageSource, PageText, Result};
 use crate::{relpath, schema, text};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::{BTreeMap, HashSet};
 
 impl Store {
     pub fn doc_row(&self, id: i64) -> Result<Option<DocRow>> {
@@ -59,6 +60,30 @@ impl Store {
         self.write(|c| { c.execute("UPDATE docs SET lang = ? WHERE id = ?", (lang, id))?; Ok(()) })
     }
 
+    /// Remet à lire les documents dont le lecteur a changé. `marks` donne, par extension, le numéro
+    /// du lecteur d'aujourd'hui ; `meta` garde ceux qui ont lu l'index. Un index qui n'en garde pas
+    /// encore les prend tels quels, sans rien relire. Rend le nombre de documents remis à lire : leur
+    /// texte reste cherchable en attendant, et ce que la reconnaissance en a lu reste acquis
+    /// (`write_extraction`).
+    pub fn reread_for_readers(&self, marks: &[(&str, u32)]) -> Result<usize> {
+        let now: BTreeMap<&str, u32> = marks.iter().copied().collect();
+        self.write(|c| {
+            let before: Option<String> = c.query_row("SELECT v FROM meta WHERE k = 'reader_marks'", [], |r| r.get(0)).optional()?;
+            let mut n = 0;
+            if let Some(before) = before {
+                let before: BTreeMap<String, u32> = serde_json::from_str(&before).unwrap_or_default();
+                let changed: Vec<&str> = now.iter().filter(|(ext, mark)| before.get(**ext).is_none_or(|b| b < *mark)).map(|(ext, _)| *ext).collect();
+                if !changed.is_empty() {
+                    n = c.execute("UPDATE docs SET state = 0 WHERE lower(ext) IN (SELECT value FROM json_each(?1)) AND state <> 0",
+                                  [serde_json::to_string(&changed).expect("des mots")])?;
+                }
+            }
+            c.execute("INSERT INTO meta(k, v) VALUES ('reader_marks', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+                      [serde_json::to_string(&now).expect("des nombres")])?;
+            Ok(n)
+        })
+    }
+
     /// Remplace tout le texte d'un document.
     pub fn replace_pages(&self, id: i64, pages: &[PageText]) -> Result<()> {
         check_pages(id, pages)?;
@@ -105,12 +130,35 @@ fn check_extraction(id: i64, e: &Extraction) -> Result<()> {
 }
 
 fn write_extraction(c: &Connection, id: i64, e: &Extraction, ocr_priority: i64) -> Result<()> {
-    replace_pages(c, id, &e.pages)?;
+    let recognized = still_recognized(c, id, e)?;
+    replace_pages_keeping(c, id, &e.pages, &recognized)?;
     c.prepare_cached("UPDATE docs SET n_pages = ?, lang = ?, doc_date = ? WHERE id = ?")?
         .execute((e.page_count, &e.meta.lang, e.meta.doc_date, id))?;
     super::extras::replace(c, id, &e.meta)?;
     set_state(c, id, DocState::Extracted, e.meta.note.as_deref())?;
-    super::ocr::enqueue(c, id, &e.ocr_candidates, ocr_priority)
+    let todo: Vec<u32> = e.ocr_candidates.iter().copied().filter(|p| !recognized.contains(p)).collect();
+    if todo.is_empty() && !recognized.is_empty() {
+        c.prepare_cached("UPDATE docs SET ocr_state = ? WHERE id = ?")?.execute((OcrState::Done.code(), id))?;
+    }
+    super::ocr::enqueue(c, id, &todo, ocr_priority)
+}
+
+/// Les pages qu'une relecture garde telles que la reconnaissance les a lues (des heures de carte
+/// graphique sur un gros index) : seulement quand le fichier n'a pas changé (modifié, il a perdu son
+/// état de reconnaissance au parcours, dans `upsert`) ni son nombre de pages (les images d'un docx
+/// viennent après le texte : leur numéro suit), et seulement celles qui restent à reconnaître.
+fn still_recognized(c: &Connection, id: i64, e: &Extraction) -> Result<Vec<u32>> {
+    let before: Option<(i64, u32)> = c.prepare_cached("SELECT ocr_state, n_pages FROM docs WHERE id = ?")?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    if e.ocr_candidates.is_empty() || before.is_none_or(|(ocr, pages)| ocr == OcrState::NotNeeded.code() || pages != e.page_count) {
+        return Ok(vec![])
+    }
+    let native: HashSet<u32> = e.pages.iter().map(|p| p.page).collect();
+    let wanted: HashSet<u32> = e.ocr_candidates.iter().copied().collect();
+    let pages = c.prepare_cached("SELECT page FROM page_src WHERE doc_id = ? AND src IN (?, ?) ORDER BY page")?
+        .query_map((id, PageSource::Ocr.code(), PageSource::Transcript.code()), |r| r.get::<_, u32>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(pages.into_iter().filter(|p| wanted.contains(p) && !native.contains(p)).collect())
 }
 
 pub(super) const DOC_COLUMNS: &str = "id, vol_uuid, rel_path, ext, top_folder, size, mtime, n_pages, state, \
@@ -187,9 +235,17 @@ pub(super) fn check_page(id: i64, page: u32) -> Result<()> {
 
 fn check_pages(id: i64, pages: &[PageText]) -> Result<()> { pages.iter().try_for_each(|p| check_page(id, p.page)) }
 
-fn replace_pages(c: &Connection, id: i64, pages: &[PageText]) -> Result<()> {
+fn replace_pages(c: &Connection, id: i64, pages: &[PageText]) -> Result<()> { replace_pages_keeping(c, id, pages, &[]) }
+
+/// `recognized` : des pages reconnues à garder telles quelles, texte, provenance et boîtes.
+fn replace_pages_keeping(c: &Connection, id: i64, pages: &[PageText], recognized: &[u32]) -> Result<()> {
     let (lo, hi) = schema::rowid_range(id);
-    c.prepare_cached("DELETE FROM page_fts WHERE rowid BETWEEN ? AND ?")?.execute((lo, hi))?;
+    if recognized.is_empty() {
+        c.prepare_cached("DELETE FROM page_fts WHERE rowid BETWEEN ? AND ?")?.execute((lo, hi))?;
+    } else {
+        let rowids = serde_json::to_string(&recognized.iter().map(|p| schema::rowid(id, *p)).collect::<Vec<_>>()).expect("des nombres");
+        c.prepare_cached("DELETE FROM page_fts WHERE rowid BETWEEN ?1 AND ?2 AND rowid NOT IN (SELECT value FROM json_each(?3))")?.execute((lo, hi, &rowids))?;
+    }
     for p in pages {
         c.prepare_cached("INSERT INTO page_fts(rowid, body, doc_id, page) VALUES (?,?,?,?)")?
             .execute((schema::rowid(id, p.page), &p.text, id, p.page))?;
@@ -200,7 +256,7 @@ fn replace_pages(c: &Connection, id: i64, pages: &[PageText]) -> Result<()> {
     }
     // Les pages disparues emportent leur provenance, leur attente d'OCR et leurs boîtes. Des
     // requêtes préparées une fois pour toute la passe, plutôt que compilées à chaque document.
-    let kept = format!("[{}]", pages.iter().map(|p| p.page.to_string()).collect::<Vec<_>>().join(","));
+    let kept = format!("[{}]", pages.iter().map(|p| p.page).chain(recognized.iter().copied()).map(|p| p.to_string()).collect::<Vec<_>>().join(","));
     c.prepare_cached("DELETE FROM page_src WHERE doc_id = ?1 AND page NOT IN (SELECT value FROM json_each(?2))")?.execute((id, &kept))?;
     c.prepare_cached("DELETE FROM ocr_queue WHERE doc_id = ?1 AND page NOT IN (SELECT value FROM json_each(?2))")?.execute((id, &kept))?;
     c.prepare_cached("DELETE FROM ocr_layout WHERE rowid BETWEEN ?1 AND ?2 AND rowid % ?3 NOT IN (SELECT value FROM json_each(?4))")?

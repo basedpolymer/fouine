@@ -49,6 +49,15 @@ pub use worker::{WORKER_ARG, WorkerPool, worker_main};
 use fouine_core::{ExtractLimits, Extraction, FouineError, Result};
 use std::{collections::BTreeSet, path::Path};
 
+/// Le numéro des lecteurs qui ont changé. On l'augmente quand ce qu'un lecteur rend change assez pour
+/// relire ce qui est déjà lu (du texte en plus, plus juste, autrement paginé) : la passe suivante
+/// relit les documents de ces extensions sans perdre ce que la reconnaissance en a tiré
+/// (`Store::reread_for_readers`). Un index neuf prend la table telle quelle.
+pub const READER_MARKS: &[(&str, u32)] = &[
+    // 19/12/2026 : notes de l'orateur, descriptions d'images, une diapositive par page.
+    ("docx", 1), ("key", 1), ("ppt", 1), ("pptx", 1),
+];
+
 /// Ce que les réglages allument.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ExtractOptions { pub images: bool, pub media: bool,
