@@ -26,6 +26,9 @@ const BLIND_REVIEW: Duration = Duration::from_secs(1800);
 /// Fusionner l'index relit toute la base : pas après chaque fichier enregistré.
 const OPTIMIZE_EVERY: Duration = Duration::from_secs(24 * 3600);
 const OPTIMIZE_AFTER: usize = 500;
+/// La fusion d'un index de 2 Go bloque l'écriture une vingtaine de secondes : elle attend qu'aucun
+/// document n'ait été lu depuis une minute, sinon un fichier enregistré pendant ce temps l'attend.
+const OPTIMIZE_CALM: Duration = Duration::from_secs(60);
 /// Les passes automatiques ne prennent pas plus d'un dixième du temps.
 const REST: u32 = 10;
 const LONGEST_REST: Duration = Duration::from_secs(300);
@@ -44,8 +47,9 @@ struct Memory {
     /// Pas de passe automatique avant.
     rest_until: Option<Instant>,
     optimized: Option<Instant>,
-    /// Documents lus depuis la dernière fusion.
+    /// Documents lus depuis la dernière fusion, et quand le dernier l'a été.
     read: usize,
+    last_read: Option<Instant>,
     scans: Scans,
     /// Pourquoi une racine ne se lit pas, dit au journal quand ça change. `None` : pas encore regardé.
     unreachable: Option<BTreeMap<i64, String>>,
@@ -200,6 +204,7 @@ impl Memory {
         let sum = match done { Ok(s) => s, Err(e) => return Err((Box::new(job), e)) };
 
         self.read += sum.counters.extracted;
+        if sum.counters.extracted > 0 { self.last_read = Some(Instant::now()); }
         job.documents = job.documents.plus(&sum.counters);
         self.reviewed.get_or_insert_with(Instant::now);
         let stepped_aside = sum.cancelled && !d.is_cancelled() && !d.is_quitting();
@@ -264,7 +269,8 @@ impl Memory {
     }
 
     fn optimize_is_due(&self) -> bool {
-        self.read >= OPTIMIZE_AFTER || self.read > 0 && self.optimized.is_none_or(|t| t.elapsed() > OPTIMIZE_EVERY)
+        let wanted = self.read >= OPTIMIZE_AFTER || self.read > 0 && self.optimized.is_none_or(|t| t.elapsed() > OPTIMIZE_EVERY);
+        wanted && self.last_read.is_none_or(|t| t.elapsed() >= OPTIMIZE_CALM)
     }
 
     /// Rend faux si elle n'a pas pu se faire ; elle reste due.
@@ -329,6 +335,20 @@ mod tests {
         // L'arrêt s'écrit, même juste après une autre écriture.
         d.publish(&AgentStatus::new(AgentPhase::Stopped, "signal-received(SIGTERM)"));
         assert_eq!((read().phase, read().detail.as_str()), (AgentPhase::Stopped, "signal-received(SIGTERM)"));
+    }
+
+    /// La fusion attend une minute sans document lu : un fichier enregistré juste après un autre
+    /// n'attend pas vingt secondes qu'elle finisse.
+    #[test]
+    fn la_fusion_attend_le_calme() {
+        let mut m = Memory { read: 1, last_read: Some(Instant::now()), ..Default::default() };
+        assert!(!m.optimize_is_due(), "un document vient d'être lu");
+        m.last_read = Some(Instant::now() - OPTIMIZE_CALM);
+        assert!(m.optimize_is_due(), "jamais fusionné depuis le démarrage, et calme");
+        m.optimized = Some(Instant::now());
+        assert!(!m.optimize_is_due(), "fusionné il y a moins d'un jour, moins de 500 documents");
+        m.read = OPTIMIZE_AFTER;
+        assert!(m.optimize_is_due());
     }
 
     /// Une demande passe devant ce qui a bougé ; ce qui a bougé devant la revue ; une suite de

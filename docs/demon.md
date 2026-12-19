@@ -35,7 +35,8 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
   3 s : une suite d'enregistrements attend le calme, comme une rafale. Les passes automatiques
   prennent au plus un dixième du temps. Revue complète toutes les 6 heures.
   Une longue passe rend la main toutes les 10 minutes à ce qui vient de changer. La fusion de
-  l'index attend 500 documents lus, ou une fois par jour.
+  l'index attend 500 documents lus, ou une fois par jour, et toujours une minute sans document lu :
+  elle bloque l'écriture une vingtaine de secondes sur un index de 2 Go.
 - **Noms** : l'index de la veille répond tout de suite, un parcours le remplace. Ce parcours tourne
   dans un processus à part (`fouined --walk-names`) : la mémoire qu'il prend s'en va avec lui.
   Ensuite, ce qui apparaît dans un dossier surveillé est cherchable après 3 secondes. Le système et
