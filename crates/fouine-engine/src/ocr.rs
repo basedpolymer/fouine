@@ -9,7 +9,8 @@ use std::time::Duration;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PageRequest { pub width: u32, pub height: u32 }
 
-const REVISION: &str = "ppocrv6-small-1";
+/// Change quand ce que lit le moteur change : modèle, réglages de détection (côté 1 600).
+const REVISION: &str = "ppocrv6-small-2";
 /// En dessous, une ligne reste dans `ocr_layout` mais n'entre pas dans l'index.
 pub const MIN_CONFIDENCE: f64 = 0.30;
 const PAGE: Duration = Duration::from_secs(120);

@@ -7,8 +7,15 @@ use image::RgbImage;
 use oar_ocr::core::config::{OrtExecutionProvider as Provider, OrtSessionConfig};
 use oar_ocr::domain::tasks::TextDetectionConfig;
 use oar_ocr::prelude::*;
-use oar_ocr::processors::BoundingBox;
+use oar_ocr::processors::{BoundingBox, LimitType};
 use std::path::Path;
+
+/// Grand côté d'une page pour y chercher les lignes ; plus grande, elle est réduite, jamais
+/// agrandie. Le défaut, 960, perd des bulles entières sur une double page de BD (1 700 px) et des
+/// lignes en petit corps. Mesuré le 19/12/2026, 1 600 contre 960 : 32 pages de livres nées
+/// numériques rendues à 150 ppp, mots retrouvés 94,95 → 95,38 % ; 24 pages scannées, autant de
+/// mots ; 12 pages de BD, +12 % de mots (+40 % sur une double page) ; 6 à 13 % de temps en plus.
+const SIDE: u32 = 1_600;
 
 /// Lignes lues ensemble. Mesuré : 16 ne va pas plus vite ; à 32 et plus, une page aux lignes longues
 /// dépasse un tampon de WebGPU et sa lecture échoue.
@@ -43,7 +50,8 @@ fn build(gpu: bool, threads: usize, dir: &Path) -> Result<(OAROCR, String), Stri
         session.with_execution_providers(vec![Provider::CPU]).with_intra_threads(threads)
     };
     // Les réglages publiés avec PP-OCRv6 : sans eux, ce sont ceux des modèles précédents.
-    let detection = TextDetectionConfig { score_threshold: 0.2, box_threshold: 0.45, unclip_ratio: 1.4, max_candidates: 3000, ..Default::default() };
+    let detection = TextDetectionConfig { score_threshold: 0.2, box_threshold: 0.45, unclip_ratio: 1.4, max_candidates: 3000,
+        limit_side_len: Some(SIDE), limit_type: Some(LimitType::Max), ..Default::default() };
     let engine = OAROCRBuilder::new(path(detect), path(recognize), path(letters))
         .ort_session(session).region_batch_size(TOGETHER).image_batch_size(1)
         .text_detection_config(detection).return_word_box(true)

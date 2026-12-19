@@ -33,7 +33,12 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   réduction à 960 pour la détection, 0,9 à 1 s la page sur la carte, 7 s sur le processeur. 200 et
   300 points font pire (0,17 et 0,28 %) ; 1 280 à 2 048 pour la détection, 0,11 % pour un quart de
   temps en plus ; le modèle medium 0,10 % pour 2,4 fois le temps ; des lots de 16 ne vont pas plus
-  vite, de 32 échouent sur la carte. Réglages gardés.
+  vite, de 32 échouent sur la carte.
+- Détection à **1 600** depuis le 19/12 (une page plus petite n'est pas agrandie) : 960 perdait des
+  bulles entières sur les doubles pages de BD (1 700 px). Mesuré sur de vrais fichiers : 12 pages de
+  BD, +12 % de mots (+40 % sur une double page) ; 32 pages de livres nés numériques rendues à 150 ppp,
+  mots retrouvés 94,95 → 95,38 % ; 24 pages scannées, autant de mots ; 6 à 13 % de temps en plus.
+  Révision du moteur `ppocrv6-small-2`.
 - Dessin des pages pour les scans : en couleurs (RVB), pas en gris ; une image se réduit à 4 096
   pixels de côté (une page de PDF ou de DjVu à 150 points par pouce et 4 mégapixels, comme le Swift).
 - MacRoman se reconnaît au texte, sans l'attribut étendu du Mac ; titre et auteur d'une vidéo
