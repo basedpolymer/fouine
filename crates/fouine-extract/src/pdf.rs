@@ -550,9 +550,18 @@ mod tests {
     }
 
     /// Sans réouverture, ce document de 48 pages prend 250 Mo, et un livre de 600 pages dépasse la
-    /// mémoire permise à un lecteur : il se bloquait jusqu'à l'échéance.
+    /// mémoire permise à un lecteur : il se bloquait jusqu'à l'échéance. La mesure porte sur la
+    /// mémoire du processus, que les autres essais font bouger en parallèle (un échec sur trois) :
+    /// l'essai se relance seul, dans un processus à lui.
     #[test]
     fn un_document_qui_enfle_est_rouvert_en_route() {
+        let alone = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "pdf::tests::un_document_qui_enfle_seul", "--test-threads=1", "--quiet"]).output().unwrap();
+        assert!(alone.status.success() && String::from_utf8_lossy(&alone.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&alone.stdout));
+    }
+    #[test]
+    #[ignore = "lancé seul par un_document_qui_enfle_est_rouvert_en_route"]
+    fn un_document_qui_enfle_seul() {
         let (data, opens) = (fat_fonts(48), std::cell::Cell::new(0));
         let pdfium = super::pdfium().unwrap();
         let open = || { opens.set(opens.get() + 1); pdfium.load_pdf_from_byte_slice(&data, None) };
