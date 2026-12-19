@@ -94,22 +94,24 @@ impl Store {
     /// file d'OCR, état `Extracted`. La remarque éventuelle va dans `docs.err`.
     pub fn store_extraction(&self, id: i64, e: &Extraction, ocr_priority: i64) -> Result<()> {
         check_extraction(id, e)?;
-        self.write(|c| write_extraction(c, id, e, ocr_priority))
+        self.write(|c| write_extraction(c, id, e, ocr_priority).map(drop))
     }
 
     /// Un lot de documents EN UNE TRANSACTION : FTS5 écrit un segment à chaque validation, et une
     /// passe de petits fichiers passait son temps à les fusionner. Une lecture hors bornes est
     /// rendue à sa place, sans rien écrire pour elle ; une erreur de la base annule tout le lot,
-    /// dont les documents restent à lire.
-    pub fn file_documents(&self, items: &[Filing]) -> Result<Vec<Result<()>>> {
-        let checked: Vec<Result<()>> = items.iter().map(|i| match i {
-            Filing::Extracted { id, extraction, .. } => check_extraction(*id, extraction),
-            Filing::State { .. } => Ok(()),
+    /// dont les documents restent à lire. Rend, pour chaque document rangé, ses pages mises en file
+    /// d'OCR (pas celles qu'une relecture garde reconnues).
+    pub fn file_documents(&self, items: &[Filing]) -> Result<Vec<Result<usize>>> {
+        let mut checked: Vec<Result<usize>> = items.iter().map(|i| match i {
+            Filing::Extracted { id, extraction, .. } => check_extraction(*id, extraction).map(|()| 0),
+            Filing::State { .. } => Ok(0),
         }).collect();
         if checked.iter().any(Result::is_ok) {
-            self.write(|c| items.iter().zip(&checked).filter(|(_, ok)| ok.is_ok()).try_for_each(|(item, _)| match item {
-                Filing::Extracted { id, extraction, ocr_priority } => write_extraction(c, *id, extraction, *ocr_priority),
-                Filing::State { id, state, note } => set_state(c, *id, *state, *note),
+            self.write(|c| items.iter().zip(checked.iter_mut()).filter(|(_, ok)| ok.is_ok()).try_for_each(|(item, ok)| {
+                if let Filing::Extracted { id, extraction, ocr_priority } = item { *ok = Ok(write_extraction(c, *id, extraction, *ocr_priority)?); }
+                else if let Filing::State { id, state, note } = item { set_state(c, *id, *state, *note)?; }
+                Ok(())
             }))?;
         }
         Ok(checked)
@@ -129,7 +131,7 @@ fn check_extraction(id: i64, e: &Extraction) -> Result<()> {
     e.ocr_candidates.iter().try_for_each(|p| check_page(id, *p))
 }
 
-fn write_extraction(c: &Connection, id: i64, e: &Extraction, ocr_priority: i64) -> Result<()> {
+fn write_extraction(c: &Connection, id: i64, e: &Extraction, ocr_priority: i64) -> Result<usize> {
     let recognized = still_recognized(c, id, e)?;
     replace_pages_keeping(c, id, &e.pages, &recognized)?;
     c.prepare_cached("UPDATE docs SET n_pages = ?, lang = ?, doc_date = ? WHERE id = ?")?
@@ -140,7 +142,8 @@ fn write_extraction(c: &Connection, id: i64, e: &Extraction, ocr_priority: i64) 
     if todo.is_empty() && !recognized.is_empty() {
         c.prepare_cached("UPDATE docs SET ocr_state = ? WHERE id = ?")?.execute((OcrState::Done.code(), id))?;
     }
-    super::ocr::enqueue(c, id, &todo, ocr_priority)
+    super::ocr::enqueue(c, id, &todo, ocr_priority)?;
+    Ok(todo.len())
 }
 
 /// Les pages qu'une relecture garde telles que la reconnaissance les a lues (des heures de carte

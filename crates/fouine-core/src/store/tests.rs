@@ -490,7 +490,9 @@ fn une_relecture_garde_les_scans_d_un_fichier_inchange() {
     let words = |w: &str| db.ints(&format!("SELECT count(*) FROM page_fts WHERE page_fts MATCH '{w}'"))[0];
     // Relu pour un lecteur nouveau : la page 2 reste, seule la 3 attend.
     db.set_doc_state(id, DocState::Discovered, None).unwrap();
-    db.store_extraction(id, &lecture(3), 1).unwrap();
+    let e = lecture(3);
+    let filed = db.file_documents(&[Filing::Extracted { id, extraction: &e, ocr_priority: 1 }]).unwrap();
+    assert_eq!(filed.into_iter().map(Result::unwrap).collect::<Vec<_>>(), [1], "une page mise en file, pas deux");
     assert_eq!((queue(), recognized(), words("reconnue"), words("natif")), (vec![3], vec![2], 1, 1));
     assert_eq!(db.ints("SELECT count(*) FROM ocr_layout"), [1]);
     // Tout reconnu, puis relu : rien n'attend, le document reste fini.

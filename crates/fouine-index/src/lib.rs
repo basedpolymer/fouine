@@ -345,7 +345,7 @@ impl Pass<'_> {
         for ((n, read, read_in), ok) in batch.iter().zip(checked) {
             let t = &targets[*n];
             let outcome = match (read, ok) {
-                (Ok(e), Ok(())) => Outcome::Extracted { pages: e.pages.len(), queued: e.ocr_candidates.len() },
+                (Ok(e), Ok(queued)) => Outcome::Extracted { pages: e.pages.len(), queued },
                 (Ok(_), Err(e)) => {
                     let why = reason(&e);
                     self.store.set_doc_state(t.id, DocState::Failed, Some(&why))?;
