@@ -410,6 +410,19 @@ fn l_unite_s_installe_et_s_enleve() {
     assert!(shared.join("systemd/user/fouined.service").exists(), "celle du paquet reste");
 }
 
+/// Un programme qu'on vient d'écrire se lance une fois qu'aucun processus ne le tient plus ouvert en
+/// écriture : un essai voisin qui lance un enfant à ce moment lui prête le descripteur jusqu'à son
+/// exec (« Text file busy », vu sous charge). Lancé sans argument, chacun ici ne fait rien de mal.
+fn pret(programme: &Path) {
+    for _ in 0..200 {
+        match Command::new(programme).stdout(Stdio::null()).stderr(Stdio::null()).status() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::sleep(std::time::Duration::from_millis(10)),
+            _ => return,
+        }
+    }
+    panic!("{} reste occupé", programme.display());
+}
+
 #[test]
 fn ouvrir_a_la_bonne_page() {
     let b = Bench::new();
@@ -423,6 +436,7 @@ fn ouvrir_a_la_bonne_page() {
     let tool = |name: &str, script: &str| {
         fs::write(bin.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        pret(&bin.join(name));
     };
     // Des lecteurs installés pour de faux, comme leurs paquets les décrivent.
     for (file, exec) in [("okularApplication_pdf.desktop", "okular %U"), ("org/kde/papers.desktop", "papers %U"),
@@ -462,6 +476,7 @@ fn ouvrir_a_la_bonne_page() {
     assert_eq!(b.refused(&["open", "https://exemple.org"]).0, 64);
     // Une recherche s'ouvre dans l'application installée à côté de la commande.
     fs::copy(env!("CARGO_BIN_EXE_fouine"), bin.join("fouine")).unwrap();
+    pret(&bin.join("fouine"));
     tool("fouine-app", "exit 0");
     let like = b.command(&[]);
     let o = Command::new(bin.join("fouine")).args(["open", "fouine://search?q=azote%20liquide", "--print"])

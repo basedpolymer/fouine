@@ -12,6 +12,7 @@ impl Bench {
     fn new() -> Self {
         let b = Self { dir: tempfile::tempdir().unwrap() };
         fs::create_dir_all(b.home()).unwrap();
+        fs::create_dir_all(b.dir.path().join("bin")).unwrap();
         b
     }
     fn home(&self) -> PathBuf { self.dir.path().join("home") }
@@ -20,7 +21,8 @@ impl Bench {
         let mut c = Command::new(env!("CARGO_BIN_EXE_fouine"));
         c.args(args).env("FOUINE_DB", self.db()).env("HOME", self.home()).env("XDG_RUNTIME_DIR", self.dir.path())
             .env("XDG_CONFIG_HOME", self.home().join(".config")).env_remove("CODEX_HOME").env_remove("FOUINE_MCP_LOG")
-            .env("PATH", "/usr/bin:/bin").current_dir(self.dir.path());
+            // Un PATH vide : ni le fouine d'un paquet installé (/usr/bin), ni le claude de la machine.
+            .env("PATH", self.dir.path().join("bin")).current_dir(self.dir.path());
         c
     }
     fn run(&self, args: &[&str]) -> Output { self.command(args).output().unwrap() }
