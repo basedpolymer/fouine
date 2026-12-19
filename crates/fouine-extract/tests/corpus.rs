@@ -127,22 +127,6 @@ fn labelled_pdf(labels: bool) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// `PageLabelTests.swift` : les numéros imprimés relus à la demande, pour un index qui ne les a
-/// pas rangés. Le rang répété ne compte pas ; une page hors du document, un fichier absent ou
-/// illisible ne donnent rien.
-#[test]
-fn numeros_imprimes_a_la_demande() {
-    let dir = tempfile::tempdir().unwrap();
-    let (with, without) = (dir.path().join("a.pdf"), dir.path().join("b.pdf"));
-    std::fs::write(&with, labelled_pdf(true)).unwrap();
-    std::fs::write(&without, labelled_pdf(false)).unwrap();
-    let pool = WorkerPool::new(&reader(), 1, ExtractOptions::default()).unwrap();
-    assert_eq!(pool.page_labels(&with, &[1, 2, 3], &|| false).unwrap(), [(1, "i".into()), (2, "ii".into()), (3, "1".into())]);
-    assert_eq!(pool.page_labels(&without, &[1, 2, 3], &|| false).unwrap(), []);
-    assert_eq!(pool.page_labels(&with, &[0, 4, 99], &|| false).unwrap(), []);
-    assert!(pool.page_labels(&dir.path().join("absent.pdf"), &[1], &|| false).is_err());
-}
-
 #[test]
 fn l_image_d_une_page() {
     let dir = tempfile::tempdir().unwrap();

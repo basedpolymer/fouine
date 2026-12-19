@@ -140,14 +140,6 @@ fn printed(page: &PdfPage, number: u32) -> Option<String> {
     (!label.is_empty() && label != number.to_string()).then_some(label)
 }
 
-/// Les numéros imprimés de quelques pages, sans lire le texte : pour un index qui ne les a pas
-/// rangés (venu du Mac). Une page hors du document n'en a pas.
-pub fn labels(path: &Path, pages: &[u32]) -> Result<Vec<(u32, String)>> {
-    let document = opened(pdfium()?.load_pdf_from_file(path, None))?;
-    let count = document.pages().len() as u32;
-    Ok(pages.iter().filter(|n| (1..=count).contains(*n))
-        .filter_map(|&n| Some((n, printed(&document.pages().get(n as i32 - 1).ok()?, n)?))).collect())
-}
 /// Des signets qui se suivent en rond ne doivent pas tourner sans fin.
 const MAX_BOOKMARKS: usize = 5_000;
 
