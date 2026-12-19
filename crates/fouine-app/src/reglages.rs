@@ -22,7 +22,7 @@ pub struct Preferences {
     pub au_lancement: bool,
     /// L'icône de la zone de notification ; tant qu'elle est là, fermer la fenêtre ne quitte pas.
     pub zone: bool,
-    /// Surligner de l'accent de Noctalia plutôt qu'en jaune, quelles que soient les couleurs.
+    /// Surligner de l'accent de Noctalia plutôt qu’en or, quelles que soient les couleurs.
     pub accent: bool,
     /// Chercher pendant la frappe ; sinon, Entrée cherche. Absent : allumé, comme le Swift.
     pub frappe: bool,
@@ -286,9 +286,9 @@ fn general(s: &Etat, t: &Theme) -> El {
     });
     let mut c = col().w_full().gap(10.)
         .child(titre(t!("Appearance"), t)).child(row().role("radiogroup").gap(8.).flex_wrap().children(habits));
-    // Le jaune d'office ; l'accent de Noctalia sur demande, avec ses couleurs ou non.
+    // L’or d’office ; l'accent de Noctalia sur demande, avec ses couleurs ou non.
     if s.reg.noctalia.is_some() {
-        c = c.child(case("accent", t!("Highlight with the Noctalia accent instead of yellow"), p.accent, true, t)
+        c = c.child(case("accent", t!("Highlight with the Noctalia accent instead of gold"), p.accent, true, t)
             .on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.accent ^= true, tx)));
     }
     c = c.child(trait_(t)).child(titre(t!("Search"), t))

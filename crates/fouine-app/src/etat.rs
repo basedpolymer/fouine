@@ -18,6 +18,8 @@ pub struct Etat {
     pub panneau: Option<Panneau>,
     /// Ce que Fouine répond à un geste, et jusqu'à quand.
     pub dit: Option<(String, f64)>,
+    /// Ce qui vient d'être dit accompagne une page emportée : une copie, un export.
+    pub emporte: bool,
     pub rech: Recherche,
     pub lect: Lecture,
     pub reg: Reglages,
@@ -26,11 +28,13 @@ pub struct Etat {
 impl Etat {
     pub fn new(moteur: Moteur, pdf: File, ecrit: Dossiers, depart: &str) -> Self {
         let rech = Recherche::new(&moteur, depart);
-        Self { moteur, pdf, panneau: None, dit: None, rech, lect: Lecture::default(), reg: Reglages::new(ecrit) }
+        Self { moteur, pdf, panneau: None, dit: None, emporte: false, rech, lect: Lecture::default(), reg: Reglages::new(ecrit) }
     }
 
-    pub fn copie(&mut self, texte: String, dit: &str, tx: &mut Tx) { tx.copy(texte); self.dire(dit.into(), tx); }
-    pub fn dire(&mut self, t: String, tx: &mut Tx) { self.dit = Some((t, tx.clock() + 2.5)); tx.wake_at(tx.clock() + 2.55); }
+    pub fn copie(&mut self, texte: String, dit: &str, tx: &mut Tx) { tx.copy(texte); self.emporter(dit.into(), tx); }
+    pub fn dire(&mut self, t: String, tx: &mut Tx) { self.dit = Some((t, tx.clock() + 2.5)); self.emporte = false; tx.wake_at(tx.clock() + 2.55); }
+    /// Dit avec le signe de la page emportée.
+    pub fn emporter(&mut self, t: String, tx: &mut Tx) { self.dire(t, tx); self.emporte = true; }
     /// Vrai si quelque chose a changé à l'écran.
     pub fn horloge(&mut self, t: f64) -> bool { if self.dit.as_ref().is_some_and(|d| t >= d.1) { self.dit = None; true } else { false } }
 

@@ -138,8 +138,8 @@ msgstr "Fouine démarre avec ta session et reste dans la zone de notification, s
 msgid "General"
 msgstr "Général"
 
-msgid "Highlight with the Noctalia accent instead of yellow"
-msgstr "Surligner avec l’accent de Noctalia plutôt qu’en jaune"
+msgid "Highlight with the Noctalia accent instead of gold"
+msgstr "Surligner avec l’accent de Noctalia plutôt qu’en or"
 
 msgid "Index"
 msgstr "Index"
@@ -797,8 +797,11 @@ msgstr "Pour te servir de Fouine avec ton assistant d’IA (Claude, Codex, Antig
 msgid "Updates"
 msgstr "Mises à jour"
 
-msgid "Version {version}"
-msgstr "Version {version}"
+msgid "Martes foina, version {version}"
+msgstr "Martes foina, version {version}"
+
+msgid "Set in Latin Modern, printed in one ink."
+msgstr "Composé en Latin Modern, tiré en une encre."
 
 msgid "Your AI assistant"
 msgstr "Ton assistant d’IA"
@@ -1423,6 +1426,9 @@ msgstr "Fouine n’a pas pu lire ce document."
 msgid "{reason} “Open” shows it in its application."
 msgstr "{reason} « Ouvrir » le montre dans son application."
 
+msgid "“Open” shows it in its application."
+msgstr "« Ouvrir » le montre dans son application."
+
 msgid "Nothing to read here."
 msgstr "Rien à lire ici."
 
@@ -1850,3 +1856,20 @@ msgstr "Anki n’est pas installé sur cet ordinateur : il n’y a pas de cart
 
 msgid "Sorted among the first {n} pages found; the others are not sorted."
 msgstr "Trié parmi les {n} premières pages trouvées ; les autres ne le sont pas."
+
+# planche.rs : les dessins, les légendes
+
+msgid "Fouine, drawn in characters"
+msgstr "Fouine, dessinée en caractères"
+
+msgid "Nothing under “{query}”."
+msgstr "Rien sous « {query} »."
+
+msgid "Fouine is reading your disk."
+msgstr "Fouine lit le disque."
+
+msgid "Martes foina (Erxleben, 1777), leaping over the line it found."
+msgstr "Martes foina (Erxleben, 1777), sautant la ligne trouvée."
+
+msgid "searches every document on your disk"
+msgstr "cherche dans tous les documents du disque"

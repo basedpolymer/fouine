@@ -4,6 +4,8 @@ use crate::lecture::ECART;
 use crate::code::{Genre, Langage, morceaux};
 use crate::markdown;
 use crate::moteur::{Contenu, Doc, Mise};
+use crate::planche;
+use crate::sante::Statut;
 use crate::theme::{self, Theme};
 use crate::textes::nombre;
 use crate::vue::{barre, bouton, marques, message, mot};
@@ -17,6 +19,12 @@ const NOMS: f32 = 168.;
 /// Le code en nuances d'encre : la seule couleur de la page reste celle du surligneur.
 fn couleurs(texte: &str, l: &Langage, t: &Theme) -> Vec<Span> { teintes(&morceaux(texte, l), 0..texte.len(), t) }
 
+/// Latin Modern Mono n'a pas de gras : les mots-clés prennent celui de sa sœur maigre, de même chasse.
+fn code_gras(texte: String, spans: Vec<Span>) -> El {
+    let gras: Vec<_> = spans.iter().filter(|s| s.weight.is_some()).map(|s| s.start as usize..s.end as usize).collect();
+    gras.into_iter().fold(rich(texte, spans), |e, r| e.span_family(r, theme::FIXE_GRAS))
+}
+
 /// Les nuances des morceaux qui tombent dans `ligne`, comptées depuis son début.
 fn teintes(morceaux: &[(Range<usize>, Genre)], ligne: Range<usize>, t: &Theme) -> Vec<Span> {
     morceaux.iter().filter(|(r, _)| r.start < ligne.end && r.end > ligne.start).map(|(r, g)| {
@@ -25,7 +33,7 @@ fn teintes(morceaux: &[(Range<usize>, Genre)], ligne: Range<usize>, t: &Theme) -
             Genre::MotCle | Genre::Balise => s.weight(700.),
             Genre::Commentaire => s.color(t.doux).italic(),
             Genre::Chaine => s.color(t.encre.mix(t.doux, 0.55)),
-            Genre::Cle => s.weight(600.),
+            Genre::Cle => s.weight(700.),
             Genre::Variable => s.italic(),
             Genre::Nombre => s.color(t.encre.mix(t.doux, 0.3)),
         }
@@ -33,7 +41,7 @@ fn teintes(morceaux: &[(Range<usize>, Genre)], ligne: Range<usize>, t: &Theme) -
 }
 
 pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
-    let Some(d) = &s.lect.doc else { return col().key("droite").grow(1.).h_full() };
+    let Some(d) = &s.lect.doc else { return sans_document(s, t, l - (l * 0.23).clamp(250., 400.)) };
     let large = l >= 1250.;
     let n = d.touches.len();
     let i = d.touches.partition_point(|p| *p < s.lect.page);
@@ -84,14 +92,44 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)
 }
 
+/// Rien d'ouvert à droite : c'est là que la Planche entre. Rien trouvé : elle épie, « Fig. 0 ». La
+/// première passe : elle bondit, la jauge dessous. Un index encore vide : la planche de départ.
+fn sans_document(s: &Etat, t: &Theme, place: f32) -> El {
+    let large = (place - 64.).clamp(180., 440.);
+    let base = col().key("droite").grow(1.).min_w(0.).h_full().center().gap(14.).px(24.).py(24.).fill(t.panneau);
+    let r = &s.rech.reponse;
+    if r.erreur.is_some() { return base }
+    if s.rien_trouve() {
+        return base.child(planche::EPIE.vue(large, t)).child(planche::legende(0, t!("Nothing under “{query}”.", query = s.rech.faite().trim()), t).max_w(large + 60.))
+    }
+    // Avant la première réponse, rien : une figure qui passe un instant au lancement gênerait.
+    if !r.vide || !r.groupes.is_empty() { return base }
+    if let Some(p) = passe(s, t, large) { return base.children(p) }
+    base.child(col().w(large).gap(12.).items_center().child(planche::filet(true, t)).child(planche::nom(24., t)).child(planche::filet(false, t))
+        .child(planche::BONDIT.vue(large, t).py(8.)).child(planche::legende(1, t!("Martes foina (Erxleben, 1777), leaping over the line it found."), t)).child(planche::filet(true, t)))
+}
+
+/// La passe en cours, en figure : elle bondit, ce qui est lu, la jauge en caractères. Rien si l'index ne lit pas.
+fn passe(s: &Etat, t: &Theme, large: f32) -> Option<[El; 3]> {
+    let (_, _, Statut::Travail { progres, .. }) = s.statut() else { return None };
+    let fait = progres.map(|p| mot(t!("{done} / {total} documents", done = nombre(p.fait as i64), total = nombre(p.total as i64)), theme::LEGENDE, t.doux));
+    Some([planche::BONDIT.vue(large, t), col().items_center().gap(2.).child(mot(t!("Fouine is reading your disk."), theme::PETIT_FORT, t.encre)).children(fait),
+          planche::jauge_vue(progres.map(|p| p.part()), 30, true, theme::PETIT_CODE, t).key("jauge")])
+}
+
 fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
     let th = *t;
     let rangs = match &d.contenu {
         Contenu::Attente => el(),
         Contenu::Texte { pages, .. } if pages.is_empty() => {
             let pas_encore = crate::resultats::pas_encore_lu();
+            // Pas encore lu parce que la passe y travaille : c'est elle qu'on montre.
+            if d.illisible.as_deref() == Some(pas_encore) && let Some(p) = passe(s, t, (s.largeur() - 64.).clamp(180., 440.)) {
+                return col().key("pages").grow(1.).min_w(0.).h_full().center().gap(14.).px(24.).py(24.).fill(t.panneau).children(p)
+            }
             let (titre, texte) = match &d.illisible {
-                Some(r) => (if r == pas_encore { pas_encore } else { t!("Fouine could not read this document.") }, t!("{reason} “Open” shows it in its application.", reason = r)),
+                Some(r) if r == pas_encore => (pas_encore, t!("“Open” shows it in its application.").into()),
+                Some(r) => (t!("Fouine could not read this document."), t!("{reason} “Open” shows it in its application.", reason = r)),
                 None => (t!("Nothing to read here."), t!("Fouine found no text in this document. “Open” shows it in its application.").into()),
             };
             return col().key("pages").grow(1.).h_full().child(message(t, titre, &texte, None))
@@ -189,7 +227,7 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
             debut = r.end + 1;
             let colonnes: usize = ligne.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
             let m = surligne(ligne);
-            lisible(rich(ligne.to_owned(), teintes(&genres, r, t)).font(police).color(t.encre), j).text_highlights(m)
+            lisible(code_gras(ligne.to_owned(), teintes(&genres, r, t)).font(police).color(t.encre), j).text_highlights(m)
                 // Un long appel sans espace se coupe où il faut plutôt que de sortir de la page.
                 .wrap_anywhere().hanging_indent(((colonnes + 8) as f32 * avance).min((l - 2. * marge) * 0.5)).min_h(police.line_height)
         }));
@@ -227,7 +265,7 @@ pub(crate) fn bloc_md(b: markdown::Bloc, police: TextStyle, t: &Theme, zoom: f32
         Sorte::Code(langue) => {
             let fixe = TextStyle { size: theme::CODE.size * zoom, line_height: theme::CODE.line_height * zoom, ..theme::CODE };
             let gris = Langage::de(markdown::extension(langue)).map(|l| couleurs(&b.texte, &l, t)).unwrap_or_default();
-            col().w_full().padding(12.).radius(6.).fill(t.bureau.alpha(0.6)).child(texte(fixe, gris))
+            col().w_full().padding(12.).radius(6.).fill(t.bureau.alpha(0.6)).child(pose(code_gras(b.texte.clone(), gris).font(fixe).color(t.encre), &b.texte))
         }
         Sorte::Tableau => {
             // Chaque colonne prend la largeur de sa plus longue case, dans des bornes raisonnables.

@@ -6,7 +6,9 @@ use crate::resultats::Genre;
 use crate::reglages::{Onglet, aide, case, plein, titre};
 use crate::sante::Souci;
 use crate::textes::{nombre, texte};
+use crate::planche;
 use crate::theme::{self, Theme};
+use rune::tok::TextStyle;
 use crate::vue::{barre, bouton, lien, mot};
 use fouine_crawl::{StoredRules, policy};
 use rune::{Cursor, El, FileDialogOptions, ScrollSpec, TextEdit, Tx, col, row, text_input};
@@ -140,8 +142,15 @@ pub fn accueil(s: &Etat, t: &Theme, l: f32) -> El {
             .child(col().grow(1.).min_w(0.).child(mot(nom, theme::FORT, t.encre).truncate()).child(mot(policy::display(p), theme::PETIT, t.doux).truncate_middle()))
             .on_press(move |s: &mut Etat| s.reg.proposes[i].1 ^= true)
     });
-    let page = col().w((l - 48.).min(620.)).fill(t.papier).radius(3.).shadow(1., 3., rune::Color::BLACK.alpha(0.16)).px(44.).py(38.).gap(18.)
-        .child(mot(t!("Which folders should Fouine read?"), theme::TITRE, t.encre))
+    let large = (l - 48.).min(620.);
+    // Le bandeau de la Planche : elle bondit à gauche du nom, entre deux filets.
+    let bandeau = col().w_full().gap(14.).child(planche::filet(true, t))
+        .child(row().w_full().gap(22.).items_center().child(planche::BONDIT.vue((large * 0.36).min(210.), t))
+            .child(col().grow(1.).min_w(0.).gap(6.).child(planche::nom(26., t).pl(0.)).child(mot(t!("searches every document on your disk"), TextStyle { italic: true, ..theme::LEGENDE }, t.doux).wrap().w_full())))
+        .child(planche::filet(false, t));
+    let page = col().w(large).fill(t.papier).radius(3.).shadow(1., 3., rune::Color::BLACK.alpha(0.16)).px(44.).py(38.).gap(18.)
+        .child(bandeau)
+        .child(mot(t!("Which folders should Fouine read?"), theme::TITRE, t.encre).wrap().w_full())
         .child(mot(t!("Fouine reads your documents once, then finds any word in them, at the right page. Everything stays on this machine, and none of your files is changed."), theme::CORPS, t.encre).wrap().w_full())
         .child(col().w_full().gap(2.).children(choix))
         .child(row().w_full().gap(10.).items_center().flex_wrap()

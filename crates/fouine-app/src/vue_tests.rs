@@ -113,7 +113,8 @@ fn l_accueil_et_les_reglages_tiennent_aussi() {
 
 #[test]
 fn le_harnais_voit_un_texte_qui_deborde() {
-    fn fige(_: &(), _: &mut Cx<()>) -> El { col().w_full().child(row().w(200.).child(text(LONG).key("fige"))) }
+    // Deux fois le titre : Latin Modern est étroit, une seule tient dans la plus petite fenêtre.
+    fn fige(_: &(), _: &mut Cx<()>) -> El { col().w_full().child(row().w(200.).child(text(format!("{LONG} {LONG}")).key("fige"))) }
     fn replie(_: &(), _: &mut Cx<()>) -> El { col().w_full().child(row().w(200.).child(text(LONG).key("fige").wrap().w_full())) }
     assert!(!debordements(&monte((), fige, PETITE), PETITE).is_empty(), "le harnais ne voit plus le débordement");
     assert!(debordements(&monte((), replie, PETITE), PETITE).is_empty());
@@ -220,4 +221,41 @@ fn la_petite_fenetre_dit_ce_qu_elle_a_trouve() {
     rt.update(|s, tx| { let g = s.rech.generation; s.recoit(Nouvelle::Tranche(Tranche { generation: g, erreur: Some("x".into()), ..Default::default() }), tx); });
     rt.frame(3.);
     assert_eq!(etat_dit(&rt), Some(t!("The search failed: {error}", error = "x")));
+}
+
+/// La Planche entre par touches : le signe dit l'état dans le champ, les résultats sont numérotés,
+/// rien trouvé montre la figure légendée « Fig. 0 », une passe sur un index vide la jauge.
+#[test]
+fn la_planche_entre_par_touches() {
+    let d = tempfile::tempdir().unwrap();
+    let textes = |rt: &Runtime<Etat>| rt.elements().into_iter().filter_map(|x| x.text).collect::<Vec<_>>();
+    let signe = |rt: &Runtime<Etat>| rt.elements().into_iter().find(|x| x.key.as_deref() == Some("signe")).and_then(|x| x.text).unwrap();
+    for taille in [PETITE, (944., 1025.)] {
+        let mut rt = fenetre(d.path(), taille);
+        // Au repos, ou bondissante si la fin de la liste est à l'écran et que la suite se charge.
+        assert!(["~~(__°>", "~~/\\_°>"].contains(&signe(&rt).as_str()));
+        assert!(textes(&rt).iter().any(|t| t == "[1]") && textes(&rt).iter().any(|t| t == "[4]"), "les résultats sont numérotés");
+        // Rien trouvé : le document se ferme, elle épie à sa place.
+        rt.update(|s, tx| { let g = s.rech.generation; s.recoit(Nouvelle::Tranche(Tranche { generation: g, requete: tranche(0).requete, ..Default::default() }), tx); });
+        for i in 0..4 { rt.frame(1. + f64::from(i) / 60.); }
+        assert_eq!(signe(&rt), "~~(__°>?");
+        assert!(textes(&rt).iter().any(|t| t == "Fig. 0 /") && textes(&rt).iter().any(|t| t.contains(".##########")), "{:?}", textes(&rt));
+        assert!(debordements(&rt, taille).is_empty(), "rien trouvé : {:#?}", debordements(&rt, taille));
+        // Une erreur : le signe la dit, sans figure.
+        rt.update(|s, tx| { let g = s.rech.generation; s.recoit(Nouvelle::Tranche(Tranche { generation: g, erreur: Some("x".into()), ..Default::default() }), tx); });
+        rt.frame(2.);
+        assert_eq!(signe(&rt), "~~(__x>");
+        assert!(!textes(&rt).iter().any(|t| t.starts_with("Fig.")));
+        // L'index vide pendant une passe : elle bondit, la jauge dessous.
+        rt.update(|s, tx| {
+            let g = s.rech.generation;
+            s.recoit(Nouvelle::Tranche(Tranche { generation: g, vide: true, ..Default::default() }), tx);
+            s.reg.comptes = Some(Box::new(crate::dossiers::Comptes { stats: None, derniere: None, verrou: fouine_core::LockStatus::Free, libre: None, service: crate::sante::Service::Inconnu, sans_lecteur: false }));
+            s.reg.avancement = Some(crate::dossiers::Avancement { etape: crate::dossiers::Etape::Lecture, fait: 41, total: 100 });
+        });
+        for i in 0..4 { rt.frame(3. + f64::from(i) / 60.); }
+        let t = textes(&rt);
+        assert!(t.iter().any(|x| x.starts_with("[############::::..............]")) && t.iter().any(|x| x == "~~/\\_°>"), "{t:?}");
+        assert!(debordements(&rt, taille).is_empty(), "passe : {:#?}", debordements(&rt, taille));
+    }
 }

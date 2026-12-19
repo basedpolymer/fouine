@@ -377,21 +377,27 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
 }
 
 /// Les valeurs des filtres : chacune compte sans son propre filtre, pour ne pas cacher ses voisines.
+/// Les genres sans filtre posé comptent sur la requête faite : tous d'une seule lecture des pages,
+/// avec les pages par document. Sans filtre du tout, c'est la seule.
 pub fn comptes(s: &Store, d: &Demande, faite: &SearchQuery, perimee: &dyn Fn() -> bool) -> fouine_core::Result<Option<Comptes>> {
+    let genres: Vec<(Genre, FacetKey)> = Genre::TOUS.into_iter().filter_map(|g| Some((g, g.facette()?))).collect();
+    let pose = |g: Genre| !g.affichage() && d.filtres.iter().any(|f| f.0 == g);
+    let libres: Vec<FacetKey> = genres.iter().filter(|x| !pose(x.0)).map(|x| x.1).collect();
+    if perimee() { return Ok(None) }
+    let (valeurs, touchees) = s.counts(faite, &libres)?;
+    let mut valeurs = valeurs.into_iter();
     let mut facettes = vec![];
-    for g in Genre::TOUS {
-        let Some(k) = g.facette() else { continue };
-        if perimee() { return Ok(None) }
-        let sans = requete(d, Some(g))?;
-        // La requête élargie par le moteur garde ses mots ; seuls les filtres changent.
-        let q = SearchQuery { exts: sans.exts, folders: sans.folders, langs: sans.langs, sources: sans.sources, limit: faite.limit, ..faite.clone() };
-        // La facette des scans garde le mot du Swift, `ocr_accurate` ; le filtre, lui, dit `ocr`.
-        let valeurs = s.facets(&q, k)?.into_iter().filter(|f| !f.0.is_empty())
-            .map(|(v, n)| (if g == Genre::Origine && v == "ocr_accurate" { SCANS.into() } else { v }, n));
-        facettes.push((g, valeurs.collect()));
+    for (g, k) in genres {
+        let v = if pose(g) {
+            if perimee() { return Ok(None) }
+            let sans = requete(d, Some(g))?;
+            // La requête élargie par le moteur garde ses mots ; seuls les filtres changent.
+            let q = SearchQuery { exts: sans.exts, folders: sans.folders, langs: sans.langs, sources: sans.sources, limit: faite.limit, ..faite.clone() };
+            s.counts(&q, &[k])?.0.pop().unwrap_or_default()
+        } else { valeurs.next().unwrap_or_default() };
+        facettes.push((g, v.into_iter().filter(|f| !f.0.is_empty()).collect()));
     }
     if perimee() { return Ok(None) }
-    let touchees = s.matched_page_counts(faite)?;
     Ok(Some(Comptes { generation: d.generation, facettes, touchees }))
 }
 

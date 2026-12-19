@@ -1,17 +1,28 @@
-//! Couleurs et caractères. La seule couleur vive est celle du surligneur.
+//! Couleurs et caractères : ceux de la « Planche ». Gris neutres, noir, et une seule encre, l'or : le
+//! surligneur, et l'accent du signe, des numéros et des dessins.
 use rune::tok::{Family, TextStyle};
 use rune::Color;
 use serde_json::Value;
 
-pub static POLICES: &[&[u8]] = &[include_bytes!("../polices/interface.ttf"), include_bytes!("../polices/mono.ttf"),
-    include_bytes!("../polices/texte.ttf"), include_bytes!("../polices/texte-italique.ttf")];
-pub const FAMILLES: (&str, &str) = ("Atkinson Hyperlegible Next", "Atkinson Hyperlegible Mono");
-const LIVRE: Family = Family::Named("Literata");
+/// Latin Modern 2.005 (GUST), tel que CTAN le livre : sans pour l'interface, romain pour ce qui se
+/// lit, chasse fixe pour le code et les dessins.
+pub static POLICES: &[&[u8]] = &[
+    include_bytes!("../polices/lmsans10-regular.otf"), include_bytes!("../polices/lmsans10-bold.otf"), include_bytes!("../polices/lmsans10-oblique.otf"),
+    include_bytes!("../polices/lmroman10-regular.otf"), include_bytes!("../polices/lmroman10-italic.otf"),
+    include_bytes!("../polices/lmroman10-bold.otf"), include_bytes!("../polices/lmroman10-bolditalic.otf"),
+    include_bytes!("../polices/lmmono10-regular.otf"), include_bytes!("../polices/lmmono10-italic.otf"), include_bytes!("../polices/lmmonolt10-bold.otf")];
+/// Le gras de la chasse fixe : Latin Modern Mono n'en a pas, sa sœur maigre si, à la même chasse.
+pub const FIXE_GRAS: &str = "Latin Modern Mono Light";
+pub const FAMILLES: (&str, &str) = ("Latin Modern Sans", "Latin Modern Mono");
+const LIVRE: Family = Family::Named("Latin Modern Roman");
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     pub bureau: Color, pub panneau: Color, pub papier: Color, pub encre: Color, pub doux: Color, pub trait_: Color,
-    pub choix: Color, pub surligneur: Color, pub sur: Color, pub sombre: bool,
+    pub choix: Color, pub surligneur: Color, pub sur: Color,
+    /// L'encre en petit texte : le signe, les numéros, la seconde couche des dessins.
+    pub accent: Color,
+    pub sombre: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -23,23 +34,22 @@ impl Choix {
 
 fn hex(c: u32) -> Color { Color::srgb(c) }
 
-fn clair() -> Theme { Theme { bureau: hex(0xdfe4e6), panneau: hex(0xedf0f1), papier: hex(0xffffff), encre: hex(0x1a2225), doux: hex(0x566368),
-    trait_: hex(0xc5cdd0), choix: hex(0xffffff), surligneur: hex(0xffd02e), sur: hex(0x1a2225), sombre: false } }
-fn sombre() -> Theme { Theme { bureau: hex(0x101517), panneau: hex(0x171d20), papier: hex(0x1e2629), encre: hex(0xdde3e4), doux: hex(0x93a1a5),
-    trait_: hex(0x2f3a3e), choix: hex(0x273135), surligneur: hex(0xf2c53a), sur: hex(0x15191a), sombre: true } }
+fn clair() -> Theme { Theme { bureau: hex(0xeceef0), panneau: hex(0xf9fafb), papier: hex(0xffffff), encre: hex(0x1b1616), doux: hex(0x595959),
+    trait_: hex(0xbfbfbf), choix: hex(0xffffff), surligneur: hex(0xdabf97), sur: hex(0x1b1616), accent: hex(0x926c33), sombre: false } }
+fn sombre() -> Theme { Theme { bureau: hex(0x222222), panneau: hex(0x292929), papier: hex(0x303030), encre: hex(0xdbdbdb), doux: hex(0xa6a6a6),
+    trait_: hex(0x5c5c5c), choix: hex(0x3a3a3a), surligneur: hex(0x8a6b3b), sur: hex(0xdbdbdb), accent: hex(0xcfae7a), sombre: true } }
 
 impl Theme {
-    /// Le surligneur est jaune d'office, quelles que soient les couleurs ; `accent` lui fait suivre
-    /// l'accent de Noctalia, s'il est là.
+    /// L'or d'office, quelles que soient les couleurs ; `accent` fait suivre au surligneur et à
+    /// l'accent ceux de Noctalia, s'il est là.
     pub fn de(choix: Choix, sombre: bool, noctalia: Option<&[Theme; 2]>, accent: bool) -> Self {
         let mut t = match (choix, noctalia) {
             (Choix::Clair, _) => clair(), (Choix::Sombre, _) => self::sombre(),
             (Choix::Noctalia, Some(n)) => n[sombre as usize],
             _ => if sombre { self::sombre() } else { clair() },
         };
-        let jaune = if t.sombre { self::sombre() } else { clair() };
-        let (surligneur, sur) = match noctalia.filter(|_| accent) { Some(n) => (n[t.sombre as usize].surligneur, n[t.sombre as usize].sur), None => (jaune.surligneur, jaune.sur) };
-        (t.surligneur, t.sur) = (surligneur, sur);
+        let source = match noctalia.filter(|_| accent) { Some(n) => n[t.sombre as usize], None => if t.sombre { self::sombre() } else { clair() } };
+        (t.surligneur, t.sur, t.accent) = (source.surligneur, source.sur, source.accent);
         t
     }
 }
@@ -65,7 +75,9 @@ fn depuis_css(css: &str) -> Option<Theme> {
     let sombre = clarte < 1280;
     let loin = if sombre { Color::BLACK } else { Color::WHITE };
     Some(Theme { bureau: if sombre { fond.mix(loin, 0.3) } else { haut }, panneau: if sombre { fond } else { fond.mix(haut, 0.5) }, papier: if sombre { fond.mix(haut, 0.35) } else { fond },
-        encre, doux: encre.mix(fond, 0.3), trait_: fond.mix(encre, 0.16), choix: if sombre { haut } else { fond }, surligneur: accent, sur, sombre })
+        encre, doux: encre.mix(fond, 0.3), trait_: fond.mix(encre, 0.16), choix: if sombre { haut } else { fond }, surligneur: accent, sur,
+        // Sur son fond, l'accent de GTK se lit ; en petit texte il lui faut un peu d'encre.
+        accent: accent.mix(encre, 0.25), sombre })
 }
 
 fn communautaire() -> Option<[Theme; 2]> {
@@ -82,41 +94,56 @@ fn communautaire() -> Option<[Theme; 2]> {
         // Le texte d'un bureau est discret ; celui d'un livre doit se lire des heures.
         Some(Theme { bureau: if sombre { fond } else { c("hover")? }, panneau: c("surface_container")?, papier: if sombre { fond.mix(c("hover")?, 0.5) } else { fond },
             encre: encre.mix(loin, if sombre { 0.35 } else { 0.5 }), doux: encre, trait_: c("outline_variant")?, choix: if sombre { c("hover")? } else { fond },
-            surligneur: c("primary")?.mix(Color::WHITE, if sombre { 0.15 } else { 0.35 }), sur: if sombre { c("on_primary")? } else { Color::BLACK }, sombre })
+            surligneur: c("primary")?.mix(Color::WHITE, if sombre { 0.15 } else { 0.35 }), sur: if sombre { c("on_primary")? } else { Color::BLACK },
+            accent: c("primary")?.mix(encre, 0.25), sombre })
     };
     Some([lit("light", false)?, lit("dark", true)?])
 }
 
 const fn ui(size: f32, weight: f32, line_height: f32) -> TextStyle { TextStyle { line_height, ..TextStyle::new(size, weight) } }
-pub const TITRE: TextStyle = ui(24., 650., 31.);
-pub const SAISIE: TextStyle = ui(18., 500., 26.);
-pub const CORPS: TextStyle = ui(15., 400., 21.);
-pub const FORT: TextStyle = ui(15., 650., 21.);
-pub const PETIT: TextStyle = ui(13.5, 400., 19.);
-pub const PETIT_FORT: TextStyle = ui(13.5, 650., 19.);
-pub const EXTRAIT: TextStyle = TextStyle { family: LIVRE, ..ui(14., 400., 21.) };
-pub const LECTURE: TextStyle = TextStyle { family: LIVRE, ..ui(18., 400., 30.) };
-pub const CITATION: TextStyle = TextStyle { family: LIVRE, ..ui(15., 400., 23.) };
-pub const CODE: TextStyle = TextStyle { family: Family::Mono, ..ui(14.5, 400., 22.) };
-pub const PETIT_CODE: TextStyle = TextStyle { family: Family::Mono, ..ui(12.5, 400., 19.) };
+// Latin Modern a l'œil petit et le trait maigre : les corps sont d'un point à deux plus grands qu'avec
+// une linéale d'écran, pour la même taille apparente. Deux graisses seulement, 400 et 700.
+pub const TITRE: TextStyle = ui(26., 700., 32.);
+pub const SAISIE: TextStyle = ui(19., 400., 26.);
+pub const CORPS: TextStyle = ui(16., 400., 21.);
+pub const FORT: TextStyle = ui(16., 700., 21.);
+pub const PETIT: TextStyle = ui(14.5, 400., 19.);
+pub const PETIT_FORT: TextStyle = ui(14.5, 700., 19.);
+pub const EXTRAIT: TextStyle = TextStyle { family: LIVRE, ..ui(15.5, 400., 21.) };
+pub const LECTURE: TextStyle = TextStyle { family: LIVRE, ..ui(20., 400., 31.) };
+pub const CITATION: TextStyle = TextStyle { family: LIVRE, ..ui(16.5, 400., 23.) };
+pub const LEGENDE: TextStyle = TextStyle { family: LIVRE, ..ui(15., 400., 19.) };
+pub const CODE: TextStyle = TextStyle { family: Family::Mono, ..ui(15.5, 400., 22.) };
+pub const PETIT_CODE: TextStyle = TextStyle { family: Family::Mono, ..ui(13.5, 400., 19.) };
+/// Le romain à un corps libre : le nom en capitales, les titres d'une planche.
+pub const fn romain(corps: f32) -> TextStyle { TextStyle { family: LIVRE, ..ui(corps, 400., corps * 1.2) } }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn jaune_d_office_l_accent_de_noctalia_sur_demande() {
+    fn or_d_office_l_accent_de_noctalia_sur_demande() {
         let mut n = [clair(), sombre()];
-        for t in &mut n { t.surligneur = hex(0x9c6c4f); t.bureau = hex(0x2a2018); }
+        for t in &mut n { t.surligneur = hex(0x9c6c4f); t.accent = hex(0x7c4c2f); t.bureau = hex(0x2a2018); }
         for choix in [Choix::Systeme, Choix::Clair, Choix::Sombre, Choix::Noctalia] {
             for fonce in [false, true] {
                 let t = Theme::de(choix, fonce, Some(&n), false);
-                assert_eq!(t.surligneur, if t.sombre { sombre().surligneur } else { clair().surligneur }, "{choix:?}");
-                assert_eq!(Theme::de(choix, fonce, Some(&n), true).surligneur, hex(0x9c6c4f), "{choix:?}");
+                let planche = if t.sombre { sombre() } else { clair() };
+                assert_eq!((t.surligneur, t.accent), (planche.surligneur, planche.accent), "{choix:?}");
+                let suivi = Theme::de(choix, fonce, Some(&n), true);
+                assert_eq!((suivi.surligneur, suivi.accent), (hex(0x9c6c4f), hex(0x7c4c2f)), "{choix:?}");
                 // Sans Noctalia, l'accent demandé ne change rien.
-                assert_eq!(Theme::de(choix, fonce, None, true).surligneur, t.surligneur);
+                assert_eq!(Theme::de(choix, fonce, None, true), Theme::de(choix, fonce, None, false));
             }
         }
-        // Les couleurs de Noctalia gardent leur fond, seul le surligneur redevient jaune.
+        // Les couleurs de Noctalia gardent leur fond, seuls le surligneur et l'accent reviennent à l'or.
         assert_eq!(Theme::de(Choix::Noctalia, false, Some(&n), false).bureau, hex(0x2a2018));
+    }
+
+    /// Les couleurs de la Planche (fouine-identite/INTEGRATION.md), et des gris sans teinte.
+    #[test]
+    fn la_planche() {
+        assert_eq!((clair().surligneur, clair().accent, sombre().surligneur, sombre().accent), (hex(0xdabf97), hex(0x926c33), hex(0x8a6b3b), hex(0xcfae7a)));
+        assert_eq!((clair().doux, clair().trait_, sombre().bureau, sombre().doux), (hex(0x595959), hex(0xbfbfbf), hex(0x222222), hex(0xa6a6a6)));
     }
 }

@@ -20,6 +20,7 @@ mod ouverture;
 mod illisibles;
 mod page;
 mod pdf;
+mod planche;
 mod racines;
 mod recherche;
 mod resultats;
@@ -56,6 +57,8 @@ fn main() {
     rune::set_app_id(systeme::ID);
     rune::url_schemes(["fouine"]);
     if ecran && !rune::single_instance(&systeme::identifiant()) { return }
+    // Là où aucun lanceur ne porte l'identifiant (un essai sans paquet), la fenêtre garde sa tête.
+    let _ = rune::set_app_icon(include_bytes!("../../../Packaging/linux/icons/256.png").as_slice());
     let spec = AppSpec {
         fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),
         poll: Some(|s: &mut Etat, t, _| s.horloge(t)),

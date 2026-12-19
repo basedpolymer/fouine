@@ -3,6 +3,7 @@
 use crate::aide::{self, Comptes, Geste};
 use crate::etat::{Etat, Panneau};
 use crate::moteur::Carnet;
+use crate::planche::Signe;
 use crate::recherche::Colonne;
 use crate::resultats::{DEPUIS, Genre, Groupe, Parcours, Portee, SCANS, Tri, VALEURS};
 use crate::theme::{self, Theme};
@@ -29,7 +30,9 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
         let f2 = f.clone();
         puce(format!("puce-{i}"), f.0.etiquette(&f.1), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.sans_filtre(&f2, tx))
     });
-    let champ = row().key("champ").w_full().min_h(42.).pl(12.).pr(6.).py(5.).gap(6.).items_center().flex_wrap().radius(8.).fill(t.papier).border(1., t.trait_)
+    // Le signe est l'invite : il dit d'un caractère ce que fait la recherche.
+    let champ = row().key("champ").w_full().min_h(42.).pl(12.).pr(6.).py(5.).gap(8.).items_center().flex_wrap().radius(6.).fill(t.papier).border(1., t.encre)
+        .child(s.signe().vue(theme::PETIT_CODE, t).key("signe"))
         .children(portee).children(puces)
         .child(text_input(&r.saisie, theme::SAISIE).single_line().key("q").label(t!("Search")).shortcut_hint("Ctrl+F").grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
             .placeholder(t!("A word, a phrase in quotes, a file name"), t.doux)
@@ -58,6 +61,14 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
         })));
     }
     c
+}
+
+impl Etat {
+    /// Le signe de l'invite : une erreur, rien trouvé, la suite qui se charge, ou le repos.
+    pub fn signe(&self) -> Signe {
+        let r = &self.rech.reponse;
+        if r.erreur.is_some() { Signe::Erreur } else if self.rien_trouve() { Signe::Rien } else if r.en_route { Signe::Travail } else { Signe::Repos }
+    }
 }
 
 // La liste
@@ -141,7 +152,7 @@ fn resultats(s: &Etat, t: &Theme) -> El {
     let n = r.groupes.len();
     rangs = rangs.child(col().key("groupes").role("list").label(t!("Documents found")).w_full().growth(GrowthSpec::default())
         .virtual_rows(n, 110., |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(|| format!("x{i}"), |g| format!("g{}", g.doc)).into(),
-            move |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(el, |g| groupe(s, g, arret(s, i), &th).position_in_set(i + 1, n))));
+            move |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(el, |g| groupe(s, g, i, arret(s, i), &th).position_in_set(i + 1, n))));
     if r.plus() {
         let auto = r.auto;
         let suite = IntersectionSpec::new().root("liste").root_margin([0., 0., 300., 0.]);
@@ -196,9 +207,12 @@ fn vide(s: &Etat, t: &Theme) -> El {
 }
 
 fn rang(cle: String, ici: bool, t: &Theme) -> El {
-    let e = col().key(cle).role("button").focusable(true).w_full().px(10.).py(9.).gap(2.).radius(7.).cursor(Cursor::Pointer);
-    if ici { e.fill(t.choix).border(1., t.trait_) } else { e.hover(t.choix.alpha(0.55)) }
+    let e = col().key(cle).role("button").focusable(true).w_full().px(10.).py(9.).gap(2.).radius(5.).cursor(Cursor::Pointer).border(1., if ici { t.encre } else { t.encre.alpha(0.) });
+    if ici { e.fill(t.choix) } else { e.hover(t.choix.alpha(0.55)) }
 }
+
+/// La place du numéro d'un résultat, « [12] », en chasse fixe : elle suit le plus long de la liste.
+fn marge_numero(n: usize) -> f32 { (n.max(1).ilog10() as f32 + 3.) * theme::PETIT_CODE.size * 0.525 + 7. }
 
 /// La liste est un seul arrêt de Tab, comme une liste du Mac : le document choisi, sinon le
 /// premier ; les flèches vont d'un document à l'autre. Sans cela, Tab traverse deux cents lignes.
@@ -207,7 +221,7 @@ fn arret(s: &Etat, i: usize) -> bool {
     match s.choisi().and_then(|d| g.iter().position(|x| x.doc == d)) { Some(c) => c == i, None => i == 0 }
 }
 
-fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
+fn groupe(s: &Etat, g: &Groupe, i: usize, arret: bool, t: &Theme) -> El {
     let (id, page, ici) = (g.doc, g.page, s.lect.doc.as_ref().is_some_and(|d| d.id == g.doc));
     let ce_doc = matches!(&s.rech.portee, Portee::Document(d, _) if *d == id);
     let mut long = false;
@@ -247,6 +261,10 @@ fn groupe(s: &Etat, g: &Groupe, arret: bool, t: &Theme) -> El {
         .on_press(move |s: &mut Etat| s.choisit(id, Some(page))).focusable(arret)
         .child(mot(g.titre.clone(), theme::FORT, t.encre).max_lines(2).w_full())
         .child(ligne.child(compte));
+    // Les résultats se numérotent comme des références ; la liste de tous les documents, non.
+    if !s.rech.reponse.vide {
+        e = e.pl(10. + marge_numero(s.rech.reponse.groupes.len())).child(mot(format!("[{}]", i + 1), theme::PETIT_CODE, t.accent).absolute(9., 11.).inert());
+    }
     if let Some(etat) = &g.etat { e = e.child(mot(etat.clone(), theme::PETIT, t.doux).key(format!("etat{id}")).max_lines(3).w_full()); }
     if !g.extrait.is_empty() {
         e = e.child(mot(g.extrait.clone(), theme::EXTRAIT, t.encre).max_lines(2).w_full().pt(2.).text_highlights(marques(&g.marques, t.surligneur, Some(t.sur))));

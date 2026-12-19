@@ -43,7 +43,10 @@ version=$("$built/fouine" --version)
 install -d "$root/share/metainfo"
 sed "s|@VERSION@|$version|; s|@DATE@|$(date -u +%Y-%m-%d)|" "$here/$id.metainfo.xml" > "$root/share/metainfo/$id.metainfo.xml"
 chmod 644 "$root/share/metainfo/$id.metainfo.xml"
-python3 -I "$here/icons.py" "$repo/Packaging/Fouine.icns" "$root/share/icons/hicolor" "$id"
+# L'icône de la Planche : la tête de face de 64 à 512 px, l'œil et le museau seuls en dessous.
+for n in 16 32 48 64 128 256 512; do
+  install -Dm644 "$here/icons/$n.png" "$root/share/icons/hicolor/${n}x${n}/apps/$id.png"
+done
 
 install -d "$root/share/bash-completion/completions" "$root/share/zsh/site-functions" "$root/share/fish/vendor_completions.d"
 "$built/fouine" completions bash > "$root/share/bash-completion/completions/fouine"
@@ -53,5 +56,8 @@ install -d "$root/share/bash-completion/completions" "$root/share/zsh/site-funct
 install -Dm644 "$repo/LICENSE" "$root/share/licenses/fouine/LICENSE"
 # Les notices des caisses liées sous Linux ; celles du dépôt sont celles du Mac.
 install -Dm644 "$here/THIRD_PARTY_LICENSES.md" "$root/share/licenses/fouine/THIRD_PARTY_LICENSES.md"
+# Latin Modern, embarquée dans fouine-app : sa licence et sa notice suivent chaque copie.
+install -Dm644 "$repo/crates/fouine-app/polices/GUST-FONT-LICENSE.txt" "$root/share/licenses/fouine/GUST-FONT-LICENSE.txt"
+install -Dm644 "$repo/crates/fouine-app/polices/NOTICE-latin-modern.txt" "$root/share/licenses/fouine/NOTICE-latin-modern.txt"
 [ -f "$(dirname "$pdfium")/../LICENSE" ] && install -Dm644 "$(dirname "$pdfium")/../LICENSE" "$root/share/licenses/fouine/PDFium-binaries.LICENSE"
 echo "installed under $root"
