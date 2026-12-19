@@ -91,6 +91,7 @@ pub fn search(a: SearchArgs) -> Result<()> {
     let mut q = if a.raw_fts { SearchQuery { fts: a.query.clone(), morphology: false, ..Default::default() } }
                 else { parse(&a.query).unwrap_or_else(|e| refuse(e)).into_query() };
     let store = open_reader()?;
+    store.one_shot();
     check_filters(&store, &mut q, &a)?;
     let ink = out::ink().filter(|_| !a.json);
     let marks = match a.mark.unwrap_or(if ink.is_some() { Mark::None } else { Mark::Guillemets }) {

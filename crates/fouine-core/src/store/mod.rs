@@ -64,6 +64,12 @@ pub struct Store {
     reads: ReadInterrupt,
     /// La version du schéma que cette ouverture a trouvée et vidée, s'il y en avait une autre.
     rebuilt_from: Option<i64>,
+    /// Les classements des dernières recherches, repris par leurs tranches suivantes.
+    pub(crate) rankings: crate::query::search::Rankings,
+    /// Une connexion gardée pour une seule question : quelqu'un a-t-il écrit depuis ? (`data_version`
+    /// ne se compare que d'une lecture à l'autre de la même connexion.)
+    watch: Mutex<Option<Connection>>,
+    one_shot: std::sync::atomic::AtomicBool,
 }
 
 /// Interrompt, depuis un autre fil, les lectures en cours d'un `Store` (`sqlite3_interrupt`) : une
@@ -120,7 +126,7 @@ impl Store {
             }
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
-        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default(), rebuilt_from })
+        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default(), rebuilt_from, rankings: Default::default(), watch: Mutex::default(), one_shot: Default::default() })
     }
 
     /// Ne crée JAMAIS rien : erreur si l'index n'existe pas. Une copie sans `-wal` ni `-shm` se lit
@@ -158,7 +164,7 @@ impl Store {
                 "{} is not a Fouine index (no schema_version in meta)", path.display())));
         }
         let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
-        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default(), rebuilt_from: None })
+        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default(), rebuilt_from: None, rankings: Default::default(), watch: Mutex::default(), one_shot: Default::default() })
     }
 
     pub fn path(&self) -> &Path { &self.path }
@@ -232,6 +238,23 @@ impl Store {
             if idle.len() < IDLE_READERS { idle.push((c, mode)); }
             return out
         }
+    }
+
+    /// Pour un programme qui ne fait qu'une recherche puis s'en va : rien ne se garde d'une
+    /// recherche à l'autre, et la connexion qui veille sur les écritures ne s'ouvre pas (0,6 ms).
+    pub fn one_shot(&self) { self.one_shot.store(true, std::sync::atomic::Ordering::Relaxed); }
+
+    /// L'état de l'index maintenant : deux époques égales, personne n'a écrit entre elles. `None` :
+    /// on ne sait pas le dire, rien ne se garde d'une lecture à l'autre.
+    pub(crate) fn epoch(&self) -> Option<crate::query::search::Epoch> {
+        use crate::query::search::Epoch;
+        if self.one_shot.load(std::sync::atomic::Ordering::Relaxed) { return None }
+        if let Some(stamp) = self.mode() { return Some(Epoch(0, Some(stamp))) }
+        let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        if watch.is_none() { *watch = connect(&self.path, Access::Read).ok(); }
+        let version = watch.as_ref()?.query_row("PRAGMA data_version", [], |r| r.get(0));
+        if version.is_err() { *watch = None; }
+        Some(Epoch(version.ok()?, None))
     }
 
     /// `Some` : lire immuable, sur le fichier tel qu'il est maintenant.

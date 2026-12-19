@@ -274,3 +274,60 @@ fn les_tranches_ne_changent_rien() {
         }
     }
 }
+
+/// Un index où « azote » est partout, avec assez de documents de plusieurs pages pour que la
+/// diversité, les bonus et le quorum jouent.
+fn fonds(db: &TempDb) {
+    let words = ["azote", "liquide", "carbone", "sel", "oxyde", "acide", "base", "gaz"];
+    for d in 0..14 {
+        let pages: Vec<String> = (0..(2 + d % 7)).map(|p| (0..(6 + (d * 5 + p * 3) % 23))
+            .map(|i| words[(i * (d + 1) + p * 2 + i / 4) % words.len()]).collect::<Vec<_>>().join(" ")).collect();
+        db.doc(&format!("d{d}.pdf"), &pages.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+}
+
+fn tranche(db: &Store, q: &str, offset: usize, limit: usize) -> SearchResults {
+    let mut r = db.search(&SearchQuery { offset, limit, ..query(q).unwrap() }).unwrap();
+    r.elapsed_ms = 0.0;
+    r
+}
+
+/// La tranche suivante reprend le classement gardé : elle rend exactement ce que rend une
+/// recherche entière, dans n'importe quel ordre de tranches, quorum et tolérance compris.
+#[test]
+fn la_reprise_rend_les_memes_tranches() {
+    let (db, neuf) = (db(), db());
+    fonds(&db);
+    fonds(&neuf);
+    for q in ["azote", "azote liquide", "azote liquide carbone sel absent", "azotte", "azot*", "\"azote liquide\""] {
+        for (offset, limit) in [(4, 3), (0, 2), (2, 9), (0, 50), (30, 10), (1, 1), (500, 5)] {
+            neuf.forget_rankings();
+            assert_eq!(tranche(&db, q, offset, limit), tranche(&neuf, q, offset, limit), "{q} {offset}+{limit}");
+        }
+        // Les comptes aussi se servent du classement gardé.
+        let parsed = query(q).unwrap();
+        let found = db.search(&parsed).unwrap();
+        let counted = found.widened.as_deref().unwrap_or(&parsed);
+        neuf.forget_rankings();
+        let (mut a, mut b) = (db.counts(counted, &FacetKey::ALL).unwrap(), neuf.counts(counted, &FacetKey::ALL).unwrap());
+        assert_eq!((a.0.len(), std::mem::take(&mut a.0)), (6, std::mem::take(&mut b.0)), "{q}");
+        assert_eq!(a.1, b.1, "{q}");
+    }
+}
+
+/// Une écriture entre deux tranches : le classement gardé ne vaut plus, la suite se recalcule.
+#[test]
+fn une_ecriture_perime_la_reprise() {
+    let db = db();
+    fonds(&db);
+    let before = tranche(&db, "azote", 0, 3);
+    let new = db.doc("nouveau.pdf", &["azote azote azote azote azote azote azote"]);
+    let after = tranche(&db, "azote", 0, 200);
+    assert_eq!(after.total_pages, before.total_pages + 1);
+    assert!(after.hits.iter().any(|h| h.doc_id == new));
+    // Un lecteur à part voit aussi ce qu'un autre programme écrit.
+    let reader = Store::open_read_only(db.path()).unwrap();
+    let seen = tranche(&reader, "azote", 0, 3).total_pages;
+    db.doc("encore.pdf", &["azote"]);
+    assert_eq!((tranche(&reader, "azote", 3, 3).total_pages, tranche(&reader, "azote", 0, 3).total_pages), (seen + 1, seen + 1));
+}

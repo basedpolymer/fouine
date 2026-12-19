@@ -1,7 +1,9 @@
 //! Rejoue les requêtes de la version Swift et compare les réponses, sans rien afficher du
 //! contenu : `cargo run --release --example oracle -- <fouine.db> <oracle/> [série]`. Chaque
 //! requête se chronomètre encore cinq fois, la médiane est gardée ; `FOUINE_TIMES=1` imprime le
-//! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>`.
+//! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>` (une recherche
+//! entière, les 50 premières pages), `--bench-next` (la tranche suivante, classement repris) ;
+//! `FOUINE_COUNTS=1` y ajoute les six facettes et les comptes par document, comme l'application.
 //!
 //! L'index de référence est celui du Swift (schéma 10), que Fouine refuse : `-- <copie.db>
 //! --convert` amène une COPIE au schéma courant sans relire un document, pour mesurer sur les
@@ -17,7 +19,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args[1] == "--convert" { return convert(Path::new(&args[0])) }
     let store = Store::open_immutable(Path::new(&args[0])).unwrap();
-    if args[1] == "--bench" { return bench(&store, &args[2]) }
+    if args[1] == "--bench" { return bench(&store, &args[2], false) }
+    if args[1] == "--bench-next" { return bench(&store, &args[2], true) }
     let dir = Path::new(&args[1]);
     let index: Value = serde_json::from_slice(&std::fs::read(dir.join("index.json")).unwrap()).unwrap();
     let (mut tally, mut times): (BTreeMap<String, Tally>, Vec<(f64, f64)>) = Default::default();
@@ -28,11 +31,13 @@ fn main() {
         let options: Vec<&str> = e["options"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
         let t = tally.entry(series.into()).or_default();
         t.n += 1;
+        store.forget_rankings();
         let ours = run(&store, e["query"].as_str().unwrap(), &options);
         let theirs: Option<Value> = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).ok();
         match (ours, theirs) {
             (Ok(a), Some(b)) => {
-                let ours = median_of(5, || { let t = Instant::now(); let _ = run(&store, e["query"].as_str().unwrap(), &options); t.elapsed() });
+                // Une recherche entière à chaque fois : la reprise se mesure à part (`--bench-next`).
+                let ours = median_of(5, || { store.forget_rankings(); let t = Instant::now(); let _ = run(&store, e["query"].as_str().unwrap(), &options); t.elapsed() });
                 if std::env::var_os("FOUINE_TIMES").is_some() { println!("{file} {ours:.1}"); }
                 times.push((ours, b["elapsed_ms"].as_f64().unwrap()));
                 let d = differences(&a, &b);
@@ -139,14 +144,23 @@ fn differences(a: &Value, b: &Value) -> Vec<String> {
     out
 }
 
-fn bench(store: &Store, file: &str) {
+fn bench(store: &Store, file: &str, next: bool) {
+    let counts = std::env::var_os("FOUINE_COUNTS").is_some();
     let text = std::fs::read_to_string(file).unwrap();
     let mut times = Vec::new();
     for q in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let mut best = f64::INFINITY;
         for _ in 0..8 {
+            store.forget_rankings();
+            if next { run(store, q, &["--limit", "50"]).unwrap(); }
             let t = Instant::now();
-            run(store, q, &["--limit", "50"]).unwrap();
+            run(store, q, if next { &["--limit", "50", "--offset", "50"] } else { &["--limit", "50"] }).unwrap();
+            if counts {
+                let mut parsed = parser::query(q).unwrap();
+                parsed.limit = 50;
+                let found = store.search(&parsed).unwrap();
+                store.counts(found.widened.as_deref().unwrap_or(&parsed), &FacetKey::ALL).unwrap();
+            }
             best = best.min(t.elapsed().as_secs_f64() * 1000.0);
         }
         println!("{best:8.1} ms  {q}");
