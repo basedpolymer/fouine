@@ -1,5 +1,5 @@
 //! ppt (97 à 2003) : un arbre d'enregistrements. Une diapositive, une page, ses notes comprises.
-use crate::{ExtractOptions, decode, ole::{Ole, u16_at, u32_at, utf16}, paginate::{Heading, Pager}};
+use crate::{ExtractOptions, decode, ole::{Ole, u16_at, u32_at, utf16}, paginate::Pager};
 use encoding_rs::WINDOWS_1252;
 use fouine_core::{Extraction, FouineError, Result};
 use std::path::Path;
@@ -28,7 +28,7 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     for slide in slides {
         let mut text = slide.lines.join("\n");
         if !decode::plausible(&text) { text.clear(); }
-        pager.headed(text, &[Heading { offset: 0, level: 1, title: slide.title }], true);
+        pager.slide(text, &slide.title);
         if pager.full() { break; }
     }
     Ok(pager.finish())

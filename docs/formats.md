@@ -29,9 +29,9 @@ pages need `ddjvu` (djvulibre). Nothing else is required.
 | Extension | What Fouine reads |
 |---|---|
 | `.pdf` | the text layer, page by page, columns in reading order even when the file draws them line by line across the page. Words cut at a line end are found whole too. Accents that an old LaTeX draws apart from their letter are put back on it (`´e` is read `é`), and the italic letters of Word and PowerPoint formulas (𝛼, 𝑘) are read as plain ones. Pages without a text layer go to text recognition, and pictures inside a page are recognised too. |
-| `.docx`, `.xlsx`, `.pptx` | the text, plus the pictures embedded in the file, which go to text recognition. |
+| `.docx`, `.xlsx`, `.pptx` | the text, plus the pictures embedded in the file, which go to text recognition. A presentation gives one page per slide, in the order of the show, however long the slide: its text, then the speaker notes. The description an author wrote for a picture (its alternative text) is read after the paragraph or on the slide that holds it; the ones Office writes by itself (“A picture containing…”, “Description automatically generated”, “AI-generated content may be incorrect”), file names, paths and web addresses are left out. |
 | `.odt`, `.ods`, `.odp` | the text of OpenDocument files, read the same way as their OOXML counterparts. |
-| `.doc`, `.xls`, `.ppt` | the old binary Microsoft formats, fully read. The type is decided on the first bytes, so a `.doc` that is really an RTF or a `.docx` is read as what it is. Password-protected files are skipped, with a reason. |
+| `.doc`, `.xls`, `.ppt` | the old binary Microsoft formats, fully read, speaker notes included. The type is decided on the first bytes, so a `.doc` that is really an RTF or a `.docx` is read as what it is. Password-protected files are skipped, with a reason. |
 | `.rtf`, `.rtfd` | rich text, pictures included. |
 | `.pages`, `.numbers`, `.key` | the text of the document, read in its own format: one page per slide for Keynote, in the order of the show. An older document that carries a QuickLook preview is read from it, with its real pages. The cells of a Numbers table are not read yet. |
 

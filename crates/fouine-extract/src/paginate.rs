@@ -103,6 +103,15 @@ impl<'a> Pager<'a> {
             if page <= self.out.page_count { self.chapter(page, h.level, &h.title); }
         }
     }
+    /// Une diapositive : une seule page quelle que soit sa longueur (notes de l'orateur comprises),
+    /// pour que la page N reste la diapositive N.
+    pub fn slide(&mut self, text: String, title: &str) {
+        let text = self.budget.take(text);
+        self.out.page_count += 1;
+        let page = self.out.page_count;
+        if !text.trim().is_empty() { self.out.pages.push(PageText { page, text, source: PageSource::Native }); }
+        self.chapter(page, 1, title);
+    }
     /// Une page déjà numérotée par un autre lecteur.
     pub fn page(&mut self, page: u32, text: String) {
         let text = self.budget.take(text);

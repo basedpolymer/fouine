@@ -213,7 +213,7 @@ pub fn read(a: &mut Archive, ext: &str, o: &ExtractOptions) -> Read {
         for i in in_tree.chain(slides.iter().map(|(_, i)| *i)) { if !order.contains(&i) { order.push(i); } }
         for i in order {
             let text: Vec<String> = texts(&parsed[i].1).into_iter().map(|(_, t)| t).collect();
-            pager.section(text.join("\n"), true);
+            pager.slide(text.join("\n"), "");
             if pager.full() { break }
         }
         if pager.out.pages.is_empty() { return Read::NoText }

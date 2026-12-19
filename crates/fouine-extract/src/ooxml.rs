@@ -2,6 +2,7 @@
 use crate::{ExtractOptions, archive::{Archive, natural}, date, guard, ole::{self, Ole}, paginate::{Heading, Pager}, sheet::Formats, xml::{self, GO, Node, STOP}};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::SystemTime};
+use unicode_normalization::UnicodeNormalization;
 
 pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     // Chiffré, un document récent est rangé dans un conteneur ancien.
@@ -107,7 +108,7 @@ fn word_text(a: &mut Archive, entry: &str, levels: &HashMap<String, u8>, max: us
     let (mut text, mut headings) = (String::new(), Vec::new());
     // Un paragraphe peut en contenir d'autres (zone de texte) : une pile (début, niveau).
     let mut paragraphs: Vec<(usize, Option<u8>)> = vec![];
-    let (mut inside, mut properties, mut fallback) = (0usize, 0usize, 0usize);
+    let (mut inside, mut properties, mut fallback, mut alts) = (0usize, 0usize, 0usize, Vec::<String>::new());
     let read = xml::walk(&data, |n| {
         match n {
             // La même zone de texte y est écrite une seconde fois, pour les vieux Word.
@@ -118,7 +119,10 @@ fn word_text(a: &mut Archive, entry: &str, levels: &HashMap<String, u8>, max: us
             Node::End("p") => {
                 if let Some((start, Some(level))) = paragraphs.pop() { headings.push(Heading { offset: start, level, title: text[start..].into() }); }
                 text.push('\n');
+                // La description d'une image suit le paragraphe qui la porte.
+                for alt in alts.drain(..) { text.push_str(&alt); text.push('\n'); }
             }
+            Node::Start("docPr", e) => alts.extend(xml::attr(e, "descr").and_then(|d| alt_text(&d))),
             Node::Start("pPr", _) => properties += 1,
             Node::End("pPr") => properties = properties.saturating_sub(1),
             Node::Start("pStyle", e) => if let Some(p) = paragraphs.last_mut() { p.1 = xml::attr(e, "val").and_then(|v| levels.get(&v).copied()); },
@@ -135,6 +139,7 @@ fn word_text(a: &mut Archive, entry: &str, levels: &HashMap<String, u8>, max: us
         if text.len() > max { STOP } else { GO }
     });
     checked(entry, &text, read)?;
+    for alt in alts { text.push_str(&alt); text.push('\n'); }
     headings.sort_by_key(|h| h.offset);
     Ok((text, headings))
 }
@@ -183,17 +188,19 @@ fn numbered(a: &Archive, under: &str) -> Vec<String> {
     v
 }
 
-/// Une diapositive, une page.
+/// Une diapositive, une page : son texte, les descriptions de ses images, puis les notes de
+/// l'orateur, comme le ppt ancien.
 fn slides(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
     let mut pager = Pager::new(&o.limits, DocMeta::default());
-    for entry in numbered(a, "ppt/slides/slide") {
+    for entry in slide_parts(a) {
         let data = a.read(&entry)?;
-        let (mut text, mut title, max) = (String::new(), String::new(), pager.left());
+        let (mut text, mut title, mut alts, max) = (String::new(), String::new(), Vec::<String>::new(), pager.left());
         let (mut inside, mut in_title) = (0usize, false);
         let read = xml::walk(&data, |n| {
             match n {
                 Node::Start("sp", _) => in_title = false,
                 Node::Start("ph", e) => in_title = title.is_empty() && matches!(xml::attr(e, "type").as_deref(), Some("title" | "ctrTitle")),
+                Node::Start("cNvPr", e) => alts.extend(xml::attr(e, "descr").and_then(|d| alt_text(&d))),
                 Node::End("sp") => in_title = false,
                 Node::Start("br", _) => { text.push('\n'); if in_title { title.push(' '); } }
                 Node::End("p") => { text.push('\n'); if in_title { title.push(' '); } }
@@ -205,11 +212,113 @@ fn slides(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
             if text.len() > max { STOP } else { GO }
         });
         checked(&entry, &text, read)?;
-        let heading = Heading { offset: 0, level: 1, title };
-        pager.headed(text, std::slice::from_ref(&heading), true);
+        // Une légende recopiée dans la description n'est pas lue deux fois.
+        for alt in alts { if !text.contains(&alt) { text.push_str(&alt); text.push('\n'); } }
+        let notes = speaker_notes(a, &entry, max.saturating_sub(text.len()));
+        if !notes.trim().is_empty() { text.push('\n'); text.push_str(notes.trim_end()); text.push('\n'); }
+        pager.slide(text, &title);
         if pager.full() { break; }
     }
     Ok(pager.finish())
+}
+
+/// Les diapositives dans l'ordre de la présentation (celui des numéros de fichier peut en
+/// différer quand un autre outil que PowerPoint l'a écrite) ; à défaut de liste, par numéros.
+fn slide_parts(a: &mut Archive) -> Vec<String> {
+    let targets: HashMap<String, String> = links(a, "ppt/presentation.xml").into_iter().map(|(id, _, part)| (id, part)).collect();
+    let mut order = vec![];
+    if let Some(data) = a.optional("ppt/presentation.xml") {
+        let _ = xml::walk(&data, |n| {
+            // `sldId` porte deux `id` : le sien, et `r:id` qui mène au fichier.
+            if let Node::Start("sldId", e) = n && let Some(part) = rel_id(e).and_then(|id| targets.get(&id)) { order.push(part.clone()); }
+            GO
+        });
+    }
+    order.retain(|p| a.has(p));
+    if order.is_empty() { numbered(a, "ppt/slides/slide") } else { order }
+}
+
+/// Les notes de l'orateur : le corps de la page de notes, sans la vignette de la diapositive,
+/// son numéro, l'en-tête, le pied ni la date.
+fn speaker_notes(a: &mut Archive, slide: &str, max: usize) -> String {
+    let Some(part) = links(a, slide).into_iter().find(|(_, kind, _)| kind.ends_with("/notesSlide")).map(|(_, _, part)| part) else { return String::new() };
+    let Some(data) = a.optional(&part) else { return String::new() };
+    let (mut text, mut inside, mut aside) = (String::new(), 0usize, false);
+    let _ = xml::walk(&data, |n| {
+        match n {
+            Node::Start("sp", _) => aside = false,
+            Node::Start("ph", e) => aside = matches!(xml::attr(e, "type").as_deref(), Some("sldImg" | "sldNum" | "hdr" | "ftr" | "dt")),
+            _ if aside => {}
+            Node::Start("br", _) | Node::End("p") => text.push('\n'),
+            Node::Start("t", _) => inside += 1,
+            Node::End("t") => inside = inside.saturating_sub(1),
+            Node::Text(t) if inside > 0 => text.push_str(t),
+            _ => {}
+        }
+        if text.len() > max { STOP } else { GO }
+    });
+    text
+}
+
+/// Les relations d'une partie de l'archive : (identifiant, type, partie visée), sans les liens
+/// vers l'extérieur.
+fn links(a: &mut Archive, part: &str) -> Vec<(String, String, String)> {
+    let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
+    let Some(data) = a.optional(&format!("{dir}/_rels/{file}.rels")) else { return vec![] };
+    let mut out = vec![];
+    let _ = xml::walk(&data, |n| {
+        if let Node::Start("Relationship", e) = n && xml::attr(e, "TargetMode").as_deref() != Some("External")
+            && let (Some(id), Some(target)) = (xml::attr(e, "Id"), xml::attr(e, "Target")) {
+            out.push((id, xml::attr(e, "Type").unwrap_or_default(), resolve(part, &target)));
+        }
+        GO
+    });
+    out
+}
+
+/// Le chemin dans l'archive d'une cible écrite depuis `from` : `../notesSlides/notesSlide1.xml`
+/// depuis `ppt/slides/slide1.xml` mène à `ppt/notesSlides/notesSlide1.xml`.
+fn resolve(from: &str, target: &str) -> String {
+    if let Some(absolute) = target.strip_prefix('/') { return absolute.into(); }
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for step in target.split('/') {
+        match step { ".." => { parts.pop(); } "." | "" => {} step => parts.push(step) }
+    }
+    parts.join("/")
+}
+
+/// L'attribut `r:id` (préfixé), pas l'`id` du même élément.
+fn rel_id(e: &quick_xml::events::BytesStart) -> Option<String> {
+    e.attributes().with_checks(false).flatten().find(|a| a.key.as_ref().ends_with(":id")).map(|a| crate::html::unescape(&a.value))
+}
+
+/// La description qu'un auteur a écrite pour une image, à lire avec le texte. Pas celle qu'Office
+/// invente (« Une image contenant texte… », « …Description générée automatiquement », « AI-generated
+/// content may be incorrect »), ni un chemin, une adresse ou un nom de fichier, que des outils y
+/// recopient, ni ce qu'une copie depuis le web y laisse. Un mot seul fait de lettres (un sigle) reste.
+fn alt_text(descr: &str) -> Option<String> {
+    const MADE: [&str; 11] = ["description générée", "description generated", "description automatically generated", "ai-generated content",
+        "généré par l'ia", "générée par l'ia", "descripción generada", "automatisch generierte beschreibung", "descrizione generata",
+        "afficher l'image d'origine", "view original image"];
+    const PICTURES: [&str; 13] = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".emf", ".wmf", ".svg", ".webp", ".heic", ".pdf"];
+    const OPENINGS: [&str; 7] = ["une image contenant", "une image qui contient", "a picture containing", "an image containing",
+        "imagen que contiene", "ein bild, das", "immagine che contiene"];
+    const NAMES: [&str; 18] = ["picture", "image", "imagen", "img", "photo", "figure", "graphique", "grafik", "bild", "logo", "icon", "icône",
+        "decorative", "élément décoratif", "diapositive", "slide", "titre", "title"];
+    const SHOTS: [&str; 4] = ["capture d'écran", "screenshot", "screen shot", "bildschirmfoto"];
+    // Un nom venu d'un Mac est décomposé (« e » puis l'accent).
+    let text = descr.nfc().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let low = text.to_lowercase().replace('’', "'");
+    let address = ["http:", "https:", "file:", "data:", "www."].iter().any(|s| low.starts_with(s)) || text.starts_with(['/', '\\', '~'])
+        || matches!(text.as_bytes().get(1..3), Some(b":\\" | b":/"));
+    let file_name = (!text.contains(' ') && text.contains(|c: char| c.is_ascii_digit() || matches!(c, '_' | '-' | '.' | '/' | '\\')))
+        || (SHOTS.iter().any(|s| low.starts_with(s)) && text.contains(|c: char| c.is_ascii_digit())) || PICTURES.iter().any(|e| low.ends_with(e))
+        // « t7 (1) » : pas un mot de trois lettres.
+        || !text.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() >= 3);
+    let generic = NAMES.contains(&low.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' '));
+    let made = MADE.iter().any(|m| low.contains(m)) || OPENINGS.iter().any(|o| low.starts_with(o));
+    (!text.is_empty() && !address && !file_name && !generic && !made).then_some(text)
 }
 
 /// Une feuille, une page ; une ligne par rangée, cellules séparées d'une tabulation.
@@ -338,6 +447,56 @@ mod tests {
         let out = extract("a.pptx", &zipped(&[("ppt/presentation.xml", "<p/>"), ("ppt/slides/slide10.xml", &slide("dix")), ("ppt/slides/slide2.xml", &slide("deux")), ("ppt/slides/_rels/slide2.xml.rels", "<r/>")])).unwrap();
         assert_eq!(out.pages.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["deux\ncorps\n", "dix\ncorps\n"]);
         assert_eq!(out.meta.chapters[1].title, "dix");
+    }
+    #[test]
+    fn diapositives_dans_l_ordre_de_la_presentation_avec_notes_et_descriptions() {
+        let pres = "<p:presentation xmlns:p='p' xmlns:r='r'><p:sldIdLst><p:sldId id='256' r:id='b'/><p:sldId id='257' r:id='a'/></p:sldIdLst></p:presentation>";
+        let rels = "<R><Relationship Id='a' Type='x/slide' Target='slides/slide1.xml'/><Relationship Id='b' Type='x/slide' Target='/ppt/slides/slide2.xml'/></R>";
+        let pic = |d: &str| format!("<p:pic><p:nvPicPr><p:cNvPr id='4' name='Image 3' descr='{d}'/></p:nvPicPr></p:pic>");
+        let one = format!("<p:sld xmlns:p='p' xmlns:a='a'><p:sp><p:nvSpPr><p:cNvPr id='2' name='Titre'/><p:nvPr><p:ph type='title'/></p:nvPr></p:nvSpPr><a:p><a:r><a:t>un</a:t></a:r></a:p></p:sp>{}{}{}{}</p:sld>",
+            pic("Flux du verre  en 2022"), pic("Une image contenant texte&#xA;&#xA;Description générée automatiquement"), pic(r"C:\Users\x\a.png"), pic("un"));
+        let one_rels = "<R><Relationship Id='n' Type='x/notesSlide' Target='../notesSlides/notesSlide7.xml'/><Relationship Id='w' Type='x/hyperlink' Target='https://x.org' TargetMode='External'/></R>";
+        let notes = "<p:notes xmlns:p='p' xmlns:a='a'><p:sp><p:nvSpPr><p:nvPr><p:ph type='sldImg'/></p:nvPr></p:nvSpPr></p:sp>\
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type='body' idx='1'/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>à dire</a:t></a:r><a:br/><a:r><a:t>ensuite</a:t></a:r></a:p><a:p/></p:txBody></p:sp>\
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type='sldNum' idx='5'/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:fld type='slidenum'><a:t>1</a:t></a:fld></a:p></p:txBody></p:sp></p:notes>";
+        let two = "<p:sld xmlns:p='p' xmlns:a='a'><p:sp><a:p><a:r><a:t>deux</a:t></a:r></a:p></p:sp></p:sld>";
+        let files = [("ppt/presentation.xml", pres), ("ppt/_rels/presentation.xml.rels", rels), ("ppt/slides/slide1.xml", one.as_str()),
+            ("ppt/slides/_rels/slide1.xml.rels", one_rels), ("ppt/notesSlides/notesSlide7.xml", notes), ("ppt/slides/slide2.xml", two),
+            ("ppt/slides/slide3.xml", "<p:sld xmlns:p='p' xmlns:a='a'><a:p><a:r><a:t>hors de la liste</a:t></a:r></a:p></p:sld>")];
+        let out = extract("a.pptx", &zipped(&files)).unwrap();
+        assert_eq!(out.pages.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["deux\n", "un\nFlux du verre en 2022\n\nà dire\nensuite\n"]);
+        assert_eq!(out.meta.chapters.iter().map(|c| (c.page, c.title.as_str())).collect::<Vec<_>>(), [(2, "un")]);
+    }
+    #[test]
+    fn une_diapositive_aux_longues_notes_reste_une_page() {
+        let long = "mot ".repeat(3_000);
+        let notes = format!("<p:notes xmlns:p='p' xmlns:a='a'><p:sp><p:txBody><a:p><a:r><a:t>{long}</a:t></a:r></a:p></p:txBody></p:sp></p:notes>");
+        let slide = |t: &str| format!("<p:sld xmlns:p='p' xmlns:a='a'><p:sp><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:sp></p:sld>");
+        let (one, two) = (slide("un"), slide("deux"));
+        let files = [("ppt/presentation.xml", "<p/>"), ("ppt/slides/slide1.xml", one.as_str()), ("ppt/slides/slide2.xml", &two),
+            ("ppt/slides/_rels/slide1.xml.rels", "<R><Relationship Id='n' Type='x/notesSlide' Target='../notesSlides/notesSlide1.xml'/></R>"), ("ppt/notesSlides/notesSlide1.xml", &notes)];
+        let out = extract("a.pptx", &zipped(&files)).unwrap();
+        assert_eq!((out.page_count, out.pages[1].page, out.pages[1].text.as_str()), (2, 2, "deux\n"));
+        assert!(out.pages[0].text.len() > 12_000);
+    }
+    #[test]
+    fn docx_description_d_image_apres_son_paragraphe() {
+        let image = |d: &str| format!("<w:r><w:drawing><wp:inline><wp:docPr id='1' name='Image 1' descr='{d}'/><a:graphic><pic:cNvPr id='0' name='photo.jpg' descr='{d}'/></a:graphic></wp:inline></w:drawing></w:r>");
+        let body = format!("<w:document {W} xmlns:wp='wp' xmlns:a='a' xmlns:pic='pic'><w:p><w:r><w:t>avant</w:t></w:r>{}<w:r><w:t> après</w:t></w:r>{}</w:p><w:p><w:r><w:t>suite</w:t></w:r></w:p></w:document>",
+            image("Schéma du montage"), image("A screenshot of a computer&#xA;&#xA;AI-generated content may be incorrect."));
+        assert_eq!(extract("a.docx", &zipped(&[("word/document.xml", &body)])).unwrap().pages[0].text, "avant après\nSchéma du montage\nsuite\n");
+    }
+    #[test]
+    fn descriptions_ecrites_par_l_auteur_seulement() {
+        for kept in ["Flux du PET d’emballage en Europe", "LCMCP", "Échelle de température", "Capture d’écran du logiciel"] { assert!(alt_text(kept).is_some(), "{kept}"); }
+        for dropped in ["", "  ", "rmn48", "logo-fac-sciences", "page5image17950256", "Picture", "Image 12", "élément décoratif",
+            "https://upload.wikimedia.org/a.png", "/Users/x/Documents/M2/634 Applications", r"C:\Users\1\pictogramme.png", "D:/photos/a b.jpg",
+            "Capture d’écran 2023-05-01 à 10.32.11", "Une image contenant texte, capture d’écran", "A close-up of a screen\n\nAI-generated content may be incorrect.",
+            "Une image contenant carte\n\nDescription générée automatiquement", "Le contenu généré par l’IA peut être incorrect.",
+            "Capture d\u{2019}e\u{301}cran 2022-02-08 à 12.48.36.png", "mon schéma final.png", "t7 (1)", "Afficher l’image d’origine", "Diapositive 12", "Titre"] {
+            assert_eq!(alt_text(dropped), None, "{dropped}");
+        }
+        assert_eq!(alt_text(" Schéma\n du  montage "), Some("Schéma du montage".into()));
     }
     #[test]
     fn opendocument() {
