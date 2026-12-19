@@ -243,7 +243,11 @@ fn un_enregistrement_se_range_par_morceaux() {
     too_long();
     assert_eq!((db.refresh_transcription(&["mp3"], 60).unwrap(), state(long).0), (1, DocState::Skipped));
     db.set_doc_state(unheard, DocState::Extracted, None).unwrap();
+    // Un relevé XML nommé « .mp3 », lu comme du XML : jamais remis à lire.
+    let data = queue("g.mp3", vec![page(1, "Flexion")], &[]);
+    db.set_doc_state(data, DocState::Extracted, Some("read as xml: the content does not match the extension")).unwrap();
     assert_eq!(db.refresh_transcription(&["mp3"], 120).unwrap(), 2);
+    assert_eq!(state(data).0, DocState::Extracted);
     assert_eq!((state(unheard).0, state(waiting).0, state(silent).0), (DocState::Discovered, DocState::Extracted, DocState::Skipped));
     assert_eq!(db.refresh_transcription(&["mp3"], 0).unwrap(), 1);
     assert_eq!((state(waiting).1, state(scan).1), (OcrState::NotNeeded, OcrState::Queued));
