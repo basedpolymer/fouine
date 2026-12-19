@@ -53,8 +53,6 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet
   de passages, citations BibTeX (DOI, ISBN), doublons regroupés.
-- Ces nouveautés vivent dans des tables AJOUTÉES au schéma 10, sans changer les siennes. Un index
-  venu du Mac ne les a pas : il se lit quand même.
 - Ligatures (ﬁ) et chiffres en indice (H₂SO₄) s'écrivent en caractères simples, dans l'index comme
   dans la requête.
 
@@ -185,9 +183,8 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Schéma v11 : le rowid du vocabulaire trigramme porte la longueur du mot (`rang × 64 +
   longueur`), si bien que la recherche tolérante écarte un voisin sans lire son texte ; les tables
   du titre, des chapitres et des numéros imprimés et `roots.ignore_rules` sont toujours là, la
-  colonne FSEvents de `volumes` n'y est plus. Une v10 (de Linux ou du Mac) se met à jour à la
-  première ouverture en écriture (`fouine maintain`, `fouined`), sans relire un document : 45 s
-  pour 6,6 millions de mots ; un lecteur la refuse en le disant. Toute autre version se refait.
+  colonne FSEvents de `volumes` n'y est plus. Aucune migration : un index d'une autre version (celui
+  du Mac compris) est refusé, et se refait.
 - Le score est `fouine_bm25`, une fonction FTS5 écrite en Rust (`store/bm25.rs`, le seul `unsafe`
   du cœur) : la formule de bm25 au bit près, sans la requête SQL par page qui lisait sa longueur.
   Les facettes se comptent en Rust ; `Store::counts` en sert plusieurs d'une seule lecture.

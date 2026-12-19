@@ -1,5 +1,5 @@
 //! Schéma v11 et constantes du classement. Aucune migration : une base d'une autre version est
-//! refusée, sauf une v10 dont seules les tables dérivées changent (voir `store::upgrade_v10`).
+//! refusée, et se refait.
 
 pub const VERSION: i64 = 11;
 /// `rowid = doc_id * 100000 + page` : supprimer un document est une plage, pas un balayage.

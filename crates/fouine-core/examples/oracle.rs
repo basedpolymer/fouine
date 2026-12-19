@@ -2,7 +2,8 @@
 //! contenu : `cargo run --release --example oracle -- <fouine.db> <oracle/> [série]`. Chaque
 //! requête se chronomètre encore cinq fois, la médiane est gardée ; `FOUINE_TIMES=1` imprime le
 //! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>`. Une copie
-//! d'un index plus ancien (v10, celui de l'oracle) : `-- <copie.db> --upgrade` la met à jour.
+//! de l'index de l'oracle (schéma v10, venu du Mac) : `-- <copie.db> --upgrade` la met au schéma
+//! d'aujourd'hui, ici seulement : Fouine, lui, refuse un index d'une autre version.
 use fouine_core::query::{digest::DigestOptions, explain, parser};
 use fouine_core::{FacetKey, FuzzyMode, FuzzyScope, Store};
 use serde_json::Value;
@@ -10,9 +11,38 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
+/// v10 → v11 sans relire un document : le vocabulaire trigramme reprend ses mots dans le même ordre,
+/// leur longueur dans le rowid ; les tables qu'un index du Mac n'avait pas sont copiées d'un index
+/// neuf, la colonne FSEvents s'en va.
+fn upgrade(path: &Path) {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Store::open(&dir.path().join("neuf.db")).unwrap());
+    let c = rusqlite::Connection::open(path).unwrap();
+    c.execute("ATTACH ?1 AS neuf", [dir.path().join("neuf.db").to_str().unwrap()]).unwrap();
+    let added: Vec<String> = c.prepare("SELECT sql FROM neuf.sqlite_master WHERE tbl_name IN ('doc_info', 'chapters', 'page_labels') AND sql IS NOT NULL
+                                        AND name NOT IN (SELECT name FROM main.sqlite_master) ORDER BY type DESC").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    let version: String = c.query_row("SELECT v FROM neuf.meta WHERE k = 'schema_version'", [], |r| r.get(0)).unwrap();
+    let has = |table: &str, column: &str| -> bool {
+        c.query_row("SELECT count(*) > 0 FROM pragma_table_info(?) WHERE name = ?", [table, column], |r| r.get(0)).unwrap()
+    };
+    let mut sql = String::from("BEGIN;
+        CREATE TEMP TABLE vocab_v10 AS SELECT id, c0 FROM vocab_tri_content;
+        DROP TABLE vocab_tri;
+        CREATE VIRTUAL TABLE vocab_tri USING fts5(term, tokenize = 'trigram');
+        INSERT INTO vocab_tri(rowid, term) SELECT id * 64 + min(length(c0), 63), c0 FROM temp.vocab_v10 ORDER BY id;
+        DROP TABLE temp.vocab_v10;
+        INSERT INTO vocab_tri(vocab_tri) VALUES('optimize');");
+    for table in added { sql += &format!("{table};"); }
+    if !has("roots", "ignore_rules") { sql += "ALTER TABLE roots ADD COLUMN ignore_rules TEXT;"; }
+    if has("volumes", "fsevent_id") { sql += "ALTER TABLE volumes DROP COLUMN fsevent_id;"; }
+    sql += &format!("UPDATE meta SET v = '{version}' WHERE k = 'schema_version'; COMMIT;");
+    c.execute_batch(&sql).unwrap();
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args[1] == "--upgrade" { return drop(Store::open(Path::new(&args[0])).unwrap()) }
+    if args[1] == "--upgrade" { return upgrade(Path::new(&args[0])) }
     let store = Store::open_immutable(Path::new(&args[0])).unwrap();
     if args[1] == "--bench" { return bench(&store, &args[2]) }
     let dir = Path::new(&args[1]);
