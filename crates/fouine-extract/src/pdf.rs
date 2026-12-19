@@ -169,16 +169,82 @@ const MIN_COLUMN: f32 = 120.0;
 /// note ou un exposant n'en change rien).
 struct Piece { edges: [f32; 4], size: f32, text: String }
 
-/// Caractère par caractère (`all()` perd des fins de ligne) : le texte dans l'ordre du document, et
-/// ses morceaux de ligne. Un saut de ligne, un retour vers la gauche, un grand blanc ou une lettre
-/// hors de la hauteur du morceau en commence un autre.
-fn page_text(text: &PdfPageText) -> (String, Vec<Piece>) {
+/// Le texte dans l'ordre du document, et ses morceaux de ligne. Un saut de ligne, un retour vers la
+/// gauche, un grand blanc ou une lettre hors de la hauteur du morceau en commence un autre.
+fn page_text(text: &PdfPageText) -> (String, Vec<Piece>) { laid_out(&glyphs(text)) }
+
+/// Une lettre de la page : `edges` (gauche, droite, bas, haut) quand elle est dessinée, `None` pour
+/// un blanc ou une fin de ligne que PDFium ajoute.
+struct Glyph { letter: char, edges: Option<[f32; 4]> }
+
+/// Caractère par caractère : `all()` perd des fins de ligne.
+fn glyphs(text: &PdfPageText) -> Vec<Glyph> {
+    let (mut out, mut high) = (Vec::new(), None);
+    for c in text.chars().iter() {
+        // PDFium rend en deux moitiés (UTF-16) une lettre hors du plan de base : les 𝛼 et les 𝑘
+        // des formules de Word et de PowerPoint disparaissaient.
+        let letter = match (high.take(), c.unicode_value()) {
+            (_, v @ 0xD800..=0xDBFF) => { high = Some(v); continue }
+            (Some(h), v @ 0xDC00..=0xDFFF) => char::from_u32(0x10000 + ((h - 0xD800) << 10) + (v - 0xDC00)),
+            (_, v) => char::from_u32(v),
+        };
+        let Some(letter) = letter else { continue };
+        let generated = letter.is_control() || c.is_generated().unwrap_or(true);
+        let edges = if generated { None } else { c.loose_bounds().ok().map(|b| [b.left().value, b.right().value, b.bottom().value, b.top().value]) };
+        out.push(Glyph { letter, edges });
+    }
+    accented(&mut out);
+    out
+}
+
+/// L'accent qui se combine à la place de celui qui se dessine seul.
+fn combining(accent: char) -> Option<char> {
+    Some(match accent {
+        '´' => '\u{301}', '`' => '\u{300}', 'ˆ' | '^' => '\u{302}', '¨' => '\u{308}', '˜' | '~' => '\u{303}', '¸' => '\u{327}',
+        'ˇ' => '\u{30C}', '˚' => '\u{30A}', '¯' => '\u{304}', '˘' => '\u{306}', '˙' => '\u{307}', '˝' => '\u{30B}',
+        _ => return None,
+    })
+}
+
+/// LaTeX sans fonte accentuée (OT1) dessine « é » en deux temps, l'accent puis la lettre par-dessus :
+/// PDFium rend « ´e », et « fécondité » ne se trouve plus. Un accent posé sur la lettre voisine (leurs
+/// boîtes se recouvrent) s'y combine ; tapé à côté d'elle, il reste ce qu'il est.
+fn accented(glyphs: &mut Vec<Glyph>) {
+    if !glyphs.iter().any(|g| g.edges.is_some() && combining(g.letter).is_some()) { return }
+    let over = |accent: [f32; 4], base: &Glyph| base.edges.is_some_and(|b| {
+        let shared = accent[1].min(b[1]) - accent[0].max(b[0]);
+        base.letter.is_alphabetic() && shared > 0.5 * (accent[1] - accent[0]) && accent[2] < b[3] && accent[3] > b[2]
+    });
+    let mut kept: Vec<Glyph> = Vec::with_capacity(glyphs.len());
+    let mut waiting: Option<(char, [f32; 4])> = None;
+    for g in glyphs.drain(..) {
+        // L'accent d'abord, sa lettre ensuite (`\accent`).
+        if let Some((mark, at)) = waiting.take() {
+            let base = match g.letter { 'ı' => 'i', 'ȷ' => 'j', l => l };
+            if over(at, &g) && let Some(whole) = unicode_normalization::char::compose(base, mark) {
+                kept.pop();
+                kept.push(Glyph { letter: whole, edges: g.edges });
+                continue
+            }
+        }
+        if let (Some(mark), Some(at)) = (combining(g.letter), g.edges) {
+            // La lettre d'abord (la cédille d'une capitale).
+            if let Some(before) = kept.last_mut().filter(|b| over(at, b)) && let Some(whole) = unicode_normalization::char::compose(before.letter, mark) {
+                before.letter = whole;
+                continue
+            }
+            waiting = Some((mark, at));
+        }
+        kept.push(g);
+    }
+    *glyphs = kept;
+}
+
+fn laid_out(glyphs: &[Glyph]) -> (String, Vec<Piece>) {
     let (mut plain, mut out) = (String::new(), Vec::<Piece>::new());
     let (mut open, mut last) = (false, None);
-    for c in text.chars().iter() {
-        let Some(u) = c.unicode_char() else { continue };
-        let generated = u.is_control() || c.is_generated().unwrap_or(true);
-        let edges = if generated { None } else { c.loose_bounds().ok().map(|b| [b.left().value, b.right().value, b.bottom().value, b.top().value]) };
+    for g in glyphs {
+        let (u, edges, generated) = (g.letter, g.edges, g.edges.is_none());
         if let (Some(e), Some((before, b))) = (edges, last) && !plain.ends_with(char::is_whitespace) && note_mark(&plain, before, b, u, e) {
             plain.push(' ');
             if let Some(p) = out.last_mut().filter(|_| open) { p.text.push(' ') }
@@ -344,16 +410,24 @@ mod tests {
         for (raw, want) in [("FrÃ©dÃ©ric", "Frédéric"), ("Frédéric", "Frédéric"), ("œuvre Ã©", "œuvre Ã©"), ("plain", "plain")] { assert_eq!(super::mended(raw), want); }
     }
 
-    /// Un livre scanné dont chaque page a sa propre fonte de texte caché, avec une table de
-    /// caractères complète (65 536 codes) : PDFium garde chaque table jusqu'à la fermeture.
-    fn fat_fonts(pages: usize) -> Vec<u8> {
-        let ranges: String = (0..256).map(|h| format!("<{h:02X}00> <{h:02X}FF> <{h:02X}00>\n")).collect();
+    /// Un vieux LaTeX : l'accent, un recul de sa largeur, puis la lettre par-dessus.
+    #[test]
+    fn accents_dessines_a_part() {
+        let ops = "1 0 0 1 40 700 Tm [(F\\264) 333 (econdit\\264) 333 (e et le r\\210) 333 (ole du gar\\270) 333 (con na\\250) 333 (if, le code `x` et l'accent \\264 e seuls restent)] TJ \
+                   1 0 0 1 40 680 Tm (la chromatographie separe les solutes et la colonne retient les plus polaires) Tj";
+        let d = tmp();
+        let text = read(&write(d.path(), "accents.pdf", &drawn(&[ops.to_string()]))).unwrap().pages[0].text.clone();
+        assert!(text.starts_with("Fécondité et le rôle du garçon naïf, le code `x` et l'accent ´ e seuls restent"), "{text}");
+    }
+
+    /// Des pages dont chacune a sa propre fonte, avec cette table de caractères (`ToUnicode`).
+    fn fonted(pages: &[String], cmap: &str) -> Vec<u8> {
         let cmap = format!("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /T def /CMapType 2 def\n\
-            1 begincodespacerange <0000> <FFFF> endcodespacerange\n256 beginbfrange\n{ranges}endbfrange\nendcmap end end");
+            1 begincodespacerange <0000> <FFFF> endcodespacerange\n{cmap}endcmap end end");
         let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string(),
-                               format!("<</Type/Pages/Kids[{}]/Count {pages}>>", (0..pages).map(|i| format!("{} 0 R", 3 + 4 * i)).collect::<Vec<_>>().join(" "))];
-        for i in 0..pages {
-            let (n, show) = (3 + 4 * i, format!("BT /F1 12 Tf 1 0 0 1 40 700 Tm (page {i} : {}) Tj ET", "la chromatographie separe les solutes ".repeat(4)));
+                               format!("<</Type/Pages/Kids[{}]/Count {}>>", (0..pages.len()).map(|i| format!("{} 0 R", 3 + 4 * i)).collect::<Vec<_>>().join(" "), pages.len())];
+        for (i, text) in pages.iter().enumerate() {
+            let (n, show) = (3 + 4 * i, format!("BT /F1 12 Tf 1 0 0 1 40 700 Tm ({text}) Tj ET"));
             objects.push(format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {} 0 R/Resources<</Font<</F1 {} 0 R>>>>>>", n + 1, n + 2));
             objects.push(format!("<</Length {}>>stream\n{show}\nendstream", show.len()));
             objects.push(format!("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding/ToUnicode {} 0 R>>", n + 3));
@@ -366,6 +440,25 @@ mod tests {
         for o in offsets { out.push_str(&format!("{o:010} 00000 n \n")); }
         out.push_str(&format!("trailer<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1));
         out.into_bytes()
+    }
+
+    /// Un livre scanné dont chaque page a sa fonte de texte caché, avec une table de caractères
+    /// complète (65 536 codes) : PDFium garde chaque table jusqu'à la fermeture.
+    fn fat_fonts(pages: usize) -> Vec<u8> {
+        let ranges: String = (0..256).map(|h| format!("<{h:02X}00> <{h:02X}FF> <{h:02X}00>\n")).collect();
+        let pages: Vec<String> = (0..pages).map(|i| format!("page {i} : {}", "la chromatographie separe les solutes ".repeat(4))).collect();
+        fonted(&pages, &format!("256 beginbfrange\n{ranges}endbfrange\n"))
+    }
+
+    /// Les lettres de formule de Word (𝛼, 𝑘 : hors du plan de base) : PDFium les rend en deux
+    /// moitiés. Elles se lisent, et se rangent en lettres simples : « α » les trouve.
+    #[test]
+    fn lettres_de_formule_hors_du_plan_de_base() {
+        let cmap = "2 beginbfchar\n<61> <D835DEFC>\n<6B> <D835DC58>\nendbfchar\n";
+        let d = tmp();
+        let page = "la selectivite vaut a2 fois k2 sur a1 fois k1 pour ces deux reactions paralleles et pour un reacteur ferme";
+        let e = read(&write(d.path(), "formule.pdf", &fonted(&[page.replace(['a', 'k'], "") + " a2 k2 a1 k1"], cmap))).unwrap();
+        assert!(e.pages[0].text.ends_with("α2 k2 α1 k1"), "{:?}", e.pages[0].text);
     }
 
     /// Sans réouverture, ce document de 48 pages prend 250 Mo, et un livre de 600 pages dépasse la
