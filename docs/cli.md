@@ -3,14 +3,15 @@
 `fouine` does everything the app does, plus JSON export and external
 recognition. It works on the same database as the app.
 
-This document is checked against `fouine <command> --help` for version
-**1.0.0**. Subcommand names, options, exit codes and the shape of the JSON are a
-frozen contract (SPEC §4.3): other programs depend on them.
+This document describes `fouine` **2.0** as it is. Nothing here is a frozen
+contract: Fouine keeps no backward compatibility, neither with the macOS
+version it comes from nor with its own earlier builds (index schema, options,
+JSON keys). What changed on purpose is listed in [`rust.md`](rust.md).
 
 `fouine` is in English, the base language of the project: the help, the
-messages, the lines of `doctor` and `status`, the agent's log. There is no
+messages, the lines of `doctor` and `status`, the log of `fouined`. There is no
 French command line. An error message ends up in a bug report or a search
-engine, so it stays in one language, like `git` or `brew`. French is available
+engine, so it stays in one language, like `git`. French is available
 in the app, which follows the system language (see [`i18n.md`](i18n.md)).
 
 **A read never creates an index.** `search`, `status`, `doctor` (without
@@ -19,7 +20,7 @@ the database read-only and refuse to run if it does not exist:
 
 ```
 $ FOUINE_DB=/tmp/typo.db fouine search nitrogen ; echo $?
-fouine: database: no Fouine index at /tmp/typo.db — index some folders first (open Fouine.app, or `fouine root add <folder>` then `fouine index`)
+fouine: database: no Fouine index at /tmp/typo.db — index some folders first (`fouine root add <folder>` then `fouine index`)
 3
 ```
 
@@ -29,6 +30,7 @@ folder, no lock, no `-wal`. Only `root add`, `index`, `crawl`, `extract`, `ocr`,
 `fouine status` therefore reports that there is no index and what to run,
 instead of showing an empty one.
 
+- [In a terminal](#in-a-terminal)
 - [Installing](#installing)
 - [Overview](#overview)
 - [Folders and volumes](#folders-and-volumes)
@@ -43,6 +45,80 @@ instead of showing an empty one.
 - [Exit codes](#exit-codes)
 - [Environment variables](#environment-variables)
 - [Examples](#examples)
+
+---
+
+## In a terminal
+
+When its output is a terminal, `fouine` signs what it says. The sign of the
+marten opens the summary line of a command, and tells its state at a glance:
+
+| Sign | State | Where |
+|---|---|---|
+| `~~(__°>___` | she found something | `search`, `list`, `names` |
+| `~~(__°>?` | nothing found | the same, with no result |
+| `~~/\_°>` | at work | the progress line of `index`, `extract`, `crawl`, `ocr`, with a gauge: `[######::::....]  41 %` |
+| `~~(__^>` | work done | the last line of `index`, `extract`, `ocr`, `maintain` |
+| `~~(__-> z z` | nothing to do | `index` with no document to read, `ocr` with an empty queue, `status` on an index that is up to date |
+| `~~(__°>` | at rest | `status` when documents or pages are waiting |
+| `~~(__x>` | error | in front of every error message, in place of `fouine:` |
+
+```
+$ fouine search enthalpie --limit 2
+~~(__°>___  3 pages, 2 documents, 5 ms
+[5] /home/basedpolymer/Documents/Cours/chimie-organique.pdf (4 p.)
+  p.3 100% …Grandeurs thermodynamiques L'enthalpie libre de Gibbs decide du sens
+           spontane d'une reaction…
+  p.1  93% …L'enthalpie de reaction ouvre le chapitre…
+more: --offset 2
+
+$ fouine search zzzz
+~~(__°>?  no page found, 2 ms
+
+$ fouine search 'chr*'
+~~(__x>  prefix too short, give at least 4 letters
+
+$ fouine index
+[Cours] seen 45 · added 45 · updated 0 · removed 0 · skipped 0
+~~/\_°>  [######::::....]  44 %  20/45 documents · 19 pages
+~~(__^>  extracted 39 · pages 55 · queued for OCR 8 · skipped 4 · failed 2
+
+$ fouine index
+[Cours] seen 45 · added 0 · updated 0 · removed 0 · skipped 0
+~~(__-> z z  no document to extract — the index is up to date
+```
+
+There is one ink, the gold of the app: the eye of the sign (and what follows
+it: `___`, `?`, `z z`), the numbers in brackets and the filled cells of the
+gauge take the accent, the rest of the sign is dimmed, and the words found are
+highlighted (the marks `«…»` are then left out, unless `--mark` asks for some).
+The accent is `#926c33` on a light background and `#cfae7a` on a dark one, in 24
+bits when the terminal says it can (`COLORTERM=truecolor`), otherwise the
+nearest colour of the 256-colour palette, otherwise yellow. The background is
+read from `COLORFGBG` when it is set; otherwise `fouine` asks the terminal for
+it (OSC 11), and takes it for dark when it does not answer. In a terminal a
+snippet is also folded under itself at the width of the window, pages and
+percentages are aligned, and paths are links (OSC 8).
+
+**None of this reaches a script.** A redirected output, `--json`, `NO_COLOR` or
+`TERM=dumb` give the plain text documented in the rest of this page: no sign, no
+colour, no escape code, errors prefixed with `fouine:`. The assistant server
+never writes any of it either.
+
+`fouine --version` prints the name plate in a terminal, and the bare number
+everywhere else; `fouine -V` prints the bare number even in a terminal.
+
+```
+$ fouine --version
+.-----------------------------------.
+|  F O U I N E      ~~(__°>         |
+|  -------------------------------  |
+|  Martes foina, version 2.0.0-dev  |
+'-----------------------------------'
+
+$ fouine --version | cat
+2.0.0-dev
+```
 
 ---
 
@@ -66,9 +142,9 @@ fouine completions fish > ~/.config/fish/completions/fouine.fish
 ## Overview
 
 ```
-OVERVIEW: Full-text search engine for macOS, with non-destructive OCR.
+Full-text search in your documents, down to the page.
 
-USAGE: fouine <subcommand>
+Usage: fouine <COMMAND>
 ```
 
 | Command | What it does |
@@ -77,24 +153,28 @@ USAGE: fouine <subcommand>
 | `fouine volume` | manage volumes (the external drive case) |
 | `fouine crawl` | walk the folders and update the document table |
 | `fouine extract` | extract the text of the documents found |
-| `fouine ocr` | run text recognition on scanned pages |
+| `fouine ocr` | read the scans and listen to the recordings that are waiting |
+| `fouine models` | the recognition models: list, install, remove |
+| `fouine why` | say why a file is, or is not, in the index |
 | `fouine index` | `crawl --delta` then `extract` |
 | `fouine search` | search the index |
 | `fouine list` | browse the indexed documents, without searching |
 | `fouine read` | read the indexed text of one page |
-| `fouine names` | find any file of this computer by its name (Linux) |
-| `fouine open` | open a document at the right page (Linux) |
-| `fouine daemon` | the background service: state, installation (Linux) |
-| `fouine config` | read and write the settings shared by app, CLI and agent |
+| `fouine names` | find any file of this computer by its name |
+| `fouine open` | open a document at the right page |
+| `fouine daemon` | the background service: state, installation |
+| `fouine config` | read and write the settings shared by every Fouine program |
 | `fouine status` | state of the index and of the folders |
 | `fouine doctor` | diagnosis: volumes, effective read, recognition queue |
-| `fouine sources` | index the notes of Apple Notes and Bear, and Anki flashcards |
+| `fouine sources` | index the flashcards of Anki |
 | `fouine backup` | online snapshot backup |
 | `fouine maintain` | database maintenance |
 | `fouine licenses` | the licence of Fouine and of the components it ships |
 | `fouine mcp` | serve the index to an assistant |
+| `fouine completions` | print the completion script of a shell |
 
-`--version` and `--help` are accepted at every level.
+`--version` and `--help` are accepted at every level; what `--version` prints
+is described [above](#in-a-terminal).
 
 ---
 
@@ -106,25 +186,15 @@ Adds a folder to index. It resolves the volume and the relative path, and tests
 readability. The label is the folder's name in the "Folders" facet and in
 `folder:…` queries; by default it is the last segment of the path.
 
-Some folders are refused: the root of the disk, the home folder, `~/Library`,
-`/System`, `/Library`, `/Applications`, `/private`. They would include Fouine's
-own database, or hundreds of thousands of entries without a single document.
-Their subfolders can still be added (`/Volumes/Archives`, for example). The data
-folder of an application Fouine reads (`~/Library/Application Support/Anki2`,
-Apple Notes' and Bear's group containers, and anything inside them) is refused
-with its own message, which names `fouine sources enable <notes|bear|anki>`
-([below](#notes-from-other-applications)) instead of calling it a system folder.
-A refusal exits with code 64, a usage error like a missing argument:
+The whole disk (`/`) and the system folders are refused: they hold no document,
+only hundreds of thousands of entries. Your home folder is accepted: caches,
+hidden folders, dependencies of projects and secrets are never read anyway. A
+refusal exits with code 64, a usage error like a missing argument:
 
 ```
-$ fouine root add ~
-Error: Your entire home folder cannot be a root: it holds ~/Library, the caches and Fouine's own database. Choose a subfolder — Documents, Desktop, a folder of books…
-Usage: fouine root add <path> [--label <label>]
+$ fouine root add /
+fouine: The whole disk cannot be a root: Fouine would index the system and the caches. Choose your home folder or a folder of documents.
 ```
-
-The app shows the same refusal, in the user's language: the reason is a type,
-not a copied sentence. `~/Downloads` is not refused, but a warning is printed:
-without the matching macOS permission, it indexes as if it were empty.
 
 `root add` also reports an exclusion file already in the folder
 (`.fouineignore`, below). Discovering it later, when a search misses a document
@@ -137,8 +207,7 @@ It is the default subcommand: `fouine root` alone does the same.
 
 Each line also shows `ignore_rules=N`, the number of exclusion rules of the
 folder, from its two sources together: the folder's `.fouineignore` file and the
-rules kept by Fouine (`fouine root ignore`, or the app's **What Fouine skips…**
-sheet). A rule present in both counts once. When there is at least one, the
+rules kept by Fouine (`fouine root ignore`, or the app). A rule present in both counts once. When there is at least one, the
 sources follow in parentheses. The file cannot be read when the volume is not
 mounted, so it counts for nothing then; kept rules always count. The JSON output
 carries the same number under `ignore_rules`, and the rules one by one, with
@@ -146,9 +215,9 @@ their source (`file` or `settings`), under `ignore_rule_list`.
 
 ```
 $ fouine root list
-[1] Livres  /Users/you/Livres
+[1] Livres  /home/basedpolymer/Livres
       enabled=yes mounted=yes readable=yes ignore_rules=0
-[3] Personnel  /Users/you/Personnel
+[3] Cours  /home/basedpolymer/Documents/Cours
       enabled=yes mounted=yes readable=yes ignore_rules=2  (file 1, settings 1)
 ```
 
@@ -159,12 +228,12 @@ $ fouine root list
     "id" : 3,
     "ignore_rule_list" : [
       { "rule" : "*.md", "source" : "file" },
-      { "rule" : "Santé/", "source" : "settings" }
+      { "rule" : "Brouillons/", "source" : "settings" }
     ],
     "ignore_rules" : 2,
-    "label" : "Personnel",
+    "label" : "Cours",
     "mounted" : true,
-    "path" : "/Users/you/Personnel",
+    "path" : "/home/basedpolymer/Documents/Cours",
     "readable" : true
   }
 ]
@@ -186,8 +255,7 @@ documents and pages are deleted from the database.
 
 ### `fouine root ignore <list|add|remove> <id|label> [<rule>] [--json]`
 
-What Fouine skips in one root, the same list the app shows under **Settings ▸
-Folders ▸ What Fouine skips…**. The rules are kept by Fouine, in its index, and
+What Fouine skips in one root, the same list the app shows. The rules are kept by Fouine, in its index, and
 nothing is ever written into the folder. A `.fouineignore` file in the folder
 still works, and a pass applies both sources together.
 
@@ -207,8 +275,7 @@ still works, and a pass applies both sources together.
   excluded comes back at the next pass.
 
 The rule applies at the next pass: `fouine index`, or automatically within a
-minute or so when automatic updates are on (the agent notices the change at its
-next tick, since no file changed). `fouine root remove --purge` deletes the kept
+minute or so when `fouined` runs. `fouine root remove --purge` deletes the kept
 rules with the root; disabling a root keeps them.
 
 Refusals exit with code 64 and name the rule: a negation (`!file`), a rule
@@ -219,13 +286,12 @@ that is not kept exits with 64 too, and a rule that comes from the
 so you remove that line by editing the file.
 
 ```
-$ fouine root ignore add Personnel 'Santé/'
-root 3 “Personnel” now skips “Santé/” (kept in the settings; nothing written into the folder)
+$ fouine root ignore add Cours 'Brouillons/'
+root 3 “Cours” now skips “Brouillons/” (kept in the settings; nothing written into the folder)
       41 documents of the index match these rules and leave it at the next pass (`fouine index`, or on its own when automatic updates are on) — your files are not touched
 
-$ fouine root ignore add Personnel '!Santé/bilan.pdf'
-Error: “!Santé/bilan.pdf”: negation (!) is not supported — a rule names what to skip
-Usage: fouine root ignore add <selector> <rule> [--json]
+$ fouine root ignore add Cours '!Brouillons/plan.pdf'
+fouine: “!Brouillons/plan.pdf”: negation (!) is not supported — a rule names what to skip
 ```
 
 With `--json`, the three subcommands print the same object; `add` and `remove`
@@ -236,12 +302,12 @@ add `changed` (whether anything was written):
   "changed" : true,
   "documents_matching" : 41,
   "id" : 3,
-  "label" : "Personnel",
+  "label" : "Cours",
   "mounted" : true,
-  "path" : "/Users/you/Personnel",
+  "path" : "/home/basedpolymer/Documents/Cours",
   "rules" : [
     { "rule" : "*.md", "source" : "file" },
-    { "rule" : "Santé/", "source" : "settings" }
+    { "rule" : "Brouillons/", "source" : "settings" }
   ],
   "warnings" : [ ]
 }
@@ -265,18 +331,17 @@ volume`.
 
 ## Indexing
 
-### `fouine crawl [--root <id|label>] [--full] [--delta]`
+### `fouine crawl [--root <id|label>]`
 
-Walks the folders and updates the document table. `--delta` is the default;
-`--full` also detects deletions (on Linux every walk does, and the two are the
-same). Without `--root`, every enabled folder is walked.
+Walks the folders and updates the document table: new files, changed files,
+moved files, deletions. Without `--root`, every enabled folder is walked.
 
 With no folder registered at all, the command exits with code 5 and says what to
 do, rather than reporting an empty corpus.
 
 ```
 $ fouine crawl
-[Books] seen 1329 · added 0 · updated 0 · removed 0 · skipped 2
+[Livres] seen 1329 · added 0 · updated 0 · removed 0 · skipped 2
 ```
 
 The report line has a sixth term, `· moved N`, only when there is one: documents
@@ -301,7 +366,7 @@ fouine extract --jobs 4 --budget-minutes 30
 `crawl --delta` then `extract`. With `--with-ocr`, the recognition pass follows.
 
 ```sh
-systemd-inhibit --what=sleep fouine index --with-ocr   # macOS: caffeinate -i fouine index --with-ocr
+systemd-inhibit --what=sleep fouine index --with-ocr
 ```
 
 ### `fouine ocr [--jobs N] [--budget-minutes M] [--prio-folder <folder>] [--only <doc>]`
@@ -319,21 +384,19 @@ says why (`fouine why <path>`). Without its model, a page stays in the
 queue and nothing counts as a failure: exit 1 if nothing could be done, a
 warning if the rest of the queue was.
 
-> The macOS version runs Apple Vision instead. Unlike the background agent, the
-> command has **no energy guard**: it runs on battery and will drain it.
-
 When the lock is held by another program (the agent, the app, another command)
 and the queue is not empty, the pass refuses at once: one line on stderr, exit
 3, queue intact, no engine warm-up. So does a second recognition pass on the same index. Once
 started, the pass takes the lock only to store each page: indexing and every other write go on
 meanwhile, and a writer that holds it makes the pass wait its turn, which it says.
 
-Like the agent, the pass slows down when the processor is throttled or hot: two pages prepared
+Like `fouined`, the pass slows down when the processor is throttled or hot: two pages prepared
 at once under a 70 % speed limit or a "serious" temperature, a pause after two readings under 50 %
 or "critical", every 30 s. When the queue is empty, the command
-succeeds silently with 0, lock or no lock, because the agent and the app call
-the pass in a loop, and refusing when there is no work would turn it into a
-failure.
+succeeds with 0, lock or no lock, because `fouined` and the app call the pass
+in a loop, and refusing when there is no work would turn it into a failure. It
+says nothing then, except in a terminal (`~~(__-> z z  nothing is waiting to be
+read`).
 
 ### `fouine ocr export --out <file.jsonl> [--pending] [--no-lines] [--limit N] [--render-png <folder>]`
 
@@ -397,15 +460,14 @@ fouine models install ocr
 
 ## Settings
 
-Settings live in the database, and all three executables read them: the app
-(settings window, ⌘,), the command line, and the background agent. It is the
-only way to configure a `launchd` agent, which has neither a window nor a
-preferences domain of its own.
+Settings live in the index, and every program reads them: the app, the command
+line and `fouined`, which has neither a window nor a configuration file of its
+own.
 
 There are three sources, in this order, and the first one wins:
 
 1. the environment variable, when the key declares one. It comes first on
-   purpose: it lets you rescue an agent that will not start, and force a value
+   purpose: it lets you rescue a service that will not start, and force a value
    in a test without writing into anyone's database;
 2. the settings table, written by `fouine config set` and by the settings
    window;
@@ -424,7 +486,7 @@ matching environment variable.
 ```
 $ fouine config list
 ocr.languages                fr-FR,en-US  [default]
-      OCR recognition languages, in order of preference (BCP-47 codes, separated by commas).
+      Languages spoken in recordings, in order of preference (BCP-47 codes, separated by commas): those of the speech model, ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh.
       default fr-FR,en-US · variable FOUINE_OCR_LANGUAGES (takes priority over this table)
 …
 ```
@@ -485,74 +547,58 @@ Erases the row: the value goes back to the default (or to the environment).
 | `agent.transcribe` | boolean | `true` | `FOUINE_AGENT_TRANSCRIBE` |
 | `roots.pinned` | identifiers | *(empty)* | `FOUINE_PINNED_ROOTS` |
 | `notifications.onQueueDrained` | boolean | `false` | `FOUINE_NOTIFY_QUEUE_DRAINED` |
-| `spotlight.enabled` | boolean | `true` | `FOUINE_SPOTLIGHT` |
-| `spotlight.all_documents` | boolean | `false` | `FOUINE_SPOTLIGHT_ALL` |
-| `spotlight.text_kb` | 64–4096 | 1024 | `FOUINE_SPOTLIGHT_TEXT_KB` |
 | `sources.notes` | boolean | `false` | `FOUINE_SOURCE_NOTES` |
 | `sources.bear` | boolean | `false` | `FOUINE_SOURCE_BEAR` |
 | `sources.anki` | boolean | `false` | `FOUINE_SOURCE_ANKI` |
 
-A boolean accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, and, for
-compatibility with databases written before the CLI moved to English,
-`oui`/`non` and `vrai`/`faux`.
+A boolean accepts `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`, in any
+case, and nothing else.
 
-The macOS version also has `spotlight.*` keys (what it hands to Spotlight's
-index): Linux has no Spotlight, and a database brought over from a Mac keeps
-their rows, unread.
-
-The three `sources.*` keys turn on copying Anki flashcards, and on a Mac Apple
-Notes and Bear notes, into Fouine's folder. They are off by default. Writing them by
-hand with `config set` works but copies nothing right away: the copy happens at
-the start of the next indexing pass, whereas the `enable` subcommand copies
-immediately.
+`sources.anki` turns on copying Anki flashcards into Fouine's folder
+(`sources.notes` and `sources.bear` name two macOS applications, and cannot be
+turned on elsewhere). They are off by default. Writing them by hand with `config
+set` works but copies nothing right away: the copy happens at the start of the
+next indexing pass, whereas the `enable` subcommand copies immediately.
 
 `extract.images` turns on indexing standalone images: the nineteen extensions
-listed in [formats](formats.md). It is on by default since 1.0.1. When on, each
+listed in [formats](formats.md). It is on by default. When on, each
 valid image counts as a page (a multi-page TIFF counts as many as it holds) and
 enters the recognition queue. Two thresholds keep interface graphics out, with
 two distinct reasons: files under 8 KiB (`image file below the OCR weight
 floor`) and those whose shorter side is under 300 px (`image below the OCR size
 floor`) are skipped cleanly. **`fouine config set extract.images false` removes
 nothing from the index**: the next pass stops adding images, and the ones already
-indexed stay with their recognised text. Photos libraries (`.photoslibrary`) and
-caches stay excluded by the crawler. The app's checkbox is Settings ▸ Indexing ▸
-"Index images".
+indexed stay with their recognised text.
 
 `extract.media` turns on indexing audio and video, twelve audio extensions and
-seven video ones. It is on by default since 1.0.1; turn it off if a watched
+seven video ones. It is on by default; turn it off if a watched
 folder holds a music library, since 20 000 tracks are not a set of documents.
 When on, each recording gives one metadata page (title, artist, album, author,
 description, comment, lyrics, date, duration, chapters) of origin `native`. A
 recording with no tag at all and no transcription is skipped cleanly (`no
 metadata`; with transcription on, the reason takes a parenthesised form: `(no
 audio track)`, `(longer than N min)`, `(unknown duration)`, `(no speech)` for less than three seconds). The
-`mkv`, `avi`, `wmv`, `webm` and `ogg` containers go through ffmpeg when it is
-installed (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, then
-`FOUINE_FFMPEG`); without it, `docs.err` says `ffmpeg is missing`, and the crawl
+`mkv`, `avi`, `wmv` and `webm` containers that Fouine cannot describe itself go through `ffprobe` when it is
+installed (`/usr/bin`, `/usr/local/bin`, `/bin`, or `FOUINE_FFPROBE`);
+without it, `docs.err` says `ffmpeg is missing`, and the crawl
 retries as soon as the tool is there.
 
 `extract.transcribe` writes down the speech of media files on this machine;
-nothing is sent anywhere (`requiresOnDeviceRecognition`). It is on by default
-since 1.0.1, and does nothing without `extract.media`. Music is never written
+nothing is sent anywhere. It is on by default, and does nothing without `extract.media`. Music is never written
 down: files in the Music folder (`XDG_MUSIC_DIR`, else `~/Music`), and tracks
 whose tags name an album or an artist, unless their genre says podcast,
 audiobook or speech (an `.m4b` is an audiobook); their note says `not
 transcribed: music…`. Each ten-minute window
 becomes a page of origin `transcript`, in paragraphs headed by their `[mm:ss]`
-timestamp. The languages are those of `ocr.languages`, with no extra key, and the
-dictation language must be installed (System Settings ▸ Keyboard ▸ Dictation)
-along with the "Speech Recognition" permission; otherwise, the document is
-skipped with a reason that says what to do. Count roughly the length of the
-recording.
+timestamp. The speech model (`fouine models install speech`) recognises the
+language of each recording by itself. Count roughly a fortieth of the length of
+the recording on a graphics card.
 
 `transcribe.max_minutes` (1 to 600, 120 by default) limits that effort: beyond
 it, only the metadata is indexed.
 
-`ocr.languages` is filtered at runtime against the languages this machine can
-recognise. A missing language is dropped with a warning: Vision fails the whole
-request on a language its revision does not know, so the page would not be
-recognised badly, it would not be recognised at all. If every language is
-dropped, `fr-FR, en-US` is used instead.
+`ocr.languages` concerns recordings only: the reader of scans knows every
+script at once.
 
 `ocr.jobs` and `extract.jobs` are the default of `--jobs` when the option is
 absent; the command-line option takes precedence.
@@ -560,16 +606,16 @@ absent; the command-line option takes precedence.
 `roots.pinned` puts the pages of the named folders at priority 0, ahead of the
 rest of the queue. `set` and `reset` also re-prioritise the pages already
 queued, under the write lock (measured: 21 730 pages in 0.18 s). It is the only
-`config` subcommand that can fail with code 3 because the agent is writing; the
+`config` subcommand that can fail with code 3 because another program is writing; the
 setting itself is already recorded, and the next indexing pass applies it.
 
 `agent.pauseOnThermal` covers both thermal conditions, since they mean the same
 thing: the machine is hot.
 
-On Linux, `agent.pauseWhileInUse` (on by default) keeps the agent's recognition for when nobody
+`agent.pauseWhileInUse` (on by default) keeps the recognition of `fouined` for when nobody
 uses the computer, as the compositor tells it (two minutes without keyboard or mouse, no video
 playing), and when the machine is not busy (load under one per processor). `agent.transcribe` (on
-by default) lets the agent write down recordings too, music aside. `fouine ocr` does both whatever
+by default) lets `fouined` write down recordings too, music aside. `fouine ocr` does both whatever
 these say.
 
 ```sh
@@ -580,9 +626,8 @@ fouine config set agent.ocrBudgetMinutes 30
 
 ## Notes from other applications
 
-`fouine sources` copies the flashcards of Anki, and on a Mac the notes of Apple
-Notes and Bear, as Markdown files into `sources/<App>/`, next to the index. That
-folder becomes an ordinary indexed folder ("Anki", "Notes", "Bear"), walked and
+`fouine sources` copies the flashcards of Anki as Markdown files into `sources/<App>/`, next to the index. That
+folder becomes an ordinary indexed folder ("Anki"), walked and
 indexed by the usual pass: there is no second indexing path, and nothing special
 at search time. The applications' own databases are never written.
 
@@ -591,8 +636,7 @@ so Fouine first copies the collection and its log into a private temporary
 folder, then reads the copy. Nothing is ever written next to the collection, and
 Anki can stay open. Every profile of the `Anki2` folder is read: `$ANKI_BASE`
 when it is set, otherwise `~/.local/share/Anki2`, or the Flatpak one
-(`~/.var/app/net.ankiweb.Anki/data/Anki2`), whichever was used last; on a Mac,
-`~/Library/Application Support/Anki2`. A deck becomes one Markdown file, and
+(`~/.var/app/net.ankiweb.Anki/data/Anki2`), whichever was used last. A deck becomes one Markdown file, and
 each note one page of it, so a search result points at a card. Decks nested
 with `::` become folders (`Chimie::Organique` → `Anki/Chimie/Organique.md`), and
 a deck of more than 2 000 notes is split into `Deck.md`, `Deck (2).md`, and so
@@ -603,11 +647,8 @@ that a preview can show them from Anki's `collection.media`. Those lines are
 removed from the indexed text, and no text recognition runs on the pictures. A
 note with no text (a picture alone) has nothing to search and is left out.
 
-Apple Notes and Bear are macOS applications: elsewhere they are listed as not
-available, and cannot be turned on. On a Mac they are read strictly read-only
-(`mode=ro&immutable=1`); Apple Notes needs Full Disk Access, and without it the
-command says what to do rather than reporting zero notes. Notes locked with a
-password are skipped.
+Apple Notes and Bear are macOS applications: here they are listed as not
+available, and cannot be turned on.
 
 Notion and Craft cannot be read locally in a reliable way: export your pages as
 Markdown or HTML and add the export folder with `fouine root add`.
@@ -623,7 +664,7 @@ folder that holds the profiles. `fouine sources` alone is the same list.
 ```json
 { "sources": [ { "id": "anki", "name": "Anki", "enabled": true, "available": true,
                  "present": true, "access_denied": false, "notes": 128,
-                 "store": "/home/…/.local/share/Anki2" } ] }
+                 "store": "/home/basedpolymer/.local/share/Anki2" } ] }
 ```
 
 ### `fouine sources enable <notes|bear|anki>`
@@ -672,16 +713,21 @@ fouine sources enable anki && fouine index
 ### `fouine search <query> [options]`
 
 ```
-$ fouine search electrolyse --limit 3
-196 pages in 52 documents (97 ms)
-[851] /Users/mathis/Documents/M2SU/Orientation/UE de spécialisation de M2.pdf (324 p.)
-  p.28 100% …«Électrolyse» chlore-soude / «électrolyse» du chlorate de sodium…
-[782] /Users/mathis/Books/Chemistry/Chimie tout-en-un PC-PC (2019).pdf (1053 p.)
-  p.390 95% …Sous quelle forme récupère-t-on le fer en fin d'«électrolyse»?… [ocr]
-[780] /Users/mathis/Books/Chemistry/CAPES Tome 2 - Chimie.pdf (800 p.)
-  p.340 73% …la synthèse électrochimique est la seule voie possible. • «Électrolyse»…
+$ fouine search electrolyse --limit 3 | cat
+196 pages in 52 documents (17 ms)
+[851] /home/basedpolymer/Documents/Cours/Électrochimie — notes de cours.pdf (324 p.)
+  p.28 100% …«Électrolyse» de la saumure / «électrolyse» de l'eau en milieu acide…
+[782] /home/basedpolymer/Livres/Chimie/Traité de chimie générale.pdf (1053 p.)
+  p.390 95% …Sous quelle forme le métal se dépose-t-il en fin d'«électrolyse» ?… [ocr]
+[780] /home/basedpolymer/Livres/Chimie/Précis d'électrochimie.pdf (800 p.)
+  p.340 73% …la voie électrochimique est alors la seule possible. • «Électrolyse»…
 more: --offset 3
 ```
+
+This is the plain form, the one a script or an assistant reads. In a terminal
+the first line carries the sign (`~~(__°>___  196 pages, 52 documents, 17 ms`),
+the words found are highlighted instead of marked, and snippets are folded:
+see [in a terminal](#in-a-terminal).
 
 Pages come grouped under their document: `[doc_id] path (N p.)`, then one line
 per page with its relevance and its snippet. The page line says `(slide 12)`,
@@ -703,12 +749,13 @@ once, and nothing is repeated. `--json` is meant for programs; it is compact
 | `--lang <code>` | restrict to documents in this language (ISO 639-1, `und` = undetermined); repeatable |
 | `--since <YYYY-MM-DD>` | restrict to documents modified on or after this date |
 | `--source <native\|ocr\|transcript>` | restrict to pages whose text has this origin |
+| `--names N` | also return up to N files found by their name, that Fouine does not read (`files` in the JSON) |
 | `--json` | JSON output, for programs (compact when not printed to a terminal) |
 | `--snippet-words N` | words in each snippet, 8 to 64 (24 by default) |
 | `--raw-fts` | bypass the query parser: the string goes to FTS5 as it is, with no morphology and no ranking bonus |
 | `--fuzzy <off\|auto\|on>` | fuzzy search (`auto` by default) |
 | `--fuzzy-scope <ocr\|all>` | scope of fuzzy search (`ocr` by default) |
-| `--mark <guillemets\|brackets\|asterisks\|none>` | what surrounds the matched words in a snippet (`guillemets` by default) |
+| `--mark <guillemets\|brackets\|asterisks\|none>` | what surrounds the matched words in a snippet (`guillemets` by default; in a terminal, the highlight alone unless you ask for marks) |
 | `--no-proximity` | disarm the three ranking bonuses: exact phrase, nearby words, file name (calibration) |
 | `--no-morphology` | search the words as typed, without singular and plural (calibration) |
 | `--no-diversity` | do not demote the fourth and later pages of the same document (calibration) |
@@ -719,8 +766,8 @@ once, and nothing is repeated. `--json` is meant for programs; it is compact
 The query syntax is described in [searching](search.md). The `dossier:`, `ext:`,
 `pres:`, `nom:`, `texte:` and `chemin:` prefixes belong to the query language:
 they are typed as they are, not translated, and `folder:`, `near:`, `name:`,
-`body:` and `path:` are their English aliases. A script that writes them keeps
-working whatever language the Mac is in.
+`body:` and `path:` are their English names. Both spellings are part of the
+language, whatever language the system is in.
 
 | Filter | What it does |
 |---|---|
@@ -748,8 +795,8 @@ that works:
 
 ```
 $ fouine search -type:pdf reactor
-Error: Unknown option '-type:pdf'
-Usage: fouine search <query> …
+error: unexpected argument '-t' found
+…
 fouine: hint — a query that starts with “-” is read as an option; put it after “--” (options before it): fouine search -- '-type:pdf reactor'
 ```
 
@@ -774,23 +821,16 @@ typed text.
 
 **`--facet doc_year` is the year the document carries, and it comes first
 because it is the one people want.** `--facet modified_year` counts the years of
-the file's last modification, so a book from 2003 copied onto the Mac in 2024
-falls under 2024: on one test query, 193 of 409 pages fell under 2026 for that
-reason alone. For compatibility with existing scripts, `--facet year` is still
-accepted, but the key returned in `--json` is always `modified_year`. `doc_year`
-counts the date read from the document's own metadata: PDF `CreationDate`, EPUB
-`dc:date`, office `dcterms:created`, EXIF `DateTimeOriginal`, an email's `Date:`
-header. Documents that have none come out under the empty key. On a real index
-the difference is 5 values for `modified_year` against 31 for `doc_year`, at the
-same cost.
+the file's last modification, so a book from 2003 copied onto the disk in 2024
+falls under 2024. `doc_year` counts the date read from the document's own
+metadata: PDF `CreationDate`, EPUB `dc:date`, office `dcterms:created`, EXIF
+`DateTimeOriginal`, an email's `Date:` header. Documents that have none are left
+out of the line.
 
 ```
-$ fouine search 'energy' --facet doc_year
-facet doc_year:
-  2013  3490
-  2011  2803
-        2085
-  2016  2008
+$ fouine search 'energy' --facet doc_year --limit 1 | tail -2
+facet doc_year: 2013 3490 · 2011 2803 · 2016 2008
+more: --offset 1
 ```
 
 The date written in the file name ("… crystallography (2003).pdf") is not read.
@@ -810,18 +850,15 @@ missing argument.
 
 ```
 $ fouine search 'type:pdf nitrogen' ; echo $?
-Error: “type:” is not a filter — filters are dossier:/folder:, ext:, pres:/near:, nom:/name:, texte:/body:
-Usage: fouine search [<options>] <query>
-64
+error: “type:” is not a filter — filters are dossier:/folder:, ext:, pres:/near:, nom:/name:, texte:/body:, chemin:/path:
 
-$ fouine search 'polymer OR catalysis' ; echo $?
-Error: “OR” is a search operator, not a word: Fouine combines words with AND by
-default; to exclude a word, write -word (put it in quotes to search for the word
-itself)
+Usage: fouine search [OPTIONS] <QUERY>
+
+For more information, try '--help'.
 64
 
 $ fouine search 'folder:Cour enthalpy' ; echo $?
-fouine: unknown folder “Cour” — yours are: Books, M2SU
+fouine: unknown folder “Cour” — yours are: Cours, Livres
 64
 ```
 
@@ -838,7 +875,8 @@ fouine: unknown language “xx” — languages in this index: en, fr, und
 64
 ```
 
-`--mark` chooses what surrounds the matched words in a snippet: `«…»` by default,
+`--mark` chooses what surrounds the matched words in a snippet: `«…»` by default
+(in a terminal the words are highlighted, and marked only on request),
 `[ … ]`, `** … **` or nothing. Pick another one when the documents themselves
 use `«…»`: a French corpus quotes that way, and the highlight then cannot be told
 apart from a quotation. The four values are those of the assistant server's
@@ -885,19 +923,19 @@ Known limitation: a glossary (short entries, cross-references, trailing page
 numbers) passes for a contents page.
 
 Documents found by their file name come out on their own line. `fouine search
-IP2022` would otherwise return seven unrelated pages while three files are
-called `IP2022__Analysis_JB_DELIVERABLE_…`. They are documents rather than pages,
-so they change neither `total_pages`, nor `total_docs`, nor the order of the
-results. There are five at most, only when a word of the query has at least
+RAPPORT2024` would otherwise return seven unrelated pages while three files are
+called `RAPPORT2024__Analyse_BP_LIVRABLE_…`. They are documents rather than
+pages, so they change neither `total_pages`, nor `total_docs`, nor the order of
+the results. There are five at most, only when a word of the query has at least
 three characters, and the `folder:`, `ext:` and `--in` filters apply to them.
 
 ```
-$ fouine search IP2022 --limit 5
-7 pages in 7 documents (173 ms)
+$ fouine search RAPPORT2024 --limit 5
+7 pages in 7 documents (12 ms)
 file names that match:
-[412] /Users/mathis/Work/IP2022__Analysis_JB_DELIVERABLE.raw.md (3 p.)
-[413] /Users/mathis/Work/IP2022__Analysis_JB_DELIVERABLE.md (3 p.)
-[414] /Users/mathis/Work/IP2022__Analysis_JB_DELIVERABLE.pdf (12 p.)
+[412] /home/basedpolymer/Projets/RAPPORT2024__Analyse_BP_LIVRABLE.brut.md (3 p.)
+[413] /home/basedpolymer/Projets/RAPPORT2024__Analyse_BP_LIVRABLE.md (3 p.)
+[414] /home/basedpolymer/Projets/RAPPORT2024__Analyse_BP_LIVRABLE.pdf (12 p.)
 pages:
 …
 ```
@@ -907,20 +945,21 @@ returns, with `next_offset` instead of a cursor and `elapsed_ms`. An absent
 field has its ordinary value:
 
 ```json
-{"total_pages": 196, "total_docs": 52, "elapsed_ms": 78.27,
+{"total_pages": 196, "total_docs": 52, "elapsed_ms": 17.27,
  "hits": [{"doc_id": 851, "page": 28, "relevance_pct": 100, "snippet": "…"},
           {"doc_id": 782, "page": 390, "relevance_pct": 95, "snippet": "…",
            "source": "ocr"}],
- "documents": {"851": {"path": "/Users/…/UE de spécialisation de M2.pdf", "pages": 324},
-               "782": {"path": "/Users/…/Chimie tout-en-un PC-PC (2019).pdf", "pages": 1053}},
+ "documents": {"851": {"path": "/home/basedpolymer/Documents/Cours/Électrochimie — notes de cours.pdf", "pages": 324},
+               "782": {"path": "/home/basedpolymer/Livres/Chimie/Traité de chimie générale.pdf", "pages": 1053}},
  "next_offset": 2}
 ```
 
 - Each hit carries `doc_id`, `page`, `snippet` and `relevance_pct`, and, only
-  when they apply, `slide`, `embedded_image`, `time_seconds`, `source` (`ocr` or
-  `transcript`), `fuzzy_distance` and `why`.
+  when they apply, `page_label`, `chapter`, `slide`, `embedded_image`,
+  `time_seconds`, `source` (`ocr` or `transcript`), `fuzzy_distance` and `why`.
 - `documents` gives each document once, keyed by `doc_id`: its absolute `path`
-  and its number of `pages`. When its volume is not mounted, `path` is the path
+  and its number of `pages`, and `copies` (the documents with the same text,
+  whose pages are not repeated). When its volume is not mounted, `path` is the path
   inside the volume and `unmounted: true` says so.
 - At the top level, only when they apply: `note` (advice, notes separated by
   "·"), `quorum`, `fuzzy_fallback`, `fuzzy_expanded`, `name_matches` (the ids of
@@ -976,10 +1015,10 @@ creates a missing index (it refuses with 3) and never takes the write lock, so i
 works during an indexing pass.
 
 ```
-$ fouine list --folder Books --order pages --limit 3
-[1290] /Users/mathis/Books/Chemistry/Advanced Inorganic Chemistry 6e - Cotton.pdf · 1376 p. · modified 2024-11-03
-[1301] /Users/mathis/Books/Physics/Landau — Mechanics.pdf · 224 p. · modified 2025-02-14 · dated 1976-01-01
-[1488] /Users/mathis/Books/Notes/notes.txt · 3 p. · modified 2026-09-01 · pending
+$ fouine list --folder Livres --order pages --limit 3
+[1290] /home/basedpolymer/Livres/Chimie/Traité de chimie minérale.pdf · 1376 p. · modified 2024-11-03
+[1301] /home/basedpolymer/Livres/Physique/Cours de mécanique.pdf · 224 p. · modified 2025-02-14 · dated 1976-01-01
+[1488] /home/basedpolymer/Livres/Notes/notes.txt · 3 p. · modified 2026-09-01 · pending
 3 of 1527 documents — more: --offset 3
 ```
 
@@ -1031,13 +1070,11 @@ header then says `picture 117 in the file`, `printed "xi"` or `at 10:02`.
 agree, for anything but a PDF, and for a book whose number appears only in the
 running head (no `/PageLabels` in the file), so the rank is never passed off as
 a printed number. It is stored when the PDF is read, so `fouine search` carries
-it too; for a PDF indexed by the macOS version, which did not store it, `fouine
-read` opens the file to get it, and gives the rank alone when the file is not
-there.
+it too, and `fouine read` never opens the file.
 
 ```
 $ fouine read 1259 12
-[1259] part 3.pptx · p.12/202 · slide 12
+[1259] catalyse — partie 3.pptx · p.12/202 · slide 12
 Heterogeneous catalysis: the reaction takes place at the surface…
 (3180 characters left: --offset 4000)
 ```
@@ -1057,12 +1094,12 @@ the files (`id_rsa`, `.pem`, `.kdbx`, a `.key` that is not a Keynote presentatio
 folders of keys, passwords and browser profiles hold.
 
 ```json
-{"files": [{"path": "/home/…/Facture_EDF 2025.pdf", "name": "Facture_EDF 2025.pdf", "folder": "/home/…",
+{"files": [{"path": "/home/basedpolymer/Papiers/Facture_gaz 2025.pdf", "name": "Facture_gaz 2025.pdf", "folder": "/home/basedpolymer/Papiers",
             "is_dir": false, "size": 81234, "modified": "2025-03-02"}],
  "entries": 705000, "age_seconds": 120, "elapsed_ms": 2.4}
 ```
 
-This shape is a contract, like that of `search`. `approximate: true` is present only when it
+`approximate: true` is present only when it
 applies. `--limit` goes from 1 to 1000 (20 by default).
 
 The list is a file next to the index (`fouine.names`, mode 0600). `fouined` keeps it up to date;
@@ -1115,8 +1152,8 @@ first are marked with a `★`.
 
 It also gives:
 
-- the state of the background agent: what `fouined` answers when it runs,
-  otherwise what an agent left in the index (one from the Mac, for instance):
+- the state of the background service: what `fouined` answers when it runs,
+  otherwise what it last left in the index:
   phase (`idle`, `walking the folders`, `extracting text`, `text recognition
   (OCR)`, `waiting`, `stopped`), current document or waiting condition,
   progress, pid, and how long the status has not changed. A status whose
@@ -1128,21 +1165,25 @@ It also gives:
 - the effective settings and where they come from (see `fouine config`).
 
 ```
-$ fouine status
+$ fouine status | cat
 documents   total 1 · extracted 1 · failed 0 · skipped 0 · waiting 0 · language unknown 0
 pages       indexed 1 · native 1 · ocr 0 · transcript 0
 OCR pages   doubtful 0 (0 < conf < 0.6) · no recognised line 0
 OCR queue   0 page(s)
-database    274992 bytes (275 kB · 5.0 KiB/page) — /home/…/fouine.db
+database    274992 bytes (275 kB · 5.0 KiB/page) — /home/basedpolymer/.local/share/fouine/fouine.db
 agent       no report published yet — run `fouine doctor` to check background agent status
 names       705000 · listed on 2026-12-18
 roots:
-  [1] Corpus  /Users/…/corpus
+  [1] Cours  /home/basedpolymer/Documents/Cours
         enabled=true mounted=true readable=true
 effective settings (`fouine config list` for the details):
   ocr.languages                fr-FR,en-US  [default]
   …
 ```
+
+In a terminal a first line gives the state in one sign: `~~(__-> z z  the index
+is up to date`, `~~(__°>  8 page(s) in the OCR queue`, or `~~/\_°>` with the
+gauge while `fouined` is working.
 
 In JSON, the agent and the settings are the keys `agent` and `settings`; every
 other key is unchanged, and the `phase` key carries the stable identifier
@@ -1169,8 +1210,7 @@ one constructor. It is a probe: `status` never takes the lock.
 
 #### The `database` line, and the disk it lives on
 
-The `database` line gives the size of the index, in bytes and in decimal units
-as the Finder counts them, and what one page costs on THIS index (about
+The `database` line gives the size of the index, in bytes and in decimal units, and what one page costs on THIS index (about
 5 KiB on a collection of books, 8 KiB on a collection of letters). There is no
 size limit: an index grows with what you give it.
 
@@ -1179,7 +1219,7 @@ index has less than 5 GB free, a `disk` line follows, with the same thresholds
 as the app:
 
 ```
-database    2833777480 bytes (2.83 GB · 5.8 KiB/page) — /Users/…/fouine.db
+database    2833777480 bytes (2.83 GB · 5.8 KiB/page) — /home/basedpolymer/.local/share/fouine/fouine.db
 disk        3.2 GB left on the index's disk; the index uses 2.83 GB
 ```
 
@@ -1192,7 +1232,7 @@ not answer):
 
 | key | value |
 |---|---|
-| `free_bytes` | free space on the index's disk, as the Finder counts it |
+| `free_bytes` | free space on the index's disk |
 | `level` | `ok` (5 GB or more), `low` (under 5 GB), `tight` (under 1 GB) |
 
 #### `--unreadable`: which documents were not read
@@ -1205,7 +1245,7 @@ most, then "… and N more".
 $ fouine status --unreadable
 …
 documents not read (3):
-  Books/damaged-scan.pdf · pdf · PDF is encrypted (password protected)
+  Livres/scan-abîmé.pdf · pdf · PDF is encrypted (password protected)
   Notes/notes.xyz · xyz · skipped (no extractor for this format)
   … and 1 more (`fouine status --unreadable --json` lists them all)
 ```
@@ -1284,7 +1324,7 @@ index`. Without `--deep`, `doctor` takes no lock at all.
 ```
 $ fouine doctor
 context tested : CLI — reads with the permissions of the user who runs it, like fouined
-database       : /home/…/.local/share/fouine/fouine.db (200808 bytes)
+database       : /home/basedpolymer/.local/share/fouine/fouine.db (200808 bytes)
 write lock     : free
 OCR queue      : 0 page(s)
 PDF reader     : available
@@ -1295,8 +1335,8 @@ scans          : available
 speech         : no model installed (see `fouine models`)
 background agent : not installed — `fouine daemon install` keeps the index up to date on its own
 
-root [1] Corpus
-  path    /home/…/corpus
+root [1] Cours
+  path    /home/basedpolymer/Documents/Cours
   volume  75f6e680-… — mounted
   effective read of a file: OK
 ```
@@ -1349,9 +1389,9 @@ Hot online backup through the SQLite backup API.
   "fts_integrity" }`, and `notebook` when there is one.
 
 ```
-$ fouine backup /Volumes/Backup/fouine-backup.db
+$ fouine backup /run/media/basedpolymer/Sauvegarde/fouine.db
 backup completed successfully:
-  destination   : /Volumes/Backup/fouine-backup.db
+  destination   : /run/media/basedpolymer/Sauvegarde/fouine.db
   size          : 1845493760 bytes (1760.00 MB)
   duration      : 2341.2 ms
   quick_check   : ok
@@ -1365,13 +1405,17 @@ under the role `cli`, with the same message and the same exit code 3 as `fouine
 index` when another process is writing.
 
 The operations, in order: optimise the two FTS5 tables, `PRAGMA optimize`, then
-`PRAGMA wal_checkpoint(TRUNCATE)`. An index of schema v10 (an earlier Linux
-build, or the macOS version) is first brought to v11 without reading a document
-again: about a minute on a large index, under the write lock. Until then the
-reading commands refuse it and say so. With `--vacuum`, a second checkpoint runs
+`PRAGMA wal_checkpoint(TRUNCATE)`. With `--vacuum`, a second checkpoint runs
 after the compaction, before the size is measured. Measured right after the
 `VACUUM`, the sum of the three files would count the rewritten database twice,
 and the command would report a growth instead of the space reclaimed.
+
+**There is no migration.** An index written under another schema (by an older
+build) is refused by every reading command, which says so. The first command
+that writes (`index`, `root add`, `config set`, `maintain`, or `fouined`) empties
+it, keeps the folders, the volumes and the settings, and warns; the next pass
+reads every document again. An index written by a NEWER build is refused by
+everything and left alone: update `fouine`.
 
 - `--repair` rebuilds the table of document names from the documents (a few
   thousand rows, instantaneous), and clears the recognition failure mark of
@@ -1437,8 +1481,7 @@ licence and each notice text once, and the native code built outside Cargo
 `Cargo.lock` after a dependency changes; a test fails until it does.
 
 This command does not open the database, so it works even when the index is
-locked or absent. `fouine --version` is unchanged: it prints the number alone,
-and scripts read it.
+locked or absent.
 
 ---
 
@@ -1446,7 +1489,7 @@ and scripts read it.
 
 ### `fouine mcp --stdio [--db <path>] [--folders <labels>...] [--links]`
 
-Serves the index to an MCP client (Claude Code, Claude Desktop), speaking
+Serves the index to an MCP client (Claude Code, Cursor, Codex…), speaking
 JSON-RPC on standard input and output. The server is read-only: it cannot write
 to the index, start an indexing pass or return the original files.
 
@@ -1464,12 +1507,12 @@ and why a document is not) and `fouine_status` (health and coverage). Each
 answers with a text form for the model and short JSON for programs.
 
 `--links` gives each document its `fouine://` address, for a client that shows
-links as clickable (Claude Desktop). Without it, no answer carries a link: in a
+links as clickable. Without it, no answer carries a link: in a
 client that shows plain text, an address costs about 150 characters per
 document for nothing.
 
 `--folders` restricts the server to some of the indexed roots, by label,
-separated by commas (`--folders Livres,M2SU`); the option can be repeated.
+separated by commas (`--folders Livres,Cours`); the option can be repeated.
 What is outside that list does not exist for this server: it is absent from
 `fouine_status.roots`, from every search, and from `fouine_read_page` even by
 `doc_id`, since an out-of-scope document gets exactly the refusal an unknown one
@@ -1483,7 +1526,7 @@ anything:
 
 ```
 $ fouine mcp --stdio --folders Livre
-Error: unknown folder “Livre” — folders in this index: Livres, M2SU, Personnel
+fouine: unknown folder “Livre” — folders in this index: Cours, Livres, Projets
 ```
 
 `--folders` decides what an assistant may read; the exclusion rules (`fouine
@@ -1492,50 +1535,37 @@ root list`, above). A folder that must never be searched, quoted or counted
 belongs in the second.
 
 ```sh
-claude mcp add --scope user fouine -- /usr/local/bin/fouine mcp --stdio
+claude mcp add --scope user fouine -- ~/.local/bin/fouine mcp --stdio
 ```
 
-Everything else (installation in both clients, one example call and answer per
+Everything else (installation client by client, one example call and answer per
 tool, measurements and troubleshooting) is in [the assistant server](mcp.md).
 
 ### `fouine mcp install [--client all|claude-desktop|claude-code|cursor|codex|antigravity] [--folders <labels>...] [--dry-run] [--print] [--json]`
 
-Configures the local clients to use Fouine as an MCP server. It registers
-`/usr/local/bin/fouine` when that exists and resolves to the current binary (the
-symlink survives app updates), and otherwise the direct path of the current
-executable. No administrator password is needed. When `fouine` is not on the
-`PATH` (the command line tool has not been installed from Settings ▸ Advanced),
-the command line is inside the application:
+Configures the local clients to use Fouine as an MCP server. It registers the
+`fouine` found on the `PATH` when it is this same program (the configuration
+then survives updates), and the path of the program itself otherwise.
 
-```sh
-/Applications/Fouine.app/Contents/Helpers/fouine mcp install
-```
-
-- Claude Desktop: updates
-  `~/Library/Application Support/Claude/claude_desktop_config.json`, putting the
-  `fouine` server into `mcpServers` while keeping the other servers and settings,
-  with `--links`, since Claude Desktop shows links as clickable. It backs the
-  file up as `claude_desktop_config.json.fouine-bak` and writes atomically.
-  Skipped when the `Claude` folder does not exist.
 - Claude Code: if the `claude` command is on the `PATH`, it runs `claude mcp add
-  --scope user fouine -- <path> mcp --stdio` (or reports that it is already
-  configured). Otherwise it prints the manual command to copy.
-- Cursor: configures `~/.cursor/mcp.json` in the same `mcpServers` shape, only if
-  `~/.cursor` exists.
-- Codex: adds a `[mcp_servers.fouine]` table to `~/.codex/config.toml` (`command`
-  and `args`), replacing the table if it is already there and leaving every other
-  line, sub-tables of `fouine` included, untouched; only if `~/.codex` exists. An
+  --scope user fouine -- <path> mcp --stdio`; an entry that points elsewhere, or
+  serves other folders, is replaced. Otherwise it prints the command to copy.
+- Cursor: configures `~/.cursor/mcp.json` (`mcpServers`), only if `~/.cursor`
+  exists.
+- Codex: adds a `[mcp_servers.fouine]` table to `$CODEX_HOME/config.toml`
+  (`~/.codex` by default), replacing the table if it is already there and
+  leaving every other line, sub-tables of `fouine` included, untouched. An
   `mcp_servers` written as an inline table is refused with a message, since TOML
   cannot extend it.
-- Antigravity: configures `~/.gemini/config/mcp_config.json` (shared by
-  Antigravity 2.0, the IDE and the CLI), or `~/.gemini/antigravity/mcp_config.json`
-  when only that older folder exists, in the same `mcpServers` shape.
+- Antigravity: configures `~/.gemini/config/mcp_config.json`, or
+  `~/.gemini/antigravity/mcp_config.json` when only that folder exists.
+- Claude Desktop has no official Linux version: it is looked for in
+  `~/.config/Claude`, and usually skipped. When it is there, its
+  `claude_desktop_config.json` gets the entry with `--links`, after a backup as
+  `.fouine-bak`.
 
-On Linux the paths change: the `fouine` found on the `PATH` is registered when it
-is the current program; Codex is read in `$CODEX_HOME`; Claude Desktop, which has
-no official Linux version, is looked for in `~/.config/Claude` and usually
-skipped; a Claude Code entry pointing elsewhere is replaced. See [the assistant
-server](mcp.md#on-linux).
+A configuration file is written atomically, keeps its rights, and a symbolic
+link is followed. See [the assistant server](mcp.md#installing).
 
 A client that is not installed is reported as `skipped` ("Codex is not
 installed"); an entry already written keeps its other keys (an `env` block,
@@ -1555,21 +1585,29 @@ entry Fouine would write:
 
 ```
 $ fouine mcp install --dry-run
-would write: /Users/you/Library/Application Support/Claude/claude_desktop_config.json
+binary: /home/basedpolymer/.local/bin/fouine (on your PATH, survives updates)
+claude-desktop: skipped (Claude Desktop is not installed)
+claude-code: would run: claude mcp add --scope user fouine -- /home/basedpolymer/.local/bin/fouine mcp --stdio
+cursor: would write: /home/basedpolymer/.cursor/mcp.json
 {
-  "mcpServers" : {
-    "fouine" : {
-      "args" : [ "mcp", "--stdio", "--links" ],
-      "command" : "/usr/local/bin/fouine"
+  "mcpServers": {
+    "fouine": {
+      "command": "/home/basedpolymer/.local/bin/fouine",
+      "args": [
+        "mcp",
+        "--stdio"
+      ]
     }
   }
 }
+codex: skipped (Codex is not installed)
+antigravity: skipped (Antigravity is not installed)
 ```
 
 `--folders` writes the scope into each client's arguments (`"args": [ "mcp",
-"--stdio", "--folders", "Livres,M2SU" ]`), the only way it survives the client
+"--stdio", "--folders", "Livres,Cours" ]`), the only way it survives the client
 restarting the server on its own. Running `install` again without `--folders`
-keeps the scope already written, so that an app update or a new binary path
+keeps the scope already written, so that an update or a new binary path
 cannot widen a server the user had restricted.
 
 The merged configuration file is never printed: `mcpServers` is where other MCP
@@ -1591,21 +1629,18 @@ Shows where Fouine is plugged in, client by client, and changes nothing:
 
 ```
 $ fouine mcp status
-claude-desktop: not in claude_desktop_config.json
-claude-desktop-extension: installed · version 1.2.0
-claude-code: configured · Scope: User config (available in all your projects) · Command: /usr/local/bin/fouine · Args: mcp --stdio
+claude-desktop: not installed
+claude-desktop-extension: not installed
+claude-code: configured · Scope: User config (available in all your projects) · Command: /home/basedpolymer/.local/bin/fouine · Args: mcp --stdio
 cursor: not installed
 codex: not installed
-antigravity: configured (/usr/local/bin/fouine mcp --stdio)
+antigravity: configured (/home/basedpolymer/.local/bin/fouine mcp --stdio)
 ```
 
 A client update or a reset of its settings can remove the entry without a word;
-this is the command that tells. The `.mcpb` extension of Claude Desktop is a
-line of its own, because it serves Claude Desktop only: Claude Code, even in a
-terminal on the same Mac, needs its own entry (`fouine mcp install --client
-claude-code`). `--json` returns an array of `{client, state, command, detail}`
-objects, with the states `configured`, `not_configured`, `not_installed` and
-`unreadable`.
+this is the command that tells. `--json` returns an array of `{client, state,
+command, detail}` objects, with the states `configured`, `not_configured`,
+`not_installed` and `unreadable`.
 
 ---
 
@@ -1616,7 +1651,7 @@ objects, with the states `configured`, `not_configured`, `not_installed` and
 | 0 | success |
 | 1 | generic error |
 | 2 | volume not mounted |
-| 3 | database failure, including locked by another process, index missing (a read command refuses rather than creating one), `FOUINE_DB` pointing at a folder, and a copy of the `.db` alone |
+| 3 | database failure, including locked by another process, index missing (a read command refuses rather than creating one), `FOUINE_DB` pointing at a folder, and an index of another schema |
 | 4 | budget exhausted: the queue is consistent, run again to resume |
 | 5 | folder unreadable, missing, or no folder registered at all |
 | 64 | usage error: missing argument, folder refused by policy, query refused by the parser, unknown setting key, filter value the index contradicts (`--lang`, `--in`, `--only`, `roots.pinned`, `ocr.languages`), exclusion rule refused or not kept (`root ignore add`, `root ignore remove`) |
@@ -1629,14 +1664,18 @@ objects, with the states `configured`, `not_configured`, `not_installed` and
 |---|---|
 | `FOUINE_DB` | full path of the `.db` file to open. The lock is named after the database: `fouine.db` → `fouine.lock`, `copy.db` → `copy.lock` |
 | `FOUINE_MCP_LOG` | verbosity of the assistant server on stderr: `quiet`, `info` (default), `debug` |
-| `FOUINE_OCR_TIMEOUT` | guard on one Vision page, in seconds (120) |
-| `FOUINE_RENDER_TIMEOUT` | guard on rendering one page, in seconds (120) |
-| `FOUINE_PDF_TIMEOUT` | guard on extracting a PDF, in seconds (default: proportional to the page count) |
-| `FOUINE_DJVUSED` | path of a `djvused` installed outside the three standard directories |
-| `FOUINE_FFMPEG` | path of an `ffmpeg` installed outside the three standard directories |
-| `FOUINE_DISABLE_THERMAL_GOVERNOR` | benches and CI only: stop suspending recognition when `pmset` reports thermal throttling. Never in normal use |
-| `FOUINE_AGENT_LOG` | path of the agent's log |
-| `FOUINE_AGENT_GRACE_SECONDS` | grace period when the agent stops (15) |
+| `FOUINE_OCR_TIMEOUT`, `FOUINE_SPEECH_TIMEOUT` | seconds granted to one scanned page, to one piece of a recording |
+| `FOUINE_READ_TIMEOUT`, `FOUINE_PDF_TIMEOUT`, `FOUINE_RENDER_TIMEOUT` | guard on reading one document, one PDF, on drawing one page, in seconds (default: two minutes plus two seconds per MiB, thirty minutes at most) |
+| `FOUINE_PDFIUM` | path of `libpdfium.so`, when it is not beside the program |
+| `FOUINE_FFMPEG`, `FOUINE_FFPROBE`, `FOUINE_BSDTAR`, `FOUINE_DDJVU` | path of a tool installed outside `/usr/bin`, `/usr/local/bin` and `/bin` |
+| `FOUINE_MODELS` | folder of the recognition models (otherwise `models`, next to the index) |
+| `FOUINE_ENGINES` | folder of `fouine-ocr` and `fouine-speech` |
+| `FOUINE_GPU=0` | do not use the graphics card |
+| `FOUINE_AGENT_LOG` | path of the log of `fouined` |
+| `FOUINE_AGENT_GRACE_SECONDS` | grace period when `fouined` stops (1 to 19) |
+| `FOUINE_DISABLE_THERMAL_GOVERNOR` | benches only: do not slow recognition down when the machine is hot |
+| `NO_COLOR` | no colour and no sign, even in a terminal |
+| `COLORFGBG`, `COLORTERM` | what the terminal says of its background and of its colours ([in a terminal](#in-a-terminal)) |
 
 Every variable listed in the settings table above overrides a `fouine config`
 key: it takes precedence over the database, and `fouine config list` marks it
@@ -1647,12 +1686,9 @@ real one. Two points can cost you time:
 
 - the write lock is named after the database, next to it (`copy.db` →
   `copy.lock`), so two copies in one folder do not block each other;
-- **a copy of the `.db` alone does not open for reading.** A Fouine database is
-  in `journal_mode = wal`; without its `-wal` beside it, no read command opens it
-  (exit 3). That is what happens after a `cp`, a Time Machine restore, or a
-  transfer to another Mac. The message gives the fix: `FOUINE_DB=<copy> fouine
-  maintain` once (a command allowed to write), or make copies with `fouine backup
-  <destination>`, which produces a copy that needs no companion files.
+- a copy of the `.db` alone, without its `-wal` and `-shm`, is read as it is and
+  nothing is created beside it; `fouine backup <destination>` is still the way
+  to copy an index that is being written.
 
 ---
 
@@ -1661,14 +1697,14 @@ real one. Two points can cost you time:
 ```sh
 # Add a folder, with a label that becomes a facet
 fouine root add ~/Documents/Thesis --label Thesis
-fouine root add /Volumes/Archives/Scans --label Archives
+fouine root add /run/media/basedpolymer/Archives/Scans --label Archives
 
 # See what is registered, and whether it can be read
 fouine root list
 fouine doctor              # “effective read of a file: OK” for each folder
 
-# First indexing pass, under caffeinate so the Mac stays awake
-caffeinate -i fouine index
+# First indexing pass, without letting the computer fall asleep
+systemd-inhibit --what=sleep fouine index
 
 # Resume extraction in half-hour slices
 fouine extract --jobs 4 --budget-minutes 30
@@ -1698,9 +1734,9 @@ fouine search 'NEAR(nitrogen reduction, 3)' --raw-fts   # raw FTS5 syntax
 Browsing, without searching:
 
 ```sh
-fouine list                                             # the 50 most recently modified
-fouine list --folder Books --order pages                # the longest of one folder
-fouine list --path-contains IP2022                      # by a piece of the name
+fouine list                                             # the 20 most recently modified
+fouine list --folder Livres --order pages               # the longest of one folder
+fouine list --path-contains RAPPORT2024                 # by a piece of the name
 fouine list --state failed --state skipped              # what could not be read
 fouine list --limit 200 --offset 200 --json             # the second slice, for a script
 ```
@@ -1709,7 +1745,7 @@ Recognition:
 
 ```sh
 # Full pass, one folder first, two hours maximum
-caffeinate -i fouine ocr --prio-folder Thesis --budget-minutes 120
+systemd-inhibit --what=sleep fouine ocr --prio-folder Thesis --budget-minutes 120
 
 # One fixture, to check
 fouine ocr --only ~/Documents/Thesis/Scan.pdf

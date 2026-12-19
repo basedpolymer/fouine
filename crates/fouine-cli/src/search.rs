@@ -3,7 +3,8 @@ use crate::{names, open_reader, out, say, usage};
 use clap::{Args, ValueEnum};
 pub use fouine_core::query::entry::state_word;
 use fouine_core::query::entry::DocumentEntry;
-use fouine_core::query::{AGENT_SNIPPET_WORDS, UNDETERMINED_LANGUAGE, dates, digest::DigestOptions, explain, folders};
+use crate::signe::Signe;
+use fouine_core::query::{AGENT_SNIPPET_WORDS, UNDETERMINED_LANGUAGE, dates, digest::{Digest, DigestOptions}, explain, folders};
 use fouine_core::{DocState, DocumentFilter, DocumentOrder, FacetKey, FuzzyMode, FuzzyScope, PageSource, QueryError,
     Result, SearchQuery, Store, parse, schema, volumes::Mounts};
 use serde_json::{Value, json};
@@ -29,7 +30,7 @@ A query that starts with “-” goes after “--”: fouine search --json -- '-
 #[derive(Clone, Copy, PartialEq, ValueEnum)] enum Mark { Guillemets, Brackets, Asterisks, None }
 #[derive(Clone, Copy, ValueEnum)]
 #[value(rename_all = "snake_case")]
-enum Facet { DocYear, #[value(alias = "year")] ModifiedYear, Folder, Ext, Source, Lang }
+enum Facet { DocYear, ModifiedYear, Folder, Ext, Source, Lang }
 
 #[derive(Args)]
 #[command(after_help = SYNTAX)]
@@ -61,8 +62,8 @@ pub struct SearchArgs {
     #[arg(long, default_value = "auto")] fuzzy: Fuzzy,
     /// Where typos are tolerated
     #[arg(long, default_value = "ocr")] fuzzy_scope: Scope,
-    /// What surrounds the matched words
-    #[arg(long, default_value = "guillemets")] mark: Mark,
+    /// What surrounds the matched words [default: guillemets; in a terminal, a highlight alone]
+    #[arg(long)] mark: Option<Mark>,
     /// Calibration: no bonus for phrases, nearby words and file names
     #[arg(long)] no_proximity: bool,
     /// Calibration: the words as typed, without singular and plural
@@ -81,17 +82,21 @@ fn since(s: &str) -> Result<f64, String> { dates::start_of_day(s).ok_or_else(|| 
 
 /// Marques d'un terminal : aucun document ne porte ces caractères d'usage privé, alors qu'un texte
 /// français est plein de guillemets.
-const LIVE: (&str, &str) = ("\u{E0F1}", "\u{E0F2}");
+const LIVE: (char, char) = ('\u{E0F1}', '\u{E0F2}');
+/// De même pour ce qui s'écrit atténué autour de l'extrait.
+const DIM: (char, char) = ('\u{E0F3}', '\u{E0F4}');
 
 pub fn search(a: SearchArgs) -> Result<()> {
     // Une requête refusée l'est avant d'ouvrir l'index.
     let mut q = if a.raw_fts { SearchQuery { fts: a.query.clone(), morphology: false, ..Default::default() } }
                 else { parse(&a.query).unwrap_or_else(|e| refuse(e)).into_query() };
     let store = open_reader()?;
+    store.one_shot();
     check_filters(&store, &mut q, &a)?;
-    let live = out::fancy() && !a.json;
-    let marks = match a.mark { Mark::Guillemets => ("«", "»"), Mark::Brackets => ("[", "]"), Mark::Asterisks => ("**", "**"), Mark::None => ("", "") };
-    let used = if live { LIVE } else { marks };
+    let ink = out::ink().filter(|_| !a.json);
+    let marks = match a.mark.unwrap_or(if ink.is_some() { Mark::None } else { Mark::Guillemets }) {
+        Mark::Guillemets => ("«", "»"), Mark::Brackets => ("[", "]"), Mark::Asterisks => ("**", "**"), Mark::None => ("", "") };
+    let used = if ink.is_some() { (LIVE.0.to_string(), LIVE.1.to_string()) } else { (marks.0.to_owned(), marks.1.to_owned()) };
     q = SearchQuery {
         limit: a.limit, offset: a.offset, in_doc_ids: a.documents, langs: a.lang, modified_after: a.since,
         sources: a.source.map(|s| match s { Origin::Native => PageSource::Native, Origin::Ocr => PageSource::Ocr,
@@ -100,7 +105,7 @@ pub fn search(a: SearchArgs) -> Result<()> {
         fuzzy_scope: match a.fuzzy_scope { Scope::Ocr => FuzzyScope::OcrOnly, Scope::All => FuzzyScope::All },
         ranking_boosts: !a.no_proximity, morphology: q.morphology && !a.no_morphology, typed_form_boost: !a.no_typed_form,
         diversify_documents: !a.no_diversity, quorum: !a.no_quorum, demote_table_of_contents: !a.no_demote_toc,
-        snippet_markers: (used.0.into(), used.1.into()), snippet_words: a.snippet_words as usize, ..q
+        snippet_markers: used, snippet_words: a.snippet_words as usize, ..q
     };
     let words = if a.raw_fts { vec![] } else { explain::words_of(&a.query) };
     let facet = a.facet.map(|f| match f { Facet::DocYear => FacetKey::DocYear, Facet::ModifiedYear => FacetKey::ModifiedYear,
@@ -113,20 +118,61 @@ pub fn search(a: SearchArgs) -> Result<()> {
         out::json(&v);
         return Ok(());
     }
-    let mut text = out::plain(&found.text());
-    if live {
-        for d in found.documents.iter().filter(|d| d.mounted) {
-            let (head, shown) = (format!("[{}] ", d.id), out::plain(&d.path));
-            text = text.replace(&format!("{head}{shown} ("), &format!("{head}\x1b[1m{}\x1b[0m (", out::link(d.path.as_ref(), &shown)));
-        }
-        text = text.replace(LIVE.0, &format!("\x1b[1;33m{}", marks.0)).replace(LIVE.1, &format!("{}\x1b[0m", marks.1));
+    match ink {
+        Some(ink) => say!("{}", live(&found, ink, marks)),
+        None => say!("{}", out::plain(&found.text())),
     }
-    say!("{text}");
     if let Some(files) = files.as_ref().and_then(Value::as_array).filter(|f| !f.is_empty()) {
         say!("files found by their name, elsewhere on this computer:");
         for f in files { say!("{}", names::line(f)); }
     }
     Ok(())
+}
+
+/// Dans un terminal : le signe et le bilan, puis les pages sous leur document, numéros dans
+/// l'accent, pages et pertinences en colonnes, mots trouvés au surligneur.
+fn live(d: &Digest, ink: &out::Ink, marks: (&str, &str)) -> String {
+    let r = &d.results;
+    let (pages, docs) = d.totals();
+    let names = r.name_matches.len();
+    let mut lines = vec![match (r.total_pages, names) {
+        (0, 0) => Signe::Rien.line(Some(ink), &format!("no page found, {:.0} ms", r.elapsed_ms)),
+        (0, n) => Signe::Trouve.line(Some(ink), &format!("no page, {n} file name{}, {:.0} ms", if n == 1 { "" } else { "s" }, r.elapsed_ms)),
+        _ => Signe::Trouve.line(Some(ink), &format!("{pages}, {docs}, {:.0} ms", r.elapsed_ms)),
+    }];
+    lines.extend(d.notes.iter().map(|n| format!("{} {n}", out::dim("note:"))));
+    let document = |doc: &fouine_core::query::digest::DigestDocument| {
+        let shown = out::plain(&doc.path);
+        let path = if doc.mounted { out::link(doc.path.as_ref(), &shown) } else { shown };
+        format!("{} \x1b[1m{path}\x1b[0m {}{}", out::number(doc.id), out::dim(&format!("({} p.)", doc.pages)), out::plain(&doc.remarks()))
+    };
+    let find = |id: i64| d.documents.iter().find(|doc| doc.id == id);
+    if names > 0 {
+        lines.push("file names that match:".into());
+        lines.extend(r.name_matches.iter().filter_map(|m| find(m.id)).map(document));
+        if !d.hits.is_empty() { lines.push("pages:".into()); }
+    }
+    // « p.123 100% », puis l'extrait, replié sous lui-même à la largeur du terminal.
+    let width = d.hits.iter().map(|h| h.hit.page.to_string().len()).max().unwrap_or(1) + 2;
+    let margin = 2 + width + 1 + 4 + 1;
+    let room = out::columns().map_or(usize::MAX, |c| c.saturating_sub(margin + 1).max(30));
+    for doc in d.documents.iter().filter(|doc| d.hits.iter().any(|h| h.hit.doc_id == doc.id)) {
+        lines.push(document(doc));
+        for h in d.hits.iter().filter(|h| h.hit.doc_id == doc.id) {
+            let mut text = h.about().map(|a| format!("{}({a}){} ", DIM.0, DIM.1)).unwrap_or_default();
+            text += &h.snippet().replace(LIVE.0, &format!("{}{}", LIVE.0, marks.0)).replace(LIVE.1, &format!("{}{}", marks.1, LIVE.1));
+            let tags = h.tags();
+            if !tags.is_empty() { text += &format!(" {}[{}]{}", DIM.0, tags.join(", "), DIM.1); }
+            let mut head = format!("  {:>width$} {} ", format!("p.{}", h.hit.page), out::dim(&format!("{:>3}%", h.relevance)));
+            for piece in out::wrap(&out::plain(&text), room, &[LIVE, DIM]) {
+                let piece = piece.replace(LIVE.0, &format!("\x1b[{}m", ink.mark)).replace(DIM.0, "\x1b[2m").replace([LIVE.1, DIM.1], "\x1b[0m");
+                lines.push(std::mem::replace(&mut head, " ".repeat(margin)) + &piece);
+            }
+        }
+    }
+    lines.extend(d.facet_line());
+    lines.extend(d.next_offset.map(|n| out::dim(&format!("more: --offset {n}"))));
+    lines.join("\n")
 }
 
 /// Une requête que l'analyseur refuse est une faute d'argument : dite comme les autres, avec l'usage.
@@ -135,7 +181,7 @@ fn refuse(e: QueryError) -> ! {
     let mut fouine = crate::Cli::command();
     fouine.build();
     let search = fouine.find_subcommand_mut("search").expect("la sous-commande search");
-    let _ = search.error(clap::error::ErrorKind::ValueValidation, e).print();
+    crate::signe::usage_error(&search.error(clap::error::ErrorKind::ValueValidation, e));
     std::process::exit(64)
 }
 
@@ -210,14 +256,15 @@ pub fn list(a: ListArgs) -> Result<()> {
         return Ok(());
     }
     for e in &entries { say!("{}", line(e)); }
-    say!("{} of {total} documents{}", entries.len(), next.map(|n| format!(" — more: --offset {n}")).unwrap_or_default());
+    let sign = if entries.is_empty() { Signe::Rien } else { Signe::Trouve };
+    say!("{}", sign.line(out::ink(), &format!("{} of {total} documents{}", entries.len(), next.map(|n| format!(" — more: --offset {n}")).unwrap_or_default())));
     Ok(())
 }
 
 /// La ligne de `fouine list` : le chemin cliquable dans un terminal, le reste débarrassé des contrôles.
 fn line(e: &DocumentEntry) -> String {
     let shown = e.absolute.as_ref().map_or_else(|| out::plain(&e.path), |p| out::link(p, &out::plain(&e.path)));
-    std::iter::once(format!("[{}] {shown}", e.id)).chain(e.details.iter().map(|d| out::plain(d))).collect::<Vec<_>>().join(" · ")
+    std::iter::once(format!("{} {shown}", out::number(e.id))).chain(e.details.iter().map(|d| out::plain(d))).collect::<Vec<_>>().join(" · ")
 }
 
 #[derive(Args)]
@@ -237,24 +284,10 @@ pub struct ReadArgs {
 
 pub fn read(a: ReadArgs) -> Result<()> {
     let store = open_reader()?;
-    let Some(doc) = store.doc_row(a.doc_id)? else {
+    if store.doc_row(a.doc_id)?.is_none() {
         return usage(format!("no document {} in this index — `fouine list` shows what is indexed", a.doc_id));
-    };
-    let mut page = store.read_page(a.doc_id, a.page, a.max_chars as usize, a.offset, a.context)?;
-    if doc.record.ext == "pdf" && store.doc_info(a.doc_id)? == Default::default() { read_printed_numbers(&mut page); }
+    }
+    let page = store.read_page(a.doc_id, a.page, a.max_chars as usize, a.offset, a.context)?;
     if a.json { out::json(&page.json()); } else { say!("{}", out::plain(&page.text())); }
     Ok(())
-}
-
-/// Un PDF lu par le Mac n'a pas ses numéros imprimés dans l'index (ni rien de ce que range la
-/// lecture Rust) : un lecteur les relit dans le fichier, comme le Swift à chaque lecture. Sans
-/// fichier ou sans réponse, la page garde son rang.
-fn read_printed_numbers(r: &mut fouine_core::PageReading) {
-    let Some(path) = r.path.clone() else { return };
-    let pages: Vec<&mut fouine_core::Page> = std::iter::once(&mut r.page).chain(r.context.iter_mut()).collect();
-    if pages.iter().any(|p| p.label.is_some()) { return }
-    let numbers: Vec<u32> = pages.iter().map(|p| p.number).collect();
-    let Ok(readers) = crate::index::this_program().and_then(|me| fouine_extract::WorkerPool::new(&me, 1, Default::default())) else { return };
-    let Ok(labels) = readers.page_labels(&path, &numbers, &|| false) else { return };
-    for p in pages { p.label = labels.iter().find(|l| l.0 == p.number).map(|l| l.1.clone()); }
 }

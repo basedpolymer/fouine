@@ -85,10 +85,11 @@ fn non_numeric_integer_is_refused_with_an_actionable_message() {
 }
 
 #[test]
-fn booleans_accept_the_french_and_the_usual_spellings() {
-    for raw in ["true", "1", "oui", "VRAI", "on"] { assert_eq!(s::AGENT_REQUIRE_AC.normalize(raw).unwrap(), "true", "{raw}"); }
-    for raw in ["false", "0", "non", "FAUX", "off"] { assert_eq!(s::AGENT_REQUIRE_AC.normalize(raw).unwrap(), "false", "{raw}"); }
-    assert!(s::AGENT_REQUIRE_AC.normalize("peut-être").is_err());
+fn booleans_accept_the_usual_spellings() {
+    for raw in ["true", "1", "YES", "on"] { assert_eq!(s::AGENT_REQUIRE_AC.normalize(raw).unwrap(), "true", "{raw}"); }
+    for raw in ["false", "0", "No", "off"] { assert_eq!(s::AGENT_REQUIRE_AC.normalize(raw).unwrap(), "false", "{raw}"); }
+    // Écart voulu : les mots français que le Swift gardait pour d'anciennes bases ne sont plus lus.
+    for raw in ["peut-être", "oui", "faux"] { assert!(s::AGENT_REQUIRE_AC.normalize(raw).is_err(), "{raw}"); }
 }
 
 #[test]

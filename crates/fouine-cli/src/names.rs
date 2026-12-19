@@ -43,7 +43,8 @@ pub fn names(a: NamesArgs) -> Result<()> {
     if a.json { out::json(&found); return Ok(()) }
     for f in found["files"].as_array().into_iter().flatten() { say!("{}", line(f)); }
     let n = found["files"].as_array().map_or(0, Vec::len);
-    say!("{n} of {} names ({:.0} ms)", found["entries"], found["elapsed_ms"].as_f64().unwrap_or(0.0));
+    let sign = if n == 0 { crate::signe::Signe::Rien } else { crate::signe::Signe::Trouve };
+    say!("{}", sign.line(out::ink(), &format!("{n} of {} names ({:.0} ms)", found["entries"], found["elapsed_ms"].as_f64().unwrap_or(0.0))));
     Ok(())
 }
 

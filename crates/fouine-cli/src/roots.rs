@@ -164,7 +164,7 @@ fn list(as_json: bool) -> Result<()> {
     }
     if reports.is_empty() { say!("no root registered"); }
     for (r, rules) in reports.iter().zip(&rules) {
-        say!("[{}] {}  {}", r.root.id, r.root.label, r.shown());
+        say!("{} {}  {}", out::number(r.root.id), r.root.label, r.shown());
         let sources: Vec<_> = [RuleSource::File, RuleSource::Settings].iter().filter(|s| rules.count(**s) > 0)
             .map(|s| format!("{} {}", s.name(), rules.count(*s))).collect();
         let sources = if sources.is_empty() { String::new() } else { format!("  ({})", sources.join(", ")) };
@@ -232,7 +232,7 @@ fn ignore_list(selector: &str, as_json: bool) -> Result<()> {
     let r = Rules::counted(&open_reader()?, selector)?;
     r.warn();
     if as_json { out::json(&r.json(None)); return Ok(()) }
-    say!("[{}] {}  {}", r.root.id, r.root.label, r.shown());
+    say!("{} {}  {}", out::number(r.root.id), r.root.label, r.shown());
     if r.all.is_empty() { say!("      no rule: Fouine skips nothing more than usual in this root"); }
     let width = r.all.entries.iter().map(|e| e.rule.chars().count()).max().unwrap_or(0);
     for e in &r.all.entries { say!("      {:width$}  {}", e.rule, e.source.name()); }

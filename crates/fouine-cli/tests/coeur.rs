@@ -163,7 +163,7 @@ fn reglages() {
     assert_eq!(b.ok(&["config", "get", "roots.pinned"]), "\n");
     assert_eq!(b.refused(&["config", "get", "nimporte.quoi"]).0, 64);
     assert_eq!(b.refused(&["config", "set", "agent.requireAC", "peut-être"]).0, 64);
-    assert_eq!(b.ok(&["config", "set", "agent.requireAC", "non"]), "agent.requireAC = false\n");
+    assert_eq!(b.ok(&["config", "set", "agent.requireAC", "no"]), "agent.requireAC = false\n");
     let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,zz-ZZ"]);
     assert!(code == 64 && why.contains("unknown: zz-ZZ") && why.contains("nothing was written"), "{why}");
     let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,ru-RU"]);
@@ -233,7 +233,7 @@ fn chercher_et_ses_options() {
     assert_eq!(v["next_offset"], 1);
     let v = b.json(&["search", "commun", "--facet", "ext", "--json"]);
     assert!(v["facets"]["ext"]["txt"].is_number(), "{v}");
-    assert!(b.ok(&["search", "commun", "--facet", "year"]).contains("facet modified_year:"));
+    assert!(b.ok(&["search", "commun", "--facet", "modified_year"]).contains("facet modified_year:"));
     assert_eq!(b.json(&["search", "commun", "--in", &id, "--json"])["total_docs"], 1);
     assert_eq!(b.json(&["search", "commun", "--source", "ocr", "--json"])["total_pages"], 0);
     assert_eq!(b.json(&["search", "commun", "--since", "2999-01-01", "--json"])["total_pages"], 0);
@@ -291,26 +291,21 @@ fn labelled_pdf() -> String {
     out + &format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1)
 }
 
+/// Le numéro imprimé vient de l'index, rangé à la lecture : le fichier n'est pas rouvert.
 #[test]
-fn numero_imprime_d_un_index_venu_du_mac() {
+fn numero_imprime() {
     let b = Bench::new();
     b.put("Livres/livre.pdf", &labelled_pdf());
     b.ok(&["root", "add", b.home().join("Livres").to_str().unwrap()]);
     b.ok(&["index"]);
     let id = b.json(&["list", "--json"])["documents"][0]["doc_id"].as_i64().unwrap();
+    fs::remove_file(b.home().join("Livres/livre.pdf")).unwrap();
     let label = |page: &str| b.json(&["read", &id.to_string(), page, "--json"])["page_label"].clone();
-    assert_eq!(label("1"), "i", "rangé par la lecture Rust");
-    // Un index du Mac : ni numéros imprimés ni rien de ce que la lecture Rust range.
-    let store = fouine_core::Store::open(&b.db()).unwrap();
-    store.store_extraction(id, &fouine_core::Extraction { page_count: 3, ..Default::default() }, 0).unwrap();
-    drop(store);
-    assert_eq!((label("1"), label("3")), ("i".into(), "1".into()), "relus dans le fichier");
+    assert_eq!((label("1"), label("3")), ("i".into(), "1".into()));
     let v = b.json(&["read", &id.to_string(), "2", "--context", "1", "--json"]);
     assert_eq!((&v["page_label"], &v["context"][0]["page_label"], &v["context"][1]["page_label"]), (&"ii".into(), &"i".into(), &"1".into()));
     let text = b.ok(&["read", &id.to_string(), "2"]);
     assert!(text.starts_with(&format!("[{id}] livre.pdf · p.2/3 · printed \"ii\"")), "{text}");
-    fs::remove_file(b.home().join("Livres/livre.pdf")).unwrap();
-    assert!(b.json(&["read", &id.to_string(), "1", "--json"]).get("page_label").is_none(), "sans fichier, le rang");
 }
 
 /// Sous le verrou d'un autre programme : les lectures passent, l'entretien attend son tour
@@ -348,4 +343,51 @@ fn l_aide_et_la_documentation_s_accordent() {
         }
     }
     assert!(missing.is_empty(), "absent de docs/cli.md : {missing:?}");
+}
+
+/// Le signe, le cartouche et les couleurs : dans un terminal seulement (`script` en prête un),
+/// jamais dans une sortie redirigée, en JSON ou sous `NO_COLOR`.
+#[test]
+fn l_identite_ne_parait_que_dans_un_terminal() {
+    if !std::path::Path::new("/usr/bin/script").exists() { return }
+    let b = Bench::indexed();
+    let terminal = |args: &str, env: &[(&str, &str)]| {
+        let mut c = Command::new("/usr/bin/script");
+        c.args(["-qec", &format!("{} {args}", env!("CARGO_BIN_EXE_fouine")), "/dev/null"]).env("FOUINE_DB", b.db()).env("HOME", b.home())
+            .env("XDG_RUNTIME_DIR", b.dir.path()).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("COLORFGBG", "15;0")
+            .env_remove("NO_COLOR").stdin(std::process::Stdio::null());
+        for (k, v) in env { c.env(k, v); }
+        String::from_utf8(c.output().unwrap().stdout).unwrap()
+    };
+    let bare = |s: &str| {
+        let (mut out, mut chars) = (String::new(), s.chars());
+        while let Some(c) = chars.next() {
+            if c != '\x1b' { out.push(c); continue }
+            match chars.next() { Some(']') => { for d in chars.by_ref() { if d == '\\' { break } } } _ => { for d in chars.by_ref() { if d.is_ascii_alphabetic() { break } } } }
+        }
+        out
+    };
+    let found = terminal("search enthalpie", &[]);
+    assert!(found.contains("\x1b[22;38;2;207;174;122m°"), "{found:?}");
+    assert!(bare(&found).starts_with("~~(__°>___  1 page, 1 document, "), "{found:?}");
+    assert!(bare(&terminal("search zzzzqq", &[])).starts_with("~~(__°>?  no page found, "));
+    assert!(bare(&terminal("search 'chr*'", &[])).starts_with("~~(__x>  prefix too short"));
+    assert!(bare(&terminal("index", &[])).contains("~~(__-> z z  no document to extract"));
+    let version = bare(&terminal("--version", &[]));
+    assert!(version.contains("F O U I N E      ~~(__°>") && version.contains(concat!("Martes foina, version ", env!("CARGO_PKG_VERSION"))), "{version}");
+    assert_eq!(terminal("-V", &[]).trim(), env!("CARGO_PKG_VERSION"));
+    // Fond clair : l'autre or.
+    assert!(terminal("search enthalpie", &[("COLORFGBG", "0;15")]).contains("38;2;146;108;51m°"));
+    // Rien de tout cela pour un script.
+    for (args, env) in [("search enthalpie", &[("NO_COLOR", "1")][..]), ("search enthalpie --json", &[]), ("--version", &[("NO_COLOR", "1")])] {
+        let out = terminal(args, env);
+        assert!(!out.contains('\x1b') && !out.contains("~~("), "{args}: {out:?}");
+    }
+    for args in [&["search", "enthalpie"][..], &["--version"], &["list"], &["index"]] {
+        let out = b.ok(args);
+        assert!(!out.contains('\x1b') && !out.contains("~~("), "{args:?}: {out:?}");
+    }
+    assert_eq!(b.ok(&["--version"]).trim(), env!("CARGO_PKG_VERSION"));
+    let (code, said) = b.refused(&["search", "chr*"]);
+    assert!(code == 64 && said.starts_with("error: prefix too short") && !said.contains('\x1b'), "{said}");
 }

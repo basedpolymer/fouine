@@ -978,6 +978,8 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tempfile",
+ "terminal_size",
+ "unicode-width",
 ]
 
 [[package]]

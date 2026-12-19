@@ -1,4 +1,5 @@
 //! `fouine crawl`, `fouine extract`, `fouine index` : la passe, racontée ligne à ligne.
+use crate::signe::{self, Signe};
 use crate::{daemon, expand, open_writer, out, roots, say, usage};
 use clap::Args;
 use fouine_core::settings::{self, Kind};
@@ -17,10 +18,6 @@ use std::time::{Duration, Instant};
 pub struct CrawlArgs {
     /// One folder, by identifier or label (default: all of them)
     #[arg(long)] root: Option<String>,
-    /// Same walk as --delta: deletions are always detected
-    #[arg(long, conflicts_with = "delta")] full: bool,
-    /// Only write what changed (default)
-    #[arg(long)] delta: bool,
 }
 
 #[derive(Args)]
@@ -46,7 +43,6 @@ pub struct IndexArgs {
 }
 
 pub fn crawl(a: CrawlArgs) -> Result<()> {
-    let _ = (a.full, a.delta);
     let store = open_writer()?;
     let roots = match &a.root { Some(s) => vec![roots::find(&store, s)?], None => enabled(&store)? };
     pass(&store, &roots, &Limits { jobs: None, budget_minutes: None }, |o| o.extract = false)
@@ -71,8 +67,8 @@ pub fn extract(a: ExtractArgs) -> Result<()> {
 fn enabled(store: &Store) -> Result<Vec<RootRecord>> {
     let all = store.roots()?;
     if all.is_empty() {
-        eprintln!("fouine: no root registered — add a folder to index with `fouine root add <folder>`");
-        eprintln!("       database: {}", paths::database().display());
+        signe::error("no root registered — add a folder to index with `fouine root add <folder>`");
+        eprintln!("        database: {}", paths::database().display());
         exit(5);
     }
     Ok(all.into_iter().filter(|r| r.enabled).collect())
@@ -120,10 +116,10 @@ fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnc
         progress.clear();
         match e {
             Event::Crawled { root, summary: s } => say!("{}", crawled(&root.label, &s)),
-            Event::RootFailed { root, error } => eprintln!("fouine: [{}] left as it was: {error}", root.label),
+            Event::RootFailed { root, error } => signe::error(&format!("[{}] left as it was: {error}", root.label)),
             Event::Warning(w) => out::warn(w),
-            Event::ExtractionStarts { total: 0 } => say!("no document to extract"),
-            Event::Document { counters, .. } => progress.show(|| format!("{}/{} documents · {} pages", counters.done, counters.total, counters.pages)),
+            Event::ExtractionStarts { total: 0 } => say!("{}", up_to_date()),
+            Event::Document { counters, .. } => progress.show(counters.done, counters.total, || format!("{}/{} documents · {} pages", counters.done, counters.total, counters.pages)),
             Event::Consolidating => progress.note("optimizing the index…"),
             Event::Note(n) => say!("{n}"),
             _ => {}
@@ -133,10 +129,10 @@ fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnc
     let sum = end?;
     let c = sum.counters;
     if c.total > 0 {
-        say!("extracted {} · pages {} · queued for OCR {} · skipped {} · failed {}", c.extracted, c.pages, c.queued, c.skipped, c.failed);
+        say!("{}", Signe::Fini.line(out::ink(), &format!("extracted {} · pages {} · queued for OCR {} · skipped {} · failed {}", c.extracted, c.pages, c.queued, c.skipped, c.failed)));
     }
     if sum.cancelled {
-        eprintln!("fouine: stopped — {} document(s) left, run again to resume", c.total - c.done);
+        signe::error(&format!("stopped — {} document(s) left, run again to resume", c.total - c.done));
         exit(130);
     }
     // Les autres racines sont à jour ; le code dit que celle-ci ne l'est pas.
@@ -157,26 +153,29 @@ fn delegate(store: &Store, roots: &[RootRecord], limits: &Limits, o: &Options) -
         if !std::mem::replace(&mut told, true) && (limits.jobs.is_some() || limits.budget_minutes.is_some()) {
             out::warn("fouined does this pass, with its own settings: --jobs and --budget-minutes are ignored");
         }
-        progress.show(|| format!("{}/{} documents", s.done, s.total));
+        progress.show(s.done, s.total, || format!("{}/{} documents", s.done, s.total));
     })?;
     progress.clear();
     for root in &r.roots {
         match &root.error {
-            Some(e) => eprintln!("fouine: [{}] left as it was: {}", root.label, e.message),
+            Some(e) => signe::error(&format!("[{}] left as it was: {}", root.label, e.message)),
             None => say!("{}", crawled(&root.label, &root.summary())),
         }
     }
     if let Some(e) = r.error { daemon::refused(e) }
     let d = r.documents;
-    if d.total == 0 && o.extract { say!("no document to extract"); }
-    if d.total > 0 { say!("extracted {} · pages {} · queued for OCR {} · skipped {} · failed {}", d.extracted, d.pages, d.queued, d.skipped, d.failed); }
+    if d.total == 0 && o.extract { say!("{}", up_to_date()); }
+    if d.total > 0 { say!("{}", Signe::Fini.line(out::ink(), &format!("extracted {} · pages {} · queued for OCR {} · skipped {} · failed {}", d.extracted, d.pages, d.queued, d.skipped, d.failed))); }
     if r.stopped {
-        eprintln!("fouine: stopped — {} document(s) left, run again to resume", d.total - d.done);
+        signe::error(&format!("stopped — {} document(s) left, run again to resume", d.total - d.done));
         exit(130);
     }
     if let Some(e) = r.roots.iter().find_map(|r| r.error.as_ref()) { exit(e.code) }
     Some(Ok(()))
 }
+
+/// Rien de neuf à lire : elle dort.
+fn up_to_date() -> String { Signe::Dort.line(out::ink(), "no document to extract — the index is up to date") }
 
 fn crawled(label: &str, s: &CrawlSummary) -> String {
     let moved = if s.moved > 0 { format!(" · moved {}", s.moved) } else { String::new() };
@@ -200,22 +199,30 @@ pub fn stop_on_signal() -> Arc<AtomicBool> {
     flag
 }
 
-/// Une ligne qui se réécrit, sur la sortie d'erreur d'un terminal seulement.
+/// Une ligne qui se réécrit, sur la sortie d'erreur d'un terminal seulement : le signe du travail,
+/// la jauge quand le total est connu, puis le texte.
 pub struct Progress { live: bool, shown: bool, last: Instant }
 
 impl Progress {
     pub fn new() -> Self { Self { live: std::io::stderr().is_terminal(), shown: false, last: Instant::now() } }
-    pub fn note(&mut self, text: &str) {
-        if !self.live { return }
-        eprint!("\r{text}\x1b[K");
-        let _ = std::io::stderr().flush();
-        self.shown = true;
-    }
+    pub fn note(&mut self, text: &str) { self.write(None, text); }
     /// Dix fois par seconde au plus.
-    pub fn show(&mut self, text: impl FnOnce() -> String) {
+    pub fn show(&mut self, done: usize, total: usize, text: impl FnOnce() -> String) {
         if self.last.elapsed() < Duration::from_millis(100) && self.shown { return }
         self.last = Instant::now();
-        self.note(&text());
+        self.write(Some((done, total)), &text());
+    }
+    fn write(&mut self, part: Option<(usize, usize)>, text: &str) {
+        if !self.live { return }
+        match out::ink_err() {
+            Some(ink) => {
+                let gauge = part.filter(|p| p.1 > 0).map(|(done, total)| signe::gauge(done, total, ink) + "  ").unwrap_or_default();
+                eprint!("\r{}  {gauge}{text}\x1b[K", Signe::Travail.painted(ink));
+            }
+            None => eprint!("\r{text}\x1b[K"),
+        }
+        let _ = std::io::stderr().flush();
+        self.shown = true;
     }
     pub fn clear(&mut self) { if std::mem::take(&mut self.shown) { eprint!("\r\x1b[K"); } }
 }

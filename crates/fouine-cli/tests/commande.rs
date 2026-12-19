@@ -166,7 +166,7 @@ fn fautes_d_usage_et_codes() {
 #[test]
 fn racines_regles_et_reglages() {
     let b = Bench::new();
-    assert_eq!(b.refused(&["config", "set", "extract.images", "non"]).0, 0);
+    assert_eq!(b.refused(&["config", "set", "extract.images", "no"]).0, 0);
     assert_eq!(b.refused(&["index"]).0, 5, "aucune racine");
     b.put("D/a.txt", TEXT);
     b.put("D/b.md", TEXT);

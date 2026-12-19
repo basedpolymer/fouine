@@ -63,18 +63,35 @@ impl Store {
         Ok(cuts)
     }
 
+    /// La tranche `offset`, `limit` des pages que trouve `q`. Le classement d'une requête est gardé
+    /// (voir [`Rankings`]) : la tranche suivante de la même requête, ses facettes et ses comptes par
+    /// document ne relisent plus l'index, tant que personne n'y a écrit.
     pub fn search(&self, q: &SearchQuery) -> Result<SearchResults> {
         let start = Instant::now();
-        let mut out = self.read(|c| search(self, c, q))?;
+        let resume = Resume::at(self.epoch());
+        let mut out = self.read(|c| search(self, c, q, &resume))?;
+        if self.outdated(&resume) { out = self.read(|c| search(self, c, q, &Resume::at(None)))?; }
         out.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         Ok(out)
     }
+
+    /// Une écriture a eu lieu pendant la lecture : ce qui a été gardé ne vaut plus, et ce qui a
+    /// été repris (vrai) est à refaire sans reprise.
+    fn outdated(&self, resume: &Resume) -> bool {
+        if resume.epoch.is_none() || self.epoch() == resume.epoch { return false }
+        self.forget_rankings();
+        resume.used.get()
+    }
+
+    /// Oublie les classements gardés : pour rendre leur mémoire, ou mesurer une recherche entière.
+    pub fn forget_rankings(&self) { self.rankings.kept().clear(); }
 
     /// Nombre de pages par valeur, la plus fournie d'abord. Après une recherche élargie,
     /// passer [`SearchResults::widened`] pour compter ce qui est affiché.
     pub fn facets(&self, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
         if q.fts.trim().is_empty() && !q.searches_names_only() { return Ok(vec![]) }
-        self.read(|c| facets(self, c, q, key))
+        if q.searches_names_only() { return self.read(|c| facets_sql(self, c, q, key)) }
+        Ok(self.counts(q, &[key])?.0.pop().unwrap_or_default())
     }
 
     /// Les facettes `keys` et les pages par document d'une même requête, d'une seule lecture des
@@ -85,11 +102,14 @@ impl Store {
             let facets = keys.iter().map(|k| self.facets(q, *k)).collect::<Result<_>>()?;
             return Ok((facets, self.matched_page_counts(q)?))
         }
-        self.read(|c| {
-            let ids = matched_rowids(self, c, q)?;
+        let count = |resume: &Resume| self.read(|c| {
+            let ids = match self.rankings.pages(q, resume) { Some(ids) => ids, None => matched_rowids(self, c, q)? };
             let facets = keys.iter().map(|k| facet_counts(c, &ids, *k)).collect::<Result<_>>()?;
             Ok((facets, per_doc(&ids).into_iter().collect()))
-        })
+        });
+        let resume = Resume::at(self.epoch());
+        let out = count(&resume)?;
+        if self.outdated(&resume) { count(&Resume::at(None)) } else { Ok(out) }
     }
 
     /// Pages touchées par document, sur tout le résultat et pas seulement la tranche rendue.
@@ -251,18 +271,18 @@ fn applies_morphology(q: &SearchQuery) -> bool { q.morphology && !q.terms.is_emp
 
 // Une recherche
 
-fn search(db: &Store, c: &Connection, q: &SearchQuery) -> Result<SearchResults> {
+fn search(db: &Store, c: &Connection, q: &SearchQuery, resume: &Resume) -> Result<SearchResults> {
     if q.searches_names_only() { return by_name(c, q) }
-    let exact = search_once(db, c, q, q)?;
+    let exact = search_once(db, c, q, q, resume)?;
     let name_matches = if q.offset == 0 { documents_matching_name(c, q, 5)? } else { vec![] };
     // Le quorum d'abord : il garde les mots tapés, la tolérance en change l'orthographe.
-    if let Some(r) = quorum_pass(db, c, q, &exact)? { return Ok(SearchResults { name_matches, ..r }) }
+    if let Some(r) = quorum_pass(db, c, q, &exact, resume)? { return Ok(SearchResults { name_matches, ..r }) }
     // Sur le TOTAL : une tranche vide au-delà du dernier résultat n'est pas une recherche vide.
     let deserves = exact.total_pages == 0 && !q.terms.is_empty() && q.fuzzy != FuzzyMode::Off
         && !(q.fuzzy == FuzzyMode::On && q.fuzzy_scope == FuzzyScope::All);
     if deserves {
         let retry = SearchQuery { fuzzy: FuzzyMode::On, fuzzy_scope: FuzzyScope::All, ..q.clone() };
-        let r = search_once(db, c, &retry, &retry)?;
+        let r = search_once(db, c, &retry, &retry, resume)?;
         if !r.hits.is_empty() {
             return Ok(SearchResults { fuzzy_fallback: true, name_matches, widened: Some(Box::new(retry)), ..r })
         }
@@ -288,39 +308,90 @@ impl Totals {
     }
 }
 
-/// `typed` : la requête d'où viennent les bonus, quand ce n'est pas `q` (quorum).
-///
-/// Le score, la diversité et la tranche se calculent ici plutôt qu'en SQL : SQLite rangeait
-/// toutes les pages trouvées par une fonction de fenêtre, des millisecondes par millier.
-fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery) -> Result<SearchResults> {
-    if q.fts.trim().is_empty() { return Ok(SearchResults::default()) }
-    let fts = morphology::effective(&q.fts, applies_morphology(q));
-    let filter = page_filter(q, "page_fts.rowid");
-    let exact = Branch::exact(&fts, &filter);
-    let mut rows = exact.rows(db, c, true)?;
-    // Les mêmes pages, dans le même ordre, qu'un comptage arrêté au seuil.
-    let mut totals = Totals::of(&rows, q.approximate_threshold);
-    let plan = fuzzy_plan(db, c, q, &fts, &filter, totals.pages)?;
-    let probes = probes(typed, totals.pages);
-    let diversity = q.diversify_documents && totals.pages < q.approximate_threshold && q.in_doc_ids.len() != 1;
-    let widest = match plan {
-        Some(plan) => {
-            for b in &plan.branches { rows.extend(b.rows(db, c, true)?); }
-            // Une page trouvée par plusieurs orthographes : sa plus petite distance, son meilleur score.
-            rows.sort_unstable_by_key(Row::rowid);
-            rows.dedup_by(|b, a| {
-                if a.rowid() != b.rowid() { return false }
-                (a.fz, a.r) = (a.fz.min(b.fz), if b.r < a.r { b.r } else { a.r });
-                true
-            });
-            totals = Totals::of(&rows, q.approximate_threshold);
-            plan.widest
+/// Le classement entier d'une requête : toutes ses pages avec leur score final (bonus et
+/// diversité compris), rangées jusqu'à `sorted` seulement — ce que les tranches ont demandé.
+struct Ranking { rows: Vec<Row>, sorted: usize, totals: Totals, widest: String }
+
+impl Ranking {
+    /// La tranche demandée ; ce qui vient après reste en vrac, pour la suivante.
+    fn slice(&mut self, offset: usize, limit: usize) -> Vec<Row> {
+        let end = offset.saturating_add(limit).min(self.rows.len());
+        if end > self.sorted {
+            // Tout ce qui reste vaut moins que ce qui est déjà rangé : on range la suite sur place.
+            let (rest, k) = (&mut self.rows[self.sorted..], end - self.sorted);
+            if k < rest.len() { rest.select_nth_unstable_by(k, rank_order); }
+            rest[..k].sort_unstable_by(rank_order);
+            self.sorted = end;
         }
-        None => fts,
-    };
-    boost(c, &probes, &mut rows)?;
-    if diversity { diversify(&mut rows); }
-    let rows = slice(rows, q.offset, q.limit);
+        self.rows.get(offset..end).unwrap_or_default().to_vec()
+    }
+}
+
+/// L'état de l'index quand une lecture commence : il change dès qu'un programme y écrit.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Epoch(pub(crate) i64, pub(crate) Option<(u64, std::time::SystemTime)>);
+
+/// Ce qu'une lecture a le droit de reprendre : les classements de son époque. `used` : elle en
+/// a repris un.
+struct Resume { epoch: Option<Epoch>, used: std::cell::Cell<bool> }
+impl Resume { fn at(epoch: Option<Epoch>) -> Self { Self { epoch, used: Default::default() } } }
+
+struct Kept { epoch: Epoch, q: SearchQuery, typed: SearchQuery, ranking: Ranking }
+
+/// Les classements des dernières requêtes d'un `Store`, pour que la tranche suivante d'une même
+/// requête, ses facettes et ses comptes ne refassent pas la recherche (80 ms pour deux mots
+/// présents partout). Une requête se reconnaît à tout sauf sa tranche et ses extraits ; un
+/// classement ne sert que dans l'état de l'index où il a été fait. Quatre requêtes : la stricte,
+/// l'élargie et la tolérante d'une même saisie tiennent ensemble. 24 octets par page trouvée.
+#[derive(Default)]
+pub(crate) struct Rankings(std::sync::Mutex<Vec<Kept>>);
+
+const RANKINGS_KEPT: usize = 4;
+
+/// Ce qui ne change pas le classement ne distingue pas deux requêtes.
+fn ranking_key(q: &SearchQuery) -> SearchQuery {
+    SearchQuery { offset: 0, limit: 0, snippet_words: 0, snippet_markers: Default::default(), demote_table_of_contents: false, quorum: false, ..q.clone() }
+}
+
+impl Rankings {
+    fn kept(&self) -> std::sync::MutexGuard<'_, Vec<Kept>> { self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
+
+    /// Sorti de la réserve le temps de s'en servir : deux recherches ne se le disputent pas.
+    fn take(&self, q: &SearchQuery, typed: &SearchQuery, resume: &Resume) -> Option<Ranking> {
+        let epoch = resume.epoch?;
+        let (q, typed) = (ranking_key(q), ranking_key(typed));
+        let mut kept = self.kept();
+        kept.retain(|k| k.epoch == epoch);
+        let i = kept.iter().position(|k| k.q == q && k.typed == typed)?;
+        resume.used.set(true);
+        Some(kept.remove(i).ranking)
+    }
+
+    fn keep(&self, q: &SearchQuery, typed: &SearchQuery, resume: &Resume, ranking: Ranking) {
+        let Some(epoch) = resume.epoch else { return };
+        let mut kept = self.kept();
+        if kept.len() >= RANKINGS_KEPT { kept.remove(0); }
+        kept.push(Kept { epoch, q: ranking_key(q), typed: ranking_key(typed), ranking });
+    }
+
+    /// Les pages d'un classement gardé, par rowid croissant : celles que `matched_rowids` relirait.
+    /// Les bonus n'y changent rien : n'importe quelle requête d'origine convient.
+    fn pages(&self, q: &SearchQuery, resume: &Resume) -> Option<Vec<i64>> {
+        let (epoch, q) = (resume.epoch?, ranking_key(q));
+        let mut ids: Vec<i64> = self.kept().iter().find(|k| k.epoch == epoch && k.q == q)?.ranking.rows.iter().map(Row::rowid).collect();
+        resume.used.set(true);
+        ids.sort_unstable();
+        Some(ids)
+    }
+}
+
+/// `typed` : la requête d'où viennent les bonus, quand ce n'est pas `q` (quorum).
+fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery, resume: &Resume) -> Result<SearchResults> {
+    if q.fts.trim().is_empty() { return Ok(SearchResults::default()) }
+    let mut ranking = match db.rankings.take(q, typed, resume) { Some(r) => r, None => rank(db, c, q, typed)? };
+    let rows = ranking.slice(q.offset, q.limit);
+    let (totals, widest) = (ranking.totals, ranking.widest.clone());
+    db.rankings.keep(q, typed, resume, ranking);
 
     // Les sommaires se cherchent pendant que les extraits se découpent : mêmes pages, autre lecteur.
     let keys: Vec<(i64, u32)> = rows.iter().map(|r| (r.doc, r.page)).collect();
@@ -345,30 +416,63 @@ fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery)
     })
 }
 
+/// Toutes les pages de `q` et leur score. Le score, la diversité et la tranche se calculent ici
+/// plutôt qu'en SQL : SQLite rangeait toutes les pages trouvées par une fonction de fenêtre, des
+/// millisecondes par millier.
+fn rank(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery) -> Result<Ranking> {
+    let fts = morphology::effective(&q.fts, applies_morphology(q));
+    let filter = page_filter(q, "page_fts.rowid");
+    let exact = Branch::exact(&fts, &filter);
+    let mut rows = exact.rows(db, c, true)?;
+    // Les mêmes pages, dans le même ordre, qu'un comptage arrêté au seuil.
+    let mut totals = Totals::of(&rows, q.approximate_threshold);
+    let plan = fuzzy_plan(db, c, q, &fts, &filter, totals.pages)?;
+    let probes = probes(typed, totals.pages);
+    let diversity = q.diversify_documents && totals.pages < q.approximate_threshold && q.in_doc_ids.len() != 1;
+    let widest = match plan {
+        Some(plan) => {
+            for b in &plan.branches { rows.extend(b.rows(db, c, true)?); }
+            // Une page trouvée par plusieurs orthographes : sa plus petite distance, son meilleur score.
+            rows.sort_unstable_by_key(Row::rowid);
+            rows.dedup_by(|b, a| {
+                if a.rowid() != b.rowid() { return false }
+                (a.fz, a.r) = (a.fz.min(b.fz), if b.r < a.r { b.r } else { a.r });
+                true
+            });
+            totals = Totals::of(&rows, q.approximate_threshold);
+            plan.widest
+        }
+        None => fts,
+    };
+    boost(db, c, &probes, &mut rows)?;
+    if diversity { diversify(&mut rows); }
+    Ok(Ranking { rows, sorted: 0, totals, widest })
+}
+
 /// L'ordre rendu : score croissant (bm25 est négatif), puis distance, document, page.
 fn rank_order(a: &Row, b: &Row) -> std::cmp::Ordering {
     a.r.partial_cmp(&b.r).unwrap_or(std::cmp::Ordering::Equal).then(a.fz.cmp(&b.fz)).then(a.doc.cmp(&b.doc)).then(a.page.cmp(&b.page))
 }
 
-/// La tranche demandée, sans ranger ce qui vient après.
-fn slice(mut rows: Vec<Row>, offset: usize, limit: usize) -> Vec<Row> {
-    let end = offset.saturating_add(limit);
-    if end < rows.len() { rows.select_nth_unstable_by(end, rank_order); rows.truncate(end); }
-    rows.sort_unstable_by(rank_order);
-    rows.into_iter().skip(offset).collect()
-}
-
 /// Les bonus multiplient un score NÉGATIF : plus grand, plus haut. Même somme, dans le même
 /// ordre, que `r * (1.0 + 0.8 * x + …)` en SQL.
-fn boost(c: &Connection, p: &Probes, rows: &mut [Row]) -> Result<()> {
-    let mut sets = Vec::new();
-    for (_, expr, weight, doc) in p.each() {
+fn boost(db: &Store, c: &Connection, p: &Probes, rows: &mut [Row]) -> Result<()> {
+    // Chaque sonde parcourt l'index pour son compte (une phrase de mots fréquents : des dizaines
+    // de millisecondes) : une par lecteur, la première ici.
+    let probe = |c: &Connection, expr: &str, doc: bool| -> Result<HashSet<i64>> {
         let fts = if doc { "docs_fts" } else { "page_fts" };
-        let ids: HashSet<i64> = c.prepare(&format!("SELECT rowid FROM {fts} WHERE {fts} MATCH ?"))?
-            .query_map([expr], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        sets.push((ids, weight, doc));
-    }
-    if sets.is_empty() { return Ok(()) }
+        Ok(c.prepare(&format!("SELECT rowid FROM {fts} WHERE {fts} MATCH ?"))?.query_map([expr], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    };
+    let all: Vec<_> = p.each().collect();
+    if all.is_empty() { return Ok(()) }
+    let found = std::thread::scope(|s| {
+        let probe = &probe;
+        let others: Vec<_> = all.iter().skip(1).map(|&(_, expr, _, doc)| s.spawn(move || db.read(|c| probe(c, expr, doc)))).collect();
+        let first = probe(c, all[0].1, all[0].3);
+        std::iter::once(first).chain(others.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))).collect::<Result<Vec<_>>>()
+    })?;
+    // Dans l'ordre des sondes : la somme se fait comme avant, au bit près.
+    let sets: Vec<(HashSet<i64>, f64, bool)> = found.into_iter().zip(&all).map(|(ids, &(_, _, weight, doc))| (ids, weight, doc)).collect();
     for row in rows {
         let mut m = 1.0;
         for (ids, weight, doc) in &sets { m += weight * f64::from(u8::from(ids.contains(&if *doc { row.doc } else { row.rowid() }))); }
@@ -377,18 +481,19 @@ fn boost(c: &Connection, p: &Probes, rows: &mut [Row]) -> Result<()> {
     Ok(())
 }
 
-/// Les pages d'un même document au-delà de la troisième perdent la moitié de leur score.
+/// Les pages d'un même document au-delà de la troisième perdent la moitié de leur score. Les
+/// lignes viennent par rowid, donc par document : il suffit de trouver les trois meilleures de
+/// chacun, sans ranger les autres.
 fn diversify(rows: &mut [Row]) {
-    let mut order: Vec<usize> = (0..rows.len()).collect();
-    order.sort_unstable_by(|&a, &b| {
-        let (x, y) = (&rows[a], &rows[b]);
-        x.doc.cmp(&y.doc).then(x.r.partial_cmp(&y.r).unwrap_or(std::cmp::Ordering::Equal)).then(x.fz.cmp(&y.fz)).then(x.page.cmp(&y.page))
-    });
-    let (mut doc, mut k) = (None, 0);
-    for i in order {
-        if doc != Some(rows[i].doc) { (doc, k) = (Some(rows[i].doc), 0); }
-        k += 1;
-        if k > schema::DIVERSITY_FULL_STRENGTH_PAGES { rows[i].r *= schema::DIVERSITY_DEMOTION; }
+    let within = |x: &Row, y: &Row| x.r.partial_cmp(&y.r).unwrap_or(std::cmp::Ordering::Equal).then(x.fz.cmp(&y.fz)).then(x.page.cmp(&y.page));
+    if !rows.is_sorted_by_key(|r| r.doc) { rows.sort_unstable_by_key(Row::rowid); }
+    let full = schema::DIVERSITY_FULL_STRENGTH_PAGES;
+    for pages in rows.chunk_by_mut(|a, b| a.doc == b.doc) {
+        if pages.len() <= full { continue }
+        // Les pages ne bougent pas : on cherche les meilleures par leur place.
+        let mut order: Vec<usize> = (0..pages.len()).collect();
+        order.select_nth_unstable_by(full, |&a, &b| within(&pages[a], &pages[b]));
+        for &i in &order[full..] { pages[i].r *= schema::DIVERSITY_DEMOTION; }
     }
 }
 
@@ -404,10 +509,12 @@ fn count(c: &Connection, fts: &str, f: &Filter, at: i64) -> Result<Totals> {
 /// Un extrait coûte un tiers de milliseconde (la page est relue et découpée en mots) : au-delà
 /// de quelques pages, des lecteurs en parallèle se les partagent.
 fn snippets(db: &Store, c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str) -> Result<HashMap<i64, String>> {
-    // Un préfixe rejoue toute l'expression à chaque lecteur (voir `snippets_of`) : un seul.
-    let share = if fts.contains('*') { 1 } else { rows.len().div_ceil(SNIPPETS_PER_READER).min(SNIPPET_READERS) };
+    let share = rows.len().div_ceil(SNIPPETS_PER_READER).min(SNIPPET_READERS);
     if share <= 1 { return snippets_of(c, q, rows, fts) }
-    let mut parts = rows.chunks(rows.len().div_ceil(share));
+    // Par rowid : un préfixe rejoue son expression sur une plage, chaque lecteur a la sienne.
+    let mut sorted = rows.to_vec();
+    sorted.sort_unstable_by_key(Row::rowid);
+    let mut parts = sorted.chunks(sorted.len().div_ceil(share));
     let first = parts.next().unwrap_or_default();
     std::thread::scope(|s| {
         let others: Vec<_> = parts.map(|part| s.spawn(move || db.read(|c| snippets_of(c, q, part, fts)))).collect();
@@ -418,10 +525,11 @@ fn snippets(db: &Store, c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str
 }
 
 /// Par rowid, FTS5 rejoue l'expression pour chaque page : ruineux pour un préfixe (800 ms
-/// contre 30). `+rowid` la joue une seule fois et garde les bonnes pages.
+/// contre 30). `+rowid` la joue une seule fois, entre la première et la dernière page voulues,
+/// et garde les bonnes. `rows` : par rowid croissant pour un préfixe.
 fn snippets_of(c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str) -> Result<HashMap<i64, String>> {
-    if rows.is_empty() { return Ok(HashMap::new()) }
-    let once = if fts.contains('*') { "+" } else { "" };
+    let (Some(lo), Some(hi)) = (rows.iter().map(Row::rowid).min(), rows.iter().map(Row::rowid).max()) else { return Ok(HashMap::new()) };
+    let once = if fts.contains('*') { format!("rowid BETWEEN {lo} AND {hi} AND +") } else { String::new() };
     let mut st = c.prepare(&format!("SELECT rowid, snippet(page_fts, 0, ?, ?, '…', {}) FROM page_fts
         WHERE page_fts MATCH ? AND {once}rowid IN ({})", q.snippet_words.clamp(1, 64), list(rows.iter().map(Row::rowid))))?;
     Ok(st.query_map((&q.snippet_markers.0, &q.snippet_markers.1, fts), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
@@ -464,13 +572,13 @@ fn only_bare_words(q: &SearchQuery) -> bool {
 }
 
 /// Les pages qui portent tous les mots d'abord, puis celles qui en portent la plupart.
-fn quorum_pass(db: &Store, c: &Connection, q: &SearchQuery, strict: &SearchResults) -> Result<Option<SearchResults>> {
+fn quorum_pass(db: &Store, c: &Connection, q: &SearchQuery, strict: &SearchResults, resume: &Resume) -> Result<Option<SearchResults>> {
     let Some(fts) = quorum_expression(q, strict.total_pages) else { return Ok(None) };
     let trigger = schema::QUORUM_TRIGGER as usize;
     let head = if q.offset == 0 && q.limit >= trigger { strict.hits.clone() }
-               else { search_once(db, c, &SearchQuery { offset: 0, limit: trigger, ..q.clone() }, q)?.hits };
+               else { search_once(db, c, &SearchQuery { offset: 0, limit: trigger, ..q.clone() }, q, resume)?.hits };
     let wide = SearchQuery { fts, offset: 0, limit: q.offset + q.limit + head.len(), ..q.clone() };
-    let relaxed = search_once(db, c, &wide, q)?;
+    let relaxed = search_once(db, c, &wide, q, resume)?;
     // À total égal, rien n'a été relâché : ne pas l'annoncer.
     if relaxed.total_pages <= strict.total_pages { return Ok(None) }
     let known: HashSet<(i64, u32)> = head.iter().map(|h| (h.doc_id, h.page)).collect();
@@ -543,11 +651,22 @@ enum Read { Score, Parts, Pages }
 
 /// Une requête FTS : `rowid` et score (bm25 divisé par `divisor`) lus sur `from` ; ses pages sont
 /// à la distance `fz`.
-struct Branch { rowid: &'static str, divisor: f64, from: String, args: Args, fz: u32, split: bool }
+/// `one_phrase` : une seule phrase et aucun filtre, toutes les pages qui la portent sont lues.
+struct Branch { rowid: &'static str, divisor: f64, from: String, args: Args, fz: u32, split: bool, one_phrase: bool }
+
+/// Un mot, un préfixe ou une phrase entre guillemets, et rien d'autre.
+fn is_one_phrase(fts: &str) -> bool {
+    let body = fts.strip_suffix('*').unwrap_or(fts);
+    match body.strip_prefix('"').and_then(|b| b.strip_suffix('"')) {
+        Some(inner) => !inner.is_empty() && !inner.contains('"'),
+        None => !body.is_empty() && body.chars().all(|c| !c.is_ascii() || c == '_' || c.is_ascii_alphanumeric()),
+    }
+}
 
 impl Branch {
     fn exact(fts: &str, filter: &Filter) -> Self {
         Self { rowid: "page_fts.rowid", divisor: 1.0, fz: 0, split: !filter.one_doc,
+               one_phrase: filter.join.is_empty() && filter.sql.is_empty() && is_one_phrase(fts),
                from: format!("FROM page_fts{} WHERE page_fts MATCH ?{}", filter.join, filter.sql),
                args: std::iter::once(Value::Text(fts.into())).chain(filter.args.iter().cloned()).collect() }
     }
@@ -564,7 +683,7 @@ impl Branch {
         let prefix = matches!(self.args.first(), Some(Value::Text(t)) if t.contains('*'));
         let (mut rows, mut parts, from) = if prefix { (Vec::new(), Vec::new(), i64::MIN) } else {
             let (rows, parts, more) = self.scan(c, None, Some(SCAN_PARALLEL_FROM), read)?;
-            if !more { return if ranked { self.scored(c, rows, &parts, &self.idf(c)?) } else { Ok(rows) } }
+            if !more { return if ranked { let idf = self.idf(c, Some(rows.len()))?; self.scored(c, rows, &parts, &idf) } else { Ok(rows) } }
             let from = rows.last().map_or(0, |r| r.doc * PER_DOC + r.page as i64) + 1;
             (rows, parts, from)
         };
@@ -594,13 +713,18 @@ impl Branch {
         };
         fn joined<T>(h: std::thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> { h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) }
         std::thread::scope(|s| {
-            let idf = ranked.then(|| s.spawn(|| db.read(|c| self.idf(c))));
+            // Une seule phrase : son IDF se déduit du nombre de pages lues, sans la rejouer à côté.
+            let idf = (ranked && !self.one_phrase).then(|| s.spawn(|| db.read(|c| self.idf(c, None))));
             let others: Vec<_> = (1..workers.min(ranges.len())).map(|_| s.spawn(|| db.read(|c| work(c)))).collect();
             let mut pieces = work(c)?;
             for h in others { pieces.extend(joined(h)?); }
             pieces.sort_unstable_by_key(|p| p.0);
             for (_, r, p) in pieces { rows.extend(r); parts.extend(p); }
-            match idf { Some(idf) => self.scored(c, rows, &parts, &joined(idf)?), None => Ok(rows) }
+            match idf {
+                Some(idf) => self.scored(c, rows, &parts, &joined(idf)?),
+                None if ranked => { let idf = self.idf(c, Some(rows.len()))?; self.scored(c, rows, &parts, &idf) }
+                None => Ok(rows),
+            }
         })
     }
 
@@ -624,8 +748,10 @@ impl Branch {
         Ok((rows, if parts { bm25::take_parts() } else { Vec::new() }, more))
     }
 
-    /// L'IDF de l'expression, sur toute la table (les filtres n'y changent rien).
-    fn idf(&self, c: &Connection) -> Result<Vec<f64>> {
+    /// L'IDF de l'expression, sur toute la table (les filtres n'y changent rien). `found` : le
+    /// nombre de pages lues, qui suffit quand elles sont toutes celles d'une seule phrase.
+    fn idf(&self, c: &Connection, found: Option<usize>) -> Result<Vec<f64>> {
+        if let Some(n) = found.filter(|_| self.one_phrase) { return bm25::idf_of_one_phrase(c, n as i64) }
         let sql = format!("SELECT {}(page_fts) FROM page_fts WHERE page_fts MATCH ? LIMIT 1", bm25::IDF);
         let found: Option<Vec<u8>> = c.prepare_cached(&sql)?.query_row(params_from_iter(&self.args[..1]), |r| r.get(0)).optional()?;
         Ok(found.map(|b| bm25::decode_idf(&b)).unwrap_or_default())
@@ -680,7 +806,7 @@ fn fuzzy_plan(db: &Store, c: &Connection, q: &SearchQuery, exact: &str, filter: 
         let expanded = morphology::substitute(&q.fts, &table);
         if expanded == exact || expanded == widest { continue }
         branches.push(Branch {
-            rowid: "f.rowid", divisor: (1 + d) as f64, fz: d as u32, split: !f.one_doc,
+            rowid: "f.rowid", divisor: (1 + d) as f64, fz: d as u32, split: !f.one_doc, one_phrase: false,
             from: format!("FROM page_fts f {join}{} WHERE page_fts MATCH ?{clause}{}", f.join, f.sql),
             args: std::iter::once(Value::Text(expanded.clone())).chain(f.args.iter().cloned()).collect(),
         });
@@ -867,11 +993,6 @@ fn per_doc(ids: &[i64]) -> Vec<(i64, i64)> {
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone)]
 enum FacetValue { Null, Int(i64), Text(String) }
 
-fn facets(db: &Store, c: &Connection, q: &SearchQuery, key: FacetKey) -> Result<Vec<(String, i64)>> {
-    if q.searches_names_only() { return facets_sql(db, c, q, key) }
-    facet_counts(c, &matched_rowids(db, c, q)?, key)
-}
-
 /// Une facette des pages `ids` (triées).
 fn facet_counts(c: &Connection, ids: &[i64], key: FacetKey) -> Result<Vec<(String, i64)>> {
     let docs = per_doc(ids);
@@ -940,4 +1061,74 @@ fn facets_sql(db: &Store, c: &Connection, q: &SearchQuery, key: FacetKey) -> Res
         Ok((k, r.get(1)?))
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// L'ancienne diversité, qui rangeait toutes les lignes : la référence.
+    fn by_sorting(rows: &mut [Row]) {
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_unstable_by(|&a, &b| {
+            let (x, y) = (&rows[a], &rows[b]);
+            x.doc.cmp(&y.doc).then(x.r.partial_cmp(&y.r).unwrap_or(std::cmp::Ordering::Equal)).then(x.fz.cmp(&y.fz)).then(x.page.cmp(&y.page))
+        });
+        let (mut doc, mut k) = (None, 0);
+        for i in order {
+            if doc != Some(rows[i].doc) { (doc, k) = (Some(rows[i].doc), 0); }
+            k += 1;
+            if k > schema::DIVERSITY_FULL_STRENGTH_PAGES { rows[i].r *= schema::DIVERSITY_DEMOTION; }
+        }
+    }
+
+    #[test]
+    fn la_diversite_sans_tout_ranger_donne_les_memes_scores() {
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        for round in 0..40 {
+            let mut rows = Vec::new();
+            for doc in 1..(2 + round % 9) as i64 {
+                for page in 1..=(next() % 12) as u32 {
+                    // Peu de scores distincts : les égalités se départagent par la distance puis la page.
+                    rows.push(Row { doc, page, fz: (next() % 3) as u32, r: -((next() % 4) as f64) });
+                }
+            }
+            let (mut a, mut b) = (rows.clone(), rows);
+            diversify(&mut a);
+            by_sorting(&mut b);
+            assert!(a.iter().zip(&b).all(|(x, y)| (x.doc, x.page, x.fz, x.r.to_bits()) == (y.doc, y.page, y.fz, y.r.to_bits())), "tour {round}");
+        }
+    }
+
+    /// Le classement se garde, se reprend une fois (deux lectures ne se le disputent pas), et ne
+    /// vaut plus dès qu'on écrit dans l'index.
+    #[test]
+    fn un_classement_se_garde_jusqu_a_la_prochaine_ecriture() {
+        let db = crate::store::testing::db();
+        db.doc("a.pdf", &["azote liquide", "azote"]);
+        let q = super::super::parser::query("azote").unwrap();
+        let held = |db: &Store| db.rankings.take(&q, &q, &Resume::at(db.epoch())).map(|r| r.rows.len());
+        assert_eq!(held(&db), None);
+        db.search(&SearchQuery { limit: 1, ..q.clone() }).unwrap();
+        assert_eq!((held(&db), held(&db)), (Some(2), None));
+        db.search(&SearchQuery { limit: 1, offset: 1, snippet_words: 30, ..q.clone() }).unwrap();
+        db.doc("b.pdf", &["azote"]);
+        assert_eq!(held(&db), None);
+        assert_eq!(db.search(&q).unwrap().total_pages, 3);
+        assert_eq!(held(&db), Some(3));
+    }
+
+    #[test]
+    fn les_tranches_se_rangent_a_la_demande() {
+        let rows: Vec<Row> = (0..200u32).map(|i| Row { doc: 1, page: i + 1, fz: 0, r: -f64::from((i * 37) % 101) }).collect();
+        let mut sorted = rows.clone();
+        sorted.sort_unstable_by(rank_order);
+        let mut ranking = Ranking { rows, sorted: 0, totals: Totals { pages: 200, docs: 1, approximate: false }, widest: String::new() };
+        for (offset, limit) in [(40, 10), (0, 5), (45, 30), (190, 50), (0, 200), (300, 4)] {
+            let got: Vec<u32> = ranking.slice(offset, limit).iter().map(|r| r.page).collect();
+            let want: Vec<u32> = sorted.iter().skip(offset).take(limit).map(|r| r.page).collect();
+            assert_eq!(got, want, "{offset}+{limit}");
+        }
+    }
 }

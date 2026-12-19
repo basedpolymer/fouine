@@ -1,7 +1,7 @@
 # The assistant server
 
-`fouine mcp --stdio` lets an assistant (Claude Code, Claude Desktop, Cursor,
-Codex, Antigravity…) read the index Fouine keeps of your documents, on your
+`fouine mcp --stdio` lets an assistant (Claude Code, Cursor, Codex,
+Antigravity…) read the index Fouine keeps of your documents, on your
 machine, with nothing going out on the network. The server is read-only: it
 cannot modify the index, start an indexing pass or hand over your original
 files.
@@ -19,95 +19,35 @@ files.
 
 ## Installing
 
-The most direct way is `fouine mcp install`, which configures your local clients
-in one command. Manual configuration and the standalone `.mcpb` extension are
-also available.
-
-### Where the command lives
-
-The `fouine` command line ships inside the application, at
-`/Applications/Fouine.app/Contents/Helpers/fouine`. It is on your `PATH` as
-plain `fouine` only once you have clicked Settings ▸ Advanced ▸ "Install the
-command line tool…", which links it from `/usr/local/bin`. Without that step,
-the full path works just as well and needs no administrator password:
-
-```sh
-/Applications/Fouine.app/Contents/Helpers/fouine mcp install
-```
-
-### On Linux
-
-The command is `fouine`, wherever it was installed (`~/.local/bin`, for
-instance), and the index is `~/.local/share/fouine/fouine.db` unless `FOUINE_DB`
-says otherwise. `fouine mcp install` registers the `fouine` found on your `PATH`
-when it is this same program, so that the configuration survives updates, and
-the program's own path otherwise. The clients, and where their configuration
-lives:
-
-- Claude Code: `claude mcp add --scope user fouine -- <path> mcp --stdio`. A
-  user entry that points elsewhere, or serves other folders, is replaced.
-- Cursor: `~/.cursor/mcp.json`.
-- Codex: `$CODEX_HOME/config.toml`, that is `~/.codex/config.toml` by default.
-- Antigravity: `~/.gemini/config/mcp_config.json`, or
-  `~/.gemini/antigravity/mcp_config.json` on an installation that has not
-  migrated.
-- Claude Desktop has no official Linux version. It is reported as not installed
-  unless `~/.config/Claude` exists, where unofficial builds keep
-  `claude_desktop_config.json`.
-
-`fouine_status.agent` describes `fouined` (see [the daemon](demon.md)):
-`registered` means its systemd user service is installed (`fouine daemon
-install`). Search hits also carry `page_label` and `chapter` there, read from the
-index rather than from the PDF, and a document can list its `copies`: documents
-with the same text, whose pages are not repeated.
-
-### If you are an assistant asked to "install the Fouine MCP"
-
-Run the command above (or `fouine mcp install` when `fouine` is on the `PATH`).
-It configures every supported client in one go and skips the ones that are not
-installed, keeping the other servers and settings of each configuration file.
-`--dry-run` previews what would be written, `--json` gives a machine-readable
-report, `--client <name>` restricts the run to one client and `--folders
-<labels>` restricts what the server will serve. Nothing else is needed: no
-`sudo`, no download, no manual edit. Restart the client afterwards. If your
-client is not one of the five, `fouine mcp install --print` gives the server
-entry to add to its configuration by hand (see [another
-client](#another-client)). The welcome screen of the app has a **Copy the
-request for your assistant** button that puts exactly these instructions, with
-the real path of the binary, on the clipboard. The same guide, with the
-installation of the app itself, is online at
-[basedpolymer.eu/fouine/mcp](https://basedpolymer.eu/fouine/mcp).
-
-### The short way
-
 ```sh
 fouine mcp install
 ```
 
-The command looks for your applications and configures the server:
+configures every client found on this computer, and skips the others. The
+command is `fouine`, wherever it was installed (`~/.local/bin`, for instance),
+and the index is `~/.local/share/fouine/fouine.db` unless `FOUINE_DB` or `--db
+<path>` says otherwise. The entry written names the `fouine` found on your
+`PATH` when it is this same program, so that the configuration survives
+updates, and the program's own path otherwise. No `sudo`, no download, no manual
+edit; restart the client afterwards.
 
-- Claude Desktop: updates `claude_desktop_config.json` in Application Support
-  (backup first as `.fouine-bak`, atomic write), with `--links` so that answers
-  carry clickable [links](#citing-a-page);
-- Claude Code: runs `claude mcp add --scope user fouine -- <path> mcp --stdio`
-  if the `claude` client is on the `PATH`;
-- Cursor: configures `~/.cursor/mcp.json`;
-- Codex (CLI, app and VS Code extension): adds a `[mcp_servers.fouine]` table to
-  `~/.codex/config.toml`, replacing it if it is already there and leaving every
-  other line of the file untouched;
-- Antigravity (2.0, IDE and CLI): configures `~/.gemini/config/mcp_config.json`,
-  or `~/.gemini/antigravity/mcp_config.json` on an installation that has not
-  migrated yet.
+| Client | What `install` does |
+|---|---|
+| Claude Code | runs `claude mcp add --scope user fouine -- <path> mcp --stdio` when `claude` is on the `PATH`. A user entry that points elsewhere, or serves other folders, is replaced |
+| Cursor | writes `~/.cursor/mcp.json` (`mcpServers`) |
+| Codex (CLI, app, VS Code extension) | adds a `[mcp_servers.fouine]` table to `$CODEX_HOME/config.toml` (`~/.codex` by default), replacing it if it is there and leaving every other line untouched |
+| Antigravity (2.0, IDE, CLI) | writes `~/.gemini/config/mcp_config.json`, or `~/.gemini/antigravity/mcp_config.json` when only that folder exists |
+| Claude Desktop | has no official Linux version: looked for in `~/.config/Claude`, where unofficial builds keep `claude_desktop_config.json`, and usually reported as not installed. When it is there, the entry carries `--links` |
 
 A client whose folder does not exist is reported as skipped ("Codex is not
 installed"). An entry that Fouine already wrote keeps the other keys you may
-have added to it, such as an `env` block. The command uses
-`/usr/local/bin/fouine` when that symlink points at the current binary, so the
-configuration survives app updates.
+have added to it, such as an `env` block. A configuration file is backed up as
+`.fouine-bak`, written atomically, keeps its rights, and a symbolic link is
+followed.
 
-Useful options: `--client claude-desktop` (or `claude-code`, `cursor`, `codex`,
-`antigravity`) targets one client; `--folders <labels>` serves only some roots
-(see [restricting what an assistant can see](#restricting-what-an-assistant-can-see));
+Useful options: `--client claude-code` (or `cursor`, `codex`, `antigravity`,
+`claude-desktop`) targets one client; `--folders <labels>` serves only some
+roots (see [restricting what an assistant can see](#restricting-what-an-assistant-can-see));
 `--dry-run` shows what would be written without touching a file; `--json` prints
 a machine-readable result.
 
@@ -116,64 +56,23 @@ changing anything:
 
 ```
 $ fouine mcp status
-claude-desktop: not in claude_desktop_config.json
-claude-desktop-extension: installed · version 1.2.0
-claude-code: configured · Scope: User config (available in all your projects) · Command: /usr/local/bin/fouine · Args: mcp --stdio
+claude-desktop: not installed
+claude-desktop-extension: not installed
+claude-code: configured · Scope: User config (available in all your projects) · Command: /home/basedpolymer/.local/bin/fouine · Args: mcp --stdio
 cursor: not installed
 codex: not installed
-antigravity: configured (/usr/local/bin/fouine mcp --stdio)
+antigravity: configured (/home/basedpolymer/.local/bin/fouine mcp --stdio)
 ```
 
 Run it when an assistant no longer finds Fouine: a client update or a reset
 of its settings can remove the entry, and nothing else says so.
 
-### Claude Desktop, the `.mcpb` extension
+### By hand
 
-Download `Fouine-<version>.mcpb` from the releases page, then double-click it:
-Claude Desktop opens its installer, which shows the four tools and one optional
-setting. You can also drop the file in **Settings ▸ Extensions ▸ Advanced
-Extensions**.
-
-The setting is called "Fouine index". Leave it empty: the server then uses the
-standard location, `~/Library/Application Support/Fouine/fouine.db`, the one the
-app uses. Fill it in only if you keep several indexes and want to serve one of
-them in particular.
-
-The `.mcpb` file is an archive that contains its own copy of the `fouine`
-program, signed and notarised by Apple. If all you want is to let an assistant
-read an existing index, you have nothing else to install, not even the app. The
-app is still what builds that index: the extension is read-only and does not
-index.
-
-### Claude Desktop, without the extension
-
-If you prefer to configure it by hand, in
-`~/Library/Application Support/Claude/claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "fouine": {
-      "command": "/usr/local/bin/fouine",
-      "args": ["mcp", "--stdio", "--links"]
-    }
-  }
-}
-```
-
-This assumes the command line is installed (Settings ▸ Advanced ▸ "Install the
-command line tool…"). Restart Claude Desktop. `--links` gives each document its
-`fouine://` address, which Claude Desktop shows as a link; leave it out for a
-client that shows plain text, where an address costs about 150 characters per
-document for nothing.
-
-The server's log is in `~/Library/Logs/Claude/mcp-server-fouine.log`. Look there
-first when something goes wrong, whichever way you installed it.
-
-### Claude Code
+Claude Code:
 
 ```sh
-claude mcp add --scope user fouine -- /usr/local/bin/fouine mcp --stdio
+claude mcp add --scope user fouine -- ~/.local/bin/fouine mcp --stdio
 ```
 
 The `--` is required. It separates the options of `claude mcp add` from the
@@ -181,55 +80,28 @@ command to run; without it, `mcp` and `--stdio` are read as options of the
 client, and the command either fails or registers a server that does not start.
 Check with `claude mcp list`.
 
-Claude Code does not install `.mcpb` extensions, and the extension installed in
-Claude Desktop does not serve Claude Code, not even in a terminal on the same
-Mac: each client reads its own list of servers. Use the command above, with
-`/usr/local/bin/fouine` installed (or the full path inside the app), or
-`fouine mcp install --client claude-code`. `fouine mcp status` shows both.
-
-### Cursor
-
-`fouine mcp install --client cursor` writes `~/.cursor/mcp.json`. By hand, the
-file has the same `mcpServers` shape as Claude Desktop's.
-
-### Codex
-
-`fouine mcp install --client codex` writes `~/.codex/config.toml`, the file that
-the Codex CLI, the Codex app and its VS Code extension all read. By hand, either
-run Codex's own command:
-
-```sh
-codex mcp add fouine -- /usr/local/bin/fouine mcp --stdio
-```
-
-or add the table yourself:
+Codex, in `~/.codex/config.toml` (or `codex mcp add fouine -- ~/.local/bin/fouine
+mcp --stdio`):
 
 ```toml
 [mcp_servers.fouine]
-command = "/usr/local/bin/fouine"
+command = "/home/basedpolymer/.local/bin/fouine"
 args = ["mcp", "--stdio"]
 ```
 
-The command only ever touches that one table, so a `[mcp_servers.fouine.env]`
-sub-table you added stays. The one shape it refuses is `mcp_servers` written as
-an inline table (`mcp_servers = { … }`), because TOML forbids extending it
-afterwards: the command then reports the problem and leaves the file alone.
+The one shape `install` refuses is `mcp_servers` written as an inline table
+(`mcp_servers = { … }`), because TOML forbids extending it afterwards: the
+command then reports the problem and leaves the file alone.
 
-### Antigravity
-
-`fouine mcp install --client antigravity` writes
-`~/.gemini/config/mcp_config.json`, the configuration shared by Antigravity 2.0,
-the Antigravity IDE and the Antigravity CLI. Older installations keep it in
-`~/.gemini/antigravity/mcp_config.json`, which the command uses when the new
-folder does not exist. By hand, in the IDE: agent panel ▸ **…** ▸ **MCP
-Servers** ▸ **Manage MCP Servers** ▸ **View raw config**, then the same
-`mcpServers` entry as Claude Desktop's:
+Cursor (`~/.cursor/mcp.json`), Antigravity (agent panel ▸ **…** ▸ **MCP
+Servers** ▸ **Manage MCP Servers** ▸ **View raw config**) and most other clients
+share one shape:
 
 ```json
 {
   "mcpServers": {
     "fouine": {
-      "command": "/usr/local/bin/fouine",
+      "command": "/home/basedpolymer/.local/bin/fouine",
       "args": ["mcp", "--stdio"]
     }
   }
@@ -239,25 +111,28 @@ Servers** ▸ **Manage MCP Servers** ▸ **View raw config**, then the same
 ### Another client
 
 Any client that speaks MCP over standard input and output can run the server;
-nothing in Fouine is specific to the five above. `fouine mcp install --print`
+nothing in Fouine is specific to the ones above. `fouine mcp install --print`
 prints what to copy, with the binary resolved for this machine:
 
 ```
 $ fouine mcp install --print
-binary: /usr/local/bin/fouine (/usr/local/bin/fouine (survives application updates))
-command line: /usr/local/bin/fouine mcp --stdio
+binary: /home/basedpolymer/.local/bin/fouine (on your PATH, survives updates)
+command line: /home/basedpolymer/.local/bin/fouine mcp --stdio
 entry for an mcpServers-style configuration (Claude Desktop, Cursor, Antigravity, Gemini CLI, Windsurf…):
 {
-  "mcpServers" : {
-    "fouine" : {
-      "args" : [ "mcp", "--stdio" ],
-      "command" : "/usr/local/bin/fouine"
+  "mcpServers": {
+    "fouine": {
+      "command": "/home/basedpolymer/.local/bin/fouine",
+      "args": [
+        "mcp",
+        "--stdio"
+      ]
     }
   }
 }
 table for a TOML configuration (Codex):
 [mcp_servers.fouine]
-command = "/usr/local/bin/fouine"
+command = "/home/basedpolymer/.local/bin/fouine"
 args = ["mcp", "--stdio"]
 ```
 
@@ -269,29 +144,33 @@ with `"type": "stdio"` next to `command` and `args`. A client with no MCP
 support at all can still call the command line: `fouine search <query> --json`,
 `fouine read <doc_id> <page>`, `fouine list --json`, `fouine status --json`.
 
-### Two copies of the same program, and why
+### If you are an assistant asked to "install the Fouine MCP"
 
-If you have both the app and the extension, there are two copies of the `fouine`
-program on your disk: the one inside `Fouine.app`, and the one Claude Desktop
-unpacked when it installed the extension. That is deliberate: the `.mcpb` exists
-so that an installation depends on nothing else, and a manifest pointing at
-`/usr/local/bin/fouine` would send the user back to the installation they were
-avoiding. The cost is about 10 MB, and both copies read the same index.
+Run `fouine mcp install`. It configures every supported client in one go and
+skips the ones that are not installed, keeping the other servers and settings
+of each configuration file. `--dry-run` previews what would be written,
+`--json` gives a machine-readable report, `--client <name>` restricts the run to
+one client and `--folders <labels>` restricts what the server will serve.
+Restart the client afterwards. If your client is not one of those,
+`fouine mcp install --print` gives the server entry to add to its configuration
+by hand.
 
-As a consequence, the two update separately. After a Fouine update, reinstall the
-extension if the message "this Fouine index was written by a newer version"
-appears.
+### What the answers carry
 
-### Another index
+`fouine_status.agent` describes `fouined` (see [the daemon](demon.md)):
+`registered` means its systemd user service is installed (`fouine daemon
+install`). Search hits carry `page_label` and `chapter`, read from the index
+rather than from the PDF, and a document can list its `copies`: documents with
+the same text, whose pages are not repeated.
 
-`--db <path>` on the command line, the `FOUINE_DB` variable and the "Fouine
-index" setting of the extension are the same thing: the extension only sets the
-variable. Empty or absent means `~/Library/Application Support/Fouine/fouine.db`.
+The server keeps the ranking of its last queries: the next page of a search
+(`cursor`) and its facets are read from it, without searching again, as long as
+nothing has been written to the index in between.
 
 ### Restricting what an assistant can see
 
-`--folders Livres,M2SU` serves only those roots, by label. The option can be
-repeated and accepts commas. `fouine mcp install --folders Livres,M2SU` writes
+`--folders Livres,Cours` serves only those roots, by label. The option can be
+repeated and accepts commas. `fouine mcp install --folders Livres,Cours` writes
 it into the client configurations, and running `install` again without it keeps
 the scope already written.
 
@@ -315,7 +194,7 @@ server: it starts, and every tool returns an error naming the roots that exist.
 anything.
 
 ```json
-"scope": {"folders": ["Livres", "M2SU"]}
+"scope": {"folders": ["Livres", "Cours"]}
 ```
 
 This is a reading scope: the documents stay indexed, searched by the app and
@@ -367,12 +246,12 @@ The text form:
 
 ```
 196 pages in 52 documents
-[851] /Users/…/UE de spécialisation de M2.pdf (324 p.)
-  p.28 100% …«Électrolyse» chlore-soude / «électrolyse» du chlorate de sodium…
-[782] /Users/…/Chimie tout-en-un PC-PC (2019).pdf (1053 p.)
-  p.390 95% …Sous quelle forme récupère-t-on le fer en fin d'«électrolyse»?… [ocr]
-[780] /Users/…/CAPES Tome 2 - Chimie.pdf (800 p.)
-  p.340 73% …la synthèse électrochimique est la seule voie possible. • «Électrolyse»…
+[851] /home/basedpolymer/Documents/Cours/Électrochimie — notes de cours.pdf (324 p.)
+  p.28 100% …«Électrolyse» de la saumure / «électrolyse» de l'eau en milieu acide…
+[782] /home/basedpolymer/Livres/Chimie/Traité de chimie générale.pdf (1053 p.)
+  p.390 95% …Sous quelle forme le métal se dépose-t-il en fin d'«électrolyse» ?… [ocr]
+[780] /home/basedpolymer/Livres/Chimie/Précis d'électrochimie.pdf (800 p.)
+  p.340 73% …la voie électrochimique est alors la seule possible. • «Électrolyse»…
 more: cursor="eyJmIjoiNWQzN2FmMDY4ZjlmZDZhYTI2NTQ3YTliIiwibyI6MywidiI6MX0"
 ```
 
@@ -383,16 +262,16 @@ The JSON:
   "total_pages": 196, "total_docs": 52,
   "hits": [
     {"doc_id": 851, "page": 28, "relevance_pct": 100,
-     "snippet": "…«Électrolyse» chlore-soude / «électrolyse» du chlorate de sodium…"},
+     "snippet": "…«Électrolyse» de la saumure / «électrolyse» de l'eau en milieu acide…"},
     {"doc_id": 782, "page": 390, "relevance_pct": 95, "source": "ocr",
-     "snippet": "…Sous quelle forme récupère-t-on le fer en fin d'«électrolyse»?…"},
+     "snippet": "…Sous quelle forme le métal se dépose-t-il en fin d'«électrolyse» ?…"},
     {"doc_id": 780, "page": 340, "relevance_pct": 73,
-     "snippet": "…la synthèse électrochimique est la seule voie possible. • «Électrolyse»…"}
+     "snippet": "…la voie électrochimique est alors la seule possible. • «Électrolyse»…"}
   ],
   "documents": {
-    "851": {"path": "/Users/…/UE de spécialisation de M2.pdf", "pages": 324},
-    "782": {"path": "/Users/…/Chimie tout-en-un PC-PC (2019).pdf", "pages": 1053},
-    "780": {"path": "/Users/…/CAPES Tome 2 - Chimie.pdf", "pages": 800}
+    "851": {"path": "/home/basedpolymer/Documents/Cours/Électrochimie — notes de cours.pdf", "pages": 324},
+    "782": {"path": "/home/basedpolymer/Livres/Chimie/Traité de chimie générale.pdf", "pages": 1053},
+    "780": {"path": "/home/basedpolymer/Livres/Chimie/Précis d'électrochimie.pdf", "pages": 800}
   },
   "next_cursor": "eyJmIjoiNWQzN2FmMDY4ZjlmZDZhYTI2NTQ3YTliIiwibyI6MywidiI6MX0"
 }
@@ -510,7 +389,7 @@ original file. Parameters: `doc_id` and `page` (required, `page` is 1-indexed),
 The text form is one header line, then the page:
 
 ```
-[780] CAPES Tome 2 - Chimie.pdf · p.340/800 · printed "338"
+[780] Précis d'électrochimie.pdf · p.340/800 · printed "338"
 …the text of the page…
 ```
 
@@ -554,7 +433,7 @@ default, or `failed`, `skipped`, `pending`, `any`), `limit` (20, up to 200),
 
 ```
 37 documents
-[2408] /Users/…/Reptation - le serpent dans le tube.srt · 0 p. · modified 2026-09-28 · failed: extraction: empty subtitle file
+[2408] /home/basedpolymer/Documents/Cours/Vidéos/séance 4 — polymères.srt · 0 p. · modified 2026-09-28 · failed: extraction: empty subtitle file
 ```
 
 - Each document carries `doc_id`, `path`, `pages` and `modified` (the day the
@@ -583,8 +462,8 @@ their volume is mounted. It has two optional parameters, `include_roots` and
 
 ```
 5851 documents · 476895 pages · 0 pages waiting for OCR
-index /Users/…/fouine.db: 2.83 GB
-roots: Livres /Users/…/Livres · M2SU /Users/…/Documents/M2SU
+index /home/basedpolymer/.local/share/fouine/fouine.db: 2.83 GB
+roots: Livres /home/basedpolymer/Livres · Cours /home/basedpolymer/Documents/Cours
 agent: registered, running (pid 812, last report 40 s ago) — idle: OCR queue empty
 ```
 
@@ -601,7 +480,7 @@ agent: registered, running (pid 812, last report 40 s ago) — idle: OCR queue e
   disappeared?".
 - `agent` says, in one sentence, whether the background agent that keeps the
   index up to date is healthy (`healthy`, `summary`). `healthy` is false when
-  the agent has published a report but is no longer registered with launchd: it
+  the agent has published a report but its service is no longer installed: it
   ran and it is gone. It stays true when no report exists at all, because nobody
   ever turned automatic updates on, which is a setting and not a fault.
 - `write_lock` appears while another Fouine process (the app, the agent, a
@@ -614,7 +493,7 @@ agent: registered, running (pid 812, last report 40 s ago) — idle: OCR queue e
   [restricting what an assistant can see](#restricting-what-an-assistant-can-see).
 
 `write_lock` is read on every call. Everything else is cached for 60 s, and the
-agent report has its own 60 s cache, because asking launchd can take up to
+agent report has its own 60 s cache, because asking the service can take up to
 500 ms; `include_agent: false` skips it.
 
 ---
@@ -639,14 +518,13 @@ opening the PDF, which is fine once and not ten times.
 **Links.** A `fouine://` address reopens Fouine on exactly the cited page, which
 makes an answer verifiable in one click. It is only worth its length where the
 client turns it into a link, so the server writes links only when started with
-`--links`. `fouine mcp install` adds it for Claude Desktop, and the `.mcpb`
-extension carries it. Under `--links`, each document of a search carries its
+`--links`. Under `--links`, each document of a search carries its
 link, without a page; the citation appends `&page=N` (or `&t=<time_seconds>` for
 a recording):
 
 ```
-Organic Chemistry — volume 2.pdf, page 87
-fouine://open?path=/Users/…/Organic%20Chemistry.pdf&page=87
+Chimie organique — tome 2.pdf, page 87
+fouine://open?path=/home/basedpolymer/Livres/Chimie%20organique%20%E2%80%94%20tome%202.pdf&page=87
 ```
 
 The file name, the page, then the link alone on its line (Mail, Notes and word
@@ -663,7 +541,7 @@ There are two forms, in order of preference:
 
 The server picks the form automatically. A link can also carry the query
 (`&q=…`), and the app then highlights the words of the citation again. On a
-machine without the app, the link does nothing: `Fouine.app` declares the
+machine without the app, the link does nothing: the app declares the
 scheme, not the server.
 
 ---
@@ -732,10 +610,10 @@ protocol messages only, as the specification requires. There is one line per
 request:
 
 ```
-2026-09-03T09:41:11Z info start fouine/1.0.0 "/Users/…/fouine.db" schema=v5
-2026-09-03T09:41:23Z info initialize - 4.4 437
-2026-09-03T09:41:32Z info tools/call fouine_search 473.3 3147
-2026-09-03T09:43:56Z info stdin-closed - - 0
+2026-12-19T09:41:11Z info start fouine/2.0.0-dev "/home/basedpolymer/.local/share/fouine/fouine.db" schema=v11
+2026-12-19T09:41:23Z info initialize - 4.4 437
+2026-12-19T09:41:32Z info tools/call fouine_search 473.3 3147
+2026-12-19T09:43:56Z info stdin-closed - - 0
 ```
 
 The columns are the timestamp, the level, the method, the tool, the duration in
@@ -757,27 +635,26 @@ without your knowledge.
 
 ### "The server does not appear"
 
-1. Check that the binary exists and answers: `/usr/local/bin/fouine --version`.
-   If it is missing, install it from the app (Settings ▸ Advanced ▸ "Install the
-   command line tool…"), or point the client at the copy inside the app,
-   `/Applications/Fouine.app/Contents/Helpers/fouine`. This step does not apply
-   to the `.mcpb` extension, which carries its own copy; there, check that it is
-   enabled in Settings ▸ Extensions.
+1. Check that the binary exists and answers: `fouine --version` (or the full
+   path written in the client's configuration; `fouine mcp status` shows it).
 2. Check that the `--` is there in `claude mcp add`.
 3. Run the server by hand. It must answer one line of JSON:
    ```sh
    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' \
      | fouine mcp --stdio
    ```
-4. Read the log: `~/Library/Logs/Claude/mcp-server-fouine.log` for Claude
-   Desktop. Its first line gives the version, the database and the schema.
+4. Read the log your client keeps of the server's standard error. Its first
+   line gives the version, the database and the schema.
 
 ### "this Fouine index was written by a newer version"
 
-The index was written by a newer Fouine than the binary serving MCP. That happens
-when the app updated itself and `/usr/local/bin/fouine` still points at an old
-binary. Reinstall the command line tool from the app, or, with the `.mcpb`
-extension, reinstall the extension from the new version's file.
+The index was written by a newer Fouine than the binary serving MCP: the client
+still starts an old `fouine`. Update it, or run `fouine mcp install` again from
+the new one.
+
+An index that is too OLD gets the mirror sentence ("this Fouine index is too
+old…"): there is no migration, and the next indexing pass (`fouine index`, or
+`fouined`) builds it again.
 
 The server refuses to read such an index, and the refusal is clean: the
 connection holds, `initialize` and `tools/list` answer, the tools return that
@@ -798,17 +675,16 @@ fouine index
 
 Here too the connection holds: the server answers, the tools return that
 sentence, and as soon as the index exists it is served, without restarting the
-client. This is what happens when someone installs the extension before indexing
+client. This is what happens when someone configures a client before indexing
 anything.
 
 ### "the index has a write-ahead log that only a writer can recover"
 
-**The most frequent cause is a copy, not a crash.** A Fouine index comes with two
-companion files, `fouine.db-wal` and `fouine.db-shm`. Copying, restoring from
-Time Machine or transferring the `.db` alone leaves the write-ahead log
-unapplied, and no read command can open it: not the assistant server, not
-`fouine search`, not `fouine status`, not `fouine doctor`. (A process killed
-while writing gives the same message, and the fix is the same.)
+A Fouine index comes with two companion files, `fouine.db-wal` and
+`fouine.db-shm`. A `.db` copied alone is read as it is. A `.db` copied with its
+`-wal` but without its `-shm`, or left by a process killed while writing, cannot
+be opened by a read command: not the assistant server, not `fouine search`, not
+`fouine status`.
 
 The fix is one command allowed to write, run once:
 
@@ -816,11 +692,8 @@ The fix is one command allowed to write, run once:
 FOUINE_DB=/path/to/the/copy.db fouine maintain
 ```
 
-then restart the client. Two traps: `fouine status` repairs nothing, because it
-is a read command, and opening Fouine.app does not help for a copy, since the app
-always opens the standard index. To avoid the situation, `fouine backup
-<destination>` makes a copy that is already clean, whereas `cp` copies one file
-out of three.
+then restart the client. To avoid the situation, `fouine backup <destination>`
+makes a copy that is already clean, whereas `cp` copies one file out of three.
 
 ### A path does not start with `/`, and the document says `unmounted: true`
 

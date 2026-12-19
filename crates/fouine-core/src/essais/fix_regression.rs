@@ -68,7 +68,7 @@ fn page_meta_returns_the_same_rows_as_before() {
     let meta = db.page_meta(&[(a, 1), (a, 2), (b, 3), (b, 99)]).unwrap();
     assert_eq!(meta.len(), 3);
     assert_eq!(meta[&schema::rowid(a, 1)].source, PageSource::Native);
-    assert_eq!((meta[&schema::rowid(b, 3)].source, meta[&schema::rowid(b, 3)].engine), (PageSource::Ocr, OcrEngineId::Vision));
+    assert_eq!((meta[&schema::rowid(b, 3)].source, meta[&schema::rowid(b, 3)].engine), (PageSource::Ocr, OcrEngineId::PaddleOcr));
 }
 
 #[test]

@@ -185,9 +185,28 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Schéma v11 : le rowid du vocabulaire trigramme porte la longueur du mot (`rang × 64 +
   longueur`), si bien que la recherche tolérante écarte un voisin sans lire son texte ; les tables
   du titre, des chapitres et des numéros imprimés et `roots.ignore_rules` sont toujours là, la
-  colonne FSEvents de `volumes` n'y est plus. Une v10 (de Linux ou du Mac) se met à jour à la
-  première ouverture en écriture (`fouine maintain`, `fouined`), sans relire un document : 45 s
-  pour 6,6 millions de mots ; un lecteur la refuse en le disant. Toute autre version se refait.
+  colonne FSEvents de `volumes` n'y est plus.
+- Aucune rétro-compatibilité, ni avec le Swift ni avec une version antérieure de celle-ci. Un index
+  d'un autre schéma n'est jamais mis à jour sur place : un lecteur le refuse en le disant (« this
+  Fouine index is too old… »), le premier programme qui écrit (`fouine index`, `fouined`, `config
+  set`…) le vide, garde les dossiers, les volumes et les réglages, et le dit ; la passe relit tout
+  (les scans aussi). Un index plus récent que le programme est refusé par tous et laissé tel quel.
+  Retirés au même titre : `--facet year`, `crawl --full` et `--delta`, les booléens `oui`, `non`,
+  `vrai`, `faux`, le moteur `vision` de `OcrEngineId`, la relecture d'un PDF par `fouine read` pour
+  le numéro imprimé d'un index du Mac. Les filtres gardent leurs deux noms (`dossier:`/`folder:`…) :
+  c'est la langue de la requête, pas un héritage. L'oracle (159 réponses du Swift) reste l'outil de
+  mesure du classement : `oracle --convert` amène une COPIE de l'index de référence au schéma courant.
+- Dans un terminal, la commande signe ce qu'elle dit (`signe.rs`, `out.rs` de `fouine-cli`) : le
+  signe selon l'état en tête de la ligne de bilan, la jauge en caractères, les numéros entre
+  crochets à l'accent (or de la planche de l'application : `#926c33` sur clair, `#cfae7a` sur
+  sombre, 24 bits, sinon 256 couleurs, sinon jaune), le cartouche pour `--version`. Le fond se lit
+  dans `COLORFGBG`, sinon se demande au terminal (OSC 11, 100 ms au plus). Rien de cela hors d'un
+  terminal, ni avec `--json`, `NO_COLOR` ou `TERM=dumb` ; `-V` rend toujours le numéro nu.
+- Le classement d'une requête se garde (`Rankings`, `query/search.rs`) : les quatre derniers, tant
+  que personne n'écrit dans l'index (`PRAGMA data_version` d'une connexion qui veille ; un index
+  ouvert immuable : sa taille et sa date). La tranche suivante, `Store::counts` et `Store::facets`
+  le reprennent sans rien appeler ; `Store::one_shot` en dispense une commande d'un coup,
+  `Store::forget_rankings` les oublie (mesures).
 - Le score est `fouine_bm25`, une fonction FTS5 écrite en Rust (`store/bm25.rs`, le seul `unsafe`
   du cœur) : la formule de bm25 au bit près, sans la requête SQL par page qui lisait sa longueur.
   Les facettes se comptent en Rust ; `Store::counts` en sert plusieurs d'une seule lecture.

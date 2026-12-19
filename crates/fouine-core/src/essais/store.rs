@@ -199,7 +199,7 @@ fn ocr_layout_keeps_every_line_including_rejected() {
     let db = db();
     let doc = add_doc(&db, "Users/alice/Cours/manuscrit.pdf", "pdf", "Cours", 1_700_000_000.0, None);
     let lines = vec![line("ligne sûre et parfaitement lisible", 0.9, 0.95), line("brouillard", 0.5, 0.11)];
-    let result = OcrPage { text: lines[0].text.clone(), lines, engine: OcrEngineId::Vision, engine_rev: "vision-rev3".into(),
+    let result = OcrPage { text: lines[0].text.clone(), lines, engine: OcrEngineId::PaddleOcr, engine_rev: "ppocr-v6".into(),
                            mean_confidence: 0.95 };
     db.complete_ocr(doc, 1, &result).unwrap();
     let layout = db.ocr_layout(doc, 1).unwrap().unwrap();

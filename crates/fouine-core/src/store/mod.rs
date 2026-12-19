@@ -62,6 +62,14 @@ pub struct Store {
     /// Les coupes du balayage parallèle de la recherche, et quand elles ont été faites.
     pub(crate) scan_cuts: Mutex<Option<(std::time::Instant, Vec<i64>)>>,
     reads: ReadInterrupt,
+    /// La version du schéma que cette ouverture a trouvée et vidée, s'il y en avait une autre.
+    rebuilt_from: Option<i64>,
+    /// Les classements des dernières recherches, repris par leurs tranches suivantes.
+    pub(crate) rankings: crate::query::search::Rankings,
+    /// Une connexion gardée pour une seule question : quelqu'un a-t-il écrit depuis ? (`data_version`
+    /// ne se compare que d'une lecture à l'autre de la même connexion.)
+    watch: Mutex<Option<Connection>>,
+    one_shot: std::sync::atomic::AtomicBool,
 }
 
 /// Interrompt, depuis un autre fil, les lectures en cours d'un `Store` (`sqlite3_interrupt`) : une
@@ -107,18 +115,18 @@ impl Store {
             .map_err(|e| FouineError::Database(format!("opening {}: {e}", path.display())))?;
         let c = connect(path, Access::Write)?;
         let lock = ExclusiveLock::new(paths::lock(path), lock_timeout);
-        let found = check_version(&c)?;
-        if found != Some(schema::VERSION) {
+        let mut rebuilt_from = None;
+        if check_version(&c)? != Some(schema::VERSION) {
             let _guard = lock.acquire(None, None)?;
-            // Un autre programme a pu créer ou mettre à jour l'index pendant l'attente.
+            // Un autre programme a pu créer ou refaire l'index pendant l'attente.
             match check_version(&c)? {
                 None => create_schema(&c)?,
-                Some(v) if v < schema::VERSION => upgrade_v10(&c)?,
+                Some(v) if v != schema::VERSION => { rebuild(&c)?; rebuilt_from = Some(v); }
                 Some(_) => {}
             }
         }
         for suffix in ["", "-wal", "-shm"] { restrict(&with_suffix(path, suffix), 0o600); }
-        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default() })
+        Ok(Self { path: path.into(), immutable: false, copy_wal: None, writer: Some(Mutex::new(c)), readers: Mutex::default(), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default(), rebuilt_from, rankings: Default::default(), watch: Mutex::default(), one_shot: Default::default() })
     }
 
     /// Ne crée JAMAIS rien : erreur si l'index n'existe pas. Une copie sans `-wal` ni `-shm` se lit
@@ -156,10 +164,14 @@ impl Store {
                 "{} is not a Fouine index (no schema_version in meta)", path.display())));
         }
         let lock = ExclusiveLock::new(paths::lock(path), Duration::from_secs(5));
-        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default() })
+        Ok(Self { path: path.into(), immutable, copy_wal, writer: None, readers: Mutex::new(vec![(c, stamp)]), lock, reads: ReadInterrupt::default(), scan_cuts: Mutex::default(), rebuilt_from: None, rankings: Default::default(), watch: Mutex::default(), one_shot: Default::default() })
     }
 
     pub fn path(&self) -> &Path { &self.path }
+
+    /// `Some(v)` : l'index était d'un schéma plus ancien (`v`), cette ouverture l'a vidé en gardant
+    /// dossiers, volumes et réglages ; la prochaine passe relit tout. À dire à l'utilisateur.
+    pub fn rebuilt_from(&self) -> Option<i64> { self.rebuilt_from }
 
     /// Relue maintenant : un programme plus récent a pu migrer l'index sous un lecteur ouvert.
     /// Une autre version est refusée avec la même phrase qu'à l'ouverture.
@@ -226,6 +238,23 @@ impl Store {
             if idle.len() < IDLE_READERS { idle.push((c, mode)); }
             return out
         }
+    }
+
+    /// Pour un programme qui ne fait qu'une recherche puis s'en va : rien ne se garde d'une
+    /// recherche à l'autre, et la connexion qui veille sur les écritures ne s'ouvre pas (0,6 ms).
+    pub fn one_shot(&self) { self.one_shot.store(true, std::sync::atomic::Ordering::Relaxed); }
+
+    /// L'état de l'index maintenant : deux époques égales, personne n'a écrit entre elles. `None` :
+    /// on ne sait pas le dire, rien ne se garde d'une lecture à l'autre.
+    pub(crate) fn epoch(&self) -> Option<crate::query::search::Epoch> {
+        use crate::query::search::Epoch;
+        if self.one_shot.load(std::sync::atomic::Ordering::Relaxed) { return None }
+        if let Some(stamp) = self.mode() { return Some(Epoch(0, Some(stamp))) }
+        let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        if watch.is_none() { *watch = connect(&self.path, Access::Read).ok(); }
+        let version = watch.as_ref()?.query_row("PRAGMA data_version", [], |r| r.get(0));
+        if version.is_err() { *watch = None; }
+        Some(Epoch(version.ok()?, None))
     }
 
     /// `Some` : lire immuable, sur le fichier tel qu'il est maintenant.
@@ -325,8 +354,8 @@ fn connect(path: &Path, access: Access) -> Result<Connection> {
     Ok(c)
 }
 
-/// `None` : pas encore d'index dans ce fichier. Une autre version est refusée, sauf la v10 qu'un
-/// programme qui écrit met à jour.
+/// `None` : pas encore d'index dans ce fichier. Un index écrit par un programme plus récent est
+/// refusé ; un plus ancien se rend tel quel, à refuser (lecteur) ou à refaire (écrivain).
 fn check_version(c: &Connection) -> Result<Option<i64>> {
     let has_meta: bool = c.query_row(
         "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'", [], |r| r.get(0))?;
@@ -336,52 +365,65 @@ fn check_version(c: &Connection) -> Result<Option<i64>> {
     match v {
         Some(v) if v > schema::VERSION => Err(FouineError::Database(
             "this Fouine index was written by a newer version — update the fouine binary".into())),
-        Some(v) if v < schema::VERSION - 1 => Err(FouineError::Database(format!(
-            "this Fouine index is too old (schema v{v}, this binary expects v{}) — delete it and index again",
-            schema::VERSION))),
         v => Ok(v),
     }
 }
 
-/// Un lecteur ne met rien à jour : une v10 attend le premier programme qui écrit.
+/// Un lecteur ne refait rien : un autre schéma attend le premier programme qui écrit.
 fn readable_version(c: &Connection, path: &Path) -> Result<Option<i64>> {
     match check_version(c)? {
-        Some(v) if v < schema::VERSION => Err(FouineError::Database(format!(
-            "this Fouine index is schema v{v}: `fouine maintain` (or fouined) brings it to v{} in about a minute, \
-             without reading the documents again (FOUINE_DB={} fouine maintain)", schema::VERSION, path.display()))),
+        Some(v) if v != schema::VERSION => Err(FouineError::Database(format!(
+            "this Fouine index is too old (schema v{v}, this binary expects v{}) — the next indexing pass builds it again \
+             (`fouine index`, or fouined; FOUINE_DB={})", schema::VERSION, path.display()))),
         v => Ok(v),
     }
 }
 
-/// v10 → v11 sans relire un document : le vocabulaire trigramme reprend ses mots dans le même
-/// ordre, leur longueur dans le rowid (45 s pour 6,6 millions de mots) ; ce qu'un index du Mac
-/// n'avait pas s'ajoute, la colonne FSEvents s'en va.
-fn upgrade_v10(c: &Connection) -> Result<()> {
+/// Aucune migration : un index d'un autre schéma est vidé et recréé, la passe suivante relit tout.
+/// Ne survit que ce que l'utilisateur a dit et qu'aucune passe ne retrouverait : ses dossiers,
+/// ses volumes, ses réglages, pour les colonnes que les deux schémas ont en commun.
+fn rebuild(c: &Connection) -> Result<()> {
+    const KEPT: [&str; 3] = ["volumes", "roots", "settings"];
+    let names = |sql: &str| -> Result<Vec<String>> { Ok(c.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?) };
     let tx = c.unchecked_transaction()?;
-    // L'ancien d'abord jeté : le nouveau reprend ses pages, le fichier ne grossit pas.
-    tx.execute_batch("CREATE TEMP TABLE vocab_v10 AS SELECT id, c0 FROM vocab_tri_content;
-        DROP TABLE vocab_tri;
-        CREATE VIRTUAL TABLE vocab_tri USING fts5(term, tokenize = 'trigram');
-        INSERT INTO vocab_tri(rowid, term) SELECT id * 64 + min(length(c0), 63), c0 FROM temp.vocab_v10 ORDER BY id;
-        DROP TABLE temp.vocab_v10;
-        INSERT INTO vocab_tri(vocab_tri) VALUES('optimize');")?;
-    tx.execute_batch(extras::DDL)?;
-    let has = |table: &str, column: &str| -> Result<bool> {
-        Ok(tx.query_row("SELECT count(*) > 0 FROM pragma_table_info(?) WHERE name = ?", [table, column], |r| r.get(0))?)
-    };
-    if !has("roots", "ignore_rules")? { tx.execute_batch("ALTER TABLE roots ADD COLUMN ignore_rules TEXT")?; }
-    if has("volumes", "fsevent_id")? { tx.execute_batch("ALTER TABLE volumes DROP COLUMN fsevent_id")?; }
-    tx.execute("UPDATE meta SET v = ? WHERE k = 'schema_version'", [schema::VERSION.to_string()])?;
-    Ok(tx.commit()?)
+    for t in KEPT {
+        tx.execute_batch(&format!("DROP TABLE IF EXISTS temp.kept_{t}"))?;
+        if tx.query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?", [t], |r| r.get(0))? {
+            tx.execute_batch(&format!("CREATE TEMP TABLE kept_{t} AS SELECT * FROM main.{t}"))?;
+        }
+    }
+    // Les tables virtuelles d'abord : elles emportent leurs tables d'ombre.
+    for kind in ["LIKE 'CREATE VIRTUAL%'", "NOT LIKE 'CREATE VIRTUAL%'"] {
+        for t in names(&format!("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql {kind}"))? {
+            tx.execute_batch(&format!("DROP TABLE IF EXISTS main.\"{}\"", t.replace('"', "\"\"")))?;
+        }
+    }
+    fill_schema(&tx)?;
+    for t in KEPT {
+        let common = names(&format!("SELECT a.name FROM pragma_table_info('{t}') a JOIN pragma_table_info('kept_{t}') b ON a.name = b.name"))?;
+        if !common.is_empty() {
+            let columns = common.join(", ");
+            tx.execute_batch(&format!("INSERT OR IGNORE INTO main.{t}({columns}) SELECT {columns} FROM temp.kept_{t}"))?;
+        }
+        tx.execute_batch(&format!("DROP TABLE IF EXISTS temp.kept_{t}"))?;
+    }
+    tx.commit()?;
+    // Rend au disque la place de l'ancien index.
+    Ok(c.execute_batch("VACUUM")?)
 }
 
 fn create_schema(c: &Connection) -> Result<()> {
     let tx = c.unchecked_transaction()?;
-    tx.execute_batch(schema::DDL)?;
-    tx.execute_batch(extras::DDL)?;
-    tx.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?), ('fouine_version', ?), ('created_at', ?)",
-        (schema::VERSION.to_string(), env!("CARGO_PKG_VERSION"), now().to_string()))?;
+    fill_schema(&tx)?;
     Ok(tx.commit()?)
+}
+
+fn fill_schema(c: &Connection) -> Result<()> {
+    c.execute_batch(schema::DDL)?;
+    c.execute_batch(extras::DDL)?;
+    c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?), ('fouine_version', ?), ('created_at', ?)",
+        (schema::VERSION.to_string(), env!("CARGO_PKG_VERSION"), now().to_string()))?;
+    Ok(())
 }
 
 #[cfg(test)]

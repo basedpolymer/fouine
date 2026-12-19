@@ -80,11 +80,36 @@ unsafe fn idf(api: &ffi::Fts5ExtensionApi, fts: *mut ffi::Fts5Context) -> Result
         for i in 0..(api.xPhraseCount.ok_or(ffi::SQLITE_MISUSE)?)(fts) {
             let mut hit = 0i64;
             ok((api.xQueryPhrase.ok_or(ffi::SQLITE_MISUSE)?)(fts, i, (&raw mut hit).cast(), Some(count_row)))?;
-            let x = (((rows - hit) as f64 + 0.5) / (hit as f64 + 0.5)).ln();
-            v.push(if x <= 0.0 { 1e-6 } else { x });
+            v.push(weight(rows, hit));
         }
         Ok(v)
     }
+}
+
+/// L'IDF d'une phrase que portent `hit` pages sur `rows`.
+fn weight(rows: i64, hit: i64) -> f64 {
+    let x = (((rows - hit) as f64 + 0.5) / (hit as f64 + 0.5)).ln();
+    if x <= 0.0 { 1e-6 } else { x }
+}
+
+/// `[longueur moyenne, idf]` d'une requête d'UNE phrase que portent `hit` pages de tout l'index,
+/// sans la parcourir : ce que rendrait `fouine_bm25_idf`, qui rejoue la phrase pour les compter
+/// (pour un préfixe, toute sa mise en route une fois de plus). Le nombre de pages et de mots de
+/// l'index se lit où FTS5 le range : l'enregistrement 1 de `page_fts_data`, des varints — les
+/// pages, puis les mots de chaque colonne (`sqlite3Fts5IndexGetAverages`).
+pub(crate) fn idf_of_one_phrase(c: &Connection, hit: i64) -> crate::Result<Vec<f64>> {
+    let block: Vec<u8> = c.prepare_cached("SELECT block FROM page_fts_data WHERE id = 1")?.query_row([], |r| r.get(0))?;
+    let (mut values, mut v, mut n) = (Vec::new(), 0u64, 0);
+    for &b in &block {
+        // Une varint de SQLite : sept bits par octet, le neuvième entier.
+        n += 1;
+        if n == 9 { values.push((v << 8) | u64::from(b)); (v, n) = (0, 0); continue }
+        v = (v << 7) | u64::from(b & 0x7f);
+        if b & 0x80 == 0 { values.push(v); (v, n) = (0, 0); }
+    }
+    let rows = values.first().copied().unwrap_or(0) as i64;
+    let tokens = values.iter().skip(1).sum::<u64>() as i64;
+    Ok(vec![tokens as f64 / rows as f64, weight(rows, hit)])
 }
 
 /// Les fréquences de la page dans `q.freq`, sa longueur en retour.
@@ -251,6 +276,11 @@ mod tests {
             for (rowid, a, b) in &all { assert_eq!(a.to_bits(), b.to_bits(), "{q} {rowid} : {a} / {b}"); }
             let idf = decode_idf(&db.read(|c| Ok(c.query_row("SELECT fouine_bm25_idf(page_fts) FROM page_fts WHERE page_fts MATCH ? LIMIT 1",
                 [q], |r| r.get::<_, Vec<u8>>(0))?)).unwrap());
+            // Une seule phrase : l'IDF se fait aussi sans la rejouer, du nombre de pages trouvées.
+            if !q.contains(' ') || q.starts_with('"') {
+                let direct = db.read(|c| idf_of_one_phrase(c, all.len() as i64)).unwrap();
+                assert_eq!(direct.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), idf.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "{q}");
+            }
             let (lo, hi) = (all[all.len() / 3].0, all[2 * all.len() / 3].0);
             for order in [format!("AND rowid BETWEEN {lo} AND {hi}"), "ORDER BY rowid DESC".into()] {
                 begin_parts();

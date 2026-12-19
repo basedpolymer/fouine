@@ -25,8 +25,8 @@ syntax.
 | `folder:"My courses" enthalpy` | the same when the label contains a space |
 | `ext:pdf` | restrict to one extension |
 | `name:report` | documents whose name contains "report" |
-| `text:report` | "report" in the pages only; the file name does not count |
-| `path:Offers` | the whole path contains this, folders included |
+| `body:report` | "report" in the pages only; the file name does not count |
+| `path:Offres` | the whole path contains this, folders included |
 | `-ext:md` | exclude an extension |
 | `-folder:Courses` | exclude a folder |
 | `-name:draft` | exclude documents whose name matches |
@@ -41,27 +41,27 @@ both languages:
 | `folder:` | `dossier:` | `folder:"My courses" enthalpy` | one folder, by its label |
 | `ext:` | none | `ext:pdf nitrogen` | one extension |
 | `near:` | `pres:` | `near:5 nitrogen reduction` | the words that follow, within 5 words |
-| `name:` | `nom:` | `name:"analysis JB"` | the file name and its parent folder name only |
-| `text:` | `texte:` | `text:report nitrogen` | an ordinary page word; the file name stops counting |
-| `path:` | `chemin:` | `path:Offers nitrogen` | the whole path of the document |
+| `name:` | `nom:` | `name:"analyse BP"` | the file name and its parent folder name only |
+| `body:` | `texte:` | `body:report nitrogen` | an ordinary page word; the file name stops counting |
+| `path:` | `chemin:` | `path:Offres nitrogen` | the whole path of the document |
 
 Four of them also exist in the negative: `-folder:`, `-ext:`, `-name:` and
 `-path:`, with the same aliases and the same quoting rules (`-folder:"My
 courses"`). Like `-word`, they drop whole documents.
 
 These four are the ones that select documents, and the other two have no
-negative. Proximity is not a set of documents, and the negative of `text:word`
-is `-word`. `-near:5` and `-text:report` are refused (exit 64), with a message
+negative. Proximity is not a set of documents, and the negative of `body:word`
+is `-word`. `-near:5` and `-body:report` are refused (exit 64), with a message
 naming the four filters that can be excluded. Any other `-word:value` is
 refused too, under the same rule as its positive form, so an unknown negative
 filter never turns into a silent exclusion of a phrase.
 
 `path:` searches the whole path; `name:` does not. The table of document names
 holds the file name and the name of the folder that contains it, and nothing
-more. On a real index, `name:Offers` returned 6 documents where 178 are filed
-under `Internship/Offers/…`, because most of them sit one folder deeper. `path:`
+more. `name:Offres` misses a document filed under `Stage/Offres/2025/…`,
+because it sits one folder deeper. `path:`
 matches anywhere in the path, ignoring case and accents, so `path:polymeres`
-finds `Books/Polymères/`. Several `path:` terms are all required, and `path:`
+finds `Livres/Polymères/`. Several `path:` terms are all required, and `path:`
 alone lists the matching documents, exactly like `name:` alone.
 
 Accents can be typed or pasted. A path copied from the Finder or from `ls`
@@ -76,7 +76,7 @@ translated, and they are the same whatever language the app is in.
 file name without its extension, then the name of the folder that contains it)
 with the singular and plural forms of the word, so `name:report` finds
 "Reports.docx". A quoted value is a phrase, and since the tokenizer cuts on `_`
-and `-`, `name:"analysis JB"` finds `IP2022__Analysis_JB_DELIVERABLE`. Several
+and `-`, `name:"analyse BP"` finds `RAPPORT2024__Analyse_BP_LIVRABLE`. Several
 `name:` terms are all required.
 
 - On its own (possibly with `folder:`, `ext:`, `-word` or the app's filters),
@@ -88,20 +88,20 @@ and `-`, `name:"analysis JB"` finds `IP2022__Analysis_JB_DELIVERABLE`. Several
   searched in: the pages that contain "nitrogen" among the documents whose name
   contains "report".
 
-`text:` switches the file name off. Without it, a word that also appears in a
-file's name pushes that file forward and shows the name banner. `text:report` is
-an ordinary page word (same pages, same totals), but a single `text:` removes the name bonus and the banner for the whole query.
-`text:"ideal gas"` is an exact phrase.
+`body:` switches the file name off. Without it, a word that also appears in a
+file's name pushes that file forward and shows the name banner. `body:report` is
+an ordinary page word (same pages, same totals), but a single `body:` removes the name bonus and the banner for the whole query.
+`body:"ideal gas"` is an exact phrase.
 
-Curly quotes count as straight quotes. macOS replaces typed quotes with
-typographic ones by default, so `“ideal gas”` and `« catalysis »` would
+Curly quotes count as straight quotes. Many keyboards and editors replace typed
+quotes with typographic ones, so `“ideal gas”` and `« catalysis »` would
 otherwise be words surrounded by extra characters rather than exact phrases.
 `“ ” „ ‟ « » ″` become `"` before any parsing, the curly apostrophe `’` becomes
 `'`, and the French spaces inside the quotes are trimmed. Nothing else is
 normalised.
 
 A filter that does not exist is refused with its name, rather than searched as
-a word. `type:pdf` or `in:Books` would otherwise return nothing, with no
+a word. `type:pdf` or `in:Livres` would otherwise return nothing, with no
 explanation. The answer names the valid filters: exit 64 on the command line, a
 tool error in the assistant server, a line under the field in the app.
 
@@ -128,11 +128,11 @@ corpus that does not contain the term:
 
 ```
 $ fouine search 'folder:Cour enthalpy' ; echo $?
-Error: unknown folder “Cour” — yours are: Books, M2SU
+fouine: unknown folder “Cour” — yours are: Cours, Livres
 64
 ```
 
-Case is the only tolerated difference: `folder:books` does filter on "Books". A
+Case is the only tolerated difference: `folder:livres` does filter on "Livres". A
 missing accent is refused, because a refusal that says what to type is more
 useful than a filter on a folder you did not name. While no folder is
 registered, nothing is refused, since there is nothing to compare with.
@@ -261,7 +261,7 @@ Some queries stay strict: a quoted phrase, a `near:`, a `*` prefix, a `-word`
 exclusion, a `name:` filter and a query restricted to one origin. They are
 applied as typed. A folder, an extension, a language or a date do not disarm
 this rule: otherwise the same question could return 28 pages on its own and zero
-under `folder:Books`, which is exactly how an assistant writes its queries. A
+under `folder:Livres`, which is exactly how an assistant writes its queries. A
 filter narrows the set of documents; it has no bearing on how many words a page
 must contain. When the strict search returns ten pages or more, nothing changes,
 not even one extra query. There is no setting in the app; `--no-quorum` disarms
@@ -371,7 +371,7 @@ language could not be determined form the "language not determined" value.
 
 Dated is the year written in the document itself (PDF, Word, EPUB, email,
 photo), as opposed to Modified in, which counts the last modification of the
-file. A book from 2003 copied onto the Mac in 2024 falls under 2024 in one and
+file. A book from 2003 copied onto the disk in 2024 falls under 2024 in one and
 2003 in the other. The date is read when the document is indexed, and only then:
 a document already indexed without one gets one only if it is indexed again.
 
@@ -383,8 +383,7 @@ native|ocr|transcript` filter. The assistant server has `lang` and `source`.
 `doc_year` comes first on purpose: it is the year the document carries, the one
 people mean by "a book from 2003". `modified_year` is the year the file was last
 modified, which on a real corpus puts most of the index in the year it was
-copied onto the Mac. For compatibility with existing scripts, `--facet year` is
-still accepted, but the key returned in `--json` is always `modified_year`.
+copied onto the disk.
 
 ### Quick filters
 
@@ -523,27 +522,48 @@ ten, and the four pages about the subject move up. Its one real loss is
 `chromato*` (−0.103): the IUPAC Compendium glossary, with short entries,
 cross-references and trailing page numbers, has the shape of an index.
 
-### Speed of the Linux build (18/12/2026)
+### Speed (19/12/2026)
 
 The 159 queries of the oracle (49 default, 49 without options, 15 second pages,
-10 fuzzy, 36 facets), answered by the macOS build on a 2.8 GB index, replayed by
-`crates/fouine-core/examples/oracle.rs` against a copy of that index: release
-build, each query timed five times in one process and its median kept, five
-passes alternated with the previous build on a Ryzen 5 2600 shared with other
-compilations. The Swift row is the oracle's own run, on the Mac.
+10 fuzzy, 36 facets) are the answers of the former macOS build on a 2.8 GB
+index. `crates/fouine-core/examples/oracle.rs` replays them against a copy of
+that index brought to the current schema (`--convert`): a measuring tool for
+the ranking, not a format to keep. Release build, each query timed five times
+in one process and its median kept, five passes alternated with the previous
+build on a Ryzen 5 2600 shared with other work.
 
 | Build | median | p95 | total |
 |---|---:|---:|---:|
-| Swift (Mac) | 45.8 ms | 319 ms | 13.9 s |
-| Rust, before this work | 17.0 ms | 109 ms | 4.6 s |
-| Rust, first round | 11.5 ms | 69 ms | 3.1 s |
-| Rust, schema v11 and parallel scan | **10.4 ms** | **55 ms** | **2.7 s** |
+| macOS build, on its Mac | 45.8 ms | 319 ms | 13.9 s |
+| Rust, first port | 17.0 ms | 109 ms | 4.6 s |
+| Rust, 18/12 (schema v11, parallel scan) | 9.4 ms | 56 ms | 2.6 s |
+| Rust, 19/12 | **8.7 ms** | 58 ms | **2.5 s** |
 
-The last two rows come from the same five alternated passes (the first round
-measured 11.0 ms, 67.5 ms and 3.2 s there). All 159 answers stay identical to
-the Swift ones (same pages in the same order, same totals and facets): the
+The last two rows come from the same five alternated passes. All 159 answers
+stay identical (same pages in the same order, same totals and facets): the
 ranking did not move, so the judged figures above still hold. The ratings were
 not on the measuring machine and were not rerun.
+
+**The ranking is kept.** `Store::search` keeps the whole ranking of its last
+four queries (24 bytes a page), for as long as nothing is written to the index
+(`PRAGMA data_version`). The same query with another `offset`, `limit` or
+snippet length, `Store::counts` and `Store::facets` read it instead of
+searching again: nothing to call, and nothing kept for a program that runs one
+search and leaves (`Store::one_shot`, what `fouine search` does). The next 50
+results of `the of` (350 000 pages): 62 → 7.5 ms; of two words on 37 000 pages:
+69 → 3.8 ms; of six prefix queries: 5.7–33 → 2.3–9.7 ms (what is left is the
+snippets, for which FTS5 plays a prefix again). A search followed by its six
+facets: 188 → 118 ms and 175 → 82 ms.
+
+**19/12, the rest.** The four probes behind the bonuses (phrase, proximity,
+name, typed form) each run on their own reader: two frequent words on 37 000
+pages, 75 → 49 ms. A lone phrase with no filter (a prefix above all) takes its
+IDF from the number of pages read and FTS5's own totals instead of playing
+itself a second time, and its snippets are cut in rowid ranges read in
+parallel: six prefix queries, 8.4/22.4/10.7/32.4/28.6/16.9 →
+7.0/18.5/9.7/25.8/24.2/13.0 ms. `the of` did not move (65 ms): every page found
+must be scored. Not done: a prefix expanded into its words for the snippets
+(slower, and other snippets).
 
 What paid: one pass over FTS5, then score, document diversity and the slice
 computed in Rust (SQLite ranked every matching page with a window function);

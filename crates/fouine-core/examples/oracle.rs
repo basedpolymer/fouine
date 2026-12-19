@@ -1,8 +1,13 @@
 //! Rejoue les requêtes de la version Swift et compare les réponses, sans rien afficher du
 //! contenu : `cargo run --release --example oracle -- <fouine.db> <oracle/> [série]`. Chaque
 //! requête se chronomètre encore cinq fois, la médiane est gardée ; `FOUINE_TIMES=1` imprime le
-//! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>`. Une copie
-//! d'un index plus ancien (v10, celui de l'oracle) : `-- <copie.db> --upgrade` la met à jour.
+//! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>` (une recherche
+//! entière, les 50 premières pages), `--bench-next` (la tranche suivante, classement repris) ;
+//! `FOUINE_COUNTS=1` y ajoute les six facettes et les comptes par document, comme l'application.
+//!
+//! L'index de référence est celui du Swift (schéma 10), que Fouine refuse : `-- <copie.db>
+//! --convert` amène une COPIE au schéma courant sans relire un document, pour mesurer sur les
+//! mêmes pages. C'est un outil de mesure, il ne connaît que cet index-là.
 use fouine_core::query::{digest::DigestOptions, explain, parser};
 use fouine_core::{FacetKey, FuzzyMode, FuzzyScope, Store};
 use serde_json::Value;
@@ -12,9 +17,10 @@ use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args[1] == "--upgrade" { return drop(Store::open(Path::new(&args[0])).unwrap()) }
+    if args[1] == "--convert" { return convert(Path::new(&args[0])) }
     let store = Store::open_immutable(Path::new(&args[0])).unwrap();
-    if args[1] == "--bench" { return bench(&store, &args[2]) }
+    if args[1] == "--bench" { return bench(&store, &args[2], false) }
+    if args[1] == "--bench-next" { return bench(&store, &args[2], true) }
     let dir = Path::new(&args[1]);
     let index: Value = serde_json::from_slice(&std::fs::read(dir.join("index.json")).unwrap()).unwrap();
     let (mut tally, mut times): (BTreeMap<String, Tally>, Vec<(f64, f64)>) = Default::default();
@@ -25,11 +31,13 @@ fn main() {
         let options: Vec<&str> = e["options"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
         let t = tally.entry(series.into()).or_default();
         t.n += 1;
+        store.forget_rankings();
         let ours = run(&store, e["query"].as_str().unwrap(), &options);
         let theirs: Option<Value> = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).ok();
         match (ours, theirs) {
             (Ok(a), Some(b)) => {
-                let ours = median_of(5, || { let t = Instant::now(); let _ = run(&store, e["query"].as_str().unwrap(), &options); t.elapsed() });
+                // Une recherche entière à chaque fois : la reprise se mesure à part (`--bench-next`).
+                let ours = median_of(5, || { store.forget_rankings(); let t = Instant::now(); let _ = run(&store, e["query"].as_str().unwrap(), &options); t.elapsed() });
                 if std::env::var_os("FOUINE_TIMES").is_some() { println!("{file} {ours:.1}"); }
                 times.push((ours, b["elapsed_ms"].as_f64().unwrap()));
                 let d = differences(&a, &b);
@@ -42,6 +50,33 @@ fn main() {
     for (s, t) in &tally { println!("{s:24} {}/{} identiques", t.same, t.n); }
     let sum = |f: fn(&(f64, f64)) -> f64| { let mut v: Vec<f64> = times.iter().map(f).collect(); v.sort_by(f64::total_cmp); v };
     for (who, v) in [("rust", sum(|t| t.0)), ("swift", sum(|t| t.1))] { if !v.is_empty() { spread(who, &v); } }
+}
+
+/// Le schéma 10 du Swift au schéma courant : le vocabulaire trigramme reprend ses mots dans le même
+/// ordre, leur longueur dans le rowid ; les tables et colonnes que le Rust a ajoutées se créent
+/// vides, d'après un index neuf.
+fn convert(copy: &Path) {
+    let fresh = copy.with_extension("neuf.db");
+    drop(Store::open(&fresh).unwrap());
+    let c = rusqlite::Connection::open(copy).unwrap();
+    c.execute_batch(&format!("ATTACH '{}' AS neuf", fresh.display())).unwrap();
+    let missing: Vec<String> = c.prepare("SELECT sql FROM neuf.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+            AND name NOT IN (SELECT name FROM main.sqlite_master) AND sql NOT LIKE 'CREATE VIRTUAL%'").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    let version: String = c.query_row("SELECT v FROM neuf.meta WHERE k = 'schema_version'", [], |r| r.get(0)).unwrap();
+    c.execute_batch("DETACH neuf; BEGIN;
+        CREATE TEMP TABLE vocab_v10 AS SELECT id, c0 FROM vocab_tri_content;
+        DROP TABLE vocab_tri;
+        CREATE VIRTUAL TABLE vocab_tri USING fts5(term, tokenize = 'trigram');
+        INSERT INTO vocab_tri(rowid, term) SELECT id * 64 + min(length(c0), 63), c0 FROM temp.vocab_v10 ORDER BY id;
+        DROP TABLE temp.vocab_v10;
+        INSERT INTO vocab_tri(vocab_tri) VALUES('optimize');
+        ALTER TABLE roots ADD COLUMN ignore_rules TEXT;
+        ALTER TABLE volumes DROP COLUMN fsevent_id;").unwrap();
+    for sql in missing { c.execute_batch(&sql).unwrap(); }
+    c.execute("UPDATE meta SET v = ? WHERE k = 'schema_version'", [version]).unwrap();
+    c.execute_batch("COMMIT").unwrap();
+    for suffix in ["neuf.db", "neuf.db-wal", "neuf.db-shm", "neuf.lock"] { let _ = std::fs::remove_file(copy.with_extension(suffix)); }
 }
 
 #[derive(Default)]
@@ -109,14 +144,23 @@ fn differences(a: &Value, b: &Value) -> Vec<String> {
     out
 }
 
-fn bench(store: &Store, file: &str) {
+fn bench(store: &Store, file: &str, next: bool) {
+    let counts = std::env::var_os("FOUINE_COUNTS").is_some();
     let text = std::fs::read_to_string(file).unwrap();
     let mut times = Vec::new();
     for q in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let mut best = f64::INFINITY;
         for _ in 0..8 {
+            store.forget_rankings();
+            if next { run(store, q, &["--limit", "50"]).unwrap(); }
             let t = Instant::now();
-            run(store, q, &["--limit", "50"]).unwrap();
+            run(store, q, if next { &["--limit", "50", "--offset", "50"] } else { &["--limit", "50"] }).unwrap();
+            if counts {
+                let mut parsed = parser::query(q).unwrap();
+                parsed.limit = 50;
+                let found = store.search(&parsed).unwrap();
+                store.counts(found.widened.as_deref().unwrap_or(&parsed), &FacetKey::ALL).unwrap();
+            }
             best = best.min(t.elapsed().as_secs_f64() * 1000.0);
         }
         println!("{best:8.1} ms  {q}");
