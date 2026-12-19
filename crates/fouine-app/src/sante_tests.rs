@@ -9,7 +9,7 @@ fn d(nom: &str, souci: Option<Souci>) -> (String, Option<Souci>) { (nom.into(), 
 const MOI: i32 = 4242;
 
 fn entree<'a>(sante: &'a Sante, dossiers: &'a [(String, Option<Souci>)]) -> Entree<'a> {
-    Entree { lu: true, dossiers, erreur_dossiers: false, passe: None, sante, auto: false, demon: None, scans: 0, derniere: None }
+    Entree { lu: true, dossiers, erreur_dossiers: false, passe: None, sante, auto: false, demon: None, a_lire: 0, scans: 0, derniere: None }
 }
 fn bien() -> Sante { sante(Automatique::Eteinte, &LockStatus::Free, &[d("Livres", None)], MOI) }
 fn demon(phase: Phase, done: usize, total: usize, pass: Option<u64>) -> Status { Status { phase, done, total, pass, detail: "Cours.pdf".into(), ..Default::default() } }
@@ -149,7 +149,7 @@ fn les_phases_du_demon() {
 fn le_compte_des_scans_le_plus_frais() {
     let (s, v) = (bien(), [d("Livres", None)]);
     let x = Status { ocr_queue: 40, ..demon(Phase::Idle, 0, 0, None) };
-    assert_eq!(statut(&Entree { demon: Some(&x), scans: 12, ..entree(&s, &v) }), Statut::Repos { auto: true, scans: 40, derniere: None });
+    assert_eq!(statut(&Entree { demon: Some(&x), scans: 12, ..entree(&s, &v) }), Statut::Repos { auto: true, a_lire: 0, scans: 40, derniere: None });
 }
 #[test]
 fn l_age_dit_est_celui_du_dernier_document() {
@@ -162,7 +162,7 @@ fn l_age_dit_est_celui_du_dernier_document() {
 fn a_la_main_on_propose_de_mettre_a_jour() {
     let (s, v) = (bien(), [d("Livres", None)]);
     let st = statut(&entree(&s, &v));
-    assert_eq!(st, Statut::Repos { auto: false, scans: 0, derniere: None });
+    assert_eq!(st, Statut::Repos { auto: false, a_lire: 0, scans: 0, derniere: None });
     assert_eq!(st.geste(), Some(Geste::MettreAJour));
     assert_eq!(statut(&Entree { auto: true, ..entree(&s, &v) }).geste(), None);
 }
@@ -191,8 +191,8 @@ fn trois_familles_d_icone() {
 fn les_phrases_parlent_a_tout_le_monde() {
     let statuts = [Statut::Verification, Statut::AucunDossier, Statut::Attention(Attention::Debranche("D".into())), Statut::Attention(Attention::Introuvable("D".into())),
         Statut::Attention(Attention::Illisible("D".into())), Statut::Attention(Attention::AutoMuette),
-        Statut::Travail { activite: Activite::Ailleurs, progres: None, detail: None, arretable: false }, Statut::Repos { auto: true, scans: 3, derniere: None },
-        Statut::Repos { auto: false, scans: 0, derniere: Some(0.) }];
+        Statut::Travail { activite: Activite::Ailleurs, progres: None, detail: None, arretable: false }, Statut::Repos { auto: true, a_lire: 0, scans: 3, derniere: None },
+        Statut::Repos { auto: false, a_lire: 0, scans: 0, derniere: Some(0.) }];
     for s in statuts {
         for p in std::iter::once(titre(&s)).chain(detail(&s, 100.)) {
             for mot in ["lock", "pid", "daemon", "socket", "queue", "agent"] { assert!(!p.to_lowercase().contains(mot), "« {mot} » dans « {p} »"); }
@@ -289,6 +289,22 @@ fn le_recompte_suit_le_travail() {
 #[test]
 fn a_la_main_les_scans_attendent_le_service_ou_la_commande() {
     // La passe de la fenêtre ne lit pas les scans : le dire, au lieu de promettre une lecture au repos.
-    assert!(detail(&Statut::Repos { auto: false, scans: 3, derniere: None }, 0.).is_some_and(|d| d.contains("fouine ocr")));
-    assert!(detail(&Statut::Repos { auto: true, scans: 3, derniere: None }, 0.).is_some_and(|d| !d.contains("fouine ocr")));
+    assert!(detail(&Statut::Repos { auto: false, a_lire: 0, scans: 3, derniere: None }, 0.).is_some_and(|d| d.contains("fouine ocr")));
+    assert!(detail(&Statut::Repos { auto: true, a_lire: 0, scans: 3, derniere: None }, 0.).is_some_and(|d| !d.contains("fouine ocr")));
+}
+
+#[test]
+fn des_documents_qui_attendent_ne_font_pas_un_index_a_jour() {
+    // Une passe arrêtée en route, ou le service qui vient de s'allumer : l'index n'est pas « à jour ».
+    let (s, v) = (bien(), [d("Livres", None)]);
+    let manuel = statut(&Entree { a_lire: 10_000, scans: 51, ..entree(&s, &v) });
+    assert_eq!(manuel, Statut::Repos { auto: false, a_lire: 10_000, scans: 51, derniere: None });
+    assert!(titre(&manuel).contains("10") && !titre(&manuel).contains("scanned"), "{}", titre(&manuel));
+    assert_eq!(manuel.geste(), Some(Geste::MettreAJour), "le bouton pour les lire");
+    let x = demon(Phase::Idle, 0, 0, None);
+    let auto = statut(&Entree { demon: Some(&x), auto: true, a_lire: 3, ..entree(&s, &v) });
+    assert!(!titre(&auto).contains("Up to date"), "{}", titre(&auto));
+    assert!(detail(&auto, 0.).is_some());
+    // Tout lu : de nouveau à jour.
+    assert_eq!(titre(&statut(&Entree { demon: Some(&x), auto: true, ..entree(&s, &v) })), "Up to date");
 }

@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn la_zone_dit_l_etat_puis_ses_trois_gestes() {
         use crate::sante::{Activite, Attention};
-        for statut in [Statut::Verification, Statut::AucunDossier, Statut::Repos { auto: true, scans: 0, derniere: None },
+        for statut in [Statut::Verification, Statut::AucunDossier, Statut::Repos { auto: true, a_lire: 0, scans: 0, derniere: None },
                        Statut::Attention(Attention::Introuvable("Livres".into())),
                        Statut::Travail { activite: Activite::MiseAJour, progres: None, detail: None, arretable: true }] {
             let m = menu(&statut);

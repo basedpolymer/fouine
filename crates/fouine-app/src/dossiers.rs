@@ -96,10 +96,16 @@ impl Fil {
         }
         self.montre(store.as_ref());
         // Sans service, l'index ne se met à jour au lancement que si on l'a demandé.
-        if let Some(s) = &store && crate::reglages::Preferences::lues().au_lancement { self.passe(s, true); }
+        // Une passe qu'un ordre a interrompue (un recompte, un lien, le service) : si elle était discrète.
+        let mut reprise = None;
+        if let Some(s) = &store && crate::reglages::Preferences::lues().au_lancement { reprise = self.passe(s, true).then_some(true); }
         let mut recompte = Recompte::default();
         let mut tour = Instant::now() - TOUR;
         loop {
+            // Elle reprend dès que plus aucun ordre n'attend : sans cela, ouvrir les réglages arrêtait la lecture.
+            if let (Some(discret), Some(s)) = (reprise, store.as_ref()) && self.attente.load(Ordering::Relaxed) == 0 {
+                reprise = self.passe(s, discret).then_some(discret);
+            }
             let ordre = match recus.recv_timeout(Duration::from_secs(2)) {
                 Ok(o) => o,
                 Err(RecvTimeoutError::Timeout) => {
@@ -148,7 +154,8 @@ impl Fil {
             if let Some(m) = suite { (self.envoie)(Annonce::Erreur(m)); }
             self.montre(store.as_ref());
             self.compte(store.as_ref());
-            if encore { self.passe(s, discret); }
+            // « Arrêter » ne reprend pas ; un autre ordre relance la passe, qui reprend où la précédente s'est arrêtée.
+            reprise = if encore { self.passe(s, discret).then_some(discret) } else { None };
         }
     }
     fn dit(&self, e: &FouineError) { (self.envoie)(Annonce::Erreur(e.to_string())); }
@@ -166,8 +173,9 @@ impl Fil {
     }
 
     /// `discret` : la passe du lancement ne se montre que si elle trouve quelque chose à lire.
-    fn passe(&self, store: &Store, discret: bool) {
-        if fouine_daemon::is_running(&self.base) { return }
+    /// Rend vrai si un ordre l'a interrompue avant la fin : elle est à reprendre.
+    fn passe(&self, store: &Store, discret: bool) -> bool {
+        if fouine_daemon::is_running(&self.base) { return false }
         let montre = |a: Option<Avancement>| { self.travaille.store(a.is_some(), Ordering::Relaxed); (self.envoie)(Annonce::Avancement(a)) };
         if !discret { montre(Some(Avancement { etape: Etape::Parcours, fait: 0, total: 0 })); }
         let (attente, demon) = (&self.attente, &self.demon);
@@ -175,25 +183,27 @@ impl Fil {
         let fin = met_a_jour(store, &|| attente.load(Ordering::Relaxed) > 0 || demon.load(Ordering::Relaxed), &mut |a| montre(Some(a)));
         // C'est alors lui qui raconte.
         if !demon.load(Ordering::Relaxed) { montre(None); }
-        match fin {
+        let interrompue = match fin {
             // Un autre programme tient déjà l'index à jour : ce n'est pas une panne.
-            Err(e) if (discret || demon.load(Ordering::Relaxed)) && fouine_core::is_busy(&e) => {}
-            Err(e) => self.dit(&e),
-            Ok(()) => {}
-        }
+            Err(e) if (discret || demon.load(Ordering::Relaxed)) && fouine_core::is_busy(&e) => false,
+            Err(e) => { self.dit(&e); false }
+            Ok(arretee) => arretee && !demon.load(Ordering::Relaxed),
+        };
         self.montre(Some(store));
+        interrompue
     }
 }
 
-/// LE point par où l'application met elle-même l'index à jour, quand aucun démon ne le fait.
-fn met_a_jour(store: &Store, stop: &(dyn Fn() -> bool + Sync), raconte: &mut dyn FnMut(Avancement)) -> Result<()> {
+/// LE point par où l'application met elle-même l'index à jour, quand aucun démon ne le fait. Rend
+/// vrai si `stop` l'a arrêtée avant la fin.
+fn met_a_jour(store: &Store, stop: &(dyn Fn() -> bool + Sync), raconte: &mut dyn FnMut(Avancement)) -> Result<bool> {
     let roots: Vec<RootRecord> = store.roots()?.into_iter().filter(|r| r.enabled).collect();
-    if roots.is_empty() { return Ok(()) }
+    if roots.is_empty() { return Ok(false) }
     let Reading { options: lecture, extensions, jobs, pinned, .. } = Reading::load(store, &settings::EXTRACT_JOBS);
     let options = Options { crawl: true, extract: true, only: None, jobs, deadline: None, consolidate: true, pinned_roots: pinned, role: LockRole::App };
     let readers = WorkerPool::new(Path::new("/proc/self/exe"), jobs, lecture)?;
     let (mut total, mut dernier) = (0, Instant::now());
-    Pass { store, extensions: &extensions, readers: &readers, stop }.run(&roots, &options, &mut |e| match e {
+    let fin = Pass { store, extensions: &extensions, readers: &readers, stop }.run(&roots, &options, &mut |e| match e {
         Event::ExtractionStarts { total: n } => { total = n; if n > 0 { raconte(Avancement { etape: Etape::Lecture, fait: 0, total }) } }
         Event::Document { counters, .. } if dernier.elapsed() > Duration::from_millis(100) || counters.done == total => {
             dernier = Instant::now();
@@ -202,7 +212,7 @@ fn met_a_jour(store: &Store, stop: &(dyn Fn() -> bool + Sync), raconte: &mut dyn
         Event::Consolidating => raconte(Avancement { etape: Etape::Rangement, fait: total, total }),
         _ => {}
     })?;
-    Ok(())
+    Ok(fin.cancelled)
 }
 
 /// Attente avant de remplacer un démon disparu : le service se relance de lui-même.

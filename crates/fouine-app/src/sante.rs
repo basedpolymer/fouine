@@ -128,8 +128,9 @@ pub enum Statut {
     AucunDossier,
     Attention(Attention),
     Travail { activite: Activite, progres: Option<Progres>, detail: Option<String>, arretable: bool },
-    /// `derniere` : le dernier document rangé, en secondes depuis 1970.
-    Repos { auto: bool, scans: i64, derniere: Option<f64> },
+    /// `a_lire` : les documents trouvés pas encore lus ; `derniere` : le dernier document rangé, en
+    /// secondes depuis 1970.
+    Repos { auto: bool, a_lire: i64, scans: i64, derniere: Option<f64> },
 }
 
 impl Statut {
@@ -164,6 +165,8 @@ pub struct Entree<'a> {
     /// La mise à jour automatique est allumée (ou un démon répond).
     pub auto: bool,
     pub demon: Option<&'a Status>,
+    /// Les documents trouvés pas encore lus : tant qu'il en reste, l'index n'est pas à jour.
+    pub a_lire: i64,
     pub scans: i64,
     pub derniere: Option<f64>,
 }
@@ -194,13 +197,13 @@ pub fn statut(e: &Entree) -> Statut {
             Phase::Extract if s.total > 0 => return travail(Activite::MiseAJour),
             Phase::Optimize => return travail(Activite::MiseAJour),
             Phase::Waiting => return Statut::Travail { activite: Activite::Ailleurs, progres: None, detail: None, arretable: false },
-            _ => return Statut::Repos { auto: true, scans: e.scans.max(s.ocr_queue), derniere: e.derniere },
+            _ => return Statut::Repos { auto: true, a_lire: e.a_lire, scans: e.scans.max(s.ocr_queue), derniere: e.derniere },
         }
     }
     if let Message::IndexEcrit { par: LockRole::Daemon, .. } = e.sante.index.message {
         return Statut::Travail { activite: Activite::MiseAJour, progres: None, detail: None, arretable: false }
     }
-    Statut::Repos { auto: e.auto, scans: e.scans, derniere: e.derniere }
+    Statut::Repos { auto: e.auto, a_lire: e.a_lire, scans: e.scans, derniere: e.derniere }
 }
 
 /// Les lignes orange, en un cas qui porte son geste. Les dossiers d'abord.
@@ -228,6 +231,9 @@ pub fn titre(s: &Statut) -> String {
         },
         Statut::Travail { activite: Activite::MiseAJour, .. } => t!("Updating the index").into(),
         Statut::Travail { activite: Activite::Ailleurs, .. } => t!("The index is being updated").into(),
+        // Des documents trouvés attendent d'être lus (une passe arrêtée, le service qui démarre) : pas « à jour ».
+        Statut::Repos { auto: true, a_lire: n @ 1.., .. } => tn!(*n, "{n} document to read", "{n} documents to read"),
+        Statut::Repos { auto: false, a_lire: n @ 1.., .. } => tn!(*n, "Manual updates — {n} document to read", "Manual updates — {n} documents to read"),
         Statut::Repos { auto: true, scans: 0, .. } => t!("Up to date").into(),
         Statut::Repos { auto: true, scans, .. } => tn!(*scans, "Up to date — {n} scanned page to read", "Up to date — {n} scanned pages to read"),
         Statut::Repos { auto: false, scans: 0, .. } => t!("Manual updates").into(),
@@ -248,8 +254,9 @@ pub fn detail(s: &Statut, maintenant: f64) -> Option<String> {
         Statut::Travail { detail: Some(d), .. } => Some(d.clone()),
         Statut::Travail { activite: Activite::Ailleurs, .. } => Some(t!("Another program is writing to the index; searching still works.").into()),
         Statut::Travail { .. } => None,
+        Statut::Repos { auto: true, a_lire: 1.., .. } => Some(t!("Automatic index updates read them in a moment.").into()),
         // La passe de la fenêtre ne lit pas les scans : seuls le service et la commande le font.
-        Statut::Repos { auto: false, scans, .. } if *scans > 0 => Some(t!("Automatic index updates read them while the computer is idle; without them, the command “fouine ocr” reads them.").into()),
+        Statut::Repos { auto: false, a_lire: 0, scans, .. } if *scans > 0 => Some(t!("Automatic index updates read them while the computer is idle; without them, the command “fouine ocr” reads them.").into()),
         Statut::Repos { auto: false, .. } => Some(t!("Fouine only updates the index when you ask.").into()),
         Statut::Repos { scans, .. } if *scans > 0 => Some(t!("They are read automatically while the computer is idle.").into()),
         Statut::Repos { derniere: Some(d), .. } => Some(t!("Updated {age} ago", age = age(maintenant - d))),

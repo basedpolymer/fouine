@@ -25,7 +25,7 @@ impl Etat {
             // Avec le démon, l'avancement est le sien : il se lit dans son état.
             passe: if r.demon { None } else { r.avancement.map(|a| (a, r.arret)) },
             sante: &sante, auto: matches!(auto, Automatique::Marche | Automatique::Demarre), demon: r.etat_demon.as_deref(),
-            scans: stats.map_or(0, |s| s.ocr_queue_len), derniere: c.and_then(|c| c.derniere),
+            a_lire: stats.map_or(0, |s| s.docs_discovered), scans: stats.map_or(0, |s| s.ocr_queue_len), derniere: c.and_then(|c| c.derniere),
         });
         (auto, sante, statut)
     }
@@ -95,14 +95,14 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
         .child(row().w_full().gap(12.).items_center().child(signe(&statut, maintenant()).vue(theme::CODE, t))
             .child(mot(sante::titre(&statut), theme::FORT, t.encre).wrap().grow(1.).min_w(0.).key("etat")));
     // Le Swift lisait les scans sans rien installer ; ici, sans modèle, la file attend pour rien.
-    let sans_lecteur = matches!(statut, Statut::Repos { scans: 1.., .. }) && s.reg.comptes.as_ref().is_some_and(|c| c.sans_lecteur);
+    let sans_lecteur = matches!(statut, Statut::Repos { a_lire: 0, scans: 1.., .. }) && s.reg.comptes.as_ref().is_some_and(|c| c.sans_lecteur);
     if sans_lecteur {
         c = c.child(mot(t!("They wait for the model that reads scans: install it in the Reading tab."), theme::CORPS, t.doux).wrap().w_full().key("detail"))
             .child(lien("vers-lecture".into(), t!("Go to Reading"), t).self_start().on_press(|s: &mut Etat| s.reg.onglet = Onglet::Contenus));
     } else if let Some(d) = sante::detail(&statut, maintenant()) {
         let d = if s.reg.arret && statut.travaille() { t!("Stopping: the document being read finishes first.").into() }
             // Sans service, la fenêtre met l'index à jour à son ouverture, si on ne l'a pas décoché.
-            else if s.reg.prefs.au_lancement && matches!(statut, Statut::Repos { auto: false, scans: 0, .. }) { t!("Fouine updates the index each time it opens, and when you ask.").into() }
+            else if s.reg.prefs.au_lancement && matches!(statut, Statut::Repos { auto: false, a_lire: 0, scans: 0, .. }) { t!("Fouine updates the index each time it opens, and when you ask.").into() }
             else { d };
         c = c.child(mot(d, theme::CORPS, t.doux).wrap().w_full().key("detail"));
     }
