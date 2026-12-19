@@ -54,7 +54,25 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet
   de passages, citations BibTeX (DOI, ISBN), doublons regroupés.
 - Ligatures (ﬁ) et chiffres en indice (H₂SO₄) s'écrivent en caractères simples, dans l'index comme
-  dans la requête.
+  dans la requête ; les lettres de formule de Word et de PowerPoint (𝛼, 𝑘, hors du plan de base,
+  que PDFium rend en deux moitiés UTF-16) aussi.
+- Premier essai sur de vrais dossiers (19/12/2026 : 37 Go, 9 400 fichiers, 3 500 PDF) :
+  - PDFium garde jusqu'à la fermeture la table de caractères de chaque fonte lue. Un livre scanné
+    dont chaque page a sa fonte de texte caché prenait 3 Go : le lecteur atteignait son plafond de
+    2 Go, l'exception C++ de PDFium traversait le Rust en laissant le verrou de `pdfium-render`
+    pris, et le lecteur restait bloqué jusqu'à l'échéance (15 livres sur 784). Le document est
+    maintenant fermé et rouvert tous les 256 Mo de mémoire prise (`malloc_trim` entre les deux) :
+    11 s et 295 Mo pour un livre de 571 pages. Non corrigé : PDFium développe chaque plage
+    `ToUnicode` code par code, ces livres se lisent à 50 pages par seconde (poppler : 400).
+  - Un vieux LaTeX (OT1) dessine l'accent puis la lettre : « F´econdit´e ». Un accent dont la
+    boîte recouvre la lettre voisine s'y combine (3 PDF sur 40 tirés au hasard). Sur 98 pages
+    comparées à `pdftotext` : mots retrouvés 98,66 → 99,42 %, paires de voisins 93,66 → 94,88 %
+    (le reste : tableaux et schémas, où aucun ordre n'est le bon).
+  - Scans : le moteur rend les lignes de haut en bas à travers la page. `column_order`, l'ordre
+    des colonnes des PDF, sert aussi aux lignes lues (`assemble`), avec 15 % de lignes pleines
+    au lieu de la moitié : 137 pages sur 817 changent d'ordre (deux pages scannées côte à côte,
+    légende à côté d'une figure).
+  - Le témoin d'Office (`~$nom.docx`) est écarté par le parcours.
 
 ## Lecture et passe
 
