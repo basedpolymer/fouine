@@ -1426,6 +1426,9 @@ msgstr "Fouine n’a pas pu lire ce document."
 msgid "{reason} “Open” shows it in its application."
 msgstr "{reason} « Ouvrir » le montre dans son application."
 
+msgid "“Open” shows it in its application."
+msgstr "« Ouvrir » le montre dans son application."
+
 msgid "Nothing to read here."
 msgstr "Rien à lire ici."
 

@@ -7,7 +7,7 @@ LaTeX Project Public License, version 1.3c or later, with one request about rena
 This work has the LPPL maintenance status "maintained"; its Current Maintainer is Boguslaw Jackowski.
 
 Source: https://www.gust.org.pl/projects/e-foundry/latin-modern/ and CTAN, fonts/lm.
-Fouine ships nine of its OpenType files, unmodified and under their original names:
+Fouine ships ten of its OpenType files, unmodified and under their original names:
 lmsans10-regular.otf, lmsans10-bold.otf, lmsans10-oblique.otf, lmroman10-regular.otf,
 lmroman10-italic.otf, lmroman10-bold.otf, lmroman10-bolditalic.otf, lmmono10-regular.otf,
-lmmono10-italic.otf. The complete work, with its manifest, is at the addresses above.
+lmmono10-italic.otf, lmmonolt10-bold.otf. The complete work, with its manifest, is at the addresses above.

@@ -157,7 +157,7 @@ pub fn octets(n: u64) -> String {
     let mut s = decimal(x, usize::from(x < 100. && v >= 1e6));
     // « 2 Go » plutôt que « 2,0 Go ».
     if let Some(r) = s.strip_suffix('0').and_then(|r| r.strip_suffix(chiffres().decimale)) { s = r.to_owned(); }
-    format!("{s}\u{a0}{unite}")
+    format!("{s}\u{202f}{unite}")
 }
 /// « 45 % » ou « 45% » selon la région : le signe n'a rien à faire dans une clé.
 pub fn pour_cent(part: f64) -> String { format!("{}{}%", nombre((part * 100.).round() as i64), chiffres().avant_pour_cent) }

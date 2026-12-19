@@ -15,7 +15,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `etat.rs` | ce que l'application sait, et les gestes |
 | `vue.rs`, `reglages.rs` | l'écran ; l'accueil et les réglages |
 | `surligne.rs` | retrouver sur la page les mots que le moteur a marqués |
-| `theme.rs` | couleurs et caractères ; couleurs de Noctalia |
+| `theme.rs`, `planche.rs` | couleurs et caractères, couleurs de Noctalia ; l'identité « Planche » : dessins en caractères, signe selon l'état, jauge, filets |
 | `textes.rs` | les textes de l'interface, traduits selon la langue du système |
 | `sante.rs`, `carte.rs` | l'état de l'index (marche, pause, pannes) en données, puis à l'écran : ligne du bas, onglet Index |
 | `racines.rs` | l'accueil, les dossiers, le dépôt d'un dossier, ce qui est sauté |
@@ -53,7 +53,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   que la boîte des lignes ; la place des mots y est estimée, à quelques lettres près.
 - **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`) : apparence,
   zone de notification, mise à jour à l'ouverture (allumée d'office, sans effet quand `fouined`
-  tourne), surligneur (jaune d'office, l'accent de Noctalia sur demande, quelles que soient les
+  tourne), surligneur et accent (or d'office, l'accent de Noctalia sur demande, quelles que soient les
   couleurs), recherche pendant la frappe (allumée d'office ; éteinte, Entrée cherche). Les réglages de lecture vont dans l'index (`fouine config`) ; une variable
   d'environnement qui en impose un le grise.
 - **Mise à jour automatique** : la case de l'onglet Index lance `fouine daemon install` ou `uninstall`.
@@ -103,9 +103,24 @@ avec le nom que lira un lecteur d'écran (`label`). Le
 presse-papiers est alors en mémoire, « Ouvrir » écrit la commande au lieu de la lancer, et un sélecteur de dossiers se répond par
 `{"type": "file-dialog", "paths": ["/…"]}`. Toujours avec `FOUINE_DB` : la passe du lancement écrit.
 
-Polices sous licence OFL, dans `polices/`. Le zéro d'Atkinson Hyperlegible Next (`interface.ttf`) a perdu sa
-barre : les deux morceaux de son compteur sont réunis en un ovale, pour chaque graisse. L'OFL le permet,
-la police ne réserve pas son nom ; le code garde le zéro barré de la chasse fixe.
+## Identité « Planche »
+
+Celle de `~/Projects/fouine-identite` (`INTEGRATION.md`) : gris neutres, noir, une seule encre (l'or). `Theme::accent`
+est l'encre en petit texte : le signe, les numéros `[1]` des résultats, la seconde couche des dessins.
+- **Polices** : Latin Modern 2.005 (GUST Font License), dix OTF de CTAN non modifiés dans `polices/`, avec licence et
+  notice : sans pour l'interface, romain pour ce qui se lit, chasse fixe pour le code et les dessins. Deux graisses
+  seulement (400, 700) ; le gras de la chasse fixe est celui de Latin Modern Mono Light (`theme::FIXE_GRAS`). L'œil
+  est petit : les corps sont d'un à deux points au-dessus de ceux d'une linéale d'écran. Latin Modern n'a ni U+202F
+  ni ✓ ▶ ≈ : Rune les prend dans sa police de repli. Son espace insécable (U+00A0) a la largeur d'un chiffre :
+  devant une unité, c'est U+202F.
+- **Dessins** (`dessins/`, grille de 64 colonnes pour la chasse 0,525) : deux textes superposés, interligne égal au
+  corps. En trame l'encre est posée sur le noir sans décalage ; en aplat (le colophon) elle passe dessous, décalée
+  de 0,5 % : posée dessus, elle noyait le dessin. « Elle épie » : rien trouvé (« Fig. 0 »). « Elle bondit » : la
+  passe (avec la jauge), l'index vide (« Fig. 1 »), le bandeau de l'accueil, « À propos ».
+- **Signe** (`planche::Signe`) : dans le champ (`~~(__°>`, `?` rien trouvé, `x` erreur, `/\` la suite se charge),
+  en bas à gauche et dans l'onglet Index (elle bondit pendant une passe, `^` deux minutes après, `z z` au repos, `x`
+  quand un dossier réclame un geste), `[=]<°__)~~` dans le message d'une copie ou d'un export.
+- **Icône** : `Packaging/linux/icons/<N>.png`, posés par `install.sh` ; la fenêtre porte celle de 256 px.
 
 ## Mesurer
 

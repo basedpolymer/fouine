@@ -66,7 +66,7 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
     let ligne = |texte: String| { let latin = texte.find(planche::LATIN).map(|i| Span::new(i, i + planche::LATIN.len()).italic()).into_iter().collect(); rich(texte, latin).font(theme::LEGENDE).color(t.doux) };
     let colophon = col().key("colophon").w_full().max_w(460.).self_center().items_center().gap(12.).py(6.)
         .child(planche::filet(true, t)).child(planche::nom(26., t)).child(planche::filet(false, t))
-        .child(planche::BONDIT_APLAT.vue(330., t).py(6.))
+        .child(planche::BONDIT_APLAT.vue(400., t).py(6.))
         .child(col().items_center().gap(1.).child(ligne(t!("Martes foina, version {version}", version = env!("CARGO_PKG_VERSION"))).key("version"))
             .child(ligne(t!("Set in Latin Modern, printed in one ink.").into())).child(ligne(COPYRIGHT.into())))
         .child(planche::filet(true, t));

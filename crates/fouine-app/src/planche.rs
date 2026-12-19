@@ -7,13 +7,15 @@ use rune::tok::{Family, TextStyle};
 use rune::{El, Span, el, rich, row};
 
 /// Un dessin : le noir, puis l'encre, sur la même grille.
-pub struct Dessin { noir: &'static str, encre: &'static str }
+pub struct Dessin { noir: &'static str, encre: &'static str,
+    /// En aplat l'encre porte toute la silhouette : elle passe sous le noir, comme au tirage, sinon elle le noie.
+    dessous: bool }
 /// Elle épie : rien trouvé.
-pub const EPIE: Dessin = Dessin { noir: include_str!("../dessins/epie-trame-64-encre1.txt"), encre: include_str!("../dessins/epie-trame-64-encre2.txt") };
+pub const EPIE: Dessin = Dessin { noir: include_str!("../dessins/epie-trame-64-encre1.txt"), encre: include_str!("../dessins/epie-trame-64-encre2.txt"), dessous: false };
 /// Elle bondit : la première passe, l'écran de départ.
-pub const BONDIT: Dessin = Dessin { noir: include_str!("../dessins/bondit-trame-64-encre1.txt"), encre: include_str!("../dessins/bondit-trame-64-encre2.txt") };
+pub const BONDIT: Dessin = Dessin { noir: include_str!("../dessins/bondit-trame-64-encre1.txt"), encre: include_str!("../dessins/bondit-trame-64-encre2.txt"), dessous: false };
 /// L'encre porte toute la silhouette : le colophon.
-pub const BONDIT_APLAT: Dessin = Dessin { noir: include_str!("../dessins/bondit-aplat-64-encre1.txt"), encre: include_str!("../dessins/bondit-aplat-64-encre2.txt") };
+pub const BONDIT_APLAT: Dessin = Dessin { noir: include_str!("../dessins/bondit-aplat-64-encre1.txt"), encre: include_str!("../dessins/bondit-aplat-64-encre2.txt"), dessous: true };
 
 /// La grille des dessins est faite pour Latin Modern Mono : 0,525 cadratin par caractère.
 const CHASSE: f32 = 0.525;
@@ -29,7 +31,11 @@ impl Dessin {
         let f = TextStyle { family: Family::Mono, line_height: corps, features: "'liga' 0, 'calt' 0", ..TextStyle::new(corps, 400.) };
         // Chaque couche garde ses lignes vides : c'est ce qui les tient sur la même grille.
         let couche = |s: &'static str, c| mot(s.trim_end_matches('\n'), f, c).inert();
-        el().role("img").label(t!("Fouine, drawn in characters")).child(couche(self.noir, t.encre)).child(couche(self.encre, t.accent).absolute(0., 0.))
+        let (dessous, dessus) = if self.dessous { ((self.encre, t.accent), (self.noir, t.encre)) } else { ((self.noir, t.encre), (self.encre, t.accent)) };
+        // La boîte prend la taille de la première couche ; les deux ont les mêmes lignes.
+        // Sous le noir, l'encre sort un peu du repérage, comme sur le colophon de la Planche : c'est ce qui la laisse voir.
+        let (dx, dy) = if self.dessous { (largeur * 0.005, -largeur * 0.004) } else { (0., 0.) };
+        el().role("img").label(t!("Fouine, drawn in characters")).child(couche(dessous.0, dessous.1)).child(couche(dessus.0, dessus.1).absolute(dx, dy))
     }
 }
 

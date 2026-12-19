@@ -10,7 +10,9 @@ pub static POLICES: &[&[u8]] = &[
     include_bytes!("../polices/lmsans10-regular.otf"), include_bytes!("../polices/lmsans10-bold.otf"), include_bytes!("../polices/lmsans10-oblique.otf"),
     include_bytes!("../polices/lmroman10-regular.otf"), include_bytes!("../polices/lmroman10-italic.otf"),
     include_bytes!("../polices/lmroman10-bold.otf"), include_bytes!("../polices/lmroman10-bolditalic.otf"),
-    include_bytes!("../polices/lmmono10-regular.otf"), include_bytes!("../polices/lmmono10-italic.otf")];
+    include_bytes!("../polices/lmmono10-regular.otf"), include_bytes!("../polices/lmmono10-italic.otf"), include_bytes!("../polices/lmmonolt10-bold.otf")];
+/// Le gras de la chasse fixe : Latin Modern Mono n'en a pas, sa sœur maigre si, à la même chasse.
+pub const FIXE_GRAS: &str = "Latin Modern Mono Light";
 pub const FAMILLES: (&str, &str) = ("Latin Modern Sans", "Latin Modern Mono");
 const LIVRE: Family = Family::Named("Latin Modern Roman");
 
