@@ -23,7 +23,8 @@ pub fn diagnostique(erreur: &str, verrou: &LockStatus, occupe: bool) -> Diagnost
     if let LockStatus::Held(h) = verrou { return Diagnostic::Occupe(qui(h)) }
     if occupe { return Diagnostic::Occupe(t!("another program").into()) }
     if e.contains("newer version") { return Diagnostic::PlusRecent }
-    if un(&["too old", "predates 1.0.0"]) { return Diagnostic::TropAncien }
+    // Un index d'un autre schéma ne se met pas à jour : il se refait.
+    if un(&["too old", "is schema v"]) { return Diagnostic::TropAncien }
     if un(&["database or disk is full", "no space left", "enospc"]) { return Diagnostic::Plein }
     if un(&["no such file", "permission denied", "operation not permitted", "read-only file system"]) { return Diagnostic::Inaccessible }
     Diagnostic::Autre(erreur.into())
@@ -241,7 +242,9 @@ mod tests {
     #[test]
     fn plus_recent_ou_trop_ancien_avec_les_phrases_du_coeur() {
         assert_eq!(d("this Fouine index was written by a newer version — update the fouine binary"), Diagnostic::PlusRecent);
-        assert_eq!(d("this Fouine index is too old (schema v9, this binary expects v10) — delete it and index again"), Diagnostic::TropAncien);
+        assert_eq!(d("this Fouine index is too old (schema v8, this binary expects v11) — delete it and index again"), Diagnostic::TropAncien);
+        // Ce que dit un lecteur devant un schéma voisin : même geste, l'index se refait.
+        assert_eq!(d("this Fouine index is schema v7: `fouine maintain` (or fouined) brings it to v8"), Diagnostic::TropAncien);
         let m = Diagnostic::TropAncien.message().to_lowercase();
         for jargon in ["schema", "schéma", "migration", "v9"] { assert!(!m.contains(jargon), "{m}"); }
     }
