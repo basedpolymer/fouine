@@ -2,7 +2,7 @@ FOUINE SOURCE-AVAILABLE LICENCE — version 1.1, 13 October 2026
 LICENCE FOUINE SOURCE-AVAILABLE — version 1.1 du 13 octobre 2026
 
 Fouine — document search engine for macOS.
-Copyright © 2026 Mathis Demory. All rights reserved.
+Copyright © 2026 basedpolymer. All rights reserved.
 
 SPDX identifier: LicenseRef-Fouine-Source-Available
 
@@ -25,7 +25,7 @@ part of the project: see LICENSING.md.
 0. PREAMBLE
 
 This licence (the "Licence") is an agreement between you — an individual or a
-single legal entity — and Mathis Demory (the "Licensor").
+single legal entity — and basedpolymer (the "Licensor").
 
 It covers Fouine (the "Software"): the application, the command line, the
 background agent, the MCP server, the source code, the documentation, and
@@ -176,7 +176,7 @@ version anglaise prévaut.
 0. PRÉAMBULE
 
 La présente licence (« la Licence ») est un accord entre vous — personne
-physique ou personne morale unique — et Mathis Demory (« le Titulaire »).
+physique ou personne morale unique — et basedpolymer (« le Titulaire »).
 
 Elle porte sur Fouine (« le Logiciel ») : l'application, la ligne de commande,
 l'agent d'arrière-plan, le serveur MCP, le code source, la documentation, et

@@ -1,7 +1,7 @@
 # Third-party components shipped with Fouine
 
 Fouine is under the Fouine Source-Available Licence (`LICENSE`, rights holder
-Mathis Demory). This file carries the notices of the components
+basedpolymer). This file carries the notices of the components
 **redistributed** with it: Fouine's licence does not cover them, they keep
 their own. It is not a courtesy. The MIT licence requires its copyright notice
 to accompany every copy of the software, and Apache-2.0 § 4(a) requires a copy

@@ -181,7 +181,7 @@ named corpus.
 Fouine is **source-available, not open source**: the core, the command line,
 the application and the agent are under the Fouine Source-Available Licence
 ([`LICENSE`](LICENSE)), whose English text is authoritative. The rights holder
-is Mathis Demory. You may read this code, compile it and modify it for your own
+is basedpolymer. You may read this code, compile it and modify it for your own
 personal use or to propose a contribution; you may not redistribute it, nor
 distribute a binary you built.
 

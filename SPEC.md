@@ -6,7 +6,7 @@
 
 **Version** 1.1 · **Date** 2026-08-31 · **Cible** macOS 13+ universel (x86_64 + arm64)
 **Destinataire** IA d'exécution opérant avec des sous-agents en une session.
-**Auteur** Mathis Demory — AGPL-3.0-or-later
+**Auteur** basedpolymer — AGPL-3.0-or-later
 
 > **Amendement du 13/09/2026 (LI1, lot licence)** — La licence du projet n'est
 > plus l'AGPL-3.0-or-later mais la **Licence Fouine source-available** 1.0

@@ -84,7 +84,7 @@ struct LicensesCommand: ParsableCommand {
 
     func run() {
         print("Fouine \(FouineVersion.string)")
-        print("Copyright (C) 2026 Mathis Demory")
+        print("Copyright (C) 2026 basedpolymer")
         print("Licence: Fouine Source-Available Licence 1.0 (LicenseRef-Fouine-Source-Available).")
         print("Source:  https://github.com/basedpolymer/fouine")
         print("")
@@ -100,7 +100,7 @@ struct LicensesCommand: ParsableCommand {
         print("Part of this program is under a different licence:")
         print("")
         print("  Sources/FouineMCPKit — MIT")
-        print("    Copyright (c) 2026 Mathis Demory")
+        print("    Copyright (c) 2026 basedpolymer")
         print("    MCP transport, JSON-RPC, dual-era router, tool envelopes,")
         print("    token budget and cursors. No dependencies: reusable on its own.")
         print("    The fouine binary as a whole is under the Fouine Source-Available Licence.")

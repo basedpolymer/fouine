@@ -7,7 +7,7 @@ meet inside the same executable.
 
 ## The core, the application, the command line, the agent
 
-**Fouine Source-Available Licence**, version 1.1. Rights holder: Mathis Demory,
+**Fouine Source-Available Licence**, version 1.1. Rights holder: basedpolymer,
 2026. Text: [`LICENSE`](LICENSE), whose **English version is authoritative**,
 followed by a French translation. SPDX identifier to use everywhere, file
 headers included: `LicenseRef-Fouine-Source-Available`. That is not a registry
@@ -48,7 +48,7 @@ the combined work. The only obligation that follows is the one
 
 Two targets, and the split is not cosmetic.
 
-**`Sources/FouineMCPKit` is MIT**, rights holder Mathis Demory, 2026. Text:
+**`Sources/FouineMCPKit` is MIT**, rights holder basedpolymer, 2026. Text:
 [`Sources/FouineMCPKit/LICENSE`](Sources/FouineMCPKit/LICENSE), with a
 `// SPDX-License-Identifier: MIT` line at the head of every file. Line-based
 transport, the `stdout` guard, JSON-RPC, the two-era router, the result
@@ -85,4 +85,4 @@ redistributed by Apple with macOS, not by Fouine.
 - `fouine licenses` prints the notices from the terminal, and the full text
   when the binary runs from the bundle.
 - The macOS «About» panel shows `NSHumanReadableCopyright`
-  (`Packaging/Info.plist`): `© 2026 Mathis Demory — source-available`.
+  (`Packaging/Info.plist`): `© 2026 basedpolymer — source-available`.

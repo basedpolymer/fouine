@@ -186,7 +186,7 @@ Trickier cases are in [`docs/pitfalls.md`](docs/pitfalls.md).
 ## Licence
 
 Fouine is source-available under [`LICENSE`](LICENSE) (Fouine Source-Available
-Licence 1.1, held by Mathis Demory).
+Licence 1.1, held by basedpolymer).
 
 You may read all the code, compile it, modify it for your own use and propose a
 contribution. You may install Fouine on the Macs you use, at home or at work,
