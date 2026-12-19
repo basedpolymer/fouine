@@ -332,7 +332,7 @@ impl Etat {
                 if par_nom.is_none() { chemin.set_extension(format.extension()); }
                 let lignes = s.rech.reponse.lignes();
                 match std::fs::write(&chemin, export::donnees(&lignes, format, &requete)) {
-                    Ok(()) => s.dire(export::resume(lignes.len(), s.rech.reponse.pages, s.rech.reponse.bruts, s.rech.filtres.iter().any(|f| f.0.affichage())), tx),
+                    Ok(()) => s.emporter(export::resume(lignes.len(), s.rech.reponse.pages, s.rech.reponse.bruts, s.rech.filtres.iter().any(|f| f.0.affichage())), tx),
                     Err(e) => s.dire(t!("The export could not be written: {error}", error = e), tx),
                 }
             }

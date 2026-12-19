@@ -2,6 +2,7 @@
 //! par-dessus. Ici, l'assemblage et les pièces que tous les écrans partagent.
 use crate::etat::{Etat, Panneau};
 use crate::{liste, page, reglages};
+use crate::planche::Signe;
 use crate::theme::{self, Theme};
 use rune::tok::TextStyle;
 use rune::{Color, Cursor, Cx, El, ScrollSpec, TextHighlight, Transition, Tx, col, el, row, text};
@@ -53,8 +54,12 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
 /// Ce que Fouine répond à un geste, en bas, quelques secondes.
 fn dit(s: &Etat, t: &Theme, mut racine: El) -> El {
     if let Some((dit, _)) = &s.dit {
+        // Sur l'encre, l'accent est celui de l'autre mode.
+        let accent = if t.sombre { t.accent.mix(Color::BLACK, 0.45) } else { t.accent.mix(Color::WHITE, 0.45) };
+        let signe = s.emporte.then(|| Signe::Emporte.vue_sur(theme::PETIT_CODE, t.papier.alpha(0.7), accent));
         racine = racine.child(row().absolute(0., 0.).w_full().h_full().inert().justify_center().child(
-            row().key("dit").role("status").self_end().px(14.).py(8.).max_w_frac(0.8).radius(7.).fill(t.encre).child(mot(dit.clone(), theme::CORPS, t.papier).wrap()).max_h(120.))
+            row().key("dit").role("status").self_end().px(14.).py(8.).gap(12.).items_center().max_w_frac(0.8).radius(6.).fill(t.encre).children(signe)
+                .child(mot(dit.clone(), theme::CORPS, t.papier).wrap().shrink().min_w(0.)).max_h(120.))
             .pb(46.));
     }
     racine
@@ -74,14 +79,15 @@ pub fn message(t: &Theme, titre: &str, suite: &str, action: Option<El>) -> El {
 fn bas(s: &Etat, t: &Theme, l: f32) -> El {
     let touche = |k: &str, dit: &str| row().gap(6.).items_center().child(row().px(5.).radius(4.).border(1., t.trait_).child(mot(k, theme::PETIT, t.doux))).child(mot(dit, theme::PETIT, t.doux));
     let mut r = row().key("bas").w_full().px(16.).py(5.).gap(16.).items_center().fill(t.panneau).border_sides([1., 0., 0., 0.], t.trait_);
-    let index = crate::carte::ligne(s, t);
-    if l >= if index.is_some() { 1250. } else { 820. } {
+    let (index, parle) = crate::carte::ligne(s, t);
+    r = r.child(index);
+    if l >= if parle { 1250. } else { 820. } {
         r = r.child(touche("↑ ↓", t!("document"))).child(touche(t!("Return"), t!("next passage"))).child(touche("Ctrl D", t!("keep")))
             .child(touche("Ctrl B", t!("notebook"))).child(touche(t!("Esc"), t!("clear")));
     }
     let compte = if s.rech.reponse.requete.is_some() { format!("{}{}, {:.0} ms", if s.rech.reponse.environ { "≈ " } else { "" }, tn!(s.rech.reponse.pages, "{n} page", "{n} pages"), s.rech.reponse.ms) }
                  else if s.rech.reponse.vide && s.rech.reponse.docs > 0 { tn!(s.rech.reponse.docs, "{n} document", "{n} documents") } else { String::new() };
-    r.child(el().key("ressort").grow(1.)).children(index)
+    r.child(el().key("ressort").grow(1.))
         .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), t!("Settings"), t).shortcut_hint("Ctrl+,").help(t!("Settings (Ctrl ,); the guide: F1")).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
 }
 

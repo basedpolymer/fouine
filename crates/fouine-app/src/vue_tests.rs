@@ -113,7 +113,8 @@ fn l_accueil_et_les_reglages_tiennent_aussi() {
 
 #[test]
 fn le_harnais_voit_un_texte_qui_deborde() {
-    fn fige(_: &(), _: &mut Cx<()>) -> El { col().w_full().child(row().w(200.).child(text(LONG).key("fige"))) }
+    // Deux fois le titre : Latin Modern est étroit, une seule tient dans la plus petite fenêtre.
+    fn fige(_: &(), _: &mut Cx<()>) -> El { col().w_full().child(row().w(200.).child(text(format!("{LONG} {LONG}")).key("fige"))) }
     fn replie(_: &(), _: &mut Cx<()>) -> El { col().w_full().child(row().w(200.).child(text(LONG).key("fige").wrap().w_full())) }
     assert!(!debordements(&monte((), fige, PETITE), PETITE).is_empty(), "le harnais ne voit plus le débordement");
     assert!(debordements(&monte((), replie, PETITE), PETITE).is_empty());

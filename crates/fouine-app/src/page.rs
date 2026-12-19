@@ -4,6 +4,8 @@ use crate::lecture::ECART;
 use crate::code::{Genre, Langage, morceaux};
 use crate::markdown;
 use crate::moteur::{Contenu, Doc, Mise};
+use crate::planche;
+use crate::sante::Statut;
 use crate::theme::{self, Theme};
 use crate::textes::nombre;
 use crate::vue::{barre, bouton, marques, message, mot};
@@ -33,7 +35,7 @@ fn teintes(morceaux: &[(Range<usize>, Genre)], ligne: Range<usize>, t: &Theme) -
 }
 
 pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
-    let Some(d) = &s.lect.doc else { return col().key("droite").grow(1.).h_full() };
+    let Some(d) = &s.lect.doc else { return sans_document(s, t, l - (l * 0.23).clamp(250., 400.)) };
     let large = l >= 1250.;
     let n = d.touches.len();
     let i = d.touches.partition_point(|p| *p < s.lect.page);
@@ -82,6 +84,27 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)
+}
+
+/// Rien d'ouvert à droite : c'est là que la Planche entre. Rien trouvé : elle épie, « Fig. 0 ». La
+/// première passe : elle bondit, la jauge dessous. Un index encore vide : la planche de départ.
+fn sans_document(s: &Etat, t: &Theme, place: f32) -> El {
+    let large = (place - 64.).clamp(180., 440.);
+    let base = col().key("droite").grow(1.).min_w(0.).h_full().center().gap(14.).px(24.).py(24.);
+    let r = &s.rech.reponse;
+    if r.erreur.is_some() { return base }
+    if s.rien_trouve() {
+        return base.child(planche::EPIE.vue(large, t)).child(planche::legende(0, t!("Nothing under “{query}”.", query = s.rech.faite().trim()), t).max_w(large + 60.))
+    }
+    // Avant la première réponse, rien : une figure qui passe un instant au lancement gênerait.
+    if !r.vide || !r.groupes.is_empty() { return base }
+    if let (_, _, Statut::Travail { progres, .. }) = s.statut() {
+        let fait = progres.map(|p| mot(t!("{done} / {total} documents", done = nombre(p.fait as i64), total = nombre(p.total as i64)), theme::LEGENDE, t.doux));
+        return base.child(planche::BONDIT.vue(large, t)).child(col().items_center().gap(2.).child(mot(t!("Fouine is reading your disk."), theme::PETIT_FORT, t.encre)).children(fait))
+            .child(planche::jauge_vue(progres.map(|p| p.part()), 30, true, theme::PETIT_CODE, t).key("jauge"))
+    }
+    base.child(col().w(large).gap(12.).items_center().child(planche::filet(true, t)).child(planche::nom(24., t)).child(planche::filet(false, t))
+        .child(planche::BONDIT.vue(large, t).py(8.)).child(planche::legende(1, t!("Martes foina (Erxleben, 1777), leaping over the line it found."), t)).child(planche::filet(true, t)))
 }
 
 fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {

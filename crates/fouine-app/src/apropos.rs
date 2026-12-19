@@ -2,10 +2,11 @@
 //! licences, ce que Fouine contient), et l'auto-diagnostic `fouine-app --self-test`.
 use crate::etat::Etat;
 use crate::reglages::{aide, titre, trait_};
+use crate::planche;
 use crate::theme::{self, Theme};
 use crate::vue::{bouton, mot};
 use fouine_core::{SearchQuery, Store, paths};
-use rune::{El, Tx, col, row};
+use rune::{El, Span, Tx, col, rich, row};
 use std::path::{Path, PathBuf};
 
 const PAGE_MCP: &str = "https://basedpolymer.eu/fouine/mcp";
@@ -51,7 +52,7 @@ pub fn assistant(_s: &Etat, t: &Theme) -> El {
 /// Ce que contient Fouine et qu'il faut nommer.
 const COMPOSANTS: &[(&str, &str)] = &[
     ("Rune", "MIT"), ("SQLite", "public domain"), ("PDFium", "BSD-3-Clause / Apache-2.0"),
-    ("Atkinson Hyperlegible, Literata", "SIL Open Font License 1.1"),
+    ("Latin Modern", "GUST Font License"),
     ("ONNX Runtime, Dawn", "MIT / BSD-3-Clause"), ("oar-ocr", "Apache-2.0"), ("transcribe.cpp, ggml", "MIT"),
     ("PP-OCRv6, Cohere Transcribe 2", "Apache-2.0"),
 ];
@@ -61,10 +62,17 @@ pub const COPYRIGHT: &str = "Copyright © 2026 basedpolymer";
 
 pub fn onglet(s: &Etat, t: &Theme) -> El {
     let lignes = COMPOSANTS.iter().map(|(n, l)| row().w_full().gap(10.).child(mot(*n, theme::PETIT, t.encre).grow(1.)).child(mot(*l, theme::PETIT, t.doux)));
+    // Le colophon de la Planche : filet, nom, filet fin, la figure à l'encre pleine, trois lignes, filet.
+    let ligne = |texte: String| { let latin = texte.find(planche::LATIN).map(|i| Span::new(i, i + planche::LATIN.len()).italic()).into_iter().collect(); rich(texte, latin).font(theme::LEGENDE).color(t.doux) };
+    let colophon = col().key("colophon").w_full().max_w(460.).self_center().items_center().gap(12.).py(6.)
+        .child(planche::filet(true, t)).child(planche::nom(26., t)).child(planche::filet(false, t))
+        .child(planche::BONDIT_APLAT.vue(330., t).py(6.))
+        .child(col().items_center().gap(1.).child(ligne(t!("Martes foina, version {version}", version = env!("CARGO_PKG_VERSION"))).key("version"))
+            .child(ligne(t!("Set in Latin Modern, printed in one ink.").into())).child(ligne(COPYRIGHT.into())))
+        .child(planche::filet(true, t));
     let mut c = col().w_full().gap(10.)
-        .child(mot("Fouine", theme::TITRE, t.encre)).child(mot(t!("Version {version}", version = env!("CARGO_PKG_VERSION")), theme::CORPS, t.doux))
+        .child(colophon)
         .child(aide(t!("Fouine reads your documents on this computer and nothing leaves it."), t))
-        .child(mot(COPYRIGHT, theme::PETIT, t.doux))
         .child(aide(t!("Source-available licence: you may read, build and modify Fouine for your own use, or to propose a contribution. You may not redistribute it."), t))
         .child(row().gap(8.).flex_wrap()
             .child(bouton("ouvre-guide", t!("Fouine Guide"), t).on_press(|s: &mut Etat, tx: &mut Tx| s.guide(tx)))

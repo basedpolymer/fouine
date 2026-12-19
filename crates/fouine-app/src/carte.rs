@@ -2,13 +2,14 @@
 //! un geste, puis la mise à jour automatique, la santé, ce que l'index contient et sa place.
 use crate::dossiers::Ordre;
 use crate::etat::Etat;
+use crate::planche::{self, Signe};
 use crate::reglages::{Onglet, aide, case, maintenant, plein, titre, trait_};
 use crate::sante::{self, Automatique, Entree, Geste, Gravite, Place, Sante, Service, Statut};
 use crate::textes::nombre;
 use crate::theme::{self, Theme};
 use crate::vue::{bouton, lien, mot};
 use fouine_core::LockStatus;
-use rune::{Cursor, El, Tx, col, el, row};
+use rune::{Cursor, El, Tx, col, row};
 
 impl Etat {
     /// La santé et l'état de l'index, depuis ce que l'application sait déjà.
@@ -45,13 +46,15 @@ impl Etat {
     }
 }
 
-/// La barre d'un travail : pleine d'une part quand le total est connu.
-fn barre_de(part: Option<f32>, large: f32, t: &Theme) -> El {
-    let fond = el().w(large).h(4.).radius(2.).fill(t.trait_);
-    match part {
-        Some(p) => fond.child(el().absolute(0., 0.).w(large * p).h(4.).radius(2.).fill(t.encre)),
-        // Sans total, une barre à moitié dit « ça avance », ce qui est tout ce qu'on sait.
-        None => fond.child(el().absolute(large * 0.35, 0.).w(large * 0.3).h(4.).radius(2.).fill(t.doux)),
+/// Le signe qui dit l'état de l'index : elle bondit, elle dort, elle vient de finir, quelque chose cloche.
+pub fn signe(statut: &Statut, maintenant: f64) -> Signe {
+    match statut {
+        Statut::Travail { .. } | Statut::Verification => Signe::Travail,
+        Statut::Attention(_) => Signe::Erreur,
+        Statut::AucunDossier => Signe::Repos,
+        // Deux minutes après le dernier document rangé, elle est encore contente.
+        Statut::Repos { derniere: Some(d), .. } if maintenant - d < 120. => Signe::Fini,
+        Statut::Repos { .. } => Signe::Dort,
     }
 }
 
@@ -62,31 +65,35 @@ fn bouton_geste(g: Geste, arret_demande: bool, t: &Theme) -> El {
     b.on_press(move |s: &mut Etat, tx: &mut Tx| s.geste(g, tx))
 }
 
-/// La ligne du bas : seulement quand l'index travaille ou attend un geste. Un clic mène à l'onglet.
-pub fn ligne(s: &Etat, t: &Theme) -> Option<El> {
+/// La ligne du bas : le signe, toujours ; une phrase quand l'index travaille ou attend un geste (vrai
+/// en second). Un clic mène à l'onglet.
+pub fn ligne(s: &Etat, t: &Theme) -> (El, bool) {
     let (_, _, statut) = s.statut();
     let attention = matches!(statut, Statut::Attention(_));
-    if !statut.travaille() && !attention { return None }
+    let parle = statut.travaille() || attention;
     let dit = match &statut {
         Statut::Travail { progres: Some(p), .. } => t!("{done} / {total} read", done = nombre(p.fait as i64), total = nombre(p.total as i64)),
         _ => sante::titre(&statut),
     };
+    let mut bouton = row().key("etat-index").role("button").label(dit.clone()).focusable(true).gap(10.).items_center().min_w(0.).shrink().radius(4.).cursor(Cursor::Pointer).hover(t.encre.alpha(0.06))
+        .child(signe(&statut, maintenant()).vue(theme::PETIT_CODE, t)).on_press(|s: &mut Etat| s.reglages_sur(Onglet::Index));
+    if parle {
+        bouton = bouton.child(mot(dit, if attention { theme::PETIT_FORT } else { theme::PETIT }, t.encre).truncate().min_w(0.).shrink())
+            .children(match &statut { Statut::Travail { progres, .. } => Some(planche::jauge_vue(progres.map(|p| p.part()), 12, false, theme::PETIT_CODE, t)), _ => None });
+    }
     // Elle cède la place avant le compte et « Réglages » : son texte se coupe.
-    let mut r = row().key("avancement").role("status").gap(10.).items_center().min_w(0.).shrink()
-        .child(row().key("etat-index").role("button").label(dit.clone()).focusable(true).gap(10.).items_center().min_w(0.).shrink().radius(4.).cursor(Cursor::Pointer).hover(t.encre.alpha(0.06))
-            .child(mot(dit, if attention { theme::PETIT_FORT } else { theme::PETIT }, t.encre).truncate().min_w(0.).shrink())
-            .children(match &statut { Statut::Travail { progres, .. } => Some(barre_de(progres.map(|p| p.part()), 96., t)), _ => None })
-            .on_press(|s: &mut Etat| s.reglages_sur(Onglet::Index)));
-    if let Some(g) = statut.geste().filter(|_| !s.reg.arret) {
+    let mut r = row().key("avancement").role("status").gap(10.).items_center().min_w(0.).shrink().child(bouton);
+    if let Some(g) = statut.geste().filter(|_| parle && !s.reg.arret) {
         r = r.child(lien(format!("bas-{g:?}"), sante::libelle(g), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.geste(g, tx)));
     }
-    Some(r)
+    (r, parle)
 }
 
 pub fn onglet(s: &Etat, t: &Theme) -> El {
     let (auto, sante, statut) = s.statut();
     let mut c = col().w_full().gap(10.).child(titre(t!("What Fouine is doing"), t))
-        .child(mot(sante::titre(&statut), theme::FORT, t.encre).wrap().w_full().key("etat"));
+        .child(row().w_full().gap(12.).items_center().child(signe(&statut, maintenant()).vue(theme::CODE, t))
+            .child(mot(sante::titre(&statut), theme::FORT, t.encre).wrap().grow(1.).min_w(0.).key("etat")));
     // Le Swift lisait les scans sans rien installer ; ici, sans modèle, la file attend pour rien.
     let sans_lecteur = matches!(statut, Statut::Repos { scans: 1.., .. }) && s.reg.comptes.as_ref().is_some_and(|c| c.sans_lecteur);
     if sans_lecteur {
@@ -100,7 +107,7 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
         c = c.child(mot(d, theme::CORPS, t.doux).wrap().w_full().key("detail"));
     }
     if let Statut::Travail { progres, .. } = &statut {
-        c = c.child(barre_de(progres.map(|p| p.part()), 320., t));
+        c = c.child(planche::jauge_vue(progres.map(|p| p.part()), 30, false, theme::CODE, t));
         if let Some(p) = progres {
             let mut l = t!("{done} / {total} documents", done = nombre(p.fait as i64), total = nombre(p.total as i64));
             if let Some(r) = s.reg.estime.reste() { l = format!("{l} · {}", sante::reste(r)); }
