@@ -122,7 +122,7 @@ fn extract<'a>(open: &dyn Fn() -> std::result::Result<PdfDocument<'a>, PdfiumErr
         }
         let page = document.pages().get(index as i32);
         if let Some(label) = page.as_ref().ok().and_then(|p| printed(p, number)) { labels.push((number, label)); }
-        let raw = page.and_then(|p| p.text().map(|t| { let (plain, pieces) = page_text(&t); by_columns(&pieces).unwrap_or(plain) })).unwrap_or_default();
+        let raw = page.and_then(|p| p.text().map(|t| page_text(&t))).unwrap_or_default();
         if raw.trim().chars().count() < o.limits.ocr_threshold_chars { out.ocr_candidates.push(number); continue; }
         let text = budget.take(paginate::rejoin(&raw));
         if !text.trim().is_empty() { out.pages.push(PageText { page: number, text, source: PageSource::Native }); }
@@ -169,17 +169,33 @@ const MIN_COLUMN: f32 = 120.0;
 /// note ou un exposant n'en change rien).
 struct Piece { edges: [f32; 4], size: f32, text: String }
 
-/// Le texte dans l'ordre du document, et ses morceaux de ligne. Un saut de ligne, un retour vers la
-/// gauche, un grand blanc ou une lettre hors de la hauteur du morceau en commence un autre.
-fn page_text(text: &PdfPageText) -> (String, Vec<Piece>) { laid_out(&glyphs(text)) }
-
 /// Une lettre de la page : `edges` (gauche, droite, bas, haut) quand elle est dessinée, `None` pour
 /// un blanc ou une fin de ligne que PDFium ajoute.
 struct Glyph { letter: char, edges: Option<[f32; 4]> }
 
-/// Caractère par caractère : `all()` perd des fins de ligne.
-fn glyphs(text: &PdfPageText) -> Vec<Glyph> {
-    let (mut out, mut high) = (Vec::new(), None);
+/// Le texte d'une page. Ce qui est couché (un tableau en paysage, une page tournée d'un quart de
+/// tour, une mention dans la marge) se lit à part, après ce qui est écrit dans le sens de la
+/// plupart des lettres : PDFium donne la place des lettres sur la feuille, où ces lignes montent
+/// ou descendent, et chaque lettre passait pour une ligne.
+fn page_text(text: &PdfPageText) -> String {
+    let mut out = String::new();
+    for (quarter, mut glyphs) in glyphs(text) {
+        upright(&mut glyphs, quarter);
+        accented(&mut glyphs);
+        let (plain, pieces) = laid_out(&glyphs);
+        // PDFium range mal les lignes qui ne sont pas horizontales sur la feuille.
+        let part = by_columns(&pieces).or_else(|| (quarter != 0).then(|| by_rows(&pieces))).unwrap_or(plain);
+        if !out.is_empty() && !part.is_empty() && !out.ends_with('\n') { out.push('\n'); }
+        out.push_str(&part);
+    }
+    out
+}
+
+/// Caractère par caractère (`all()` perd des fins de ligne), par quart de tour : 0 pour les lettres
+/// droites sur la feuille. Le sens le plus fourni d'abord.
+fn glyphs(text: &PdfPageText) -> Vec<(usize, Vec<Glyph>)> {
+    let mut groups: [Vec<Glyph>; 4] = Default::default();
+    let (mut high, mut quarter, mut drawn) = (None, 0, [0usize; 4]);
     for c in text.chars().iter() {
         // PDFium rend en deux moitiés (UTF-16) une lettre hors du plan de base : les 𝛼 et les 𝑘
         // des formules de Word et de PowerPoint disparaissaient.
@@ -191,9 +207,48 @@ fn glyphs(text: &PdfPageText) -> Vec<Glyph> {
         let Some(letter) = letter else { continue };
         let generated = letter.is_control() || c.is_generated().unwrap_or(true);
         let edges = if generated { None } else { c.loose_bounds().ok().map(|b| [b.left().value, b.right().value, b.bottom().value, b.top().value]) };
-        out.push(Glyph { letter, edges });
+        // Un blanc ou une fin de ligne que PDFium ajoute suit la lettre qui le précède.
+        if edges.is_some() {
+            quarter = ((c.get_rotation_clockwise_degrees() / 90.0).round() as i32).rem_euclid(4) as usize;
+            drawn[quarter] += 1;
+        }
+        groups[quarter].push(Glyph { letter, edges });
     }
-    accented(&mut out);
+    let mut order: Vec<usize> = (0..4).filter(|q| drawn[*q] > 0).collect();
+    order.sort_by_key(|q| std::cmp::Reverse(drawn[*q]));
+    order.into_iter().map(|q| (q, std::mem::take(&mut groups[q]))).collect()
+}
+
+/// Les boîtes de lettres tournées de `quarter` quarts de tour, remises d'aplomb : leurs lignes se
+/// lisent de gauche à droite et se suivent de haut en bas.
+fn upright(glyphs: &mut [Glyph], quarter: usize) {
+    if quarter == 0 { return }
+    for [left, right, bottom, top] in glyphs.iter_mut().filter_map(|g| g.edges.as_mut()) {
+        [*left, *right, *bottom, *top] = match quarter {
+            1 => [-*top, -*bottom, *left, *right],
+            2 => [-*right, -*left, -*top, -*bottom],
+            _ => [*bottom, *top, -*right, -*left],
+        };
+    }
+}
+
+/// Des morceaux couchés, remis d'aplomb, de haut en bas : PDFium rend à l'envers les lignes
+/// tournées d'un quart de tour sur deux.
+fn by_rows(pieces: &[Piece]) -> String {
+    let mut order: Vec<&Piece> = pieces.iter().collect();
+    order.sort_by(|a, b| b.edges[3].total_cmp(&a.edges[3]));
+    let mid = |p: &Piece| (p.edges[2] + p.edges[3]) / 2.0;
+    let (mut out, mut at) = (String::new(), 0);
+    while at < order.len() {
+        let first = order[at];
+        let end = at + order[at..].iter().take_while(|p| (first.edges[2]..=first.edges[3]).contains(&mid(p)) && (p.edges[2]..=p.edges[3]).contains(&mid(first))).count();
+        order[at..end].sort_by(|a, b| a.edges[0].total_cmp(&b.edges[0]));
+        for (k, p) in order[at..end].iter().enumerate() {
+            if !out.is_empty() { out.push(if k > 0 { ' ' } else { '\n' }); }
+            out.push_str(p.text.trim_end());
+        }
+        at = end;
+    }
     out
 }
 
@@ -240,6 +295,8 @@ fn accented(glyphs: &mut Vec<Glyph>) {
     *glyphs = kept;
 }
 
+/// Le texte dans l'ordre du document, et ses morceaux de ligne. Un saut de ligne, un retour vers la
+/// gauche, un grand blanc ou une lettre hors de la hauteur du morceau en commence un autre.
 fn laid_out(glyphs: &[Glyph]) -> (String, Vec<Piece>) {
     let (mut plain, mut out) = (String::new(), Vec::<Piece>::new());
     let (mut open, mut last) = (false, None);
@@ -433,6 +490,22 @@ mod tests {
         let d = tmp();
         let text = read(&write(d.path(), "accents.pdf", &drawn(&[ops.to_string()]))).unwrap().pages[0].text.clone();
         assert!(text.starts_with("Fécondité et le rôle du garçon naïf, le code `x` et l'accent ´ e seuls restent"), "{text}");
+    }
+
+    /// Une page en paysage dans un livre en portrait : ses lignes montent le long de la feuille.
+    #[test]
+    fn page_couchee() {
+        for (matrix, step) in [("0 1 -1 0", 16i32), ("0 -1 1 0", -16)] {
+            let ops: Vec<String> = (0..24).map(|i| format!("{matrix} {} {} Tm (couchee{i} la chromatographie separe les solutes du melange) Tj",
+                if step > 0 { 100 } else { 500 } + step * i, if step > 0 { 100 } else { 700 })).chain(["1 0 0 1 60 750 Tm (Chapitre 5 titre courant) Tj".to_string()]).collect();
+            let d = tmp();
+            let text = read(&write(d.path(), "couchee.pdf", &drawn(&[ops.join(" ")]))).unwrap().pages[0].text.clone();
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.len(), 25, "{matrix} : {text}");
+            assert!(lines[..24].iter().enumerate().all(|(i, l)| *l == format!("couchee{i} la chromatographie separe les solutes du melange")), "{matrix} : {text}");
+            // Le titre courant, droit sur la feuille, se lit à part : ses lettres ne se mêlent pas au tableau.
+            assert_eq!(lines[24], "Chapitre 5 titre courant", "{matrix} : {text}");
+        }
     }
 
     /// Des pages dont chacune a sa propre fonte, avec cette table de caractères (`ToUnicode`).
