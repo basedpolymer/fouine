@@ -7,16 +7,28 @@ use std::{io::Write, path::PathBuf, sync::{Mutex, atomic::{AtomicUsize, Ordering
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == WORKER_ARG) { worker_main(); }
-    let (mut options, mut json, mut jobs, mut files) = (ExtractOptions::default(), false, 4, Vec::<PathBuf>::new());
+    let (mut options, mut json, mut jobs, mut files, mut direct) = (ExtractOptions::default(), false, 4, Vec::<PathBuf>::new(), false);
     while let Some(a) = args.next() {
         match a.to_str() {
             Some("--images") => options.images = true,
             Some("--media") => options.media = true,
             Some("--transcribe") => options.transcribe_minutes = args.next().and_then(|n| n.to_str()?.parse().ok()).expect("--transcribe MIN"),
             Some("--json") => json = true,
+            // Dans ce processus, sans lecteur ni plafond de mémoire : pour un débogueur.
+            Some("--direct") => direct = true,
             Some("--jobs") => jobs = args.next().and_then(|n| n.to_str()?.parse().ok()).expect("--jobs N"),
             _ => files.push(a.into()),
         }
+    }
+    if direct {
+        for path in &files {
+            let (ext, t) = (path.extension().unwrap_or_default().to_string_lossy().to_lowercase(), Instant::now());
+            match fouine_extract::extract(path, &ext, &options) {
+                Ok(r) => println!("extracted\t{} ms\t{} p.\t{} ocr\t{} o", t.elapsed().as_millis(), r.page_count, r.ocr_candidates.len(), r.pages.iter().map(|p| p.text.len()).sum::<usize>()),
+                Err(e) => println!("{e}"),
+            }
+        }
+        return
     }
     let pool = WorkerPool::new(&std::env::current_exe().unwrap(), jobs, options).unwrap();
     let (next, pages, out, start) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(std::io::stdout()), Instant::now());

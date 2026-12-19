@@ -29,12 +29,42 @@ pub fn pdfium() -> Result<&'static Pdfium> {
 pub fn check_pdfium() -> Result<()> { pdfium().map(|_| ()) }
 
 pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
-    extract(pdfium()?.load_pdf_from_file(path, None), o)
+    let pdfium = pdfium()?;
+    extract(&|| pdfium.load_pdf_from_file(path, None), o, REOPEN_BYTES)
 }
 
 /// Un PDF rangé dans un autre document.
 pub fn read_bytes(data: Vec<u8>, o: &ExtractOptions) -> Result<Extraction> {
-    extract(pdfium()?.load_pdf_from_byte_vec(data, None), o)
+    let pdfium = pdfium()?;
+    extract(&|| pdfium.load_pdf_from_byte_slice(&data, None), o, REOPEN_BYTES)
+}
+
+/// PDFium garde jusqu'à la fermeture du document les fontes de chaque page lue, avec leur table
+/// de caractères : cinq mégaoctets par page pour un scan dont chaque page a sa fonte de texte caché,
+/// trois gigaoctets pour un livre. Quand la mémoire du lecteur a grossi d'autant depuis l'ouverture,
+/// le document est fermé et rouvert : l'ouverture ne coûte presque rien, les pages se lisent à la
+/// demande.
+const REOPEN_BYTES: u64 = 256 << 20;
+const REOPEN_EVERY: u32 = 8;
+
+/// La mémoire résidente de ce processus. Ailleurs que sous Linux avec la glibc : `None`, et chaque
+/// page compte pour un mégaoctet.
+fn resident() -> Option<u64> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        Some(statm.split(' ').nth(1)?.parse::<u64>().ok()? * 4096)
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    None
+}
+
+/// La même, une fois rendu au système ce que la glibc garde de libre : sans cela, elle ne
+/// redescend pas après une fermeture, et le lecteur garderait le poids de son plus gros document.
+fn settled() -> Option<u64> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe { libc::malloc_trim(0); }
+    resident()
 }
 
 fn opened(document: std::result::Result<PdfDocument, PdfiumError>) -> Result<PdfDocument> {
@@ -72,15 +102,24 @@ fn page_pixels(width: f32, height: f32) -> Option<(u32, u32)> {
 const DPI: f64 = 150.0;
 const MAX_PIXELS: f64 = 4e6;
 
-fn extract(document: std::result::Result<PdfDocument, PdfiumError>, o: &ExtractOptions) -> Result<Extraction> {
-    let document = opened(document)?;
+fn extract<'a>(open: &dyn Fn() -> std::result::Result<PdfDocument<'a>, PdfiumError>, o: &ExtractOptions, reopen: u64) -> Result<Extraction> {
+    let mut document = opened(open())?;
     let count = document.pages().len() as u32;
     if count > MAX_PAGE { return Err(FouineError::Extraction(format!("document too long: {count} pages, limit {MAX_PAGE}"))); }
     let mut out = Extraction { page_count: count, meta: metadata(&document), ..Default::default() };
     chapters(&document, &mut out.meta);
     let (mut budget, mut labels) = (paginate::Budget::new(&o.limits), Vec::new());
+    let (mut base, mut since) = (settled(), 0);
     for index in 0..count {
         let number = index + 1;
+        if index % REOPEN_EVERY == 0 && index > 0 {
+            let grown = match (resident(), base) { (Some(now), Some(base)) => now.saturating_sub(base), _ => u64::from(index - since) << 20 };
+            if grown >= reopen {
+                drop(document);
+                document = opened(open())?;
+                (base, since) = (settled(), index);
+            }
+        }
         let page = document.pages().get(index as i32);
         if let Some(label) = page.as_ref().ok().and_then(|p| printed(p, number)) { labels.push((number, label)); }
         let raw = page.and_then(|p| p.text().map(|t| { let (plain, pieces) = page_text(&t); by_columns(&pieces).unwrap_or(plain) })).unwrap_or_default();
@@ -311,6 +350,48 @@ mod tests {
     #[test]
     fn titres_mal_encodes() {
         for (raw, want) in [("FrÃ©dÃ©ric", "Frédéric"), ("Frédéric", "Frédéric"), ("œuvre Ã©", "œuvre Ã©"), ("plain", "plain")] { assert_eq!(super::mended(raw), want); }
+    }
+
+    /// Un livre scanné dont chaque page a sa propre fonte de texte caché, avec une table de
+    /// caractères complète (65 536 codes) : PDFium garde chaque table jusqu'à la fermeture.
+    fn fat_fonts(pages: usize) -> Vec<u8> {
+        let ranges: String = (0..256).map(|h| format!("<{h:02X}00> <{h:02X}FF> <{h:02X}00>\n")).collect();
+        let cmap = format!("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /T def /CMapType 2 def\n\
+            1 begincodespacerange <0000> <FFFF> endcodespacerange\n256 beginbfrange\n{ranges}endbfrange\nendcmap end end");
+        let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string(),
+                               format!("<</Type/Pages/Kids[{}]/Count {pages}>>", (0..pages).map(|i| format!("{} 0 R", 3 + 4 * i)).collect::<Vec<_>>().join(" "))];
+        for i in 0..pages {
+            let (n, show) = (3 + 4 * i, format!("BT /F1 12 Tf 1 0 0 1 40 700 Tm (page {i} : {}) Tj ET", "la chromatographie separe les solutes ".repeat(4)));
+            objects.push(format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {} 0 R/Resources<</Font<</F1 {} 0 R>>>>>>", n + 1, n + 2));
+            objects.push(format!("<</Length {}>>stream\n{show}\nendstream", show.len()));
+            objects.push(format!("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding/ToUnicode {} 0 R>>", n + 3));
+            objects.push(format!("<</Length {}>>stream\n{cmap}\nendstream", cmap.len()));
+        }
+        let (mut out, mut offsets) = (String::from("%PDF-1.4\n"), Vec::new());
+        for (i, o) in objects.iter().enumerate() { offsets.push(out.len()); out.push_str(&format!("{} 0 obj{o}endobj\n", i + 1)); }
+        let start = out.len();
+        out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+        for o in offsets { out.push_str(&format!("{o:010} 00000 n \n")); }
+        out.push_str(&format!("trailer<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1));
+        out.into_bytes()
+    }
+
+    /// Sans réouverture, ce document de 48 pages prend 250 Mo, et un livre de 600 pages dépasse la
+    /// mémoire permise à un lecteur : il se bloquait jusqu'à l'échéance.
+    #[test]
+    fn un_document_qui_enfle_est_rouvert_en_route() {
+        let (data, opens) = (fat_fonts(48), std::cell::Cell::new(0));
+        let pdfium = super::pdfium().unwrap();
+        let open = || { opens.set(opens.get() + 1); pdfium.load_pdf_from_byte_slice(&data, None) };
+        let o = crate::ExtractOptions::default();
+        let often = super::extract(&open, &o, 32 << 20).unwrap();
+        assert!(opens.get() >= 2, "rouvert {} fois", opens.get());
+        opens.set(0);
+        let once = super::extract(&open, &o, u64::MAX).unwrap();
+        assert_eq!(opens.get(), 1);
+        assert_eq!(often, once);
+        assert_eq!(often.pages.len(), 48);
+        assert!(often.pages.iter().enumerate().all(|(i, p)| p.page as usize == i + 1 && p.text.starts_with(&format!("page {i} : la chromatographie"))), "{:?}", often.pages[47]);
     }
 
     /// Une ligne en opérateurs : `^` met la lettre suivante en exposant, `_` en indice, aux deux tiers.

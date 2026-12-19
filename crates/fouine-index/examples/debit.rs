@@ -38,11 +38,22 @@ fn main() {
     // Par extension : documents et secondes de lecture.
     let mut by_ext = BTreeMap::<String, (usize, f64)>::new();
     let ext = |p: &str| p.rsplit_once('.').map_or("", |e| e.1).to_lowercase();
+    // Pour l'atelier seulement : une ligne par document (ms, issue, pages, pages en file, chemin), hors du dépôt.
+    let mut journal = std::env::var_os("FOUINE_DEBIT_JOURNAL").map(|p| std::io::BufWriter::new(std::fs::File::create(p).expect("le journal")));
     let sum = Pass { store: &store, extensions: &reading.extensions, readers: &readers, stop: &|| false }
         .run(&store.roots().unwrap(), &options, &mut |e| match e {
             Event::ExtractionStarts { .. } => read_at = Some(start.elapsed()),
             Event::Consolidating => merge_at = Some(start.elapsed()),
-            Event::Document { rel_path, read_in, .. } => {
+            Event::Document { rel_path, read_in, outcome, .. } => {
+                if let Some(j) = &mut journal {
+                    use std::io::Write;
+                    let (what, pages, queued) = match outcome {
+                        fouine_index::Outcome::Extracted { pages, queued } => ("ok".to_string(), *pages, *queued),
+                        fouine_index::Outcome::Skipped(why) => (format!("skipped: {why}"), 0, 0),
+                        fouine_index::Outcome::Failed(why) => (format!("failed: {why}"), 0, 0),
+                    };
+                    let _ = writeln!(j, "{}\t{what}\t{pages}\t{queued}\t{rel_path}", read_in.as_millis());
+                }
                 let e = by_ext.entry(ext(rel_path)).or_default();
                 (e.0, e.1) = (e.0 + 1, e.1 + read_in.as_secs_f64());
             }
