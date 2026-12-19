@@ -16,10 +16,10 @@ macro_rules! codes {
     };
 }
 
-codes!(/// D'où vient le texte d'une page (`page_src.src`). La valeur 1 est morte, ne pas la réattribuer.
+codes!(/// D'où vient le texte d'une page (`page_src.src`).
     PageSource { Native = 0, Ocr = 2, Transcript = 3 });
-codes!(/// `page_src.engine`. 1 = Vision (index venus du Mac).
-    OcrEngineId { None = 0, Vision = 1, External = 2, PaddleOcr = 3 });
+codes!(/// `page_src.engine`. `External` : une reconnaissance faite ailleurs (`fouine ocr import`).
+    OcrEngineId { None = 0, External = 2, PaddleOcr = 3 });
 codes!(DocState { Discovered = 0, Extracted = 1, Failed = 2, Skipped = 3 });
 codes!(OcrState { NotNeeded = 0, Queued = 1, Partial = 2, Done = 3, Failed = 4 });
 
@@ -92,7 +92,7 @@ impl Default for ExtractLimits {
 pub struct OcrLine { pub text: String, /// Normalisés 0..1, origine en BAS à gauche.
     pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub confidence: f64,
     /// La place de chaque mot de `text` (séparés par des blancs), même repère. Vide si elle n'est pas
-    /// connue : un index venu du Mac n'a que les lignes.
+    /// connue : une reconnaissance importée n'a que les lignes.
     #[serde(default)]
     pub words: Vec<WordBox> }
 

@@ -150,7 +150,7 @@ fn export(a: ExportArgs) -> Result<()> {
     };
     let mut lines = String::new();
     for p in &pages {
-        // Clés dans l'ordre alphabétique, comme le Swift : un script peut comparer deux exports.
+        // Clés dans l'ordre alphabétique : un script peut comparer deux exports.
         let mut o = serde_json::Map::new();
         if let (false, Some(c)) = (a.pending, p.conf) { o.insert("conf".into(), c.into()); }
         o.insert("doc_id".into(), p.doc_id.into());

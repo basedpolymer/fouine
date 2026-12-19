@@ -199,7 +199,7 @@ impl Background {
             (out["done"], out["total"], out["pid"]) = (s.done.into(), s.total.into(), s.pid.into());
         }
         if let Some(g) = self.guidance() { out["guidance"] = g.into(); }
-        // Ce qu'un service a laissé en base (un index venu du Mac, surtout) : depuis quand il se tait.
+        // Ce qu'un service a laissé en base : depuis quand il se tait.
         if let Some(age) = stored.and_then(AgentStatus::age) { out["last_report_seconds"] = (age as i64).into(); }
         if let Some((since, seconds, _)) = self.idle(stored) { (out["last_run"], out["idle_seconds"]) = (since.into(), seconds.into()); }
         out

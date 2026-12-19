@@ -73,8 +73,8 @@ fn a_decimal_is_written_as_a_readable_number() {
     // Le dernier décimal publié, `ocr_confidence`, sort court et reste un nombre JSON.
     let w = b.writer();
     let line_of = |text: &str| OcrLine { text: text.into(), x: 0.1, y: 0.8, w: 0.6, h: 0.02, confidence: 0.1663, words: vec![] };
-    w.complete_ocr(1, 2, &OcrPage { text: "electrolyse lue sur un scan".into(), lines: vec![line_of("electrolyse lue sur un scan")], engine: OcrEngineId::Vision,
-                                     engine_rev: "vision-rev3".into(), mean_confidence: 0.1663 }).unwrap();
+    w.complete_ocr(1, 2, &OcrPage { text: "electrolyse lue sur un scan".into(), lines: vec![line_of("electrolyse lue sur un scan")], engine: OcrEngineId::PaddleOcr,
+                                     engine_rev: "ppocr-v6".into(), mean_confidence: 0.1663 }).unwrap();
     let line = s.handle(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                "params": {"name": "fouine_read_page", "arguments": {"doc_id": 1, "page": 2}}}).to_string().as_bytes()).unwrap();
     assert!(line.contains(r#""ocr_confidence":0.17"#), "{line}");

@@ -24,7 +24,7 @@ pub fn page(page: u32, text: &str) -> PageText { PageText { page, text: text.int
 
 pub fn ocr_page(text: &str, conf: f64) -> OcrPage {
     let line = OcrLine { text: text.into(), x: 0.1, y: 0.8, w: 0.6, h: 0.02, confidence: conf, words: vec![] };
-    OcrPage { text: text.into(), lines: vec![line], engine: OcrEngineId::Vision, engine_rev: "vision-rev3".into(),
+    OcrPage { text: text.into(), lines: vec![line], engine: OcrEngineId::PaddleOcr, engine_rev: "ppocr-v6".into(),
               mean_confidence: conf }
 }
 

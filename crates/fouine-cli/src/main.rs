@@ -136,6 +136,9 @@ fn open_writer() -> Result<Store> {
         out::warn(&format!("{} — waiting up to {} s…", holder.phrase(), timeout.as_secs()));
     });
     store.on_lock_log(out::warn);
+    if let Some(v) = store.rebuilt_from() {
+        out::warn(&format!("the index was of an older schema (v{v}): it has been emptied, folders and settings kept — `fouine index` reads every document again"));
+    }
     Ok(store)
 }
 

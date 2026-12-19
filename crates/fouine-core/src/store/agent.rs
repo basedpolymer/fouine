@@ -27,7 +27,7 @@ impl AgentPhase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentStatus {
     pub phase: AgentPhase,
-    /// Phrase anglaise libre ; les codes des index venus du Mac sont traduits par [`Self::detail_text`].
+    /// Un jeton (`pages-left(315)`), que [`Self::detail_text`] dit en anglais.
     pub detail: String,
     pub done: i64,
     pub total: i64,

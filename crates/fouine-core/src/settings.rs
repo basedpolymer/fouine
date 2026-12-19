@@ -65,8 +65,8 @@ specs! {
 
 pub fn parse_bool(s: &str) -> Option<bool> {
     match s.to_lowercase().as_str() {
-        "1" | "true" | "vrai" | "oui" | "yes" | "on" => Some(true),
-        "0" | "false" | "faux" | "non" | "no" | "off" => Some(false),
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
         _ => None,
     }
 }
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn valeurs() {
         assert_eq!(OCR_JOBS.normalize(" 9 ").unwrap(), "4");
-        assert_eq!(EXTRACT_MEDIA.normalize("Non").unwrap(), "false");
+        assert_eq!(EXTRACT_MEDIA.normalize("No").unwrap(), "false");
         assert_eq!(OCR_LANGUAGES.normalize(" fr-FR ,, de-DE").unwrap(), "fr-FR,de-DE");
         assert_eq!(PINNED_ROOTS.normalize("3, 1,3").unwrap(), "1,3");
         for (s, v) in [(&OCR_JOBS, "x"), (&EXTRACT_MEDIA, "peut-être"), (&PINNED_ROOTS, "0")] { assert_eq!(s.normalize(v).unwrap_err().exit_code(), 64); }

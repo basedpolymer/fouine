@@ -163,7 +163,7 @@ fn reglages() {
     assert_eq!(b.ok(&["config", "get", "roots.pinned"]), "\n");
     assert_eq!(b.refused(&["config", "get", "nimporte.quoi"]).0, 64);
     assert_eq!(b.refused(&["config", "set", "agent.requireAC", "peut-être"]).0, 64);
-    assert_eq!(b.ok(&["config", "set", "agent.requireAC", "non"]), "agent.requireAC = false\n");
+    assert_eq!(b.ok(&["config", "set", "agent.requireAC", "no"]), "agent.requireAC = false\n");
     let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,zz-ZZ"]);
     assert!(code == 64 && why.contains("unknown: zz-ZZ") && why.contains("nothing was written"), "{why}");
     let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,ru-RU"]);
@@ -233,7 +233,7 @@ fn chercher_et_ses_options() {
     assert_eq!(v["next_offset"], 1);
     let v = b.json(&["search", "commun", "--facet", "ext", "--json"]);
     assert!(v["facets"]["ext"]["txt"].is_number(), "{v}");
-    assert!(b.ok(&["search", "commun", "--facet", "year"]).contains("facet modified_year:"));
+    assert!(b.ok(&["search", "commun", "--facet", "modified_year"]).contains("facet modified_year:"));
     assert_eq!(b.json(&["search", "commun", "--in", &id, "--json"])["total_docs"], 1);
     assert_eq!(b.json(&["search", "commun", "--source", "ocr", "--json"])["total_pages"], 0);
     assert_eq!(b.json(&["search", "commun", "--since", "2999-01-01", "--json"])["total_pages"], 0);
@@ -291,26 +291,21 @@ fn labelled_pdf() -> String {
     out + &format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1)
 }
 
+/// Le numéro imprimé vient de l'index, rangé à la lecture : le fichier n'est pas rouvert.
 #[test]
-fn numero_imprime_d_un_index_venu_du_mac() {
+fn numero_imprime() {
     let b = Bench::new();
     b.put("Livres/livre.pdf", &labelled_pdf());
     b.ok(&["root", "add", b.home().join("Livres").to_str().unwrap()]);
     b.ok(&["index"]);
     let id = b.json(&["list", "--json"])["documents"][0]["doc_id"].as_i64().unwrap();
+    fs::remove_file(b.home().join("Livres/livre.pdf")).unwrap();
     let label = |page: &str| b.json(&["read", &id.to_string(), page, "--json"])["page_label"].clone();
-    assert_eq!(label("1"), "i", "rangé par la lecture Rust");
-    // Un index du Mac : ni numéros imprimés ni rien de ce que la lecture Rust range.
-    let store = fouine_core::Store::open(&b.db()).unwrap();
-    store.store_extraction(id, &fouine_core::Extraction { page_count: 3, ..Default::default() }, 0).unwrap();
-    drop(store);
-    assert_eq!((label("1"), label("3")), ("i".into(), "1".into()), "relus dans le fichier");
+    assert_eq!((label("1"), label("3")), ("i".into(), "1".into()));
     let v = b.json(&["read", &id.to_string(), "2", "--context", "1", "--json"]);
     assert_eq!((&v["page_label"], &v["context"][0]["page_label"], &v["context"][1]["page_label"]), (&"ii".into(), &"i".into(), &"1".into()));
     let text = b.ok(&["read", &id.to_string(), "2"]);
     assert!(text.starts_with(&format!("[{id}] livre.pdf · p.2/3 · printed \"ii\"")), "{text}");
-    fs::remove_file(b.home().join("Livres/livre.pdf")).unwrap();
-    assert!(b.json(&["read", &id.to_string(), "1", "--json"]).get("page_label").is_none(), "sans fichier, le rang");
 }
 
 /// Sous le verrou d'un autre programme : les lectures passent, l'entretien attend son tour

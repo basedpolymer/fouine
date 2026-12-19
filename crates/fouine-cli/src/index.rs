@@ -18,10 +18,6 @@ use std::time::{Duration, Instant};
 pub struct CrawlArgs {
     /// One folder, by identifier or label (default: all of them)
     #[arg(long)] root: Option<String>,
-    /// Same walk as --delta: deletions are always detected
-    #[arg(long, conflicts_with = "delta")] full: bool,
-    /// Only write what changed (default)
-    #[arg(long)] delta: bool,
 }
 
 #[derive(Args)]
@@ -47,7 +43,6 @@ pub struct IndexArgs {
 }
 
 pub fn crawl(a: CrawlArgs) -> Result<()> {
-    let _ = (a.full, a.delta);
     let store = open_writer()?;
     let roots = match &a.root { Some(s) => vec![roots::find(&store, s)?], None => enabled(&store)? };
     pass(&store, &roots, &Limits { jobs: None, budget_minutes: None }, |o| o.extract = false)

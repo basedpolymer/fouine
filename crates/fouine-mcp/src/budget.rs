@@ -31,7 +31,7 @@ pub fn fit<T>(chars: usize, count: usize, mut render: impl FnMut(Option<usize>, 
 
 /// `{"f":<24 hexa>,"o":<décalage>,"v":1}` en base64url : l'empreinte est un SHA-256 tronqué des
 /// arguments, curseur exclu. Il ne s'agit pas de résister à un adversaire mais d'attraper une
-/// reprise accidentelle ; les jetons sont ceux de la version Swift.
+/// reprise accidentelle.
 pub mod cursor {
     use super::*;
 
@@ -90,7 +90,7 @@ pub mod cursor {
         fn args(v: Value) -> Map<String, Value> { v.as_object().unwrap().clone() }
 
         #[test]
-        fn le_jeton_de_la_version_swift() {
+        fn le_jeton_ne_depend_pas_de_l_ordre_des_arguments() {
             let a = args(json!({"limit": 1, "order": "path", "state": "indexed"}));
             let token = encode_offset(1, &a);
             assert_eq!(token, "eyJmIjoiZThiYzdjOGJmZWViOTc0NDFmM2M0MzFlIiwibyI6MSwidiI6MX0");

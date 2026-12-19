@@ -66,23 +66,18 @@ fn a_fresh_database_is_immediately_usable() {
     assert_eq!((read.phase, read.done, read.total), (AgentPhase::Ocr, 1, 2));
 }
 
+/// Écart voulu avec le Swift, qui refusait partout : un lecteur refuse un schéma plus ancien sans y
+/// toucher, le premier programme qui écrit le vide et le recrée (aucune migration, la passe relit).
 #[test]
-fn a_database_from_an_older_schema_is_refused_and_left_untouched() {
-    let s = Scratch::new();
-    s.versioned(&s.db(), 4);
-    let e = Store::open(&s.db()).err().unwrap().to_string();
-    assert!(e.contains("schema v4") && e.contains("delete it and index again") && !e.to_lowercase().contains("migrate"), "{e}");
-    assert_eq!(s.sql("SELECT v FROM meta WHERE k='schema_version'"), "4");
-    assert_eq!(s.sql("SELECT count(*) FROM sqlite_master WHERE name='docs'"), "0", "aucune table du schéma courant");
-}
-
-#[test]
-fn every_older_schema_is_refused() {
+fn every_older_schema_is_refused_by_readers_and_rebuilt_by_a_writer() {
     let s = Scratch::new();
     for v in 1..schema::VERSION {
         let path = s.dir.path().join(format!("v{v}.db"));
         s.versioned(&path, v);
-        assert!(Store::open(&path).is_err() && Store::open_read_only(&path).is_err(), "le schéma v{v} devrait être refusé");
+        let e = Store::open_read_only(&path).err().unwrap().to_string();
+        assert!(e.contains(&format!("schema v{v}")) && e.contains("fouine index") && !e.to_lowercase().contains("migrate"), "{e}");
+        let store = Store::open(&path).unwrap();
+        assert_eq!((store.rebuilt_from(), store.schema_version().unwrap()), (Some(v), Some(schema::VERSION)));
     }
 }
 
@@ -93,23 +88,6 @@ fn a_database_from_a_newer_schema_is_refused_with_the_update_gesture() {
     let e = Store::open(&s.db()).err().unwrap().to_string();
     assert!(e.contains("newer version") && e.contains("update the fouine binary"), "{e}");
     assert!(!e.contains("delete it"), "on ne fait pas détruire un index qu'une mise à jour suffit à ouvrir : {e}");
-}
-
-#[test]
-fn read_only_open_refuses_an_older_schema_with_the_same_sentence() {
-    let s = Scratch::new();
-    s.versioned(&s.db(), 4);
-    assert_eq!(Store::open_read_only(&s.db()).err().unwrap().to_string(), Store::open(&s.db()).err().unwrap().to_string());
-}
-
-#[test]
-fn a_version_five_database_is_asked_to_be_indexed_again() {
-    let s = Scratch::new();
-    s.versioned(&s.db(), 5);
-    for e in [Store::open(&s.db()).err().unwrap(), Store::open_read_only(&s.db()).err().unwrap()] {
-        assert!(e.to_string().contains("delete it and index again"), "{e}");
-    }
-    assert_eq!(s.sql("SELECT v FROM meta WHERE k='schema_version'"), "5", "une base refusée n'est pas touchée");
 }
 
 #[test]

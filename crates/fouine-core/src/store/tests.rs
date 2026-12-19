@@ -50,55 +50,52 @@ fn lecture_seule_ne_cree_rien_et_n_ecrit_rien() {
     assert!(ro.upsert_doc(&record("a.pdf")).is_err());
 }
 
+/// Aucune migration. Un index plus récent est refusé et intact ; un plus ancien est refusé par un
+/// lecteur, puis vidé par le premier programme qui écrit : restent les dossiers, les volumes et
+/// les réglages, la passe relit le reste.
 #[test]
-fn autre_version_refusee_et_intacte() {
+fn un_autre_schema_est_refuse_puis_refait() {
     let dir = tempfile::tempdir().unwrap();
-    for (v, word) in [(9, "too old"), (12, "newer version")] {
-        let p = dir.path().join(format!("v{v}.db"));
-        Connection::open(&p).unwrap().execute_batch(&format!(
-            "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT); INSERT INTO meta VALUES ('schema_version', '{v}')")).unwrap();
-        assert!(Store::open(&p).err().unwrap().to_string().contains(word));
-        assert!(Store::open_read_only(&p).err().unwrap().to_string().contains(word));
-        let n: i64 = Connection::open(&p).unwrap()
-            .query_row("SELECT count(*) FROM sqlite_master WHERE name = 'docs'", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 0);
-    }
-}
+    let newer = dir.path().join("v12.db");
+    Connection::open(&newer).unwrap().execute_batch(
+        "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT); INSERT INTO meta VALUES ('schema_version', '12')").unwrap();
+    assert!(Store::open(&newer).err().unwrap().to_string().contains("newer version"));
+    assert!(Store::open_read_only(&newer).err().unwrap().to_string().contains("newer version"));
+    assert_eq!(Connection::open(&newer).unwrap().query_row("SELECT count(*) FROM sqlite_master WHERE name = 'docs'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
 
-/// Une v10 (de Linux ou du Mac) : un lecteur la refuse en disant quoi faire, le premier programme
-/// qui écrit la met à jour sans relire un document, les mots du vocabulaire dans le même ordre.
-#[test]
-fn une_v10_se_met_a_jour_sur_place() {
-    let db = db();
+    // Un index d'avant : d'autres colonnes, une table que plus personne ne connaît, des pages.
+    let old = dir.path().join("v10.db");
+    Connection::open(&old).unwrap().execute_batch("
+        CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT NOT NULL); INSERT INTO meta VALUES ('schema_version', '10');
+        CREATE TABLE volumes(uuid TEXT PRIMARY KEY, label TEXT NOT NULL, last_seen REAL, fsevent_id INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE roots(id INTEGER PRIMARY KEY, vol_uuid TEXT NOT NULL, rel_path TEXT NOT NULL, label TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE docs(id INTEGER PRIMARY KEY, autrefois TEXT);
+        CREATE TABLE oubliee(x);
+        CREATE VIRTUAL TABLE page_fts USING fts5(body);
+        INSERT INTO volumes VALUES ('vol-1', 'Disque', 12.0, 99);
+        INSERT INTO roots VALUES (7, 'vol-1', 'home/basedpolymer/Cours', 'Cours', 0);
+        INSERT INTO settings VALUES ('ocr.jobs', '2', '2026-01-01');
+        INSERT INTO docs VALUES (1, 'a.pdf'); INSERT INTO page_fts(rowid, body) VALUES (100001, 'azote');").unwrap();
+    let refused = Store::open_read_only(&old).err().unwrap().to_string();
+    assert!(refused.contains("too old (schema v10") && refused.contains("fouine index"), "{refused}");
+    let db = Store::open(&old).unwrap();
+    assert_eq!((db.rebuilt_from(), db.schema_version().unwrap()), (Some(10), Some(schema::VERSION)));
+    let roots = db.roots().unwrap();
+    assert_eq!((roots.len(), roots[0].id, roots[0].label.as_str(), roots[0].enabled), (1, 7, "Cours", false));
+    assert_eq!(db.volumes().unwrap()[0].label, "Disque");
+    assert_eq!(db.settings_rows().unwrap()["ocr.jobs"], "2");
+    let count = |sql: &str| db.read(|c| Ok(c.query_row(sql, [], |r| r.get::<_, i64>(0))?)).unwrap();
+    assert_eq!((count("SELECT count(*) FROM docs"), count("SELECT count(*) FROM page_fts"), count("SELECT count(*) FROM sqlite_master WHERE name = 'oubliee'")), (0, 0, 0));
+    // L'index refait sert comme un neuf, et ne se refait pas deux fois.
     let id = db.upsert_doc(&record("a.pdf")).unwrap();
-    db.store_extraction(id, &Extraction { pages: vec![page(1, "azote carbonate carbonique")], page_count: 1, ..Default::default() }, 1).unwrap();
-    db.warm_vocabulary().unwrap();
-    let words = || -> Vec<String> {
-        db.read(|c| Ok(c.prepare("SELECT c0 FROM vocab_tri_content ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)).unwrap()
-    };
-    db.write(|c| Ok(c.execute_batch("
-        DROP TABLE vocab_tri; CREATE VIRTUAL TABLE vocab_tri USING fts5(term, tokenize = 'trigram');
-        INSERT INTO vocab_tri(rowid, term) SELECT row_number() OVER (ORDER BY term DESC), term FROM vocab_seen;
-        DROP TABLE doc_info; DROP TABLE chapters; DROP TABLE page_labels;
-        ALTER TABLE roots DROP COLUMN ignore_rules; ALTER TABLE volumes ADD COLUMN fsevent_id INTEGER NOT NULL DEFAULT 0;
-        UPDATE meta SET v = '10' WHERE k = 'schema_version'")?)).unwrap();
-    let before = words();
-    let path = db.path().to_path_buf();
-    let ro = Store::open_read_only(&path).err().unwrap().to_string();
-    assert!(ro.contains("schema v10") && ro.contains("fouine maintain"), "{ro}");
-    let up = Store::open(&path).unwrap();
-    assert_eq!(up.schema_version().unwrap(), Some(schema::VERSION));
-    assert_eq!(words(), before);
-    assert_eq!(db.ints("SELECT count(*) FROM vocab_tri_content WHERE id % 64 != min(length(c0), 63)"), [0]);
-    assert_eq!(db.ints("SELECT count(*) FROM sqlite_master WHERE name IN ('doc_info', 'chapters', 'page_labels')"), [3]);
-    assert_eq!(db.ints("SELECT count(*) FROM pragma_table_info('roots') WHERE name = 'ignore_rules'
-                        UNION ALL SELECT count(*) FROM pragma_table_info('volumes') WHERE name = 'fsevent_id'"), [1, 0]);
-    let near = up.read(|c| crate::query::fuzzy::expand(c, "carbonete", 8, 2)).unwrap();
-    assert!(near.iter().any(|n| n.1 == "carbonate"), "{near:?}");
-    // Un mot de plus prend la suite des rangs, sa longueur avec.
-    up.warm_vocabulary_with(&["oxygenation".into()]).unwrap();
-    assert_eq!(db.ints("SELECT id % 64 FROM vocab_tri_content WHERE c0 = 'oxygenation'"), [11]);
+    db.store_extraction(id, &Extraction { pages: vec![page(1, "azote carbonate")], page_count: 1, ..Default::default() }, 1).unwrap();
+    drop(db);
+    let again = Store::open(&old).unwrap();
+    assert_eq!((again.rebuilt_from(), count_docs(&again)), (None, 1));
+    assert!(Store::open_read_only(&old).is_ok());
 }
+fn count_docs(s: &Store) -> i64 { s.read(|c| Ok(c.query_row("SELECT count(*) FROM docs", [], |r| r.get(0))?)).unwrap() }
 
 #[test]
 fn verrou_nomme() {

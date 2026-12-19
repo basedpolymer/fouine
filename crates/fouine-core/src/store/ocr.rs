@@ -322,7 +322,7 @@ fn remaining(c: &Connection, doc_id: i64) -> Result<i64> {
     Ok(c.prepare_cached("SELECT count(*) FROM ocr_queue WHERE doc_id = ?")?.query_row([doc_id], |r| r.get(0))?)
 }
 
-/// Une ligne telle que rangée : JSON en DEFLATE brut (sans en-tête zlib), comme sur Mac. `m`, les
+/// Une ligne telle que rangée : JSON en DEFLATE brut (sans en-tête zlib). `m`, les
 /// mots, en dix-millièmes : abscisse et largeur quand ils ont la hauteur de la ligne, les quatre
 /// nombres sinon (une page lue de côté).
 #[derive(Serialize, Deserialize)]
