@@ -36,7 +36,7 @@ mod xml;
 mod parite;
 
 pub use date::parse as parse_date;
-pub use pdf::{check_pdfium, pdfium};
+pub use pdf::{Line, check_pdfium, column_order, pdfium};
 pub use lang::detect_language;
 pub use html::{to_text as html_to_text, unescape as html_unescape};
 pub use plain::copied;

@@ -298,6 +298,25 @@ fn note_mark(plain: &str, before: char, b: [f32; 4], now: char, e: [f32; 4]) -> 
 /// les traversent (un titre). Des documents dessinent ligne à ligne en travers des colonnes, et
 /// PDFium suit leur ordre. `None` sans colonnes, ou quand elles ressemblent à un tableau.
 fn by_columns(pieces: &[Piece]) -> Option<String> {
+    let lines: Vec<Line> = pieces.iter().map(|p| Line { edges: p.edges, size: p.size }).collect();
+    let mut out = String::new();
+    for (i, follows) in column_order(&lines, 0.5)? {
+        if !out.is_empty() { out.push(if follows { ' ' } else { '\n' }); }
+        out.push_str(pieces[i].text.trim_end());
+    }
+    Some(out)
+}
+
+/// Un morceau de ligne sur la page : ses bords (gauche, droite, bas, haut) en points, et la hauteur
+/// de ses lettres.
+#[derive(Debug, Clone, Copy)]
+pub struct Line { pub edges: [f32; 4], pub size: f32 }
+
+/// L'ordre de lecture des morceaux d'une page en colonnes, et pour chacun s'il continue la ligne du
+/// précédent. Sert aussi aux lignes d'un scan. `None` sans colonnes, ou quand elles ressemblent à
+/// un tableau : l'ordre reçu est alors le bon. `full` : la part des lignes d'une colonne qui doivent
+/// la remplir pour que ce soit de la prose.
+pub fn column_order(pieces: &[Line], full: f32) -> Option<Vec<(usize, bool)>> {
     if pieces.len() < 8 { return None }
     let start = pieces.iter().map(|p| p.edges[0]).fold(f32::MAX, f32::min);
     let end = pieces.iter().map(|p| p.edges[1]).fold(f32::MIN, f32::max);
@@ -336,19 +355,19 @@ fn by_columns(pieces: &[Piece]) -> Option<String> {
         let mut widths: Vec<f32> = pieces.iter().zip(&columns).filter(|(_, k)| **k == Some(c)).map(|(p, _)| p.edges[1] - p.edges[0]).collect();
         let widest = widths.iter().copied().reduce(f32::max)?;
         widths.sort_by(f32::total_cmp);
-        if widths[widths.len() / 2] < 0.6 * widest { return None }
+        if widths[((widths.len() as f32 * (1.0 - full)) as usize).min(widths.len() - 1)] < 0.6 * widest { return None }
     }
     let top = |i: usize| pieces[i].edges[3];
     let mut order: Vec<usize> = (0..pieces.len()).collect();
     order.sort_by(|a, b| top(*b).total_cmp(&top(*a)));
     // Entre deux morceaux qui traversent, une bande : ses colonnes l'une après l'autre.
-    let (mut out, mut band) = (String::new(), Vec::new());
+    let (mut out, mut band) = (Vec::with_capacity(pieces.len()), Vec::new());
     // Deux morceaux de la même ligne : le milieu de chacun dans la hauteur de l'autre. PDFium coupe
     // une ligne à chaque exposant, et le haut seul mettrait « x² + y² » avant le début de sa ligne.
     let mid = |e: [f32; 4]| (e[2] + e[3]) / 2.0;
     let inside = |a: [f32; 4], b: [f32; 4]| (b[2]..=b[3]).contains(&mid(a));
     let size = |i: usize| pieces[i].size;
-    let flush = |band: &mut Vec<usize>, out: &mut String| {
+    let flush = |band: &mut Vec<usize>, out: &mut Vec<(usize, bool)>| {
         band.sort_by(|a, b| columns[*a].cmp(&columns[*b]).then(top(*b).total_cmp(&top(*a))));
         // Les notes du bas d'une colonne, plus petites que son texte, passent après les colonnes :
         // un mot coupé d'une colonne à l'autre se rejoint.
@@ -367,10 +386,7 @@ fn by_columns(pieces: &[Piece]) -> Option<String> {
             let first = pieces[band[at]].edges;
             let end = at + band[at..].iter().take_while(|i| columns[**i] == columns[band[at]] && inside(pieces[**i].edges, first) && inside(first, pieces[**i].edges)).count();
             band[at..end].sort_by(|a, b| pieces[*a].edges[0].total_cmp(&pieces[*b].edges[0]));
-            for (k, &i) in band[at..end].iter().enumerate() {
-                if !out.is_empty() { out.push(if k > 0 { ' ' } else { '\n' }); }
-                out.push_str(pieces[i].text.trim_end());
-            }
+            out.extend(band[at..end].iter().enumerate().map(|(k, &i)| (i, k > 0)));
             at = end;
         }
         band.clear();
@@ -378,8 +394,7 @@ fn by_columns(pieces: &[Piece]) -> Option<String> {
     for i in order {
         if columns[i].is_some() { band.push(i); continue }
         flush(&mut band, &mut out);
-        if !out.is_empty() { out.push('\n'); }
-        out.push_str(pieces[i].text.trim_end());
+        out.push((i, false));
     }
     flush(&mut band, &mut out);
     Some(out)
