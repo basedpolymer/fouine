@@ -112,20 +112,6 @@ fn pdf_plan_etiquettes_et_identifiants() {
     assert_eq!(meta.doc_date, Some(1_709_640_000.0));
 }
 
-/// Trois pages, dont deux préliminaires en chiffres romains (`PageLabelTests.swift`).
-fn labelled_pdf(labels: bool) -> Vec<u8> {
-    let catalog = if labels { "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [ 0 << /S /r >> 2 << /S /D /St 1 >> ] >> >>" }
-                  else { "<< /Type /Catalog /Pages 2 0 R >>" };
-    let mut objects = vec![catalog, "<< /Type /Pages /Kids [ 3 0 R 4 0 R 5 0 R ] /Count 3 >>"];
-    objects.extend(["<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 200 200 ] >>"; 3]);
-    let (mut out, mut offsets) = (String::from("%PDF-1.4\n"), Vec::new());
-    for (i, o) in objects.iter().enumerate() { offsets.push(out.len()); out.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1)); }
-    let start = out.len();
-    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
-    for o in offsets { out.push_str(&format!("{o:010} 00000 n \n")); }
-    out.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1));
-    out.into_bytes()
-}
 
 #[test]
 fn l_image_d_une_page() {
