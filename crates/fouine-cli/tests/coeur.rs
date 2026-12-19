@@ -292,7 +292,7 @@ fn labelled_pdf() -> String {
 }
 
 #[test]
-fn numero_imprime_d_un_index_venu_du_mac() {
+fn numero_imprime_range_par_la_lecture() {
     let b = Bench::new();
     b.put("Livres/livre.pdf", &labelled_pdf());
     b.ok(&["root", "add", b.home().join("Livres").to_str().unwrap()]);
@@ -300,17 +300,13 @@ fn numero_imprime_d_un_index_venu_du_mac() {
     let id = b.json(&["list", "--json"])["documents"][0]["doc_id"].as_i64().unwrap();
     let label = |page: &str| b.json(&["read", &id.to_string(), page, "--json"])["page_label"].clone();
     assert_eq!(label("1"), "i", "rangé par la lecture Rust");
-    // Un index du Mac : ni numéros imprimés ni rien de ce que la lecture Rust range.
-    let store = fouine_core::Store::open(&b.db()).unwrap();
-    store.store_extraction(id, &fouine_core::Extraction { page_count: 3, ..Default::default() }, 0).unwrap();
-    drop(store);
-    assert_eq!((label("1"), label("3")), ("i".into(), "1".into()), "relus dans le fichier");
     let v = b.json(&["read", &id.to_string(), "2", "--context", "1", "--json"]);
     assert_eq!((&v["page_label"], &v["context"][0]["page_label"], &v["context"][1]["page_label"]), (&"ii".into(), &"i".into(), &"1".into()));
     let text = b.ok(&["read", &id.to_string(), "2"]);
     assert!(text.starts_with(&format!("[{id}] livre.pdf · p.2/3 · printed \"ii\"")), "{text}");
+    // Rangé dans l'index : le fichier n'est pas rouvert.
     fs::remove_file(b.home().join("Livres/livre.pdf")).unwrap();
-    assert!(b.json(&["read", &id.to_string(), "1", "--json"]).get("page_label").is_none(), "sans fichier, le rang");
+    assert_eq!(label("1"), "i");
 }
 
 /// Sous le verrou d'un autre programme : les lectures passent, l'entretien attend son tour

@@ -1031,9 +1031,7 @@ header then says `picture 117 in the file`, `printed "xi"` or `at 10:02`.
 agree, for anything but a PDF, and for a book whose number appears only in the
 running head (no `/PageLabels` in the file), so the rank is never passed off as
 a printed number. It is stored when the PDF is read, so `fouine search` carries
-it too; for a PDF indexed by the macOS version, which did not store it, `fouine
-read` opens the file to get it, and gives the rank alone when the file is not
-there.
+it too, and `fouine read` never opens the file.
 
 ```
 $ fouine read 1259 12
