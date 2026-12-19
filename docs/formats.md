@@ -33,7 +33,7 @@ pages need `ddjvu` (djvulibre). Nothing else is required.
 | `.odt`, `.ods`, `.odp` | the text of OpenDocument files, read the same way as their OOXML counterparts. |
 | `.doc`, `.xls`, `.ppt` | the old binary Microsoft formats, fully read. The type is decided on the first bytes, so a `.doc` that is really an RTF or a `.docx` is read as what it is. Password-protected files are skipped, with a reason. |
 | `.rtf`, `.rtfd` | rich text, pictures included. |
-| `.pages`, `.numbers`, `.key` | the QuickLook preview Apple stores inside the document, read as pages. A document saved by a very old version of Pages may have none: open it once in Pages to generate one. |
+| `.pages`, `.numbers`, `.key` | the text of the document, read in its own format: one page per slide for Keynote, in the order of the show. An older document that carries a QuickLook preview is read from it, with its real pages. The cells of a Numbers table are not read yet. |
 
 ## Books, comics and scans
 
@@ -62,14 +62,16 @@ is read column by column, like a PDF that has its text.
 | `.html`, `.htm` | the text of the page, without the markup. |
 | `.webarchive` | the same, from Safari's own archive format. |
 
-Nothing is fetched from the network while these files are read. A page that
+A web page saved under another extension, `.pdf` for instance, is read as the
+page it is, and `fouine why` says so; the same goes for an XML file named like
+a recording. Nothing is fetched from the network while these files are read. A page that
 links to a remote image stays a page of text.
 
 ## Text, notes and code
 
 | Extension | What Fouine reads |
 |---|---|
-| `.txt`, `.md`, `.markdown`, `.csv`, `.tsv`, `.tex`, `.json`, `.log` | the text, split into pages of readable length. |
+| `.txt`, `.md`, `.markdown`, `.csv`, `.tsv`, `.tex`, `.json`, `.log` | the text, split into pages of readable length. A run of 2 000 characters without a space (an inline SVG drawing, a line of base 64) is left out; a file made mostly of such runs is a data dump, skipped with a reason. |
 | `.srt`, `.vtt` | subtitles, timestamps kept. |
 | `.ipynb` | Jupyter notebooks: the code and the prose of each cell, without the cell outputs. |
 | `.xml`, `.xsd`, `.xsl`, `.xslt`, `.plist`, `.svg` | the text the document carries, without the tags. An SVG made only of paths has none and is skipped, with a reason. |

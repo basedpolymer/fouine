@@ -92,7 +92,13 @@ pub fn read_document(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extra
     let run = decode::longest_run(&text);
     // Un export JSON compacté est une syntaxe, pas un vidage de données.
     if run >= MAX_RUN && !(text.len() <= JSON_PROBE && serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok()) {
-        return Err(FouineError::Skipped(format!("no readable text: {run}-character run without a space — data dump?")));
+        // Un dessin SVG ou une ligne de base 64 au milieu d'un vrai texte : la suite part, le texte
+        // reste. Le document n'est refusé que si ces suites en font l'essentiel.
+        let (kept, dropped, total) = without_long_runs(&text);
+        if dropped * 2 > total {
+            return Err(FouineError::Skipped(format!("no readable text: {run}-character run without a space — data dump?")));
+        }
+        text = kept;
     }
     let headings = match ext {
         "md" | "markdown" | "mkd" | "mdx" => { text = without_data_uris(text); markdown_headings(&text, 0) }
@@ -150,6 +156,23 @@ fn mean_line(text: &str) -> usize {
     lines.iter().sum::<usize>() / lines.len()
 }
 
+/// Le texte sans ses suites de `MAX_RUN` caractères ou plus sans espace, puis les caractères ôtés
+/// et le total, comptés comme `decode::longest_run` : sans les adresses `data:`.
+fn without_long_runs(text: &str) -> (String, usize, usize) {
+    let (mut out, mut at, mut dropped, mut total) = (String::with_capacity(text.len()), 0, 0, 0);
+    for word in text.split(char::is_whitespace) {
+        let counted = html::find_ci(word, "data:", 0).map_or(word, |i| &word[..i]).chars().count();
+        total += counted;
+        if counted < MAX_RUN { continue }
+        let start = word.as_ptr() as usize - text.as_ptr() as usize;
+        out.push_str(&text[at..start]);
+        at = start + word.len();
+        dropped += counted;
+    }
+    out.push_str(&text[at..]);
+    (out, dropped, total)
+}
+
 /// Une image écrite en base 64 dans un Markdown : des pages entières de faux mots.
 fn without_data_uris(text: String) -> String {
     let (mut out, mut at) = (String::new(), 0);
@@ -178,6 +201,17 @@ mod tests {
         assert!(read("a.txt", format!("début {} fin", "b".repeat(1_999)).as_bytes()).is_ok());
         let rows = vec!["{\"sku\":\"REF-42\"}"; 600].join(",");
         assert!(read("a.json", format!("[{rows}]").as_bytes()).is_ok());
+    }
+    #[test]
+    fn un_dessin_en_ligne_ne_fait_pas_jeter_le_texte() {
+        let path = format!("<svg><path d=\"M0 0{}\"/></svg>", "H440V75.4".repeat(400));
+        let md = format!("# Mesure de viscosité\n\n{}\n\n{path}\n\nLe capillaire se rince à l'acétone.\n", "Le temps d'écoulement se mesure trois fois. ".repeat(200));
+        let out = read("cours.md", md.as_bytes()).unwrap();
+        let all: String = out.pages.iter().map(|p| p.text.as_str()).collect();
+        assert!(all.contains("Mesure de viscosité") && all.contains("acétone") && !all.contains("H440V75.4H440"));
+        assert_eq!(out.meta.chapters.len(), 1);
+        // Une suite qui fait l'essentiel du fichier le fait toujours refuser.
+        assert!(matches!(read("b.md", format!("# Titre\n\n{path}\n").as_bytes()), Err(FouineError::Skipped(m)) if m.starts_with("no readable text")));
     }
     #[test]
     fn image_incorporee_au_markdown() {

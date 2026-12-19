@@ -174,7 +174,6 @@ fn une_archive_web() {
     assert!(joined(&read(&write(d.path(), "page.webarchive", &data)).unwrap()).contains("Chromatographie"));
 }
 
-const NO_PREVIEW: &str = "iWork document without a QuickLook preview — open it once in Pages to generate one";
 
 #[test]
 fn pages_compresse_avec_son_apercu() {
@@ -199,11 +198,51 @@ fn numbers_en_paquet_avec_son_apercu() {
 }
 
 #[test]
-fn iwork_sans_apercu_le_dit() {
+fn iwork_sans_texte_le_dit() {
     let d = tmp();
-    assert_eq!(read(&zip(d.path(), "Presentation.key", &[("Index/Document.iwa", b"keynote protobuf")])), Err(FouineError::Extraction(NO_PREVIEW.into())));
+    let unreadable = Err(FouineError::Extraction(crate::design::UNREADABLE.into()));
+    assert_eq!(read(&zip(d.path(), "Presentation.key", &[("Index/Document.iwa", b"keynote protobuf")])), unreadable);
     std::fs::create_dir(d.path().join("Vide.pages")).unwrap();
-    assert_eq!(read(&d.path().join("Vide.pages")), Err(FouineError::Extraction(NO_PREVIEW.into())));
+    assert_eq!(read(&d.path().join("Vide.pages")), unreadable);
+    // Des `.iwa` lisibles sans texte : un tableau Numbers, dont les cellules ne sont pas lues.
+    let sheet = crate::iwa::tests::iwa(&[(1, 6000, vec![])]);
+    assert_eq!(read(&zip(d.path(), "Bilan.numbers", &[("Index/Document.iwa", &sheet)])), Err(FouineError::Skipped(crate::design::NO_TEXT.into())));
+}
+
+/// Pages depuis 2013 : plus d'aperçu PDF, le texte est dans `Index/Document.iwa`.
+#[test]
+fn pages_recent_lu_dans_son_format() {
+    use crate::iwa::tests::{iwa, text};
+    let d = tmp();
+    let document = iwa(&[(10, 2001, text(1, "")), (11, 2001, text(3, "Encadré : viscosimètre")), (12, 2001, text(0, "Lettre\u{2028}Objet : rhéologie des polymères\u{FFFC}\nFormule"))]);
+    let r = read(&zip(d.path(), "Lettre.pages", &[("Index/Document.iwa", &document), ("preview.jpg", b"\xff\xd8\xff")])).unwrap();
+    assert_eq!(r.pages.len(), 1);
+    assert_eq!(r.pages[0].text, "Lettre\nObjet : rhéologie des polymères\nFormule\n\nEncadré : viscosimètre");
+    // Un paquet (dossier) garde les mêmes fichiers dans `Index.zip`.
+    let bundle = d.path().join("Paquet.pages");
+    std::fs::create_dir(&bundle).unwrap();
+    zip(&bundle, "Index.zip", &[("Index/Document.iwa", &document)]);
+    assert!(read(&bundle).unwrap().pages[0].text.starts_with("Lettre"));
+}
+
+/// Keynote : une page par diapositive, dans l'ordre du diaporama et non dans celui des fichiers ;
+/// les textes d'exemple des modèles ne sont pas lus.
+#[test]
+fn keynote_recent_dans_l_ordre_du_diaporama() {
+    use crate::iwa::tests::{bytes, iwa, reference, text};
+    let d = tmp();
+    // Diaporama → arbre → nœuds 40 puis 41 ; le nœud 40 a un enfant, le nœud 42.
+    let tree = [reference(2, 40), reference(2, 41)].concat();
+    let document = iwa(&[(1, 2, bytes(3, &tree)), (40, 4, [reference(2, 300), reference(1, 42)].concat()), (41, 4, reference(2, 100)), (42, 4, reference(2, 200))]);
+    let slide = |id, words: &str| iwa(&[(id, 5, vec![]), (id + 1, 2001, text(0, words))]);
+    let (first, second, third) = (slide(300, "Titre : catalyse"), slide(200, "Sous-partie : zéolithes"), slide(100, "Conclusion : sélectivité"));
+    let master = iwa(&[(500, 2001, text(0, "Texte du titre"))]);
+    let r = read(&zip(d.path(), "Expose.key", &[
+        ("Index/Document.iwa", &document), ("Index/Slide.iwa", &third), ("Index/Slide-200-2.iwa", &second),
+        ("Index/Slide-300-2.iwa", &first), ("Index/TemplateSlide.iwa", &master),
+    ])).unwrap();
+    assert_eq!(r.pages.iter().map(|p| (p.page, p.text.as_str())).collect::<Vec<_>>(),
+               [(1, "Titre : catalyse"), (2, "Sous-partie : zéolithes"), (3, "Conclusion : sélectivité")]);
 }
 
 fn eml(d: &Path, name: &str, text: &str) -> fouine_core::Extraction { read(&write(d, name, text.as_bytes())).unwrap() }

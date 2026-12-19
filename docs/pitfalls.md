@@ -362,15 +362,16 @@ value is ignored: a guard is not disarmed by a typo.
 
 ## iWork documents and the QuickLook preview
 
-Fouine extracts the text of iWork documents through their internal
-`QuickLook/Preview.pdf`, handed to the PDF extractor. Two behaviours follow.
-**The preview can lag behind the document**: Pages, Numbers and Keynote
-regenerate `QuickLook/Preview.pdf` only when the file is actually saved. And
-**without a preview the document is refused**: if Pages is configured not to
-include one, or the file comes from an incomplete export, it is marked `failed`
-with «iWork document without a QuickLook preview — open it once in Pages to
-generate one». Opening and saving it once in Pages, Numbers or Keynote is
-enough.
+The Swift Fouine read iWork documents only through their internal
+`QuickLook/Preview.pdf`, and refused a document without one. Pages, Numbers and
+Keynote stopped writing that preview in 2013: they keep a `preview.jpg` of the
+first page, and the text in `Index/*.iwa` (Snappy-compressed protobuf). Every
+recent document was refused. Fouine now reads the text of the `.iwa` itself
+(`fouine-extract/src/iwa.rs`): the body of a Pages document, one page per
+slide for Keynote, in the order of the show tree, without the placeholder text
+of the master slides. The preview PDF, when there is one, still wins: it has
+the real pages. A document whose `.iwa` do not decode stays `failed`; a
+Numbers sheet, whose cells are not read, is skipped with a reason.
 
 ## A recognition that returns only its last minute
 

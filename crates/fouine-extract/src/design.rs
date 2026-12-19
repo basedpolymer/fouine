@@ -1,27 +1,38 @@
 //! iWork, Illustrator, Sketch, Figma, InDesign : ce qu'ils laissent lire, et un refus qui dit le geste sinon.
-use crate::{ExtractOptions, archive::{Archive, natural}, guard, paginate::{Heading, Pager}, pdf};
+use crate::{ExtractOptions, archive::{Archive, natural}, guard, iwa, paginate::{Heading, Pager}, pdf};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use serde_json::Value;
 use std::path::Path;
 
 const MAX_PDF: usize = 512 << 20;
 pub const PREVIEW: &str = "QuickLook/Preview.pdf";
+pub const NO_TEXT: &str = "iWork document without readable text (the cells of Numbers are not read)";
+pub const UNREADABLE: &str = "iWork document without a QuickLook preview, and its Index/*.iwa do not decode";
 const SKETCH_PREVIEW: &str = "previews/preview.png";
 
 fn skipped(why: &str) -> FouineError { FouineError::Skipped(why.into()) }
 
-/// Un document iWork porte son aperçu en PDF ; son propre format n'est pas documenté.
-pub fn read_iwork(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
-    let missing = || FouineError::Extraction("iWork document without a QuickLook preview — open it once in Pages to generate one".into());
+/// Un document iWork d'avant 2013 porte son aperçu en PDF, aux vraies pages ; depuis, le texte se
+/// lit dans ses `.iwa`.
+pub fn read_iwork(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
+    let from_index = |mut a: Archive| match iwa::read(&mut a, ext, o) {
+        iwa::Read::Text(out) => Ok(*out),
+        iwa::Read::NoText => Err(skipped(NO_TEXT)),
+        iwa::Read::Undecodable => Err(FouineError::Extraction(UNREADABLE.into())),
+    };
     if path.is_dir() {
         let preview = path.join(PREVIEW);
-        return if preview.is_file() { pdf::read(&preview, "pdf", o) } else { Err(missing()) };
+        if preview.is_file() { return pdf::read(&preview, "pdf", o) }
+        // Un paquet (dossier) range ses `.iwa` dans `Index.zip`.
+        let index = path.join("Index.zip");
+        if !index.is_file() { return Err(FouineError::Extraction(UNREADABLE.into())) }
+        return from_index(Archive::open(&index)?);
     }
     // Un « .key » est souvent une clé de chiffrement.
     if guard::read_up_to(path, 4)?.0 != b"PK\x03\x04" { return Err(skipped("not an iWork document")); }
     let mut a = Archive::open(path)?;
-    if !a.has(PREVIEW) { return Err(missing()); }
-    pdf::read_bytes(a.read(PREVIEW)?, o)
+    if a.has(PREVIEW) { return pdf::read_bytes(a.read(PREVIEW)?, o) }
+    from_index(a)
 }
 
 /// Un « .ai » compatible EST un PDF, parfois derrière un en-tête PostScript.
@@ -113,7 +124,8 @@ mod tests {
     #[test]
     fn refus_nommes() {
         assert_eq!(extract("a.key", b"-----BEGIN PRIVATE KEY-----"), Err(skipped("not an iWork document")));
-        assert!(matches!(extract("a.pages", &zipped(&[("Index/Document.iwa", "x")])), Err(FouineError::Extraction(m)) if m.starts_with("iWork document without")));
+        assert_eq!(extract("a.pages", &zipped(&[("Index/Document.iwa", "x")])), Err(FouineError::Extraction(UNREADABLE.into())));
+        assert_eq!(extract("a.numbers", &zipped(&[("Index/Document.iwa", "")])), Err(skipped(NO_TEXT)));
         assert!(matches!(extract("a.ai", b"%!PS-Adobe-3.0"), Err(FouineError::Skipped(_))));
         assert!(matches!(extract("a.sketch", b"x"), Err(FouineError::Skipped(_))));
     }

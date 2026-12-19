@@ -854,11 +854,11 @@
       ]
     },
     {
-      "err" : "iWork document without a QuickLook preview — open it once in Pages to generate one",
+      "err" : "iWork document without a QuickLook preview",
       "ext" : "key",
       "kind" : "trap",
       "name" : "pieges/presentation-sans-preview.key",
-      "note" : "iWork sans QuickLook/Preview.pdf : echec explicite dans docs.err.",
+      "note" : "iWork sans QuickLook/Preview.pdf et aux .iwa illisibles : echec explicite dans docs.err.",
       "pages" : 0,
       "state" : "failed",
       "witnesses" : [

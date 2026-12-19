@@ -90,7 +90,10 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du
   suivi des modifications et garde les espaces `text:s` ; DjVu se lit sans djvulibre, sauf ses pages
   sans texte, dessinées par `ddjvu` (lancé à part, jamais lié) pour les scans ;
-  `--only` relit aussi un document en échec.
+  `--only` relit aussi un document en échec ; iWork sans aperçu PDF se lit dans ses `.iwa` (le Swift le
+  refusait) ; une suite de 2 000 caractères sans espace est ôtée d'un texte au lieu de le faire
+  refuser, sauf si elle en fait l'essentiel ; un fichier dont la lecture échoue et dont le début dit
+  HTML ou XML est relu comme tel, avec une note (pas les formats Word, qui refusent le HTML exprès).
 - Parité prouvée par les essais du Swift, portés fichier par fichier (`fouine-extract/src/parite`,
   avec les mêmes données et les mêmes attentes). Écarts qu'ils gardent, voulus :
   - l'UTF-16 sans BOM se lit, reconnu à ses zéros alternés ; le Swift le refusait faute de
