@@ -21,7 +21,8 @@ const CHUTES: usize = 8;
 enum Demande { Ouvre(OsString), Page { page: u32, largeur: u32, texte: bool } }
 #[derive(Serialize, Deserialize)]
 enum Reponse { Ouvert(Vec<(f32, f32)>), Page { largeur: u32, hauteur: u32, texte: Option<Texte> }, Echec(String) }
-/// Le texte d'une page et la boîte de chaque caractère, en points depuis le haut à gauche.
+/// Le texte d'une page et la boîte de chaque caractère, en points depuis le haut à gauche de la page
+/// telle qu'elle se dessine (recadrée, tournée).
 pub type Texte = (String, Vec<[f32; 4]>);
 
 // L'enfant
@@ -54,14 +55,25 @@ fn dessine(doc: &PdfDocument, page: u32, largeur: u32, texte: bool) -> Result<(R
     for q in rgba.as_chunks_mut::<4>().0 { q.swap(0, 2); q[3] = 255; }
     Ok((Reponse::Page { largeur: image.width() as u32, hauteur: image.height() as u32, texte: texte.then(|| lis(&p)) }, rgba))
 }
+/// Un huitième de point : la conversion de pdfium rend des pixels entiers.
+const FIN: f32 = 8.;
+
 fn lis(p: &PdfPage) -> Texte {
-    let haut = p.height().value;
+    // Les boîtes de pdfium sont dans l'espace de la page entière (MediaBox), l'image montre la page
+    // recadrée (CropBox) et tournée (/Rotate) : sur un livre recadré, chaque surlignage tombait à
+    // côté de son mot. pdfium passe de l'un à l'autre comme il dessine ; les deux coins, pour une
+    // page tournée.
+    let fin = PdfRenderConfig::new().scale_page_by_factor(FIN);
+    let vers = |x: PdfPoints, y: PdfPoints| p.points_to_pixels(x, y, &fin).ok().map(|(a, b)| (a as f32 / FIN, b as f32 / FIN));
     let (mut s, mut boites) = (String::new(), Vec::new());
     let Ok(t) = p.text() else { return (s, boites) };
     for c in t.chars().iter() {
         let Some(ch) = c.unicode_char() else { continue };
         let ch = match ch { '\u{2}' | '\u{FFFE}' => '-', '\r' => ' ', c if c.is_control() && c != '\n' => ' ', c => c };
-        let b = c.loose_bounds().map(|b| [b.left().value, haut - b.top().value, b.width().value, b.height().value]).unwrap_or_default();
+        let b = c.loose_bounds().ok().and_then(|b| {
+            let ((x0, y0), (x1, y1)) = (vers(b.left(), b.top())?, vers(b.right(), b.bottom())?);
+            Some([x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()])
+        }).unwrap_or_default();
         s.push(ch);
         boites.push(if ch.is_whitespace() || b.iter().any(|v| !v.is_finite()) { [0.; 4] } else { b });
     }

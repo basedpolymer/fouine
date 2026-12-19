@@ -34,3 +34,35 @@ fn une_chute_se_voit() {
     assert!(matches!(demande(&mut p, json!({ "Ouvre": { "Unix": [97] } })), Err(Failure::Died(_))));
     assert!(ouvre(&mut lance(), Path::new("/rien.pdf"))["Echec"].is_string());
 }
+
+/// Une page recadrée (CropBox décalée) ou tournée : la boîte d'une lettre est là où l'image la montre.
+#[test]
+fn les_boites_suivent_la_page_recadree_et_tournee() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = |page: &str| {
+        let texte = "BT /F1 20 Tf 150 600 Td (polymere) Tj ET";
+        format!("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+                 3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] {page} /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n\
+                 4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n\
+                 5 0 obj << /Length {} >> stream\n{texte}\nendstream endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n", texte.len())
+    };
+    let premiere = |page: &str| {
+        let chemin = dir.path().join("p.pdf");
+        std::fs::write(&chemin, pdf(page)).unwrap();
+        let mut p = lance();
+        let taille = ouvre(&mut p, &chemin)["Ouvert"][0].clone();
+        let (r, _) = demande(&mut p, json!({ "Page": { "page": 1, "largeur": 400, "texte": true } })).unwrap();
+        let t = &r["Page"]["texte"];
+        assert_eq!(t[0].as_str().unwrap().trim(), "polymere");
+        (taille, t[1][0].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>())
+    };
+    // La page montrée commence à (100, 200) : le « p » posé en (150, 600) est à 50 du bord gauche, et
+    // son haut à un peu moins de 700 − 600 du haut.
+    let (taille, b) = premiere("/CropBox [100 200 500 700]");
+    assert_eq!(taille, json!([400.0, 500.0]));
+    assert!((45. ..60.).contains(&b[0]) && (65. ..100.).contains(&b[1]), "{b:?}");
+    // Un quart de tour : la ligne descend, le « p » est en haut, à 600 du bord gauche.
+    let (taille, b) = premiere("/Rotate 90");
+    assert_eq!(taille, json!([800.0, 600.0]));
+    assert!((595. ..625.).contains(&b[0]) && (145. ..160.).contains(&b[1]) && b[3] > 5., "{b:?}");
+}
