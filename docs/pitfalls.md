@@ -298,13 +298,14 @@ pages for OCR that no renderer would produce. `webp` is accepted.
 
 ## `.djvu` files need djvulibre
 
-It is the only external dependency macOS does not provide, and it is optional:
-without it, `.djvu` files land in `skipped` with the reason `"djvu: djvulibre
-is missing (missing-tool:djvused)"`. `brew install djvulibre` is enough, and
-`fouine doctor` says so. The tool is looked up by explicit paths
-(`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, then
-`FOUINE_DJVUSED`) because an application launched from the Finder does not have
-Homebrew in its `PATH`.
+Fouine reads the text layer of a `.djvu` itself; only pages without a text
+layer need `ddjvu`, from djvulibre, which draws them for text recognition. It
+is optional (an `optdepends` of the Linux package). Without it, those pages are
+left out and the document carries the note `"N page(s) without text not read:
+ddjvu is missing (missing-tool:ddjvu)"`; a `.djvu` with no text layer at all
+lands in `skipped` with the same token. `fouine doctor` says so. The tool is
+looked up in `/usr/bin`, `/usr/local/bin` and `/bin` only, never through
+`PATH`: under systemd the daemon does not get the terminal's `PATH`.
 
 **Installing the tool is now enough; there is nothing to do afterwards.** Until
 the reason carried a token, a `.djvu` indexed before the installation stayed

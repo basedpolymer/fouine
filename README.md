@@ -176,7 +176,7 @@ only on the machine that built it. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 | "Fouine is damaged and can't be opened" | Gatekeeper shows this for an app that is not notarised, typically one you built yourself. An official release opens without it. |
 | A folder you added stays empty, with no error | Almost always a refused macOS permission. The warning banner offers **Open Settings**, and the Index card offers **Allow access…**. See [permissions](docs/permissions.md). |
 | A folder under Downloads stays empty | Same cause, another checkbox: Privacy & Security ▸ Files and Folders ▸ Fouine ▸ Downloads Folder. |
-| `.djvu` files are "skipped" | djvulibre is missing: `brew install djvulibre`, then index again. It is optional, like ffmpeg for a few video containers. |
+| `.djvu` pages without text are not read | djvulibre (`ddjvu`) is missing: install it; the next pass reads them. It is optional, like ffmpeg. |
 | A drive is unplugged | This is not an error. Search keeps working on what is indexed, and `fouine doctor` names the missing volume. |
 
 Trickier cases are in [`docs/pitfalls.md`](docs/pitfalls.md).
