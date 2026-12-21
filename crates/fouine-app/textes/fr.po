@@ -808,8 +808,8 @@ msgstr "Code source"
 msgid "Source-available licence: you may read, build and modify Fouine for your own use, or to propose a contribution. You may not redistribute it."
 msgstr "Licence à source disponible : tu peux lire, compiler et modifier Fouine pour ton propre usage, ou pour proposer une contribution. Tu ne peux pas le redistribuer."
 
-msgid "The assistant only reads: it never changes the index, and never receives your files."
-msgstr "L’assistant ne fait que lire : il ne modifie jamais l’index et ne reçoit jamais tes fichiers."
+msgid "The assistant only reads: it never changes the index. It receives the text of the passages it finds, never your files; an online assistant sends that text to its provider."
+msgstr "L’assistant ne fait que lire : il ne modifie jamais l’index. Il reçoit le texte des passages qu’il trouve, jamais tes fichiers ; un assistant en ligne envoie ce texte à son fournisseur."
 
 msgid "The command “fouine licenses --full” prints every text."
 msgstr "La commande « fouine licenses --full » en affiche tous les textes."
