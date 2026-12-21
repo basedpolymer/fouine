@@ -196,7 +196,8 @@ pub fn statut(e: &Entree) -> Statut {
             Phase::Crawl if s.pass.is_some() || s.total > 0 => return travail(Activite::MiseAJour),
             Phase::Extract if s.total > 0 => return travail(Activite::MiseAJour),
             Phase::Optimize => return travail(Activite::MiseAJour),
-            Phase::Waiting => return Statut::Travail { activite: Activite::Ailleurs, progres: None, detail: None, arretable: false },
+            // Une file de scans qui attend un ordinateur libre n'est pas une écriture : c'est le repos.
+            Phase::Waiting if s.ocr_queue == 0 => return Statut::Travail { activite: Activite::Ailleurs, progres: None, detail: None, arretable: false },
             _ => return Statut::Repos { auto: true, a_lire: e.a_lire, scans: e.scans.max(s.ocr_queue), derniere: e.derniere },
         }
     }

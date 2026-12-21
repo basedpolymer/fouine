@@ -265,7 +265,8 @@ fn avancement(s: &Status) -> Option<Avancement> {
         Phase::Crawl if s.pass.is_some() => a(Etape::Parcours),
         Phase::Extract if s.total > 0 => a(Etape::Lecture),
         Phase::Optimize => a(Etape::Rangement),
-        Phase::Waiting => a(Etape::Attente),
+        // Avec une file, ce sont les scans qui attendent un ordinateur libre : rien n'est en cours.
+        Phase::Waiting if s.ocr_queue == 0 => a(Etape::Attente),
         _ => None,
     }
 }

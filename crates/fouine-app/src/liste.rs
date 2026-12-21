@@ -258,7 +258,7 @@ fn groupe(s: &Etat, g: &Groupe, i: usize, arret: bool, t: &Theme) -> El {
     // Le lecteur d'écran entend pourquoi la page est là, avec son extrait.
     if let Some(p) = &pourquoi { dit = format!("{dit}. {p}"); }
     let mut e = rang(format!("g{id}"), ici, t).label(if s.rech.reponse.vide { crate::aide::a_voix_haute(&format!("{}, {}", g.titre, g.lieu)) } else { dit })
-        .on_press(move |s: &mut Etat| s.choisit(id, Some(page))).focusable(arret)
+        .on_press(move |s: &mut Etat, tx: &mut Tx| s.clique(id, page, tx)).focusable(arret)
         .child(mot(g.titre.clone(), theme::FORT, t.encre).max_lines(2).w_full())
         .child(ligne.child(compte));
     // Les résultats se numérotent comme des références ; la liste de tous les documents, non.
@@ -274,7 +274,7 @@ fn groupe(s: &Etat, g: &Groupe, i: usize, arret: bool, t: &Theme) -> El {
     }
     if g.copies.is_empty() { return e }
     // La ligne de la liste porte la clé `g…` ; le document, lui, garde un nom à lui.
-    let e = e.key(format!("g{id}-doc"));
+    let e = e.key(crate::recherche::cle_ligne(g));
     let n = g.copies.len();
     let mut c = col().w_full().px(10.).pb(8.).child(lien(format!("c{id}"), tn!(n, "{n} identical copy", "{n} identical copies"), t)
         .focusable(arret).self_start().on_press(move |s: &mut Etat| if !s.rech.copies.remove(&id) { s.rech.copies.insert(id); }));

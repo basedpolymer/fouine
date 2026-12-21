@@ -3,7 +3,7 @@ use crate::etat::{Etat, Panneau};
 use crate::export::{self, Format};
 use crate::memoire::{Memoire, Session};
 use crate::moteur::{Ailleurs, Carnet, Contenu, Dehors, Doc, Moteur, Nouvelle, Ouvre, mots_tapes};
-use crate::resultats::{Demande, Filtre, Genre, PLAFOND_TRI, PREMIERE, Parcours, Portee, Reponse, TRANCHE, Tri, reference};
+use crate::resultats::{Demande, Filtre, Genre, Groupe, PLAFOND_TRI, PREMIERE, Parcours, Portee, Reponse, TRANCHE, Tri, reference};
 use fouine_core::{FuzzyMode, Passage};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use std::collections::HashSet;
@@ -71,6 +71,9 @@ impl Recherche {
     /// Le texte de la dernière recherche faite.
     pub fn faite(&self) -> &str { &self.tape }
 }
+
+/// L'élément qui prend le focus pour ce document : avec des copies identiques, la ligne est dans un cadre.
+pub fn cle_ligne(g: &Groupe) -> String { if g.copies.is_empty() { format!("g{}", g.doc) } else { format!("g{}-doc", g.doc) } }
 
 /// Le document de la ligne de liste qui a le focus.
 fn ligne(focus: Option<&str>) -> Option<i64> { focus?.strip_prefix('g')?.trim_end_matches("-doc").parse().ok() }
@@ -235,6 +238,12 @@ impl Etat {
         self.moteur.ouvre(Ouvre { doc, page, requete: self.rech.reponse.requete.clone(), mots: mots_tapes(&self.rech.tape), texte: self.lect.sans_image.contains(&doc),
                                   tape: self.rech.tape.clone(), distance });
     }
+    /// Une ligne cliquée. Seule la ligne choisie prend le focus, et celle-ci ne l'est pas encore : sans
+    /// le lui donner, il se perdrait, et Entrée ne mènerait plus au passage suivant.
+    pub fn clique(&mut self, doc: i64, page: u32, tx: &mut Tx) {
+        if let Some(g) = self.rech.reponse.groupes.iter().find(|g| g.doc == doc) { tx.focus(cle_ligne(g), false); }
+        self.choisit(doc, Some(page));
+    }
     /// Un document choisi dans la liste : la recherche a servi, elle est retenue.
     pub fn choisit(&mut self, doc: i64, page: Option<u32>) { self.valide(); self.ouvre(doc, page); }
     /// Le document choisi : celui qu'on a demandé, sinon celui qui est ouvert.
@@ -249,7 +258,7 @@ impl Etat {
         if let Some(x) = g.get(n) {
             let id = x.doc;
             tx.scroll_into_view(format!("g{id}"));
-            if suit { tx.focus(format!("g{id}"), true); }
+            if suit { tx.focus(cle_ligne(x), true); }
             self.montre(id);
         }
     }

@@ -285,6 +285,29 @@ fn entree_sur_le_resultat_ouvert_avance_dans_la_page() {
     assert!(!entree(true, false, 4.).0, "sans mots cherchés, pas de passage : le bouton de la ligne répond");
 }
 
+/// Un vrai clic sur un autre résultat lui donne le focus, copies identiques ou non : la ligne n'est pas
+/// encore celle du document choisi, la seule qui le prenne d'elle-même. Les flèches le font suivre.
+#[test]
+fn cliquer_un_autre_resultat_lui_donne_le_focus() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    rt.update(|s, _| s.rech.reponse.groupes[1].copies = vec!["Livres/copie.pdf".into()]);
+    for i in 0..3 { rt.frame(1. + f64::from(i) / 60.); }
+    let focus = |rt: &Runtime<Etat>| rt.elements().into_iter().find(|x| x.focused).and_then(|x| x.key).map(|k| k.to_string());
+    for (n, (cle, doc)) in [("g3", 3), ("g2-doc", 2), ("g3", 3)].into_iter().enumerate() {
+        let r = rect(&rt, cle);
+        let (x, y) = (r[0] + r[2] / 2., r[1] + 14.);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for i in 0..3 { rt.frame(2. + n as f64 + f64::from(i) / 60.); }
+        assert_eq!(focus(&rt).as_deref(), Some(cle));
+        rt.update(move |s, _| assert_eq!(s.choisi(), Some(doc)));
+    }
+    rt.update(|s, tx| s.voisin(-1, tx));
+    for i in 0..3 { rt.frame(6. + f64::from(i) / 60.); }
+    assert_eq!(focus(&rt).as_deref(), Some("g2-doc"));
+}
+
 /// Retirer un dossier dit ce que l'oublier coûte, et tient dans la plus petite fenêtre.
 #[test]
 fn retirer_un_dossier_dit_les_pages_reconnues() {

@@ -141,6 +141,9 @@ fn les_phases_du_demon() {
     assert_eq!(st(&demon(Phase::Extract, 3, 10, None)).geste(), None);
     assert!(matches!(st(&demon(Phase::Crawl, 0, 0, None)), Statut::Repos { auto: true, .. }));
     assert!(matches!(st(&demon(Phase::Waiting, 0, 0, None)), Statut::Travail { activite: Activite::Ailleurs, .. }));
+    // Les scans qui attendent un ordinateur libre : l'état ordinaire d'une machine qui sert.
+    let scans = Status { ocr_queue: 270, detail: "OCR waiting — the computer is in use".into(), ..demon(Phase::Waiting, 0, 0, None) };
+    assert_eq!(titre(&st(&scans)), "Up to date — 270 scanned pages to read");
     assert!(matches!(st(&demon(Phase::Idle, 0, 0, None)), Statut::Repos { auto: true, .. }));
     // L'avancement ne dépasse jamais le total.
     assert_eq!(st(&demon(Phase::Extract, 12, 10, None)), Statut::Travail { activite: Activite::MiseAJour, progres: Some(Progres { fait: 10, total: 10 }), detail: Some("Cours.pdf".into()), arretable: false });
