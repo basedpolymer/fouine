@@ -72,6 +72,9 @@ impl Recherche {
     pub fn faite(&self) -> &str { &self.tape }
 }
 
+/// Le document de la ligne de liste qui a le focus.
+fn ligne(focus: Option<&str>) -> Option<i64> { focus?.strip_prefix('g')?.trim_end_matches("-doc").parse().ok() }
+
 impl Etat {
     pub fn relance(&mut self) {
         let r = &mut self.rech;
@@ -242,7 +245,7 @@ impl Etat {
         let ici = self.choisi().and_then(|d| g.iter().position(|x| x.doc == d));
         let n = ici.map_or(0, |i| i.saturating_add_signed(pas).min(g.len().saturating_sub(1)));
         // Le focus suit le document s'il était dans la liste : le lecteur d'écran dit le nouveau.
-        let suit = tx.focused().and_then(|k| k.strip_prefix('g')).is_some_and(|k| k.trim_end_matches("-doc").parse::<i64>().is_ok());
+        let suit = ligne(tx.focused()).is_some();
         if let Some(x) = g.get(n) {
             let id = x.doc;
             tx.scroll_into_view(format!("g{id}"));
@@ -375,6 +378,9 @@ impl Etat {
             // Sans recherche pendant la frappe, Entrée cherche ce qui est tapé ; ensuite, va au passage suivant.
             (Key::Enter, false, _) if tx.focused() == Some("q") && *r.saisie.text != *r.tape => self.relance(),
             (Key::Enter, false, s) if tx.focused() == Some("q") => { self.valide(); self.saute(if s { -1 } else { 1 }, tx) }
+            // Après un clic le focus reste sur la ligne : Entrée y avance dans la page, comme le dit la barre
+            // du bas, au lieu de rouvrir le même document. Sans mots cherchés, il n'y a pas de passage.
+            (Key::Enter, false, s) if !r.reponse.vide && ligne(tx.focused()).is_some_and(|d| l.doc.as_ref().is_some_and(|o| o.id == d)) => self.saute(if s { -1 } else { 1 }, tx),
             (Key::PageDown, false, _) => self.va_en_haut(l.page + 1, tx),
             (Key::PageUp, false, _) => self.va_en_haut(l.page.saturating_sub(1), tx),
             (Key::Backspace, false, _) if r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout) => {

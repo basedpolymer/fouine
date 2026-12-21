@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 pub struct Dossier {
     pub id: i64, pub nom: String, /// Pour l'œil (`~/Livres`) ; `reel`, pour le système.
     pub chemin: String, pub reel: String, pub docs: i64, pub attente: i64, pub refuses: i64,
+    /// Pages de scans déjà reconnues : ce que l'oublier coûterait.
+    pub scans: i64,
     /// Pourquoi il ne se lit pas en ce moment.
     pub souci: Option<Souci>,
     /// Vrai : gardée par Fouine, donc retirable. Faux : écrite dans le `.fouineignore` du dossier.
@@ -336,6 +338,7 @@ fn regles(s: &Store, id: i64, f: impl FnOnce(&mut StoredRules) -> Result<bool>) 
 fn liste(s: &Store) -> Result<Vec<Dossier>> {
     let extensions = supported_extensions(&ExtractOptions { images: true, media: true, ..Default::default() });
     let parcours = Crawler::new(s, &extensions);
+    let scans = s.recognised_pages()?;
     s.roots()?.into_iter().filter(|r| r.enabled).map(|r| {
         let chemin = volumes::absolute(&r.vol_uuid, &r.rel_path).ok();
         let compte = |states| s.count_documents(&DocumentFilter { folder: Some(r.label.clone()), states, ..Default::default() });
@@ -348,7 +351,8 @@ fn liste(s: &Store) -> Result<Vec<Dossier>> {
         let (gardees, _) = StoredRules::decode(s.ignore_rules_json(r.id)?.as_deref());
         let toutes = IgnoreRules::load(chemin.as_deref().unwrap_or(Path::new("/dev/null")), &gardees);
         Ok(Dossier {
-            docs: compte(None)?, attente: compte(Some(vec![DocState::Discovered]))?, refuses: compte(Some(vec![DocState::Failed, DocState::Skipped]))?, souci,
+            docs: compte(None)?, attente: compte(Some(vec![DocState::Discovered]))?, refuses: compte(Some(vec![DocState::Failed, DocState::Skipped]))?,
+            scans: scans.get(&r.label).copied().unwrap_or(0), souci,
             regles: toutes.entries.iter().map(|e| (e.rule.clone(), e.source == RuleSource::Settings)).collect(),
             reel: chemin.as_ref().map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
             chemin: chemin.map_or_else(|| r.rel_path.clone(), |p| policy::display(&p)), id: r.id, nom: r.label,

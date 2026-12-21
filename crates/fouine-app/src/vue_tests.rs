@@ -21,7 +21,7 @@ fn etat(dir: &Path) -> Etat {
     let base = dir.join("fouine.db");
     let mut s = Etat::new(Moteur::demarre(base.clone(), |_| {}), File::default(), Dossiers::demarre(base, |_| {}), "");
     s.reg.dossiers = Some(vec![Dossier { id: 1, nom: LONG.into(), chemin: format!("~/{LONG}"), reel: format!("/home/x/{LONG}"), docs: 4,
-                                         attente: 0, refuses: 0, souci: None, regles: vec![] }]);
+                                         attente: 0, refuses: 0, scans: 52_770, souci: None, regles: vec![] }]);
     s
 }
 
@@ -258,4 +258,41 @@ fn la_planche_entre_par_touches() {
         assert!(t.iter().any(|x| x.starts_with("[############::::..............]")) && t.iter().any(|x| x == "~~/\\_°>"), "{t:?}");
         assert!(debordements(&rt, taille).is_empty(), "passe : {:#?}", debordements(&rt, taille));
     }
+}
+
+/// Après un clic sur un résultat, le focus est sur sa ligne : Entrée va au passage suivant, comme le
+/// dit la barre du bas.
+#[test]
+fn entree_sur_le_resultat_ouvert_avance_dans_la_page() {
+    use rune::{Key, KeyEvent, Mods};
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    let mut entree = |vide: bool, maj: bool, t: f64| {
+        rt.update(move |s, tx| { s.rech.reponse.vide = vide; tx.focus("g1", true) });
+        for i in 0..3 { rt.frame(t + f64::from(i) / 60.); }
+        let vu = std::rc::Rc::new(std::cell::Cell::new((false, 0)));
+        let v = vu.clone();
+        rt.update(move |s, tx| {
+            assert_eq!(tx.focused(), Some("g1"));
+            let pris = s.touche(&KeyEvent { key: Key::Enter, mods: Mods { shift: maj, ..Default::default() } }, tx);
+            v.set((pris, s.lect.page));
+        });
+        vu.get()
+    };
+    // Le document 1 est ouvert à sa page 3 ; ses mots sont aux pages 3 et 7.
+    assert_eq!(entree(false, false, 2.), (true, 7));
+    assert_eq!(entree(false, true, 3.), (true, 3));
+    assert!(!entree(true, false, 4.).0, "sans mots cherchés, pas de passage : le bouton de la ligne répond");
+}
+
+/// Retirer un dossier dit ce que l'oublier coûte, et tient dans la plus petite fenêtre.
+#[test]
+fn retirer_un_dossier_dit_les_pages_reconnues() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), PETITE);
+    rt.update(|s, _| { s.bascule(crate::etat::Panneau::Reglages); s.reg.onglet = crate::reglages::Onglet::Dossiers; s.reg.a_retirer = Some(1); });
+    for i in 0..4 { rt.frame(1. + f64::from(i) / 60.); }
+    let dit = |cle: &str| rt.elements().into_iter().find(|x| x.key.as_deref() == Some(cle)).and_then(|x| x.text.map(|t| t.to_string()));
+    assert!(dit("cout").is_some_and(|t| t.starts_with("That includes") && t.contains("770")), "{:?}", dit("cout"));
+    assert!(debordements(&rt, PETITE).is_empty(), "{:#?}", debordements(&rt, PETITE));
 }

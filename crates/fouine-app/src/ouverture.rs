@@ -130,6 +130,11 @@ pub enum Confirme { Restaure(PathBuf), Refait }
 impl Etat {
     pub fn panne(&self) -> Option<&str> { self.rech.reponse.erreur.as_deref().filter(|_| self.rech.reponse.panne) }
     pub fn reessaie(&mut self) { self.rech.panne = Panne::default(); self.relance(); }
+    /// Le fichier de l'index n'est plus le même : le service, qui tient l'ancien ouvert, y écrirait en vain.
+    fn change_d_index(&mut self) {
+        if fouine_daemon::is_running(&fouine_core::paths::database()) { self.ordonne(crate::dossiers::Ordre::Relance); }
+        self.reessaie();
+    }
     pub fn confirme(&mut self, tx: &mut Tx) {
         let base = fouine_core::paths::database();
         match self.rech.panne.confirme.take() {
@@ -140,13 +145,13 @@ impl Etat {
                         Some(e) => t!("The backup “{backup}” is now in use. The previous index was kept next to it, as “{previous}”; you can delete it once everything works.", backup = nom, previous = self::nom(&e)),
                         None => t!("The backup “{backup}” is now in use.", backup = nom),
                     };
-                    self.reessaie();
+                    self.change_d_index();
                     self.dire(dit, tx);
                 }
                 Err(e) => self.rech.panne.avis = Some(t!("Backup not restored. The copy failed: {error}. The current index stayed in place. Check that there is room left on the disk, then try again.", error = e)),
             },
             Some(Confirme::Refait) => match refait(&base) {
-                Ok(()) => self.reessaie(),
+                Ok(()) => self.change_d_index(),
                 Err(e) => self.rech.panne.avis = Some(t!("Index not deleted. Fouine could not delete the old index: {error}. Choose “Show the file”, quit Fouine, move the index to the trash, then open Fouine again.", error = e)),
             },
             None => {}

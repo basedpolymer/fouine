@@ -414,8 +414,7 @@ fn lieu(racines: &[(String, String)], l: &DocumentListing) -> String {
 /// ordre est total : la suite ne saute ni ne redonne une ligne si l'index grandit entre-temps).
 fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
     let un = |g| d.filtres.iter().find(|f| f.0 == g).map(|f| f.1.clone());
-    let etats = d.illisibles.then(|| vec![DocState::Failed, DocState::Skipped]);
-    let f = DocumentFilter { folder: un(Genre::Dossier), ext: un(Genre::Type), states: etats, ..Default::default() };
+    let f = DocumentFilter { folder: un(Genre::Dossier), ext: un(Genre::Type), unreadable: d.illisibles, ..Default::default() };
     let m = Mounts::now();
     let mut infos = HashMap::new();
     let liste = s.list_documents(&f, d.parcours.ordre(), d.limite, d.depart)?;
@@ -431,7 +430,7 @@ fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
     let facettes = vec![(Genre::Dossier, s.roots()?.into_iter().map(|r| (r.label, 0)).collect()),
                         (Genre::Type, s.document_extensions(&[], VALEURS)?.into_iter().map(|e| (e, 0)).collect())];
     Ok(Tranche { generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, docs: s.count_documents(&f)?, vide: true, facettes,
-                 illisibles: st.docs_failed + st.docs_skipped, ..Default::default() })
+                 illisibles: st.docs_unreadable(), ..Default::default() })
 }
 
 /// « Pas encore lu » n'est pas un échec ; un échec dit pourquoi.

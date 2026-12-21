@@ -368,6 +368,11 @@ msgstr "Dossier à sauter"
 msgid "Fouine forgets this folder and what it read there; your files stay where they are."
 msgstr "Fouine oublie ce dossier et ce qu’il y a lu ; tes fichiers restent où ils sont."
 
+msgid "That includes {n} scanned page already recognised: reading it again takes a long time."
+msgid_plural "That includes {n} scanned pages already recognised: reading them again takes a long time."
+msgstr[0] "Cela comprend {n} page scannée déjà reconnue : la relire prend du temps."
+msgstr[1] "Cela comprend {n} pages scannées déjà reconnues : les relire prend du temps."
+
 msgid "Fouine reads these folders without ever modifying them."
 msgstr "Fouine lit ces dossiers sans jamais les modifier."
 
@@ -508,6 +513,14 @@ msgid "{n} unreadable document"
 msgid_plural "{n} unreadable documents"
 msgstr[0] "{n} document illisible"
 msgstr[1] "{n} documents illisibles"
+
+msgid "{n} file with nothing to read"
+msgid_plural "{n} files with nothing to read"
+msgstr[0] "{n} fichier où il n’y a rien à lire"
+msgstr[1] "{n} fichiers où il n’y a rien à lire"
+
+msgid "Pictures too small to hold text, empty files, raw data."
+msgstr "Des images trop petites pour porter du texte, des fichiers vides, des données brutes."
 
 msgid "{n} scanned page with no text Fouine could recognise"
 msgid_plural "{n} scanned pages with no text Fouine could recognise"

@@ -234,8 +234,11 @@ fn dossier(s: &Etat, d: &Dossier, t: &Theme) -> El {
     e = e.child(case(&format!("epingle{id}"), t!("Read its scanned pages first"), epingle, true, t).on_press(move |s: &mut Etat| s.epingle(id, !epingle)))
         .child(lien(format!("excl{id}"), exclusions, t).self_start().on_press(move |s: &mut Etat| { s.reg.deplie = if s.reg.deplie == Some(id) { None } else { Some(id) }; s.reg.regle.clear(); }));
     if s.reg.a_retirer == Some(id) {
+        let cout = (d.scans > 0).then(|| mot(tn!(d.scans, "That includes {n} scanned page already recognised: reading it again takes a long time.",
+            "That includes {n} scanned pages already recognised: reading them again takes a long time."), theme::CORPS, t.encre).key("cout").wrap().w_full());
         e = e.child(row().key("confirme").w_full().pt(6.).gap(10.).items_center().flex_wrap()
             .child(mot(t!("Fouine forgets this folder and what it read there; your files stay where they are."), theme::CORPS, t.encre).wrap())
+            .children(cout)
             .child(plein("oui-retirer", t!("Remove"), t).h(32.).on_press(move |s: &mut Etat| { s.reg.a_retirer = None; s.ordonne(Ordre::Retire(id)); }))
             .child(bouton("non-retirer", t!("Keep"), t).on_press(|s: &mut Etat| s.reg.a_retirer = None)));
     }
@@ -320,7 +323,7 @@ mod tests {
 
     #[test]
     fn un_dossier_se_dit_avec_son_etat() {
-        let d = |souci| Dossier { id: 1, nom: "Thèse".into(), chemin: "~/Thèse".into(), reel: "/home/x/Thèse".into(), docs: 1_203, attente: 0, refuses: 0, souci, regles: vec![] };
+        let d = |souci| Dossier { id: 1, nom: "Thèse".into(), chemin: "~/Thèse".into(), reel: "/home/x/Thèse".into(), docs: 1_203, attente: 0, refuses: 0, scans: 0, souci, regles: vec![] };
         let dossier = t!("Folder {name}", name = "Thèse");
         assert_eq!(dossier_dit(&d(None)), format!("{dossier}, {}, {}", t!("read"), crate::aide::a_voix_haute(&tn!(1_203, "{n} document", "{n} documents"))));
         assert!(!dossier_dit(&d(None)).contains('\u{202f}'));

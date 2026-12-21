@@ -162,10 +162,14 @@ fn contenu(s: &Etat, t: &Theme) -> El {
     let Some(k) = s.reg.comptes.as_deref() else { return c.child(aide(t!("Statistics unavailable"), t)) };
     let Some(st) = k.stats else { return c.child(aide(t!("Statistics unavailable"), t)) };
     c = c.child(mot(format!("{}, {}", tn!(st.docs_total, "{n} document", "{n} documents"), tn!(st.pages_indexed, "{n} page", "{n} pages")), theme::CORPS, t.encre).key("comptes"));
-    let illisibles = st.docs_failed + st.docs_skipped;
+    let illisibles = st.docs_unreadable();
     if illisibles > 0 {
         c = c.child(mot(tn!(illisibles, "{n} unreadable document", "{n} unreadable documents"), theme::CORPS, t.encre))
             .child(aide(t!("These files are in your folders, but Fouine could not read them. Your files are untouched."), t));
+    }
+    if st.docs_nothing_to_read > 0 {
+        c = c.child(mot(tn!(st.docs_nothing_to_read, "{n} file with nothing to read", "{n} files with nothing to read"), theme::CORPS, t.encre))
+            .child(aide(t!("Pictures too small to hold text, empty files, raw data."), t));
     }
     if st.pages_ocr_no_lines > 0 {
         c = c.child(mot(tn!(st.pages_ocr_no_lines, "{n} scanned page with no text Fouine could recognise", "{n} scanned pages with no text Fouine could recognise"), theme::CORPS, t.encre))
