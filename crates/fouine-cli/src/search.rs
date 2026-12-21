@@ -64,6 +64,8 @@ pub struct SearchArgs {
     #[arg(long, default_value = "ocr")] fuzzy_scope: Scope,
     /// What surrounds the matched words [default: guillemets; in a terminal, a highlight alone]
     #[arg(long)] mark: Option<Mark>,
+    /// Only the words as typed: do not also search known terms in the other language (French, English)
+    #[arg(long)] no_bilingual: bool,
     /// Calibration: no bonus for phrases, nearby words and file names
     #[arg(long)] no_proximity: bool,
     /// Calibration: the words as typed, without singular and plural
@@ -104,7 +106,7 @@ pub fn search(a: SearchArgs) -> Result<()> {
         fuzzy: match a.fuzzy { Fuzzy::Off => FuzzyMode::Off, Fuzzy::Auto => FuzzyMode::Auto, Fuzzy::On => FuzzyMode::On },
         fuzzy_scope: match a.fuzzy_scope { Scope::Ocr => FuzzyScope::OcrOnly, Scope::All => FuzzyScope::All },
         ranking_boosts: !a.no_proximity, morphology: q.morphology && !a.no_morphology, typed_form_boost: !a.no_typed_form,
-        diversify_documents: !a.no_diversity, quorum: !a.no_quorum, demote_table_of_contents: !a.no_demote_toc,
+        diversify_documents: !a.no_diversity, quorum: !a.no_quorum, bilingual: !a.no_bilingual, demote_table_of_contents: !a.no_demote_toc,
         snippet_markers: used, snippet_words: a.snippet_words as usize, ..q
     };
     let words = if a.raw_fts { vec![] } else { explain::words_of(&a.query) };
@@ -140,6 +142,7 @@ fn live(d: &Digest, ink: &out::Ink, marks: (&str, &str)) -> String {
         (0, n) => Signe::Trouve.line(Some(ink), &format!("no page, {n} file name{}, {:.0} ms", if n == 1 { "" } else { "s" }, r.elapsed_ms)),
         _ => Signe::Trouve.line(Some(ink), &format!("{pages}, {docs}, {:.0} ms", r.elapsed_ms)),
     }];
+    lines.extend(d.also_line().map(|l| out::dim(&l)));
     lines.extend(d.notes.iter().map(|n| format!("{} {n}", out::dim("note:"))));
     let document = |doc: &fouine_core::query::digest::DigestDocument| {
         let shown = out::plain(&doc.path);

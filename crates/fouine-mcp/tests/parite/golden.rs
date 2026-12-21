@@ -44,13 +44,22 @@ fn every_transcript_replays_exactly() {
                 (None, None) => {}
                 (None, Some(g)) => problems.push(format!("{name}:{n}: notification answered: {g}")),
                 (Some(_), None) => problems.push(format!("{name}:{n}: no answer")),
-                (Some(e), Some(g)) => if let Some(p) = mismatch(&e, &serde_json::from_str(&g).unwrap(), "$") {
+                (Some(e), Some(g)) => if let Some(p) = mismatch(&e, &one_language(serde_json::from_str(&g).unwrap()), "$") {
                     problems.push(format!("{name}:{n}: {p}\n  got {g}"));
                 },
             }
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Le Swift ne cherchait que dans la langue tapée : ce que le Rust en dit de plus sort de la comparaison.
+fn one_language(mut got: Value) -> Value {
+    if let Some(r) = got.pointer_mut("/result/structuredContent").and_then(Value::as_object_mut) { r.shift_remove("also_searched"); }
+    if let Some(Value::String(t)) = got.pointer_mut("/result/content/0/text") {
+        *t = t.lines().filter(|l| !l.starts_with("also searched: ")).collect::<Vec<_>>().join("\n");
+    }
+    got
 }
 
 /// Un fichier posé dans le dossier mais jamais rejoué serait pire qu'une absence.

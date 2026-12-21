@@ -1,5 +1,6 @@
 //! Ce qu'on demande à l'index et ce qu'il répond.
 pub mod advice;
+pub mod bilingual;
 pub mod digest;
 pub mod dates;
 pub mod entry;
@@ -11,6 +12,7 @@ pub mod morphology;
 pub mod parser;
 pub mod place;
 pub(crate) mod search;
+mod stem;
 pub mod toc;
 
 use crate::{DocumentListing, PageSource, schema};
@@ -58,7 +60,11 @@ pub struct SearchQuery {
     pub diversify_documents: bool,
     pub quorum: bool,
     /// Chercher aussi les termes connus du lexique dans l'autre langue (français, anglais).
+    /// Des guillemets, un préfixe ou `pres:` l'éteignent : ces lettres-là, et elles seules.
     pub bilingual: bool,
+    /// La question dans l'autre langue. La recherche la remplit et la rend dans
+    /// [`SearchResults::widened`] ; sans effet si `bilingual` est éteint.
+    pub also: Option<Box<bilingual::OtherLanguage>>,
     pub demote_table_of_contents: bool,
     /// Faux après `texte:` : le nom du document ne compte pas.
     pub name_boost: bool,
@@ -79,7 +85,7 @@ impl Default for SearchQuery {
             fuzzy: FuzzyMode::Auto, fuzzy_scope: FuzzyScope::OcrOnly,
             approximate_threshold: schema::APPROXIMATE_COUNT_THRESHOLD,
             ranking_boosts: true, morphology: true, typed_form_boost: true, diversify_documents: true,
-            quorum: true, bilingual: false, demote_table_of_contents: true, name_boost: true,
+            quorum: true, bilingual: false, also: None, demote_table_of_contents: true, name_boost: true,
             snippet_markers: ("«".into(), "»".into()), snippet_words: 12,
         }
     }
@@ -114,6 +120,8 @@ pub struct Hit {
     /// 0 = le mot tapé ou sa déclinaison.
     pub fuzzy_distance: u32,
     pub table_of_contents: bool,
+    /// Trouvée dans l'autre langue : la page ne porte pas forcément les mots tapés.
+    pub translated: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -128,8 +136,9 @@ pub struct SearchResults {
     pub name_matches: Vec<DocumentListing>,
     /// Peu de pages portaient tous les mots : celles qui en portent la plupart suivent.
     pub quorum: bool,
-    /// La requête élargie qui a donné ces pages, s'il a fallu élargir : c'est elle qu'il faut
-    /// donner à `facets` et `matched_pages` pour compter ce qui est affiché.
+    /// La requête élargie qui a donné ces pages, s'il a fallu élargir (mots relâchés, fautes, autre
+    /// langue) : c'est elle qu'il faut donner à `facets`, `matched_pages` et `marked_forms` pour
+    /// compter et surligner ce qui est affiché.
     pub widened: Option<Box<SearchQuery>>,
     /// Ce qui a aussi été cherché dans l'autre langue, dans l'ordre de la requête.
     pub translations: Vec<Translation>,

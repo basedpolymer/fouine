@@ -16,6 +16,7 @@ const COMPONENTS: &[(&str, &str, &str)] = &[
     ("transcribe.cpp and ggml (in fouine-speech)", "MIT", "https://github.com/handy-computer/transcribe.cpp"),
     ("Inter and IBM Plex Mono fonts (in fouine-app)", "OFL-1.1", "https://github.com/anomalyco/rune"),
     ("Latin Modern fonts (in fouine-app)", "GUST Font License (LPPL 1.3c)", "https://www.gust.org.pl/projects/e-foundry/latin-modern"),
+    ("French-English term list from Wikidata", "CC0-1.0", "https://www.wikidata.org"),
     ("PP-OCRv6 models (downloaded on request)", "Apache-2.0", "https://github.com/PaddlePaddle/PaddleOCR"),
     ("Cohere Transcribe 2 models (downloaded on request)", "Apache-2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0"),
 ];

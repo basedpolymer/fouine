@@ -52,6 +52,7 @@ impl Server {
             Some("none") => (String::new(), String::new()),
             _ => ("«".into(), "»".into()),
         };
+        q.bilingual = a.get("bilingual").and_then(Value::as_bool).unwrap_or(true);
         (q.snippet_words, q.limit, q.offset) = (words, limit, offset);
         Ok(self.lexical(q, query, a).unwrap_or_else(|e| ToolResult::failure(format!("cannot search the Fouine index: {}", describe(&e)))))
     }

@@ -757,6 +757,7 @@ once, and nothing is repeated. `--json` is meant for programs; it is compact
 | `--fuzzy-scope <ocr\|all>` | scope of fuzzy search (`ocr` by default) |
 | `--mark <guillemets\|brackets\|asterisks\|none>` | what surrounds the matched words in a snippet (`guillemets` by default; in a terminal, the highlight alone unless you ask for marks) |
 | `--no-proximity` | disarm the three ranking bonuses: exact phrase, nearby words, file name (calibration) |
+| `--no-bilingual` | only the words as typed: do not also search known terms in the other language, French or English ([searching](search.md#french-and-english)) |
 | `--no-morphology` | search the words as typed, without singular and plural (calibration) |
 | `--no-diversity` | do not demote the fourth and later pages of the same document (calibration) |
 | `--no-typed-form` | do not promote pages carrying the words as typed over those carrying only an inflected form (calibration) |
