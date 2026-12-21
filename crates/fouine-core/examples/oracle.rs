@@ -3,7 +3,8 @@
 //! requête se chronomètre encore cinq fois, la médiane est gardée ; `FOUINE_TIMES=1` imprime le
 //! temps de chaque fichier. Sans oracle : `-- <fouine.db> --bench <requêtes.txt>` (une recherche
 //! entière, les 50 premières pages), `--bench-next` (la tranche suivante, classement repris) ;
-//! `FOUINE_COUNTS=1` y ajoute les six facettes et les comptes par document, comme l'application.
+//! `FOUINE_COUNTS=1` y ajoute les six facettes et les comptes par document, comme l'application ;
+//! `FOUINE_BILINGUAL=1` cherche dans les deux langues.
 //!
 //! L'index de référence est celui du Swift (schéma 10), que Fouine refuse : `-- <copie.db>
 //! --convert` amène une COPIE au schéma courant sans relire un document, pour mesurer sur les
@@ -97,6 +98,7 @@ fn median_of(n: usize, mut f: impl FnMut() -> std::time::Duration) -> f64 {
 fn run(store: &Store, input: &str, options: &[&str]) -> Result<Value, fouine_core::FouineError> {
     let mut q = parser::query(input)?;
     (q.limit, q.snippet_words) = (10, fouine_core::query::AGENT_SNIPPET_WORDS);
+    q.bilingual = std::env::var_os("FOUINE_BILINGUAL").is_some();
     let mut o = DigestOptions::default();
     let mut it = options.iter();
     while let Some(opt) = it.next() {
@@ -157,7 +159,7 @@ fn bench(store: &Store, file: &str, next: bool) {
             run(store, q, if next { &["--limit", "50", "--offset", "50"] } else { &["--limit", "50"] }).unwrap();
             if counts {
                 let mut parsed = parser::query(q).unwrap();
-                parsed.limit = 50;
+                (parsed.limit, parsed.bilingual) = (50, std::env::var_os("FOUINE_BILINGUAL").is_some());
                 let found = store.search(&parsed).unwrap();
                 store.counts(found.widened.as_deref().unwrap_or(&parsed), &FacetKey::ALL).unwrap();
             }

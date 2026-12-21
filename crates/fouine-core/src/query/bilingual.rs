@@ -133,7 +133,10 @@ fn matches(tokens: &[Token], english: bool) -> Vec<Match> {
             .filter(|&to| !stem::is_article(&tokens[to - 1].word) || (to - i > 1 && tokens[to - 1].word.len() == 1))
             .find_map(|to| {
                 let words: Vec<String> = tokens[i..to].iter().map(|t| t.word.clone()).collect();
-                let also = lookup(&stem::key_of(&words, english), english);
+                let mut also = lookup(&stem::key_of(&words, english), english);
+                // « hydrogel » se dit pareil, et « electrolysis » n'est pas du français mal écrit.
+                let typed = words.join(" ");
+                also.retain(|a| { let a = stem::words(a).join(" "); a != typed && !morphology::variants(&a).contains(&typed) });
                 (!also.is_empty()).then_some(Match { from: i, to, also })
             });
         i = longest.as_ref().map_or(i + 1, |m| m.to);

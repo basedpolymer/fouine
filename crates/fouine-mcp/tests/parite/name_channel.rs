@@ -31,3 +31,17 @@ fn the_fuzzy_fallback_is_announced_in_the_note() {
     assert_eq!(p["hits"][0]["fuzzy_distance"], 1);
     assert!(p["note"].as_str().unwrap().contains(FUZZY_FALLBACK), "{p}");
 }
+
+#[test]
+fn the_other_language_is_searched_and_said() {
+    let b = Bench::new(Fixture { documents: 1, pages: 1, ..Default::default() });
+    let mut s = b.server();
+    let r = call(&mut s, "fouine_search", json!({"query": "electrolysis"}));
+    let p = structured(&r);
+    assert_eq!(p["also_searched"], json!([{"typed": "electrolysis", "also": ["électrolyse"]}]), "{p}");
+    assert_eq!(p["hits"][0]["why"], json!({"kind": "translated", "typed": "electrolysis", "found": "électrolyse"}));
+    assert!(text(&r).contains("also searched: électrolyse") && text(&r).contains("[translated: électrolyse]"), "{}", text(&r));
+    for args in [json!({"query": "electrolysis", "bilingual": false, "fuzzy": "off"}), json!({"query": "\"electrolysis\""})] {
+        assert!(structured(&call(&mut s, "fouine_search", args)).get("also_searched").is_none());
+    }
+}

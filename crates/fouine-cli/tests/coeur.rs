@@ -218,6 +218,13 @@ fn chercher_et_ses_options() {
     let id = v["hits"][0]["doc_id"].to_string();
     assert!(v["documents"][&id]["path"].as_str().unwrap().ends_with("Cours/chimie.txt") && v["documents"][&id]["pages"] == 1);
     assert!(v["elapsed_ms"].is_number() && v.get("next_offset").is_none());
+    // L'autre langue : dite, et débrayable.
+    assert_eq!(v["also_searched"][0]["also"][0], "nitrogen", "{v}");
+    let english = b.json(&["search", "nitrogen", "--json"]);
+    assert_eq!((english["total_pages"].as_i64(), &english["hits"][0]["why"]), (Some(1), &serde_json::json!({"kind": "translated", "typed": "nitrogen", "found": "azote"})));
+    assert!(b.ok(&["search", "nitrogen"]).contains("also searched: azote"));
+    let one = b.json(&["search", "nitrogen", "--no-bilingual", "--fuzzy", "off", "--json"]);
+    assert!(one["total_pages"] == 0 && one.get("also_searched").is_none(), "{one}");
     // Le nom du fichier répond aussi, sur sa propre ligne.
     assert_eq!(v["name_matches"].as_array().map(Vec::len), Some(1), "{v}");
     let text = b.ok(&["search", "azote"]);

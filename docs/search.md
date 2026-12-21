@@ -97,8 +97,34 @@ Curly quotes count as straight quotes. Many keyboards and editors replace typed
 quotes with typographic ones, so `“ideal gas”` and `« catalysis »` would
 otherwise be words surrounded by extra characters rather than exact phrases.
 `“ ” „ ‟ « » ″` become `"` before any parsing, the curly apostrophe `’` becomes
-`'`, and the French spaces inside the quotes are trimmed. Nothing else is
-normalised.
+`'`, and the French spaces inside the quotes are trimmed.
+
+A word is searched without what the sentence sticks to it: the French elision
+(`l'eau`, `d'hydrolyse`, `qu'une`), the English possessive (`Young's`), the
+inverted pronoun (`produit-elle`) and the punctuation around it. A question can be
+typed as you would write it: `rôle de l'eau dans l'hydrolyse du polyester`.
+`aujourd'hui`, `presqu'île` and `Saint-Malo` stay whole, and quotes keep everything as
+typed.
+
+### French and English
+
+A term Fouine knows is searched in the other language too: `transition vitreuse` also
+finds "glass transition", and `amino acid` finds "acide aminé". The longest term wins,
+so `masse molaire` is never cut into "masse" and "molaire". The first results alternate
+between the two languages, starting with the one you typed; totals, filters and facets
+count both.
+
+- The terms come from a list of 54,000 French-English pairs built from Wikidata and
+  shipped inside Fouine. Nothing is sent anywhere.
+- A word with no known translation is still required, in both languages. A common word,
+  or one with several meanings (`four`, `plomb`, `rate`, `solution`), is not translated:
+  a gap is better than a wrong answer.
+- Quotes, a `prefix*` and `near:` turn it off for the whole query: they ask for the
+  words as typed. An exclusion and a filter apply to both languages, but `-word` is not
+  translated.
+- The tolerance for typing mistakes applies to what you typed, not to its translation.
+- The command prints `also searched: glass transition`, and tags those pages
+  `[translated: glass transition]`. `--no-bilingual` turns it off.
 
 A filter that does not exist is refused with its name, rather than searched as
 a word. `type:pdf` or `in:Livres` would otherwise return nothing, with no
