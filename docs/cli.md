@@ -1674,7 +1674,7 @@ command, detail}` objects, with the states `configured`, `not_configured`,
 | `FOUINE_OCR_TIMEOUT`, `FOUINE_SPEECH_TIMEOUT` | seconds granted to one scanned page, to one piece of a recording |
 | `FOUINE_READ_TIMEOUT`, `FOUINE_PDF_TIMEOUT`, `FOUINE_RENDER_TIMEOUT` | guard on reading one document, one PDF, on drawing one page, in seconds (default: two minutes plus two seconds per MiB, thirty minutes at most) |
 | `FOUINE_PDFIUM` | path of `libpdfium.so`, when it is not beside the program |
-| `FOUINE_FFMPEG`, `FOUINE_FFPROBE`, `FOUINE_BSDTAR`, `FOUINE_DDJVU` | path of a tool installed outside `/usr/bin`, `/usr/local/bin` and `/bin` |
+| `FOUINE_FFMPEG`, `FOUINE_FFPROBE`, `FOUINE_BSDTAR`, `FOUINE_DDJVU` | path of the tool to use instead of the one in `/usr/bin`, `/usr/local/bin` or `/bin` |
 | `FOUINE_MODELS` | folder of the recognition models (otherwise `models`, next to the index) |
 | `FOUINE_ENGINES` | folder of `fouine-ocr` and `fouine-speech` |
 | `FOUINE_GPU=0` | do not use the graphics card |
