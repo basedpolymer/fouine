@@ -152,6 +152,12 @@ pub fn install(only: Option<Client>, places: &Places, binary: &str, folders: &[S
 
 fn preview(entry: &Value) -> String { serde_json::to_string_pretty(&json!({"mcpServers": {"fouine": entry}})).expect("du JSON") }
 
+/// Un fichier vide est une configuration vide : Antigravity crée le sien à zéro octet.
+fn json_object(bytes: &[u8]) -> Option<Map<String, Value>> {
+    if bytes.trim_ascii().is_empty() { return Some(Map::new()) }
+    match serde_json::from_slice(bytes) { Ok(Value::Object(m)) => Some(m), _ => None }
+}
+
 fn json_client(c: Client, dir: &Path, name: &str, binary: &str, folders: &[String], links: bool, dry_run: bool) -> Report {
     let file = dir.join(name);
     if !dir.is_dir() { return Report::new(c, Outcome::Skipped, Some(&file), format!("{} is not installed", c.product())) }
@@ -159,7 +165,7 @@ fn json_client(c: Client, dir: &Path, name: &str, binary: &str, folders: &[Strin
     let mut root = Map::new();
     if file.exists() {
         let Ok(bytes) = fs::read(&file) else { return fail(format!("cannot read {}", file.display())) };
-        match serde_json::from_slice(&bytes) { Ok(Value::Object(m)) => root = m, _ => return fail(format!("invalid JSON in {}", file.display())) }
+        match json_object(&bytes) { Some(m) => root = m, None => return fail(format!("invalid JSON in {}", file.display())) }
     }
     let mut servers = match root.remove("mcpServers") { Some(Value::Object(m)) => m, _ => Map::new() };
     let mut entry = match servers.remove("fouine") { Some(Value::Object(m)) => m, _ => Map::new() };
@@ -438,7 +444,7 @@ fn inspect_json(c: Client, dir: &Path, name: &str) -> Presence {
     let file = dir.join(name);
     if !dir.is_dir() { return Presence::new(c.name(), State::NotInstalled) }
     if !file.exists() { return Presence::new(c.name(), State::NotConfigured) }
-    let Some(root) = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object) else {
+    let Some(root) = fs::read(&file).ok().and_then(|b| json_object(&b)).map(Value::Object) else {
         return Presence { detail: Some(format!("invalid JSON in {}", file.display())), ..Presence::new(c.name(), State::Unreadable) };
     };
     let Some(entry) = root["mcpServers"]["fouine"].as_object() else { return Presence::new(c.name(), State::NotConfigured) };

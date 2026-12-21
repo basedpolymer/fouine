@@ -58,6 +58,16 @@ fn le_json_d_un_client_garde_le_reste() {
 }
 
 #[test]
+fn un_fichier_vide_est_une_configuration_vide() {
+    let h = Home::new();
+    h.put(".gemini/config/mcp_config.json", "");
+    let seen = || inspect(&h.places()).iter().find(|p| p.client == "antigravity").unwrap().describe();
+    assert!(seen().starts_with("not configured"), "{}", seen());
+    assert_eq!(install(Some(Client::Antigravity), &h.places(), "/bin/fouine", &[], false)[0].outcome, Outcome::Installed);
+    assert_eq!(seen(), "configured (/bin/fouine mcp --stdio)");
+}
+
+#[test]
 fn json_invalide_dossier_absent_et_essai_a_blanc() {
     let h = Home::new();
     h.put(".cursor/mcp.json", "{ pas du json");
