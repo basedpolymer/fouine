@@ -1,10 +1,22 @@
 //! Racines, volumes et règles d'exclusion.
 use super::docs::{DOC_COLUMNS, doc_row, purge};
 use super::{Store, now};
+use crate::settings::PINNED_ROOTS;
 use crate::{DocRow, FouineError, Result, RootRecord, VolumeRecord, relpath, volumes};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+/// SQLite redonne l'identifiant libéré au prochain dossier ajouté : il hériterait de la priorité
+/// de lecture de celui qu'on retire.
+fn unpin(c: &Connection, id: i64) -> Result<()> {
+    let key = PINNED_ROOTS.key;
+    let Some(old) = c.query_row("SELECT value FROM settings WHERE key = ?", [key], |r| r.get::<_, String>(0)).optional()? else { return Ok(()) };
+    let kept: Vec<&str> = old.split(',').map(str::trim).filter(|p| !p.is_empty() && p.parse() != Ok(id)).collect();
+    if kept.is_empty() { c.execute("DELETE FROM settings WHERE key = ?", [key])?; }
+    else { c.execute("UPDATE settings SET value = ? WHERE key = ?", (kept.join(","), key))?; }
+    Ok(())
+}
 
 impl Store {
     /// Refuse un dossier illisible AVANT de l'inscrire ; un dossier vide est accepté.
@@ -66,7 +78,7 @@ impl Store {
                 }
             }
             c.execute("DELETE FROM roots WHERE id = ?", [id])?;
-            Ok(())
+            unpin(c, id)
         })
     }
 

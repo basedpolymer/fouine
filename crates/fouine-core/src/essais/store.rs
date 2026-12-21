@@ -493,3 +493,18 @@ fn store_releases_the_write_lock_and_takes_it_back_lazily() {
     drop(rival.write_lock(LockRole::Cli).unwrap());
     assert_eq!(one(&store, "SELECT count(*) FROM docs"), 2);
 }
+
+/// SQLite redonne l'identifiant libéré : le dossier suivant héritait de « lu en premier ».
+#[test]
+fn a_removed_root_leaves_no_priority_behind() {
+    let (db, d) = (db(), tempfile::tempdir().unwrap());
+    let add = |n: &str| { let p = d.path().join(n); std::fs::create_dir_all(&p).unwrap(); db.add_root(&p, None).unwrap() };
+    let (a, b) = (add("a"), add("b"));
+    let pinned = || db.settings_rows().unwrap().get("roots.pinned").cloned();
+    db.write_setting("roots.pinned", &format!("{a},{b}")).unwrap();
+    db.remove_root(b).unwrap();
+    assert_eq!(pinned(), Some(a.to_string()));
+    assert_eq!(add("c"), b, "l'identifiant est bien redonné");
+    db.remove_root(a).unwrap();
+    assert_eq!(pinned(), None);
+}
