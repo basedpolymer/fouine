@@ -34,7 +34,7 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    fn fichier() -> PathBuf { fouine_core::paths::database().with_extension("app.json") }
+    fn fichier() -> PathBuf { crate::memoire::a_cote("app.json") }
     pub fn lues() -> Self { Self::de(&std::fs::read(Self::fichier()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)) }
     fn de(v: &Value) -> Self {
         let d = Self::default();

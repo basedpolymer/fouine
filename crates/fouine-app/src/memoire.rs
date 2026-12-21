@@ -29,8 +29,15 @@ pub struct Memoire {
     pub fautes: Option<String>,
 }
 
+/// Un fichier de l'application, à côté de l'index. Sous essai, un dossier qui n'existe pas : les essais
+/// liraient la dernière recherche de la machine, et y écriraient les leurs.
+pub fn a_cote(extension: &str) -> PathBuf {
+    let base = if cfg!(test) { PathBuf::from("/nonexistent/fouine.db") } else { fouine_core::paths::database() };
+    base.with_extension(extension)
+}
+
 impl Memoire {
-    fn fichier() -> PathBuf { fouine_core::paths::database().with_extension("recherche.json") }
+    fn fichier() -> PathBuf { a_cote("recherche.json") }
     pub fn lue() -> Self { std::fs::read(Self::fichier()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
     pub fn garde(&self) -> std::io::Result<()> {
         let f = Self::fichier();
