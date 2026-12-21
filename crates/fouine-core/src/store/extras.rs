@@ -2,7 +2,7 @@
 //! chapitres, numéros imprimés.
 use super::Store;
 use super::listing::ints;
-use crate::{Chapter, DocMeta, Result};
+use crate::{Chapter, DocMeta, DocState, OcrState, Result};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::HashMap;
 
@@ -29,6 +29,21 @@ pub struct DocInfo {
     pub fingerprint: Option<String>,
 }
 
+/// Ce que la recherche d'un sommaire a donné, par document, dans `meta` : la version de la méthode,
+/// l'état de la reconnaissance ce jour-là, le nombre de chapitres. Présente et non nulle, la table des
+/// matières est reconstituée ; celle du fichier n'a pas de marque.
+const CONTENTS: &str = "contents.";
+
+/// Un livre dont la table des matières est à chercher dans son texte.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Untitled { pub id: i64, pub pages: u32, /// À rendre avec le résultat.
+    pub mark: String }
+
+fn drop_mark(c: &Connection, id: i64) -> Result<()> {
+    c.prepare_cached("DELETE FROM meta WHERE k = ?")?.execute([format!("{CONTENTS}{id}")])?;
+    Ok(())
+}
+
 pub(super) fn replace(c: &Connection, id: i64, m: &DocMeta) -> Result<()> {
     forget(c, id)?;
     let i = [&m.title, &m.author, &m.doi, &m.isbn, &m.fingerprint];
@@ -36,12 +51,17 @@ pub(super) fn replace(c: &Connection, id: i64, m: &DocMeta) -> Result<()> {
         c.prepare_cached("INSERT INTO doc_info(doc_id, title, author, doi, isbn, fingerprint) VALUES (?,?,?,?,?,?)")?
             .execute((id, i[0], i[1], i[2], i[3], i[4]))?;
     }
-    for (seq, ch) in m.chapters.iter().enumerate() {
-        c.prepare_cached("INSERT INTO chapters(doc_id, seq, page, level, title) VALUES (?,?,?,?,?)")?
-            .execute((id, seq as i64, ch.page, ch.level, &ch.title))?;
-    }
+    insert_chapters(c, id, &m.chapters)?;
     for (page, label) in &m.page_labels {
         c.prepare_cached("INSERT OR REPLACE INTO page_labels(doc_id, page, label) VALUES (?,?,?)")?.execute((id, page, label))?;
+    }
+    Ok(())
+}
+
+fn insert_chapters(c: &Connection, id: i64, chapters: &[Chapter]) -> Result<()> {
+    for (seq, ch) in chapters.iter().enumerate() {
+        c.prepare_cached("INSERT INTO chapters(doc_id, seq, page, level, title) VALUES (?,?,?,?,?)")?
+            .execute((id, seq as i64, ch.page, ch.level, &ch.title))?;
     }
     Ok(())
 }
@@ -50,10 +70,63 @@ pub(super) fn forget(c: &Connection, id: i64) -> Result<()> {
     for sql in ["DELETE FROM doc_info WHERE doc_id = ?", "DELETE FROM chapters WHERE doc_id = ?", "DELETE FROM page_labels WHERE doc_id = ?"] {
         c.prepare_cached(sql)?.execute([id])?;
     }
-    Ok(())
+    drop_mark(c, id)
 }
 
 impl Store {
+    /// Les documents paginés d'au moins `least` pages, sans table des matières à eux, que la version
+    /// `version` de la recherche n'a pas encore vus. Un scan est revu quand sa reconnaissance finit.
+    pub fn without_contents(&self, version: u32, least: u32) -> Result<Vec<Untitled>> {
+        self.read(|c| {
+            let mut st = c.prepare("SELECT d.id, d.n_pages, d.ocr_state, m.v FROM docs d LEFT JOIN meta m ON m.k = ?1 || d.id
+                WHERE d.state = ?2 AND d.n_pages >= ?3 AND d.ext IN ('pdf', 'djvu', 'djv')
+                  AND (m.v NOT LIKE '%:0' OR NOT EXISTS (SELECT 1 FROM chapters WHERE doc_id = d.id))
+                ORDER BY d.id")?;
+            let rows = st.query_map((CONTENTS, DocState::Extracted.code(), least), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?)))?;
+            let mut out = vec![];
+            for r in rows {
+                let (id, pages, ocr, before): (i64, u32, i64, Option<String>) = r?;
+                let waiting = ocr == OcrState::Queued.code() || ocr == OcrState::Partial.code();
+                let mark = format!("{version}:{}", if waiting { "waiting" } else { "read" });
+                if before.is_none_or(|b| b.rsplit_once(':').is_none_or(|(m, _)| m != mark)) { out.push(Untitled { id, pages, mark }); }
+            }
+            Ok(out)
+        })
+    }
+
+    /// Range un lot de tables reconstituées (vides : cherchées pour rien) en une transaction. Celle que
+    /// le fichier donne, relu entre-temps, n'est jamais remplacée.
+    pub fn file_contents(&self, found: &[(Untitled, Vec<Chapter>)]) -> Result<()> {
+        if found.is_empty() { return Ok(()) }
+        self.write(|c| {
+            for (doc, chapters) in found {
+                let own: bool = c.prepare_cached("SELECT EXISTS (SELECT 1 FROM chapters WHERE doc_id = ?1)
+                        AND NOT EXISTS (SELECT 1 FROM meta WHERE k = ?2 AND v NOT LIKE '%:0') OR NOT EXISTS (SELECT 1 FROM docs WHERE id = ?1)")?
+                    .query_row((doc.id, format!("{CONTENTS}{}", doc.id)), |r| r.get(0))?;
+                if own { continue }
+                c.prepare_cached("DELETE FROM chapters WHERE doc_id = ?")?.execute([doc.id])?;
+                insert_chapters(c, doc.id, chapters)?;
+                c.prepare_cached("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)")?
+                    .execute((format!("{CONTENTS}{}", doc.id), format!("{}:{}", doc.mark, chapters.len())))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// La table des matières de ce document vient-elle de son texte, et non du fichier ?
+    pub fn contents_rebuilt(&self, id: i64) -> Result<bool> {
+        self.read(|c| Ok(c.prepare_cached("SELECT EXISTS (SELECT 1 FROM meta WHERE k = ? AND v NOT LIKE '%:0')")?
+            .query_row([format!("{CONTENTS}{id}")], |r| r.get(0))?))
+    }
+
+    /// Tous les numéros imprimés d'un document : page, numéro.
+    pub fn all_page_labels(&self, id: i64) -> Result<Vec<(u32, String)>> {
+        self.read(|c| {
+            let mut st = c.prepare_cached("SELECT page, label FROM page_labels WHERE doc_id = ? ORDER BY page")?;
+            Ok(st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+        })
+    }
+
     pub fn doc_info(&self, id: i64) -> Result<DocInfo> {
         self.read(|c| {
             Ok(c.prepare_cached("SELECT title, author, doi, isbn, fingerprint FROM doc_info WHERE doc_id = ?")?.query_row([id], |r| {

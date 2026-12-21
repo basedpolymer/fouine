@@ -16,7 +16,7 @@ pub(crate) mod testing;
 
 pub use agent::{AgentPhase, AgentStatus};
 pub use docs::Filing;
-pub use extras::{DocInfo, chapter_path};
+pub use extras::{DocInfo, Untitled, chapter_path};
 pub use language::LanguageReport;
 pub use listing::{DocumentChange, DocumentFilter, DocumentListing, DocumentOrder, Stats};
 pub use lock::{LockHolder, LockRole, LockStatus, WriteGuard, busy, inspect as inspect_lock, is_busy};
