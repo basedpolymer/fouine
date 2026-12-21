@@ -14,20 +14,19 @@ pub const OPTIONAL: [(&str, &str); 4] = [
     ("ddjvu", "DjVu pages without a text layer (djvulibre)"),
 ];
 
-/// `FOUINE_<OUTIL>` : chemin complet, pour une installation hors des dossiers du système.
+/// `FOUINE_<OUTIL>` : chemin complet, pour en choisir un autre que celui du système.
 pub fn override_variable(name: &str) -> String { format!("FOUINE_{}", name.to_uppercase()) }
 
-/// Les dossiers du système d'abord : une variable ne détourne jamais un outil bien installé.
 pub fn find(name: &str) -> Option<PathBuf> {
     let dirs: Vec<&Path> = SEARCH_PATHS.iter().map(Path::new).collect();
     find_in(name, &dirs, std::env::var_os(override_variable(name)).as_deref())
 }
 
-/// `find`, les dossiers et la valeur de la variable donnés : dans l'ordre, la variable en dernier,
-/// et seulement un fichier exécutable.
+/// `find`, les dossiers et la valeur de la variable donnés. Posée, la variable compte seule : qui la
+/// pose veut cet outil-là, ou aucun. Seulement un fichier exécutable.
 pub fn find_in(name: &str, dirs: &[&Path], forced: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-    let forced = forced.filter(|v| !v.is_empty()).map(PathBuf::from);
-    dirs.iter().map(|d| d.join(name)).chain(forced).find(|p| runnable(p))
+    if let Some(p) = forced.filter(|v| !v.is_empty()) { return Some(PathBuf::from(p)).filter(|p| runnable(p)) }
+    dirs.iter().map(|d| d.join(name)).find(|p| runnable(p))
 }
 
 pub fn is_installed(name: &str) -> bool { find(name).is_some() }

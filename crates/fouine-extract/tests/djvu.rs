@@ -36,9 +36,8 @@ fn djvu(pages: &[&str]) -> Vec<u8> {
 
 fn with_ddjvu<T>(program: Option<&Path>, body: impl FnOnce() -> T) -> T {
     let _lock = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    if fouine_core::tool::SEARCH_PATHS.iter().any(|d| Path::new(d).join("ddjvu").exists()) { panic!("ddjvu est installé : ces essais demandent de le remplacer") }
     // SAFETY : les seuls essais qui lisent cette variable prennent le même verrou.
-    match program { Some(p) => unsafe { std::env::set_var("FOUINE_DDJVU", p) }, None => unsafe { std::env::remove_var("FOUINE_DDJVU") } }
+    unsafe { std::env::set_var("FOUINE_DDJVU", program.unwrap_or(Path::new("/aucun/ddjvu"))) };
     let out = body();
     unsafe { std::env::remove_var("FOUINE_DDJVU") };
     out

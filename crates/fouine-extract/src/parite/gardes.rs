@@ -263,8 +263,9 @@ fn un_outil_se_cherche_dans_l_ordre_et_jamais_dans_le_path() {
     assert_eq!(find_in("djvused", &dirs, None), Some(in_ports.clone()));
     let in_brew = executable(&brew);
     assert_eq!(find_in("djvused", &dirs, None), Some(in_brew.clone()));
-    // La variable ne détourne pas un outil bien installé ; seule, elle compte.
-    assert_eq!(find_in("djvused", &dirs, Some(in_elsewhere.as_os_str())), Some(in_brew));
+    // La variable posée compte seule, même quand le système a l'outil.
+    assert_eq!(find_in("djvused", &dirs, Some(in_elsewhere.as_os_str())), Some(in_elsewhere.clone()));
+    assert_eq!(find_in("djvused", &dirs, Some(d.path().join("absent").as_os_str())), None);
     assert_eq!(find_in("djvused", &[], Some(in_elsewhere.as_os_str())), Some(in_elsewhere));
     assert_eq!(find_in("djvused", &[], None), None);
     let ordinary = write(d.path(), "pas-un-outil", b"texte");

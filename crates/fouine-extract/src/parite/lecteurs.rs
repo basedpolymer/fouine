@@ -134,7 +134,9 @@ fn djvu_numeros_de_page_malgre_les_pages_denses_et_les_trous() {
     assert_eq!(r.pages.iter().map(|p| p.page).collect::<Vec<_>>(), [1, 2, 4, 5]);
     assert!(r.pages[0].text.contains("PAGEUNE") && r.pages[1].text.chars().count() > 4_000);
     assert!(r.pages[2].text.contains("PAGEQUATRE") && r.pages[3].text.contains("PAGECINQ"));
-    assert!(r.ocr_candidates.is_empty() && !r.pages.iter().any(|p| p.text.contains('\0')));
+    // La page sans texte part aux scans si `ddjvu` sait la dessiner.
+    assert_eq!(r.ocr_candidates, if crate::tool::find("ddjvu").is_some() { vec![3] } else { vec![] });
+    assert!(!r.pages.iter().any(|p| p.text.contains('\0')));
 }
 
 #[test]
