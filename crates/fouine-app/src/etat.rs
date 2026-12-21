@@ -36,7 +36,10 @@ impl Etat {
     /// Dit avec le signe de la page emportée.
     pub fn emporter(&mut self, t: String, tx: &mut Tx) { self.dire(t, tx); self.emporte = true; }
     /// Vrai si quelque chose a changé à l'écran.
-    pub fn horloge(&mut self, t: f64) -> bool { if self.dit.as_ref().is_some_and(|d| t >= d.1) { self.dit = None; true } else { false } }
+    pub fn horloge(&mut self, t: f64) -> bool {
+        self.ecrit_pages(t);
+        if self.dit.as_ref().is_some_and(|d| t >= d.1) { self.dit = None; true } else { false }
+    }
 
     pub fn touche(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         if let Some(pris) = self.touche_reglages(e, tx) { return pris }

@@ -230,7 +230,7 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     }
     if d.n > 1 { f = f.child(mot(d.lieu(n), theme::PETIT, t.doux).self_center().pt(16.)); }
     let ligne = IntersectionSpec::new().root("defile").root_margin([-s.lect.zone[1] * 0.3, 0., -s.lect.zone[1] * 0.69, 0.]);
-    row().w_full().pb(ECART).justify_center().child(f.on_intersection(ligne, move |s: &mut Etat, e, tx| if e.is_intersecting { let t = tx.clock(); s.lit(n, t) }))
+    row().w_full().pb(ECART).justify_center().child(f.on_intersection(ligne, move |s: &mut Etat, e, tx| if e.is_intersecting { s.lit(n, tx) }))
 }
 
 /// Un bloc Markdown, dans les caractères du livre ; le code en chasse fixe. `pose` donne à chaque
@@ -373,6 +373,8 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
         // Par-dessus le repère : on voit que la page courante est touchée.
         .children(traits)
         .on_drag(move |s: &mut Etat, g, tx| {
+            // Un seul retour par geste, quel que soit le chemin de la souris.
+            if g.phase == rune::Phase::Down { s.quitte(true); }
             let Some(d) = &s.lect.doc else { return };
             let p = (1. + (g.y / g.h.max(1.)).clamp(0., 0.9999) * d.n as f32) as u32;
             // Près d'un trait, on va au trait.
@@ -393,7 +395,7 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
             let (p, fort) = (c.page, ici == Some(c.page));
             Some(row().key(format!("ch{p}")).role("button").focusable(true).absolute(0., v - 2.).w(NOMS).justify_end().cursor(Cursor::Pointer).fill(t.bureau)
                 .child(mot(c.title.clone(), if fort { theme::PETIT_FORT } else { theme::PETIT }, if fort { t.encre } else { t.doux }).truncate().help_when_truncated(c.title.clone()))
-                .on_press(move |s: &mut Etat, tx: &mut Tx| s.va_en_haut(p, tx)))
+                .on_press(move |s: &mut Etat, tx: &mut Tx| { s.quitte(true); s.va_en_haut(p, tx) }))
         }).collect();
         r = r.child(el().w(NOMS).h(h).children(noms));
     }

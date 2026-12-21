@@ -46,7 +46,7 @@ fn tranche(generation: u64) -> Tranche {
 
 /// Un texte de douze pages sans fichier (le disque est débranché), au titre et au plan sans fin.
 fn document() -> Doc {
-    Doc { id: 1, titre: LONG.into(), ext: "md".into(), chemin: None, n: 12, touches: vec![3, 7], formes: Default::default(), etiquettes: HashMap::new(),
+    Doc { id: 1, cle: "V:a.md".into(), sans_page: false, titre: LONG.into(), ext: "md".into(), chemin: None, n: 12, touches: vec![3, 7], formes: Default::default(), etiquettes: HashMap::new(),
           chapitres: (1..=3).map(|i| Chapter { title: format!("{i}. {LONG}"), level: 1, page: i * 3 }).collect(),
           reference: Default::default(), duree: false, premiere: 1, pourquoi: Some((3, LONG.into())), illisible: None, dossier: LONG.into(), date: Some(1.6e9),
           anki: None, densite: HashMap::new(),
@@ -318,4 +318,102 @@ fn retirer_un_dossier_dit_les_pages_reconnues() {
     let dit = |cle: &str| rt.elements().into_iter().find(|x| x.key.as_deref() == Some(cle)).and_then(|x| x.text.map(|t| t.to_string()));
     assert!(dit("cout").is_some_and(|t| t.starts_with("That includes") && t.contains("770")), "{:?}", dit("cout"));
     assert!(debordements(&rt, PETITE).is_empty(), "{:#?}", debordements(&rt, PETITE));
+}
+
+/// La rangée des dossiers : rien pour un seul ; les comptes d'avant restent jusqu'aux nouveaux ; un clic choisit, le
+/// même clic retire, un autre remplace. Trente noms sans fin tiennent dans la petite fenêtre.
+#[test]
+fn les_dossiers_se_choisissent_d_un_clic() {
+    use crate::resultats::{Comptes, Genre};
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), PETITE);
+    let a = |rt: &Runtime<Etat>, cle: &str| rt.elements().into_iter().any(|x| x.key.as_deref() == Some(cle));
+    let pose = |rt: &mut Runtime<Etat>, v: Vec<(String, Option<i64>)>, t: f64| {
+        rt.update(move |s, tx| { let g = s.rech.generation; s.rech.filtres.clear(); s.recoit(Nouvelle::Tranche(Tranche { dossiers: v, ..tranche(g) }), tx) });
+        for i in 0..4 { rt.frame(t + f64::from(i) / 60.); }
+    };
+    pose(&mut rt, vec![("Livres".into(), None)], 1.);
+    assert!(!a(&rt, "dossiers"));
+    let deux = || vec![("Livres".to_owned(), None), ("Cours".to_owned(), None)];
+    pose(&mut rt, deux(), 2.);
+    rt.update(|s, tx| { let g = s.rech.generation; s.recoit(Nouvelle::Comptes(Comptes { generation: g, dossiers: vec![("Livres".into(), Some(285)), ("Cours".into(), Some(40))], ..Default::default() }), tx) });
+    pose(&mut rt, deux(), 3.);
+    let textes = |rt: &Runtime<Etat>| rt.elements().into_iter().filter(|x| x.path.contains("/dossiers/")).filter_map(|x| x.text).collect::<Vec<_>>();
+    assert_eq!(textes(&rt), [t!("All"), "325", "Livres", "285", "Cours", "40"]);
+    let choisis = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    for (n, cle) in ["d-Cours", "d-Livres", "d-Livres"].into_iter().enumerate() {
+        let r = rect(&rt, cle);
+        rt.pointer_down(r[0] + 5., r[1] + 5.);
+        rt.pointer_up(r[0] + 5., r[1] + 5.);
+        for i in 0..3 { rt.frame(4. + n as f64 + f64::from(i) / 60.); }
+        let c = choisis.clone();
+        rt.update(move |s, _| c.borrow_mut().push(s.rech.filtres.clone()));
+    }
+    assert_eq!(*choisis.borrow(), [vec![(Genre::Dossier, "Cours".to_owned())], vec![(Genre::Dossier, "Livres".to_owned())], vec![]]);
+    pose(&mut rt, (0..30).map(|i| (format!("{i} {LONG}"), Some(i))).collect(), 8.);
+    assert!(a(&rt, "d-autres"));
+    assert!(debordements(&rt, PETITE).is_empty(), "{:#?}", debordements(&rt, PETITE));
+}
+
+/// Alt ← revient au lieu qu'on lisait, Alt → y retourne ; ce que les flèches n'ont fait que montrer ne compte pas.
+#[test]
+fn alt_fleche_revient_ou_l_on_lisait() {
+    use rune::{Key, KeyEvent, Mods};
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    rt.update(|s, tx| {
+        let alt = |k: Key| KeyEvent { key: k, mods: Mods { alt: true, ..Default::default() } };
+        // La page 3 du document 1 s'est ouverte seule : la quitter ne laisse pas de trace.
+        s.quitte(true);
+        s.va_en_haut(6, tx);
+        assert!(s.lect.retour.is_empty());
+        // Tourner les pages, c'est lire, sans être un saut.
+        s.touche(&KeyEvent { key: Key::PageDown, mods: Mods::default() }, tx);
+        s.touche(&KeyEvent { key: Key::PageUp, mods: Mods::default() }, tx);
+        assert!(s.lect.retour.is_empty());
+        // Un chapitre, puis un autre document choisi.
+        s.quitte(true);
+        s.va_en_haut(9, tx);
+        s.choisit(2, Some(4));
+        s.pose_doc(Doc { id: 2, ..document() }, 4, tx);
+        // Une page seulement montrée.
+        s.montre(3);
+        s.pose_doc(Doc { id: 3, ..document() }, 3, tx);
+        assert_eq!(s.lect.retour, [(1, 6), (1, 9), (2, 4)]);
+        let revenu = |s: &mut Etat, k: Key, tx: &mut rune::Tx| {
+            assert!(s.touche(&alt(k), tx));
+            let id = s.choisi().unwrap();
+            // Le fil du document répond avec la page demandée.
+            if s.lect.doc.as_ref().unwrap().id != id { let p = if id == 2 { 4 } else { 9 }; s.pose_doc(Doc { id, ..document() }, p, tx); }
+            (s.lect.doc.as_ref().unwrap().id, s.lect.page)
+        };
+        assert_eq!(revenu(s, Key::Left, tx), (2, 4));
+        assert_eq!(revenu(s, Key::Left, tx), (1, 9));
+        assert_eq!(revenu(s, Key::Left, tx), (1, 6));
+        assert_eq!(revenu(s, Key::Left, tx), (1, 6), "au bout, rien ne bouge");
+        assert_eq!(revenu(s, Key::Right, tx), (1, 9));
+        // Un saut neuf efface ce qui était devant.
+        s.quitte(true);
+        s.va_en_haut(2, tx);
+        assert!(s.lect.avance.is_empty());
+    });
+}
+
+/// Rouvert sans page demandée ni trouvée, un document reprend où on l'avait laissé ; la page trouvée, elle, prime.
+#[test]
+fn un_document_reprend_a_sa_derniere_page() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    rt.update(|s, tx| {
+        s.quitte(true);
+        s.va_en_haut(8, tx);
+        let autre = || Doc { id: 2, cle: "V:b.md".into(), sans_page: true, ..document() };
+        s.pose_doc(autre(), 1, tx);
+        assert_eq!(s.lect.page, 1);
+        s.pose_doc(Doc { sans_page: true, ..document() }, 1, tx);
+        assert_eq!(s.lect.page, 8);
+        s.pose_doc(autre(), 1, tx);
+        s.pose_doc(document(), 3, tx);
+        assert_eq!(s.lect.page, 3);
+    });
 }

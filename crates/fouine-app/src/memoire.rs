@@ -29,6 +29,32 @@ pub struct Memoire {
     pub fautes: Option<String>,
 }
 
+/// La dernière page lue de chaque document, le plus récent en tête (`fouine.pages.json`). Par son
+/// chemin : une réindexation renumérote les documents.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Pages(Vec<(String, u32)>);
+/// Au-delà, les documents les moins récemment lus s'oublient.
+pub const LUS: usize = 500;
+
+impl Pages {
+    fn fichier() -> PathBuf { a_cote("pages.json") }
+    pub fn lues() -> Self { std::fs::read(Self::fichier()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+    /// Ne pas pouvoir retenir n'empêche pas de lire.
+    pub fn garde(&self) {
+        let f = Self::fichier();
+        if f.parent().is_some_and(|p| p.exists()) { let _ = std::fs::write(f, serde_json::to_vec(self).unwrap_or_default()); }
+    }
+    pub fn de(&self, cle: &str) -> Option<u32> { self.0.iter().find(|x| x.0 == cle).map(|x| x.1) }
+    /// Vrai si quelque chose est à écrire. La première page ne se retient pas : c'est là qu'on ouvre.
+    pub fn note(&mut self, cle: &str, page: u32) -> bool {
+        if self.de(cle).unwrap_or(1) == page { return false }
+        self.0.retain(|x| x.0 != cle);
+        if page > 1 { self.0.insert(0, (cle.to_owned(), page)); }
+        self.0.truncate(LUS);
+        true
+    }
+}
+
 /// Un fichier de l'application, à côté de l'index. Sous essai, un dossier qui n'existe pas : les essais
 /// liraient la dernière recherche de la machine, et y écriraient les leurs.
 pub fn a_cote(extension: &str) -> PathBuf {
@@ -108,6 +134,19 @@ mod tests {
         m.deplace(9, 0);
         m.oublie("these");
         assert_eq!(noms(&m), ["Factures, mieux dit", "C"]);
+    }
+
+    #[test]
+    fn la_derniere_page_de_chaque_document_est_bornee() {
+        let mut p = Pages::default();
+        assert!(!p.note("a", 1), "la première page est déjà celle qu'on ouvre");
+        assert!(p.note("a", 12) && !p.note("a", 12) && p.note("a", 13));
+        assert_eq!(p.de("a"), Some(13));
+        for i in 0..LUS { p.note(&format!("d{i}"), 2); }
+        assert_eq!((p.0.len(), p.de("a"), p.de("d0")), (LUS, None, Some(2)));
+        assert!(p.note("d0", 1));
+        assert_eq!(p.de("d0"), None);
+        assert_eq!(serde_json::from_slice::<Pages>(&serde_json::to_vec(&p).unwrap()).unwrap(), p);
     }
 
     #[test]

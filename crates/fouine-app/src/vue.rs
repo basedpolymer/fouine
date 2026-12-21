@@ -5,7 +5,7 @@ use crate::{liste, page, reglages};
 use crate::planche::Signe;
 use crate::theme::{self, Theme};
 use rune::tok::TextStyle;
-use rune::{Color, Cursor, Cx, El, ScrollSpec, TextHighlight, Transition, Tx, col, el, row, text};
+use rune::{Color, PointerButton, Cursor, Cx, El, ScrollSpec, TextHighlight, Transition, Tx, col, el, row, text};
 use rune_kit_core::{ScrollBar, ScrollBarStyle};
 use std::ops::Range;
 
@@ -41,6 +41,12 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
         .child(liste::haut(s, &t))
         .child(row().key("corps").w_full().grow(1.).min_h(0.).child(liste::gauche(s, &t, large)).child(page::droite(s, &t, l)))
         .child(bas(s, &t, l))
+        // Les boutons de côté de la souris, comme Alt ← et Alt →.
+        .on_button(|s: &mut Etat, b, tx: &mut Tx| match b {
+            PointerButton::Back => { s.revient(false, tx); true }
+            PointerButton::Forward => { s.revient(true, tx); true }
+            _ => false,
+        })
         .on_drop_files(|s: &mut Etat, p: &[std::path::PathBuf], tx: &mut Tx| s.depose(p, tx));
     if let Some(p) = s.panneau {
         let voile = if p == Panneau::Reglages { Color::BLACK.alpha(0.35) } else { Color::BLACK.alpha(0.) };
@@ -83,7 +89,11 @@ fn bas(s: &Etat, t: &Theme, l: f32) -> El {
     r = r.child(index);
     if l >= if parle { 1250. } else { 820. } {
         r = r.child(touche("↑ ↓", t!("document"))).child(touche(t!("Return"), t!("next passage"))).child(touche("Ctrl D", t!("keep")))
-            .child(touche("Ctrl B", t!("notebook"))).child(touche(t!("Esc"), t!("clear")));
+            .child(touche("Ctrl B", t!("notebook")));
+        // Seulement quand il y a où revenir ; étroite, la ligne n'a pas la place des deux.
+        let revient = !s.lect.retour.is_empty();
+        if !revient || l >= 1050. { r = r.child(touche(t!("Esc"), t!("clear"))); }
+        if revient { r = r.child(touche("Alt ←", t!("back"))); }
     }
     let compte = if s.rech.reponse.requete.is_some() { format!("{}{}, {:.0} ms", if s.rech.reponse.environ { "≈ " } else { "" }, tn!(s.rech.reponse.pages, "{n} page", "{n} pages"), s.rech.reponse.ms) }
                  else if s.rech.reponse.vide && s.rech.reponse.docs > 0 { tn!(s.rech.reponse.docs, "{n} document", "{n} documents") } else { String::new() };

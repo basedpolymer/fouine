@@ -1899,3 +1899,21 @@ msgstr "Martes foina (Erxleben, 1777), sautant la ligne trouvée."
 
 msgid "searches every document on your disk"
 msgstr "cherche dans tous les documents du disque"
+
+# liste.rs : la rangée des dossiers sous le champ
+
+msgid "Folder searched"
+msgstr "Dossier cherché"
+
+msgid "All"
+msgstr "Tout"
+
+msgid "{n} other…"
+msgid_plural "{n} others…"
+msgstr[0] "{n} autre…"
+msgstr[1] "{n} autres…"
+
+# vue.rs : revenir où on lisait
+
+msgid "back"
+msgstr "revenir"

@@ -4,6 +4,7 @@ use crate::moteur::{Carnet, Contenu, Dehors, Doc, Mise};
 use crate::pdf::{Rendu, Texte, calque};
 use crate::occurrences::{Occurrence, ordre_de_lecture, pas};
 use crate::surligne::Formes;
+use crate::memoire::Pages;
 use fouine_core::{OcrLine, cite};
 use rune::{Pixels, PositionedText, Tx};
 use std::cell::Cell;
@@ -60,9 +61,24 @@ pub struct Lecture {
     pub sans_image: HashSet<i64>,
     /// L'occurrence où mène Ctrl G : sa page, et son rang dans l'ordre de lecture.
     pub occurrence: Option<(u32, usize)>,
+    /// D'où l'on vient (Alt ←) et d'où l'on est revenu (Alt →).
+    pub retour: Vec<Lieu>, pub avance: Vec<Lieu>,
+    /// Ce lieu a été choisi ou lu : une page que la frappe ou les flèches n'ont fait que montrer ne se retient pas.
+    lu: bool,
+    /// Le lieu où l'on revient, tant que son document n'est pas là.
+    cible: Option<Lieu>,
+    /// La dernière page lue de chaque document, et quand l'écrire.
+    pages: Pages, a_ecrire: Option<f64>,
     /// Les images des pages sorties de l'écran, à reprendre.
     reserve: Vec<Pixels>,
 }
+
+/// Un document et une page.
+pub type Lieu = (i64, u32);
+/// Au plus autant de lieux où revenir.
+const RETOURS: usize = 50;
+/// Une page lue s'écrit après ce répit : défiler un livre n'écrit pas à chaque page.
+const REPIT: f64 = 3.;
 
 /// Au plus autant d'images de côté : la page suivante de même taille reprend la place de l'une sur la
 /// carte graphique au lieu d'en demander une neuve.
@@ -83,7 +99,8 @@ impl Lecture {
 impl Default for Lecture {
     fn default() -> Self {
         Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], moment: None, page: 1, zoom: 1., haut: 0., zone: [800., 700.],
-               echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None, reserve: vec![] }
+               echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None, reserve: vec![],
+               retour: vec![], avance: vec![], lu: false, cible: None, pages: Pages::lues(), a_ecrire: None }
     }
 }
 
@@ -97,7 +114,49 @@ impl Etat {
         self.lect.occurrence = None;
     }
 
+    /// Où l'on est, ou va être.
+    fn lieu(&self) -> Option<Lieu> { self.lect.cible.or_else(|| self.lect.doc.as_ref().map(|d| (d.id, self.lect.page))) }
+    /// À appeler avant un saut (un résultat, un chapitre, la carte, un lien) : ce qu'on lisait se retrouve
+    /// d'Alt ←. `choisi` : le lieu où l'on va est voulu, pas seulement montré.
+    pub fn quitte(&mut self, choisi: bool) {
+        let lu = self.lect.lu || !self.lect.immobile;
+        if let Some(ici) = self.lieu().filter(|_| lu) {
+            let l = &mut self.lect;
+            l.avance.clear();
+            if l.retour.last() != Some(&ici) { l.retour.push(ici); }
+            if l.retour.len() > RETOURS { l.retour.remove(0); }
+        }
+        (self.lect.lu, self.lect.immobile, self.lect.cible) = (choisi, true, None);
+    }
+    /// Alt ← et Alt →.
+    pub fn revient(&mut self, avant: bool, tx: &mut Tx) {
+        let ici = self.lieu();
+        let l = &mut self.lect;
+        let (de, vers) = if avant { (&mut l.avance, &mut l.retour) } else { (&mut l.retour, &mut l.avance) };
+        // Un saut vers la page où l'on était déjà ne mène nulle part.
+        let Some(but) = std::iter::from_fn(|| de.pop()).find(|x| Some(*x) != ici) else { return };
+        if let Some(ici) = ici { vers.push(ici); }
+        (l.lu, l.immobile) = (true, true);
+        if l.doc.as_ref().is_some_and(|d| d.id == but.0) && l.cible.is_none() { self.va(but.1, tx) } else {
+            self.lect.cible = Some(but);
+            self.ouvre(but.0, Some(but.1));
+        }
+    }
+    /// Retient la page qu'on lit.
+    fn note_page(&mut self, tx: &mut Tx) {
+        let l = &mut self.lect;
+        let Some(d) = l.doc.as_ref().filter(|_| l.lu || !l.immobile) else { return };
+        if l.pages.note(&d.cle, l.page) && l.a_ecrire.is_none() {
+            l.a_ecrire = Some(tx.clock() + REPIT);
+            tx.wake_at(tx.clock() + REPIT + 0.05);
+        }
+    }
+    /// Écrit les pages lues, l'heure venue ou Fouine quittée.
+    pub fn ecrit_pages(&mut self, t: f64) { if self.lect.a_ecrire.is_some_and(|q| t >= q) { self.lect.a_ecrire = None; self.lect.pages.garde(); } }
+
     pub fn pose_doc(&mut self, d: Doc, page: u32, tx: &mut Tx) {
+        let page = if d.sans_page { self.lect.pages.de(&d.cle).unwrap_or(page) } else { page };
+        self.lect.cible = None;
         let meme = self.lect.doc.as_ref().is_some_and(|a| a.id == d.id && matches!(a.contenu, Contenu::Pdf { .. }) && matches!(d.contenu, Contenu::Attente));
         self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);
         self.lect.occurrence = None;
@@ -119,6 +178,7 @@ impl Etat {
     }
 
     pub fn ferme_doc(&mut self) {
+        self.quitte(false);
         self.rech.vise = None;
         if self.lect.doc.take().is_none() { return }
         self.lect.tour += 1;
@@ -208,7 +268,9 @@ impl Etat {
         self.lect.haut = haut;
         // Le défilement qu'un saut provoque n'est pas un geste.
         if !saut { (self.lect.attendu, self.lect.immobile) = (None, false); }
-        self.demande()
+        let change = self.demande();
+        if change { self.note_page(tx); }
+        change
     }
 
     pub fn redimensionne(&mut self, zone: [f32; 2], tx: &mut Tx) {
@@ -226,12 +288,18 @@ impl Etat {
     pub fn va(&mut self, page: u32, tx: &mut Tx) { self.saut(page, true, tx) }
     /// Le haut de la page, quoi qu'elle contienne : un chapitre, la page suivante.
     pub fn va_en_haut(&mut self, page: u32, tx: &mut Tx) { self.saut(page, false, tx) }
+    /// Page suivante, page précédente : on lit.
+    pub fn feuillette(&mut self, pas: i32, tx: &mut Tx) { self.lect.lu = true; self.va_en_haut(self.lect.page.saturating_add_signed(pas), tx) }
     fn saut(&mut self, page: u32, passage: bool, tx: &mut Tx) {
         self.lect.passage = passage;
         let Some(d) = &self.lect.doc else { return };
         self.lect.page = page.clamp(1, d.n.max(1));
         self.lect.vise = Some((self.lect.page, tx.clock()));
+        // Agrandir ou aller au passage suivant ne fait pas oublier qu'on lisait.
+        self.lect.lu |= !self.lect.immobile;
         self.lect.immobile = true;
+        self.note_page(tx);
+        let Some(d) = &self.lect.doc else { return };
         match &d.contenu {
             Contenu::Attente => {}
             Contenu::Pdf { .. } => {
@@ -271,10 +339,11 @@ impl Etat {
         texte[..m.start].split('\n').map(|l| (l.chars().count() as f32 / par_ligne).ceil().max(0.4) * ligne * self.lect.zoom).sum()
     }
     /// Une page de texte passe sous la ligne de lecture.
-    pub fn lit(&mut self, page: u32, quand: f64) {
+    pub fn lit(&mut self, page: u32, tx: &mut Tx) {
         // Le saut qu'on vient de demander fait foi tant que la mise en page se pose.
-        if self.lect.vise.is_some_and(|v| quand - v.1 < 0.25) { return }
+        if self.lect.vise.is_some_and(|v| tx.clock() - v.1 < 0.25) { return }
         self.lect.page = page;
+        self.note_page(tx);
     }
 
     /// Combien d'occurrences sur une page, et laquelle est la courante.
@@ -321,7 +390,9 @@ impl Etat {
         if t.is_empty() { return }
         let i = if pas > 0 { let i = t.partition_point(|p| *p <= self.lect.page); if i == t.len() { 0 } else { i } }
                 else { t.partition_point(|p| *p < self.lect.page).checked_sub(1).unwrap_or(t.len() - 1) };
-        self.va(t[i], tx);
+        let page = t[i];
+        self.lect.lu = true;
+        self.va(page, tx);
     }
 
     // Le carnet et les citations

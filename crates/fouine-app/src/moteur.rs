@@ -24,6 +24,10 @@ pub enum Mise { Code, /// Une ligne, un paragraphe.
 pub struct Doc {
     pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub n: u32,
     pub chapitres: Vec<Chapter>, pub touches: Vec<u32>, pub formes: Formes, pub etiquettes: HashMap<u32, String>,
+    /// Le volume et le chemin : ce qui reste le même quand l'index est refait.
+    pub cle: String,
+    /// Ouvert sans dire où : ni page demandée, ni page trouvée.
+    pub sans_page: bool,
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
     /// La première page transcrite : celle des balises, s'il y en a une, la précède.
     pub premiere: u32,
@@ -326,6 +330,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         Contenu::Texte { pages, mise: mise(&d.ext, duree) }
     };
     Ok((Doc {
+        cle: format!("{}:{}", d.vol_uuid, d.rel_path), sans_page: o.page.is_none() && touches.is_empty(),
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?.map(|p| (page, p)),
