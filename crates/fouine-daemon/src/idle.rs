@@ -33,8 +33,15 @@ pub(crate) struct Scans {
 
 impl Scans {
     pub fn work(&mut self, d: &Daemon, presence: &Presence) -> Rest {
+        let rest = self.read(d, presence);
+        // Plus rien à lire : la demande est servie, la prochaine page attendra comme les autres.
+        if rest == Rest::Idle && !d.is_cancelled() { d.update(|s| s.reading_now = false); }
+        rest
+    }
+
+    fn read(&mut self, d: &Daemon, presence: &Presence) -> Rest {
         let s = Settings::load(Some(&d.store));
-        let policy = Policy::from(&s);
+        let policy = if d.reads_now() { Policy::from(&s).now() } else { Policy::from(&s) };
         let filter = match self.filter(d, &s) { Ok(f) => f, Err(e) => { self.note(&format!("cannot read the OCR queue: {e}"), None); return Rest::Idle } };
         let total = d.store.pending_ocr_count(&filter).unwrap_or(0).max(0) as usize;
         if total == 0 { return Rest::Idle }

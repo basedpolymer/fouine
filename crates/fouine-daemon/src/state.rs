@@ -88,6 +88,14 @@ impl Daemon {
     pub fn must_stop(&self) -> bool { self.is_quitting() || self.is_cancelled() || self.waiting.load(Ordering::Relaxed) > 0 }
     pub fn is_cancelled(&self) -> bool { self.cancel.load(Ordering::Relaxed) }
 
+    /// Lire ce qui attend sans attendre que l'ordinateur soit libre. Le lot en cours s'arrête à la page
+    /// près et ses conditions se décident de nouveau.
+    pub fn read_now(&self, now: bool) {
+        self.update(|s| s.reading_now = now);
+        self.wake(|t| t.reload = true);
+    }
+    pub fn reads_now(&self) -> bool { lock(&self.status).1.reading_now }
+
     // Le travail.
 
     pub fn todo(&self) -> MutexGuard<'_, Todo> { lock(&self.todo) }
@@ -136,6 +144,8 @@ impl Daemon {
         let dropped: Vec<Job> = self.wake(|t| { t.moved.clear(); t.quick.clear(); t.jobs.drain(..).collect() });
         // Une passe en cours verra l'arrêt ; sans elle, il ne doit pas tuer la suivante.
         if let Err(std::sync::TryLockError::WouldBlock) = self.busy.try_lock() { self.cancel.store(true, Ordering::Relaxed); }
+        // « Arrêter » vaut aussi pour les scans qu'on avait demandés : sinon le lot suivant repartirait.
+        self.update(|s| s.reading_now = false);
         for j in dropped { self.report(crate::protocol::Report { pass: j.number, stopped: true, documents: j.documents, roots: j.crawled, ..Default::default() }); }
         self.publish_queue();
     }

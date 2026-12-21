@@ -57,6 +57,8 @@ pub struct SearchQuery {
     pub typed_form_boost: bool,
     pub diversify_documents: bool,
     pub quorum: bool,
+    /// Chercher aussi les termes connus du lexique dans l'autre langue (français, anglais).
+    pub bilingual: bool,
     pub demote_table_of_contents: bool,
     /// Faux après `texte:` : le nom du document ne compte pas.
     pub name_boost: bool,
@@ -77,7 +79,7 @@ impl Default for SearchQuery {
             fuzzy: FuzzyMode::Auto, fuzzy_scope: FuzzyScope::OcrOnly,
             approximate_threshold: schema::APPROXIMATE_COUNT_THRESHOLD,
             ranking_boosts: true, morphology: true, typed_form_boost: true, diversify_documents: true,
-            quorum: true, demote_table_of_contents: true, name_boost: true,
+            quorum: true, bilingual: false, demote_table_of_contents: true, name_boost: true,
             snippet_markers: ("«".into(), "»".into()), snippet_words: 12,
         }
     }
@@ -129,8 +131,16 @@ pub struct SearchResults {
     /// La requête élargie qui a donné ces pages, s'il a fallu élargir : c'est elle qu'il faut
     /// donner à `facets` et `matched_pages` pour compter ce qui est affiché.
     pub widened: Option<Box<SearchQuery>>,
+    /// Ce qui a aussi été cherché dans l'autre langue, dans l'ordre de la requête.
+    pub translations: Vec<Translation>,
     pub elapsed_ms: f64,
 }
+
+/// Un terme de la requête et ce que le lexique en donne dans l'autre langue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Translation { /// Tel que tapé : « transition vitreuse ».
+    pub typed: String, /// « glass transition ».
+    pub also: Vec<String> }
 
 impl SearchResults {
     pub fn fuzzy_expanded(&self) -> bool { self.hits.iter().any(|h| h.fuzzy_distance > 0) }

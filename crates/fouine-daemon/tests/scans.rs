@@ -62,6 +62,12 @@ fn la_file_attend_son_modele_et_le_journal_le_dit() {
     assert_eq!(text.matches("OCR waiting — ").count(), 1, "une attente se dit une fois\n{text}");
     assert!(!text.contains("OCR: batch of"), "{text}");
 
+    // Lire maintenant : l'état le dit, la file attend toujours son modèle ; « arrêter » l'annule.
+    client().ask::<serde_json::Value>(&Request::ReadScans { now: true }).unwrap();
+    client().follow(|s| (s.reading_now && s.phase == Phase::Waiting).then_some(())).unwrap();
+    client().ask::<serde_json::Value>(&Request::Stop).unwrap();
+    client().follow(|s| (!s.reading_now && s.phase == Phase::Waiting && s.ocr_queue == 2).then_some(())).unwrap();
+
     // Une racine qu'on ne peut plus lire arrête la reconnaissance, et le journal le dit une fois.
     fs::create_dir_all(root.join("home/Vrac")).unwrap();
     let _: Added = client().ask(&Request::AddRoot { path: root.join("home/Vrac"), label: None }).unwrap();

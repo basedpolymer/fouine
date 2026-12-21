@@ -35,6 +35,9 @@ pub enum Request {
             #[serde(default)] only: Option<i64> },
     /// Arrête la passe et celles qui attendent ; ce qui n'est pas lu le sera à la prochaine. → `{}`.
     Stop,
+    /// Lire les scans et les enregistrements qui attendent sans attendre que l'ordinateur soit libre,
+    /// jusqu'à la fin de la file, à `now: false` ou à `stop`. → `{}`.
+    ReadScans { #[serde(default = "yes")] now: bool },
     /// Les réglages ont changé : les relire sans attendre. → `{}`.
     Reload,
 }
@@ -82,6 +85,9 @@ pub struct Status {
     pub names: Option<NamesState>,
     /// Pages qui attendent une reconnaissance.
     pub ocr_queue: i64,
+    /// On a demandé de les lire maintenant ([`Request::ReadScans`]).
+    #[serde(default)]
+    pub reading_now: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

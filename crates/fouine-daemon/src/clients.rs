@@ -110,6 +110,7 @@ fn answer_to(d: &Daemon, request: Request) -> Result<Value> {
             value(&Queued { pass: d.ask(Job { roots, crawl, extract, only, ..Default::default() }) })
         }
         Request::Stop => { d.stop(); json!({}) }
+        Request::ReadScans { now } => { d.read_now(now); json!({}) }
         Request::Reload => { d.wake(|t| t.reload = true); json!({}) }
     })
 }

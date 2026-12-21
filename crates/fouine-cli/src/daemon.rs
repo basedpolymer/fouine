@@ -26,6 +26,9 @@ enum DaemonCommand {
     Uninstall,
     /// Stop the pass under way; what is left waits for the next one
     Stop,
+    /// Read the scans and recordings that are waiting now, without waiting for the computer to be idle
+    ReadScans { /// Go back to reading them when the computer is idle
+                #[arg(long)] when_idle: bool },
 }
 
 pub fn client() -> Option<Client> { Client::connect(&paths::database()) }
@@ -45,6 +48,12 @@ pub fn daemon(a: DaemonArgs) -> Result<()> {
             let Some(mut c) = client() else { return usage("fouined is not running") };
             c.ask::<Value>(&Request::Stop).unwrap_or_else(|f| refused(f));
             say!("pass stopped");
+            Ok(())
+        }
+        DaemonCommand::ReadScans { when_idle } => {
+            let Some(mut c) = client() else { return usage("fouined is not running: `fouine ocr` reads them from this terminal") };
+            c.ask::<Value>(&Request::ReadScans { now: !when_idle }).unwrap_or_else(|f| refused(f));
+            say!("{}", if when_idle { "the scans wait for the computer to be idle again" } else { "the scans are being read now; `fouine daemon stop` stops" });
             Ok(())
         }
     }

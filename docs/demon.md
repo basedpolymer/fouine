@@ -100,6 +100,7 @@ resservir. En Rust : `fouine_daemon::Client` et `fouine_daemon::protocol`.
 | `set_rules` | `id`, `rules` | `{}` ; `rules` : le texte JSON d'une liste, `"[\"*.log\"]"`, ou `null` |
 | `index` | `roots` (toutes), `crawl` (vrai), `extract` (vrai), `only` | `{"pass"}` ; toutes les racines : les noms de la machine aussi |
 | `stop` | | `{}` ; arrête la passe et vide la file, ce qui n'est pas lu le sera à la prochaine |
+| `read_scans` | `now` (vrai) | `{}` ; lit les scans et les enregistrements sans attendre que l'ordinateur soit libre (ni la batterie ; la chaleur compte toujours), jusqu'à la fin de la file, à `stop` ou à `now: false` |
 | `reload` | | `{}` ; après avoir écrit un réglage, pour ne pas attendre le prochain tour |
 
 Les réglages s'écrivent dans la base (`Store::set_setting`), puis `reload`. Le carnet a son propre fichier
@@ -117,7 +118,7 @@ elle-même : c'est la même réponse, sans la mise en forme.
              "documents":{"total":2,"done":2,"extracted":2,"failed":0,"skipped":0,"pages":31,"queued":0}}],
  "watch":{"folders":8200,"complete":true},
  "names":{"entries":705000,"recent":12,"built_at":1797000000,"walking":false},
- "ocr_queue":0}
+ "ocr_queue":0,"reading_now":false}
 ```
 
 - `phase` : `starting`, `idle`, `crawl`, `extract`, `optimize`, `ocr` (`done` et `total` comptent des

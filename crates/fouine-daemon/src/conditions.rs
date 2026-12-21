@@ -20,6 +20,10 @@ impl Policy {
                pause_on_thermal: s.bool(&settings::AGENT_PAUSE_THERMAL), pause_while_in_use: s.bool(&settings::AGENT_PAUSE_IN_USE) }
     }
 
+    /// On a demandé de lire maintenant : ni la présence, ni la charge, ni la batterie ne comptent. La
+    /// chaleur, elle, garde la machine en vie.
+    pub fn now(self) -> Self { Self { require_ac: false, pause_on_low_power: false, pause_while_in_use: false, ..self } }
+
     /// Pour le journal : un démon qui lit sur batterie parce qu'on le lui a demandé ne doit pas passer
     /// pour un démon qui ignore les règles.
     pub fn relaxed(&self) -> Vec<&'static str> {
@@ -146,6 +150,8 @@ mod tests {
         assert!(STRICT.relaxed().is_empty());
         let s = Settings::load(None);
         assert_eq!(Policy::from(&s), STRICT, "tout est armé d'office");
+        // Lire maintenant : ni présence, ni charge, ni batterie ; la chaleur et les racines comptent encore.
+        assert_eq!(evaluate(&STRICT.now(), &p).kinds, ["CPU speed limit below floor", "unreadable root(s): Livres"]);
     }
 
     fn put(root: &std::path::Path, rel: &str, value: &str) {
