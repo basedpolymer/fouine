@@ -57,7 +57,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 
 - **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet
-  de passages, citations BibTeX (DOI, ISBN), doublons regroupés.
+  de passages (avec note et sujet), citations BibTeX (DOI, ISBN), doublons regroupés, dossiers en un clic
+  sous le champ, retour au lieu d'avant (Alt ←), reprise à la dernière page lue.
 - Ligatures (ﬁ) et chiffres en indice (H₂SO₄) s'écrivent en caractères simples, dans l'index comme
   dans la requête ; les lettres de formule de Word et de PowerPoint (𝛼, 𝑘, hors du plan de base,
   que PDFium rend en deux moitiés UTF-16) aussi.

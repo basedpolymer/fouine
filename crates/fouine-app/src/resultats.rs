@@ -132,6 +132,8 @@ pub struct Demande {
     pub depart: usize, pub limite: usize, pub generation: u64,
     /// Les mêmes mots, l'index a grandi : rien ne doit bouger sous les yeux.
     pub suite: bool,
+    /// Chercher aussi les termes connus dans l'autre langue.
+    pub deux_langues: bool,
 }
 
 /// Une page trouvée.
@@ -168,6 +170,8 @@ pub struct Tranche {
     /// Documents que Fouine n'a pas pu lire, dans tout l'index.
     pub illisibles: i64,
     pub dossiers: Dossiers,
+    /// Ce qui a aussi été cherché dans l'autre langue.
+    pub traductions: Vec<String>,
 }
 
 /// Les dossiers lus, et ce que chacun donne à cette recherche (des pages ; sans mots, des documents).
@@ -199,6 +203,7 @@ pub struct Reponse {
     /// Valeurs de chaque filtre, et combien il y en a en tout.
     pub facettes: Vec<Facette>,
     pub dossiers: Dossiers,
+    pub traductions: Vec<String>,
     pub touchees: HashMap<i64, i64>,
     /// La tranche demandée n'est pas arrivée.
     pub en_route: bool,
@@ -214,7 +219,7 @@ impl Reponse {
         let facettes = t.facettes.into_iter().map(|(g, v)| { let n = v.len(); (g, v.into_iter().take(VALEURS).collect(), n) }).collect();
         Self { touches: t.touches, infos: t.infos, bruts: t.bruts, pages: t.pages, docs: t.docs, environ: t.environ, flou: t.flou,
                quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne, occupe: t.occupe, illisibles: t.illisibles,
-               facettes, dossiers: t.dossiers, ..Default::default() }
+               facettes, dossiers: t.dossiers, traductions: t.traductions, ..Default::default() }
     }
     /// Le tri autre que par pertinence s'est arrêté au plafond : il ne range qu'une partie des pages.
     pub fn tri_partiel(&self, tri: Tri) -> bool { tri != Tri::Pertinence && !self.en_route && self.bruts >= PLAFOND_TRI && self.plus() }
@@ -320,6 +325,7 @@ fn requete(d: &Demande, sans: Option<Genre>) -> fouine_core::Result<SearchQuery>
     (q.limit, q.offset, q.snippet_words) = (d.limite, d.depart, 30);
     q.snippet_markers = ("\u{1}".into(), "\u{2}".into());
     q.fuzzy = d.fautes;
+    q.bilingual = d.deux_langues;
     q.in_doc_ids = d.portee.clone();
     for (g, v) in d.filtres.iter().filter(|f| Some(f.0) != sans) {
         match g {
@@ -380,7 +386,7 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
     Ok(Some(Tranche {
         generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, pages: r.total_pages, docs: r.total_docs, environ: r.totals_approximate,
         flou: r.fuzzy_fallback, quorum: r.quorum, ms: r.elapsed_ms, noms, requete: Some(Arc::new(q)), exclus,
-        dossiers: dossiers(s)?.into_iter().map(|d| (d, None)).collect(), ..Default::default()
+        dossiers: dossiers(s)?.into_iter().map(|d| (d, None)).collect(), traductions: r.translations.into_iter().flat_map(|t| t.also).collect(), ..Default::default()
     }))
 }
 
@@ -465,7 +471,7 @@ mod tests {
     use fouine_core::{DocRecord, DocState, OcrState, PageText};
 
     fn demande(texte: &str) -> Demande {
-        Demande { texte: texte.into(), filtres: vec![], portee: vec![], fautes: FuzzyMode::Auto, depart: 0, limite: TRANCHE, generation: 1, suite: false, parcours: Parcours::Recents, illisibles: false }
+        Demande { texte: texte.into(), filtres: vec![], portee: vec![], fautes: FuzzyMode::Auto, depart: 0, limite: TRANCHE, generation: 1, suite: false, parcours: Parcours::Recents, illisibles: false, deux_langues: true }
     }
 
     #[test]

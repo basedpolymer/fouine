@@ -450,3 +450,25 @@ fn le_carnet_note_classe_et_filtre() {
     for i in 0..4 { rt.frame(4. + f64::from(i) / 60.); }
     assert!(debordements(&rt, PETITE).is_empty(), "{:#?}", debordements(&rt, PETITE));
 }
+
+/// « Aussi cherché » : rien sans traduction ; un clic l'éteint pour ces mots-là seulement, le réglage pour de bon.
+#[test]
+fn ce_qui_a_aussi_ete_cherche_se_dit_et_s_eteint() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), PETITE);
+    let dit = |rt: &Runtime<Etat>| rt.elements().into_iter().find(|x| x.key.as_deref() == Some("autre-langue")).and_then(|x| x.label);
+    assert_eq!(dit(&rt), None);
+    let recoit = |rt: &mut Runtime<Etat>, v: Vec<String>, t: f64| {
+        rt.update(move |s, tx| { let g = s.rech.generation; s.recoit(Nouvelle::Tranche(Tranche { traductions: v, dossiers: vec![(LONG.into(), Some(3)), ("Cours".into(), Some(1))], ..tranche(g) }), tx) });
+        for i in 0..4 { rt.frame(t + f64::from(i) / 60.); }
+    };
+    recoit(&mut rt, vec!["glass transition".into(), LONG.into()], 1.);
+    assert!(dit(&rt).is_some_and(|x| x.contains("glass transition")));
+    assert!(debordements(&rt, PETITE).is_empty(), "{:#?}", debordements(&rt, PETITE));
+    rt.update(|s, tx| { s.remplace("transition vitreuse"); s.autre_langue(tx); assert!(s.rech.une_langue()); });
+    recoit(&mut rt, vec![], 2.);
+    assert_eq!(dit(&rt).as_deref(), Some(t!("Also search in the other language")), "on peut la rallumer");
+    rt.update(|s, _| { s.remplace("transition vitreuse mesure"); assert!(!s.rech.une_langue(), "d'autres mots la rallument"); s.rech.deux_langues = false; });
+    recoit(&mut rt, vec!["glass transition".into()], 3.);
+    assert_eq!(dit(&rt), None);
+}

@@ -1975,3 +1975,17 @@ msgstr "Arrêt demandé : la page en cours finit d’abord."
 
 msgid "Automatic index updates have stopped: nothing can read the scans."
 msgstr "La mise à jour automatique s’est arrêtée : rien ne peut lire les scans."
+
+# recherche.rs, liste.rs, reglages.rs : l’autre langue
+
+msgid "Also searched: {terms}"
+msgstr "Aussi cherché : {terms}"
+
+msgid "Click to search only your words. The settings turn it off for good."
+msgstr "Un clic ne cherche que tes mots. Les réglages l’éteignent pour de bon."
+
+msgid "Also search in the other language"
+msgstr "Chercher aussi dans l’autre langue"
+
+msgid "“transition vitreuse” also finds “glass transition”, and the other way round. Only French and English, and only the terms Fouine knows."
+msgstr "« transition vitreuse » trouve aussi « glass transition », et l’inverse. Seulement le français et l’anglais, et les termes que Fouine connaît."

@@ -48,6 +48,8 @@ pub struct Recherche {
     pub panne: crate::ouverture::Panne,
     /// Sans mots, tous les documents : leur ordre, et seulement les illisibles.
     pub parcours: Parcours, pub illisibles: bool,
+    /// Chercher aussi dans l'autre langue (le réglage), et la recherche pour laquelle on n'en a pas voulu.
+    pub deux_langues: bool, pub sans_autre: Option<String>,
     /// Le document demandé, avant même qu'il arrive : les flèches et le focus partent de lui.
     pub vise: Option<i64>,
 }
@@ -61,6 +63,7 @@ impl Recherche {
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
             portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false, vise: None,
+            deux_langues: crate::reglages::Preferences::lues().deux_langues, sans_autre: None,
         };
         // Reprendre où on en était : la dernière recherche validée, ses filtres, sa page.
         if depart.trim().is_empty() && let Some(s) = r.memoire.session.clone().filter(|s| !s.texte.trim().is_empty()) {
@@ -78,7 +81,8 @@ impl Recherche {
     }
     fn demande(&self, depart: usize, limite: usize, suite: bool) -> Demande {
         Demande { texte: self.tape.clone(), filtres: self.filtres.clone(), portee: self.portee.ids(), fautes: self.fautes, depart, limite, generation: self.generation, suite,
-                  parcours: self.parcours, illisibles: self.illisibles }
+                  parcours: self.parcours, illisibles: self.illisibles,
+                  deux_langues: self.deux_langues && !self.une_langue() }
     }
     pub fn a_des_filtres(&self) -> bool { !self.filtres.is_empty() || self.portee != Portee::Tout }
     /// Les sujets du carnet et leur nombre de passages, dans l'ordre alphabétique.
@@ -92,6 +96,8 @@ impl Recherche {
     }
     /// Ce que montre le carnet, et ce qu'il exporte.
     pub fn passages_vus(&self) -> Vec<Passage> { self.passages.iter().filter(|p| self.sujet.garde(p)).cloned().collect() }
+    /// L'autre langue est éteinte pour cette recherche-ci.
+    pub fn une_langue(&self) -> bool { self.sans_autre.as_deref() == Some(self.tape.trim()) }
     /// Le texte de la dernière recherche faite.
     pub fn faite(&self) -> &str { &self.tape }
 }
@@ -151,6 +157,19 @@ impl Etat {
         self.rech.fautes = m;
         self.rech.memoire.fautes = Some(match m { FuzzyMode::Off => "off", FuzzyMode::Auto => "auto", FuzzyMode::On => "on" }.into());
         self.retient_memoire();
+        self.relance();
+    }
+
+    /// L'autre langue pour cette recherche : éteinte, puis rallumée. D'autres mots la rallument.
+    pub fn autre_langue(&mut self, tx: &mut Tx) {
+        let r = &mut self.rech;
+        r.sans_autre = if r.une_langue() { None } else { Some(r.tape.trim().to_owned()) };
+        self.relance();
+        self.focus_recherche(tx);
+    }
+    pub fn regle_deux_langues(&mut self, tx: &mut Tx) {
+        self.change(|p| p.deux_langues ^= true, tx);
+        (self.rech.deux_langues, self.rech.sans_autre) = (self.reg.prefs.deux_langues, None);
         self.relance();
     }
 

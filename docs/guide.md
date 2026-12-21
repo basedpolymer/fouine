@@ -20,6 +20,7 @@ each passage is; the page itself opens on the right, with the words highlighted.
 | Tab | next control; the list of documents is a single stop, the open document |
 | Return | next passage (Shift Return: the previous one) |
 | Page Up, Page Down | previous or next page |
+| Alt ←, Alt → | back to what you were reading before a jump (a result, a chapter, the map, a link), and forward again; the side buttons of the mouse do the same |
 | Ctrl G | next highlighted word in the page (Shift Ctrl G: the previous one) |
 | Ctrl D | keep the selected sentence, or the passage, in the notebook |
 | Ctrl B | show the notebook |
@@ -36,8 +37,23 @@ each passage is; the page itself opens on the right, with the words highlighted.
 
 Fouine searches as you type; in General, it can wait for Return instead.
 
+Under the field, each folder shows what it holds for this search: a click keeps only that folder, a
+second click brings the others back.
+
+When Fouine knows a term in the other language, French or English, it searches for that one too and
+says so under the field. A click on that line searches only your words; General turns it off for good.
+
+A document opened without a search opens at the last page you read.
+
 Drop a folder that Fouine already reads on the window: the search narrows to it. Drop a folder it
 does not read: Fouine asks before reading it.
+
+## The notebook
+
+Each passage you keep can carry a note and a topic: click **Add a note** or **Add a topic** under it.
+Return saves, Shift Return starts a new line in a note, Esc cancels. Once a topic exists, the topics
+appear at the top: a click shows only its passages, and what you copy (Markdown or bibliography) is
+what is shown.
 
 ## The index
 
@@ -48,6 +64,9 @@ the Index tab of the settings, which says what Fouine is doing and what the inde
 **Automatic updates.** Ticked, a small background service (`fouined`, started with your session)
 follows your folders even when Fouine is closed, at the lowest priority. Unticked, the index is
 updated when you ask and each time Fouine opens (General lets you turn that off).
+
+**Scanned pages.** The service reads them while the computer is idle. **Read the scans now**, in the
+Index tab, does not wait; it shows the pages read and the time left, and Stop puts the rest off.
 
 ## Folders
 

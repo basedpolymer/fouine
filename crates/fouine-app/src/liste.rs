@@ -42,7 +42,12 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
             .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee()))
         .child(dans_champ("recherches", t!("Searches"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Recherches)))
         .child(dans_champ("filtrer", t!("Filter"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Filtres)));
-    let mut c = col().key("haut").w_full().px(12.).py(10.).gap(6.).fill(t.panneau).border_sides([0., 0., 1., 0.], t.trait_).child(champ).children(rangee);
+    let mut c = col().key("haut").w_full().px(12.).py(10.).gap(6.).fill(t.panneau).border_sides([0., 0., 1., 0.], t.trait_).child(champ);
+    let autre = autre_langue(s, t);
+    // Une seule rangée pour les deux : ce qui a aussi été cherché ne fait pas descendre la liste.
+    if rangee.is_some() || autre.is_some() {
+        c = c.child(row().key("sous-champ").w_full().px(4.).gap(12.).flex_wrap().items_center().children(rangee).children(autre));
+    }
     if let Some(d) = aide::diagnostic(&r.saisie.text) {
         c = c.child(mot(d, theme::PETIT_FORT, t.encre).key("diagnostic").role("status").wrap().w_full().px(12.));
     }
@@ -63,6 +68,20 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
         })));
     }
     c
+}
+
+/// « Aussi cherché : glass transition » ; un clic l'éteint pour cette recherche, un autre la rallume.
+fn autre_langue(s: &Etat, t: &Theme) -> Option<El> {
+    let r = &s.rech;
+    if !r.deux_langues || r.reponse.vide { return None }
+    let (dit, aide) = if r.une_langue() { (t!("Also search in the other language").to_owned(), None) }
+        else if r.reponse.traductions.is_empty() { return None }
+        else { (t!("Also searched: {terms}", terms = r.reponse.traductions.join(", ")), Some(t!("Click to search only your words. The settings turn it off for good."))) };
+    let e = row().key("autre-langue").role("button").label(dit.clone()).focusable(true).h(26.).px(9.).gap(7.).min_w(0.).max_w_frac(1.).items_center().radius(5.)
+        .hover(t.encre.alpha(0.07)).cursor(Cursor::Pointer).child(mot(dit, theme::PETIT, t.doux).truncate().shrink().min_w(0.))
+        .children(aide.map(|_| mot("×", theme::PETIT, t.doux.alpha(0.8)).shrink_by(0.)))
+        .on_press(|s: &mut Etat, tx: &mut Tx| s.autre_langue(tx));
+    Some(match aide { Some(a) => e.help(a), None => e })
 }
 
 /// Un choix parmi d'autres, avec son compte : un dossier, un sujet du carnet.
@@ -94,7 +113,7 @@ fn dossiers(s: &Etat, t: &Theme) -> Option<El> {
         .on_press(move |s: &mut Etat, tx: &mut Tx| s.seul_dossier(d.clone(), tx));
     let tout = v.iter().map(|d| d.1).sum::<Option<i64>>();
     let reste = v.len() - vus.len();
-    Some(row().key("dossiers").role("radiogroup").label(t!("Folder searched")).w_full().px(4.).gap(4.).flex_wrap().items_center()
+    Some(row().key("dossiers").role("radiogroup").label(t!("Folder searched")).min_w(0.).max_w_frac(1.).gap(4.).flex_wrap().items_center()
         .child(un("d-tout".into(), t!("All"), tout, !v.iter().any(|d| pose(&d.0)), None))
         .children(vus.into_iter().map(|(d, n)| un(format!("d-{d}"), d, *n, pose(d), Some(d.clone()))))
         .children((reste > 0).then(|| lien("d-autres".into(), tn!(reste as i64, "{n} other…", "{n} others…"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Filtres)))))
