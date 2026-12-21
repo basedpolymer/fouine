@@ -350,6 +350,16 @@ fn les_dossiers_se_choisissent_d_un_clic() {
         rt.update(move |s, _| c.borrow_mut().push(s.rech.filtres.clone()));
     }
     assert_eq!(*choisis.borrow(), [vec![(Genre::Dossier, "Cours".to_owned())], vec![(Genre::Dossier, "Livres".to_owned())], vec![]]);
+    // Retour arrière retire le dossier tant que le focus est sur la rangée, pas depuis ailleurs.
+    let efface = |rt: &mut Runtime<Etat>, focus: &'static str, t: f64| {
+        rt.update(|s, tx| { s.rech.saisie.text = "".into(); s.rech.filtres = vec![(Genre::Dossier, "Cours".to_owned())]; tx.focus(focus, false) });
+        rt.frame(t);
+        let reste = std::rc::Rc::new(std::cell::Cell::new(9));
+        let r = reste.clone();
+        rt.update(move |s, tx| { s.touche(&rune::KeyEvent { key: rune::Key::Backspace, mods: rune::Mods::default() }, tx); r.set(s.rech.filtres.len()) });
+        reste.get()
+    };
+    assert_eq!((efface(&mut rt, "d-Cours", 7.), efface(&mut rt, "etat-index", 7.2)), (0, 1));
     pose(&mut rt, (0..30).map(|i| (format!("{i} {LONG}"), Some(i))).collect(), 8.);
     assert!(a(&rt, "d-autres"));
     assert!(debordements(&rt, PETITE).is_empty(), "{:#?}", debordements(&rt, PETITE));

@@ -481,7 +481,8 @@ impl Etat {
             (Key::Left | Key::Right, ..) if e.mods.alt => self.revient(e.key == Key::Right, tx),
             (Key::PageDown, false, _) => self.feuillette(1, tx),
             (Key::PageUp, false, _) => self.feuillette(-1, tx),
-            (Key::Backspace, false, _) if tx.focused() == Some("q") && r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout) => {
+            // Après un clic sur un dossier, le focus est sur lui et non dans le champ.
+            (Key::Backspace, false, _) if tx.focused().is_some_and(|f| f == "q" || f.starts_with("d-")) && r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout) => {
                 if self.rech.filtres.pop().is_none() { self.rech.portee = Portee::Tout; }
                 self.relance();
             }
