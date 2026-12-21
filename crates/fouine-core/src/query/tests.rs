@@ -217,6 +217,34 @@ fn le_carnet_survit_au_document() {
     assert!(db.remove_passage(p).is_err());
 }
 
+/// Un carnet de la version 1 se lit sans être touché, puis reçoit sa colonne à la première écriture : rien ne se perd.
+#[test]
+fn un_carnet_d_avant_les_sujets_garde_tout() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(&dir.path().join("fouine.db")).unwrap();
+    let c = rusqlite::Connection::open(db.notebook_path()).unwrap();
+    c.execute_batch("CREATE TABLE passages(
+          id INTEGER PRIMARY KEY, vol_uuid TEXT NOT NULL, rel_path TEXT NOT NULL, fingerprint TEXT,
+          page INTEGER NOT NULL, page_label TEXT, chapter TEXT, text TEXT NOT NULL, note TEXT,
+          title TEXT, author TEXT, doi TEXT, isbn TEXT, doc_date REAL, created_at REAL NOT NULL);
+        INSERT INTO passages(id, vol_uuid, rel_path, page, text, note, created_at) VALUES (7, 'V', 'a.pdf', 3, 'le benzene', 'à relire', 1.0),
+          (8, 'V', 'b.pdf', 1, 'le toluene', NULL, 2.0);
+        PRAGMA user_version = 1;").unwrap();
+    let version = || c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap();
+    let vu = |db: &Store| db.passages(None).unwrap().into_iter().map(|p| (p.id, p.text, p.note, p.topic)).collect::<Vec<_>>();
+    let avant = vu(&db);
+    assert_eq!((avant.len(), avant[1].2.as_deref(), version()), (2, Some("à relire"), 1), "lire ne change pas le fichier");
+    db.set_passage_topic(8, Some("  solvants   aromatiques ")).unwrap();
+    assert_eq!(version(), 2);
+    let apres = vu(&db);
+    assert_eq!(apres[1], avant[1]);
+    assert_eq!(apres[0].3.as_deref(), Some("solvants aromatiques"));
+    assert!(cite::markdown(&db.passages(None).unwrap()).contains("— p. 1 · solvants aromatiques"));
+    db.set_passage_topic(8, Some(" ")).unwrap();
+    assert_eq!(vu(&db), avant);
+    assert!(db.set_passage_topic(99, Some("x")).is_err());
+}
+
 #[test]
 fn le_carnet_survit_a_l_index() {
     let mut db = db();
