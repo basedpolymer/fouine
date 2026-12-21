@@ -417,3 +417,36 @@ fn un_document_reprend_a_sa_derniere_page() {
         assert_eq!(s.lect.page, 3);
     });
 }
+
+/// Le carnet : une note et un sujet s'écrivent sous le passage, le filtre par sujet vaut pour l'export, et rien ne
+/// déborde de la liste étroite. Le vrai fil écrit dans un carnet d'essai.
+#[test]
+fn le_carnet_note_classe_et_filtre() {
+    use crate::recherche::{Champ, Colonne, Sujet};
+    use fouine_core::Passage;
+    let d = tempfile::tempdir().unwrap();
+    let passage = |id, sujet: Option<&str>, note: Option<&str>| Passage { id, doc_id: Some(1), page: 3, page_label: None, chapter: None, text: LONG.into(),
+        note: note.map(Into::into), topic: sujet.map(Into::into), reference: fouine_core::cite::Reference { title: Some(LONG.into()), ..Default::default() }, vol_uuid: "V".into(), rel_path: "a.md".into(), created_at: 0. };
+    let mut rt = fenetre(d.path(), PETITE);
+    rt.update(move |s, tx| {
+        s.rech.colonne = Colonne::Carnet;
+        s.recoit(Nouvelle::Carnet(vec![passage(1, Some(LONG), Some(LONG)), passage(2, Some("eau"), None), passage(3, None, None), passage(4, Some("eau"), None)]), tx);
+        assert_eq!(s.rech.sujets(), [("eau".to_owned(), 2), (LONG.to_owned(), 1)]);
+        s.rech.sujet = Sujet::Un("eau".into());
+        assert_eq!(s.rech.passages_vus().iter().map(|p| p.id).collect::<Vec<_>>(), [2, 4]);
+        s.rech.sujet = Sujet::Sans;
+        assert_eq!(s.rech.passages_vus().iter().map(|p| p.id).collect::<Vec<_>>(), [3]);
+        // Le dernier passage sans sujet en reçoit un : on revient à tous.
+        s.recoit(Nouvelle::Carnet(vec![passage(1, Some(LONG), Some(LONG)), passage(2, Some("eau"), None)]), tx);
+        assert_eq!(s.rech.sujet, Sujet::Tous);
+    });
+    for (n, champ) in [Champ::Note, Champ::Sujet].into_iter().enumerate() {
+        rt.update(move |s, tx| s.redige(1, champ, tx));
+        for i in 0..4 { rt.frame(1. + n as f64 + f64::from(i) / 60.); }
+        rect(&rt, "redige");
+        assert!(debordements(&rt, PETITE).is_empty(), "{champ:?} : {:#?}", debordements(&rt, PETITE));
+    }
+    rt.update(|s, _| { s.redige_fini(); assert!(s.rech.redige.is_none()); });
+    for i in 0..4 { rt.frame(4. + f64::from(i) / 60.); }
+    assert!(debordements(&rt, PETITE).is_empty(), "{:#?}", debordements(&rt, PETITE));
+}

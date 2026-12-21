@@ -4,7 +4,7 @@ use crate::aide::{self, Comptes, Geste};
 use crate::etat::{Etat, Panneau};
 use crate::moteur::Carnet;
 use crate::planche::Signe;
-use crate::recherche::Colonne;
+use crate::recherche::{Champ, Colonne, Redaction, Sujet};
 use crate::resultats::{DEPUIS, Genre, Groupe, Parcours, Portee, SCANS, Tri, VALEURS};
 use crate::theme::{self, Theme};
 use crate::textes::{nombre, texte};
@@ -65,6 +65,16 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
     c
 }
 
+/// Un choix parmi d'autres, avec son compte : un dossier, un sujet du carnet.
+fn pastille(cle: String, nom: &str, n: Option<i64>, ici: bool, t: &Theme) -> El {
+    let encre = if ici { t.papier } else if n == Some(0) { t.doux } else { t.encre };
+    let dit = n.map_or_else(|| nom.to_owned(), |n| crate::aide::a_voix_haute(&format!("{nom}, {}", nombre(n))));
+    row().key(cle).role("radio").label(dit).checked(ici).focusable(true).h(26.).max_w(220.).min_w(0.).px(9.).gap(6.).center().radius(5.).cursor(Cursor::Pointer)
+        .fill(if ici { t.encre } else { t.encre.alpha(0.) }).hover(if ici { t.encre } else { t.encre.alpha(0.07) })
+        .child(mot(nom, theme::PETIT, encre).truncate().shrink().min_w(0.))
+        .children(n.map(|n| mot(nombre(n), theme::PETIT, if ici { t.papier.alpha(0.7) } else { t.doux }).shrink_by(0.)))
+}
+
 /// Au plus autant de dossiers sous le champ : les plus fournis, et ceux qu'on a choisis.
 const RANGEE: usize = 8;
 
@@ -80,15 +90,8 @@ fn dossiers(s: &Etat, t: &Theme) -> Option<El> {
         vus.truncate(RANGEE);
         vus.sort_by_key(|d| v.iter().position(|x| x.0 == d.0));
     }
-    let un = |cle: String, nom: &str, n: Option<i64>, ici: bool, d: Option<String>| {
-        let encre = if ici { t.papier } else if n == Some(0) { t.doux } else { t.encre };
-        let dit = n.map_or_else(|| nom.to_owned(), |n| crate::aide::a_voix_haute(&format!("{nom}, {}", nombre(n))));
-        row().key(cle).role("radio").label(dit).checked(ici).focusable(true).h(26.).max_w(220.).min_w(0.).px(9.).gap(6.).center().radius(5.).cursor(Cursor::Pointer)
-            .fill(if ici { t.encre } else { t.encre.alpha(0.) }).hover(if ici { t.encre } else { t.encre.alpha(0.07) })
-            .child(mot(nom, theme::PETIT, encre).truncate().shrink().min_w(0.))
-            .children(n.map(|n| mot(nombre(n), theme::PETIT, if ici { t.papier.alpha(0.7) } else { t.doux }).shrink_by(0.)))
-            .on_press(move |s: &mut Etat, tx: &mut Tx| s.seul_dossier(d.clone(), tx))
-    };
+    let un = |cle: String, nom: &str, n: Option<i64>, ici: bool, d: Option<String>| pastille(cle, nom, n, ici, t)
+        .on_press(move |s: &mut Etat, tx: &mut Tx| s.seul_dossier(d.clone(), tx));
     let tout = v.iter().map(|d| d.1).sum::<Option<i64>>();
     let reste = v.len() - vus.len();
     Some(row().key("dossiers").role("radiogroup").label(t!("Folder searched")).w_full().px(4.).gap(4.).flex_wrap().items_center()
@@ -322,24 +325,74 @@ fn groupe(s: &Etat, g: &Groupe, i: usize, arret: bool, t: &Theme) -> El {
 
 fn carnet(s: &Etat, t: &Theme) -> El {
     if s.rech.passages.is_empty() { return message(t, t!("The notebook is empty."), t!("Select a sentence in a page, then “Keep” (Ctrl D)."), None) }
-    let notes = s.rech.passages.iter().map(|p| {
+    let sujets = s.rech.sujets();
+    let vus = s.rech.passages_vus();
+    let notes = vus.iter().map(|p| {
         let (id, doc, page) = (p.id, p.doc_id, p.page);
-        col().key(format!("note{id}")).w_full().px(10.).py(10.).gap(5.).border_sides([0., 0., 1., 0.], t.trait_)
+        let redige = s.rech.redige.as_ref().filter(|r| r.passage == id);
+        let mut e = col().key(format!("note{id}")).w_full().px(10.).py(10.).gap(5.).border_sides([0., 0., 1., 0.], t.trait_)
             .child(row().w_full().gap(10.).child(el().w(3.).self_stretch().radius(1.5).fill(t.surligneur)).child(mot(p.text.clone(), theme::CITATION, t.encre).wrap().grow(1.).min_w(0.).selectable(true)))
-            .child(row().w_full().gap(10.).justify_between()
+            .child(row().w_full().gap(10.).justify_between().items_center()
                 .child(row().key(format!("va{id}")).role("button").focusable(true).grow(1.).min_w(0.).radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer)
                     .child(mot(p.reference.display_title(), theme::PETIT, t.doux).truncate().shrink().min_w(0.))
                     .child(mot(format!(", {}", cite::locator(page, p.page_label.as_deref(), None)), theme::PETIT, t.doux))
                     .on_press(move |s: &mut Etat| if let Some(d) = doc { s.quitte(true); s.ouvre(d, Some(page)); }))
-                .child(lien(format!("ote{id}"), t!("Remove"), t).on_press(move |s: &mut Etat| s.moteur.carnet(Carnet::Retire(id)))))
+                .child(lien(format!("ote{id}"), t!("Remove"), t).on_press(move |s: &mut Etat| s.moteur.carnet(Carnet::Retire(id)))));
+        // La note se lit sous le passage ; un clic la reprend.
+        if let Some(n) = p.note.as_ref().filter(|_| redige.is_none_or(|r| r.champ != Champ::Note)) {
+            e = e.child(col().key(format!("lue{id}")).role("button").label(t!("Edit the note: {note}", note = n)).focusable(true).w_full().py(2.).radius(4.).hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer)
+                .child(mot(n.clone(), theme::CORPS, t.encre).wrap().w_full()).on_press(move |s: &mut Etat, tx: &mut Tx| s.redige(id, Champ::Note, tx)));
+        }
+        if let Some(r) = redige { return e.child(redaction(r, &sujets, t)) }
+        let sujet = p.topic.clone().map_or_else(|| t!("Add a topic").to_owned(), |x| t!("Topic: {topic}", topic = x));
+        e.child(row().w_full().gap(14.).flex_wrap()
+            .children(p.note.is_none().then(|| lien(format!("annote{id}"), t!("Add a note"), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.redige(id, Champ::Note, tx))))
+            .child(row().key(format!("sujet{id}")).role("button").label(sujet.clone()).focusable(true).min_h(24.).min_w(0.).max_w_frac(1.).items_center().radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer)
+                .child(mot(sujet, theme::PETIT, t.doux).truncate().shrink().min_w(0.)).on_press(move |s: &mut Etat, tx: &mut Tx| s.redige(id, Champ::Sujet, tx))))
     });
-    let tout = col().w_full().child(row().w_full().px(10.).py(6.).gap(8.).flex_wrap()
-        .child(bouton("md", t!("Copy as Markdown"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let m = cite::markdown(&s.rech.passages); s.copie(m, t!("Passages copied."), tx); }))
+    let mut tout = col().w_full();
+    // Sans aucun sujet, rien à trier.
+    if !sujets.is_empty() {
+        let un = |cle: String, nom: &str, n: i64, x: Sujet| { let ici = s.rech.sujet == x; pastille(cle, nom, Some(n), ici, t)
+            .on_press(move |s: &mut Etat, tx: &mut Tx| { s.rech.sujet = if ici { Sujet::Tous } else { x.clone() }; tx.scroll_to_instant("carnet", 0., 0.); }) };
+        let total = s.rech.passages.len() as i64;
+        let sans = total - sujets.iter().map(|x| x.1).sum::<i64>();
+        tout = tout.child(row().key("sujets").role("radiogroup").label(t!("Topic shown")).w_full().px(6.).pb(4.).gap(2.).flex_wrap().items_center()
+            .child(un("s-tous".into(), t!("All"), total, Sujet::Tous))
+            .children(sujets.iter().map(|(x, n)| un(format!("s-{x}"), x, *n, Sujet::Un(x.clone()))))
+            .children((sans > 0).then(|| un("s-sans".into(), t!("No topic"), sans, Sujet::Sans))));
+    }
+    tout = tout.child(row().w_full().px(10.).py(6.).gap(8.).flex_wrap()
+        .child(bouton("md", t!("Copy as Markdown"), t).help(t!("The passages shown, with their notes and topics")).on_press(|s: &mut Etat, tx: &mut Tx| { let m = cite::markdown(&s.rech.passages_vus()); s.copie(m, t!("Passages copied."), tx); }))
         .child(bouton("bib", t!("Copy the bibliography"), t).on_press(|s: &mut Etat, tx: &mut Tx| {
-            let r: Vec<_> = s.rech.passages.iter().map(|p| p.reference.clone()).collect();
+            let r: Vec<_> = s.rech.passages_vus().into_iter().map(|p| p.reference).collect();
             s.copie(cite::bibtex(&r), t!("Bibliography copied."), tx);
         })));
     defilant("carnet", t, tout.children(notes))
+}
+
+/// La note ou le sujet qu'on écrit, à sa place sous le passage. Pour un sujet, ceux qui existent sont à un clic.
+fn redaction(r: &Redaction, sujets: &[(String, i64)], t: &Theme) -> El {
+    let nom = match r.champ { Champ::Note => t!("Note"), Champ::Sujet => t!("Topic") };
+    let champ = text_input(&r.texte, theme::CORPS).key("redige").label(nom).w_full().min_w(0.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+        .placeholder(match r.champ { Champ::Note => t!("What you think of it"), Champ::Sujet => t!("A topic, in a word or two") }, t.doux)
+        .on_edit_opt(|s: &mut Etat| s.rech.redige.as_mut().map(|r| &mut r.texte)).on_submit(|s: &mut Etat, _| s.redige_fini());
+    let champ = if r.champ == Champ::Sujet { champ.single_line() } else { champ.min_h(44.) };
+    let mut e = col().w_full().gap(6.).child(col().w_full().px(9.).py(6.).radius(6.).fill(t.papier).border(1., t.trait_).child(champ));
+    if r.champ == Champ::Sujet {
+        let ecrit = fouine_core::text::fold(r.texte.text.trim());
+        // Ce qu'on tape trie les sujets, sauf quand c'est déjà l'un d'eux : on vient en changer.
+        let entier = sujets.iter().any(|x| fouine_core::text::fold(&x.0) == ecrit);
+        e = e.child(row().w_full().gap(2.).flex_wrap().children(sujets.iter().filter(|x| entier || fouine_core::text::fold(&x.0).contains(&ecrit)).map(|(x, _)| {
+            let x2 = x.clone();
+            pastille(format!("prend-{x}"), x, None, *x == *r.texte.text, t).role("button").on_press(move |s: &mut Etat| {
+                if let Some(r) = &mut s.rech.redige { r.texte = rune::TextEdit::new(&x2); }
+                s.redige_fini();
+            })
+        })));
+    }
+    e.child(row().key("redige-boutons").gap(12.).items_center().child(bouton("redige-ok", t!("Save"), t).on_press(|s: &mut Etat| s.redige_fini()))
+        .child(lien("redige-non".into(), t!("Cancel"), t).on_press(|s: &mut Etat| s.rech.redige = None)))
 }
 
 // Ce qui s'ouvre depuis le champ

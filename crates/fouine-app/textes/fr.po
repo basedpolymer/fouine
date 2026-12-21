@@ -1917,3 +1917,38 @@ msgstr[1] "{n} autres…"
 
 msgid "back"
 msgstr "revenir"
+
+# liste.rs : les notes et les sujets du carnet
+
+msgid "Edit the note: {note}"
+msgstr "Reprendre la note : {note}"
+
+msgid "Add a note"
+msgstr "Noter"
+
+msgid "Add a topic"
+msgstr "Donner un sujet"
+
+msgid "Topic: {topic}"
+msgstr "Sujet : {topic}"
+
+msgid "Topic shown"
+msgstr "Sujet montré"
+
+msgid "No topic"
+msgstr "Sans sujet"
+
+msgid "The passages shown, with their notes and topics"
+msgstr "Les passages montrés, avec leurs notes et leurs sujets"
+
+msgid "Note"
+msgstr "Note"
+
+msgid "Topic"
+msgstr "Sujet"
+
+msgid "What you think of it"
+msgstr "Ce que tu en penses"
+
+msgid "A topic, in a word or two"
+msgstr "Un sujet, en un mot ou deux"

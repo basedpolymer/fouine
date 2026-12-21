@@ -11,9 +11,22 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Colonne { Resultats, Carnet }
 
+/// Ce qui s'écrit sous un passage du carnet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Champ { Note, Sujet }
+pub struct Redaction { pub passage: i64, pub champ: Champ, pub texte: TextEdit }
+
+/// Les passages montrés : tous, ceux d'un sujet, ceux qui n'en ont pas.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Sujet { #[default] Tous, Sans, Un(String) }
+impl Sujet {
+    fn garde(&self, p: &Passage) -> bool { match self { Self::Tous => true, Self::Sans => p.topic.is_none(), Self::Un(t) => p.topic.as_ref() == Some(t) } }
+}
+
 pub struct Recherche {
     pub saisie: TextEdit, tape: String, pub filtres: Vec<Filtre>, pub reponse: Reponse,
     pub colonne: Colonne, pub copies: HashSet<i64>, pub passages: Vec<Passage>,
+    pub sujet: Sujet, pub redige: Option<Redaction>,
     /// Les fichiers que leur nom fait trouver hors des documents lus, et s'ils sont dépliés.
     pub ailleurs: Vec<Ailleurs>, pub ailleurs_deplie: bool,
     /// Dernière recherche relancée parce que l'index grandissait.
@@ -44,7 +57,7 @@ impl Recherche {
         let memoire = Memoire::lue();
         let mut r = Self {
             saisie: TextEdit::new(depart), tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats,
-            copies: HashSet::new(), passages: vec![], ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
+            copies: HashSet::new(), passages: vec![], sujet: Sujet::Tous, redige: None, ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
             portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false, vise: None,
@@ -68,6 +81,17 @@ impl Recherche {
                   parcours: self.parcours, illisibles: self.illisibles }
     }
     pub fn a_des_filtres(&self) -> bool { !self.filtres.is_empty() || self.portee != Portee::Tout }
+    /// Les sujets du carnet et leur nombre de passages, dans l'ordre alphabétique.
+    pub fn sujets(&self) -> Vec<(String, i64)> {
+        let mut v: Vec<(String, i64)> = vec![];
+        for t in self.passages.iter().filter_map(|p| p.topic.as_ref()) {
+            match v.iter_mut().find(|x| x.0 == *t) { Some(x) => x.1 += 1, None => v.push((t.clone(), 1)) }
+        }
+        v.sort_by_cached_key(|x| fouine_core::text::fold(&x.0));
+        v
+    }
+    /// Ce que montre le carnet, et ce qu'il exporte.
+    pub fn passages_vus(&self) -> Vec<Passage> { self.passages.iter().filter(|p| self.sujet.garde(p)).cloned().collect() }
     /// Le texte de la dernière recherche faite.
     pub fn faite(&self) -> &str { &self.tape }
 }
@@ -207,7 +231,13 @@ impl Etat {
             }
             Nouvelle::Comptes(c) => if c.generation == self.rech.generation { self.rech.reponse.comptes(c); self.regroupe(); },
             Nouvelle::Doc(d, page) => { self.pose_doc(*d, page, tx); self.retient_session(); }
-            Nouvelle::Carnet(p) => self.rech.passages = p,
+            Nouvelle::Carnet(p) => {
+                let r = &mut self.rech;
+                r.passages = p;
+                // Le dernier passage d'un sujet parti, le carnet ne reste pas vide.
+                if !r.passages.iter().any(|p| r.sujet.garde(p)) { r.sujet = Sujet::Tous; }
+                if r.redige.as_ref().is_some_and(|x| r.passages.iter().all(|p| p.id != x.passage)) { r.redige = None; }
+            }
             Nouvelle::Erreur(e) => self.dire(e, tx),
             Nouvelle::Calque { doc, page, lignes } => self.calque(doc, page, &lignes, tx),
             Nouvelle::Densite { doc, comptes } => if let Some(d) = self.lect.doc.as_mut().filter(|d| d.id == doc) { d.densite = comptes; },
@@ -347,6 +377,25 @@ impl Etat {
         self.focus_recherche(tx);
     }
 
+    // Le carnet
+
+    pub fn redige(&mut self, passage: i64, champ: Champ, tx: &mut Tx) {
+        let Some(p) = self.rech.passages.iter().find(|p| p.id == passage) else { return };
+        let mut texte = TextEdit::new(match champ { Champ::Note => &p.note, Champ::Sujet => &p.topic }.as_deref().unwrap_or(""));
+        texte.focused = true;
+        self.rech.saisie.focused = false;
+        self.rech.redige = Some(Redaction { passage, champ, texte });
+        tx.focus("redige", false);
+        // En bas de la liste, le champ et ses boutons s'ouvriraient sous le bord.
+        tx.scroll_into_view("redige-boutons");
+    }
+    /// Un texte vide enlève la note, ou le sujet.
+    pub fn redige_fini(&mut self) {
+        let Some(r) = self.rech.redige.take() else { return };
+        let t = r.texte.text.trim().to_owned();
+        self.moteur.carnet(match r.champ { Champ::Note => Carnet::Note(r.passage, t), Champ::Sujet => Carnet::Sujet(r.passage, t) });
+    }
+
     // Exporter et citer
 
     pub fn exporte(&mut self, tx: &mut Tx) {
@@ -413,14 +462,14 @@ impl Etat {
             (Key::Left | Key::Right, ..) if e.mods.alt => self.revient(e.key == Key::Right, tx),
             (Key::PageDown, false, _) => self.feuillette(1, tx),
             (Key::PageUp, false, _) => self.feuillette(-1, tx),
-            (Key::Backspace, false, _) if r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout) => {
+            (Key::Backspace, false, _) if tx.focused() == Some("q") && r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout) => {
                 if self.rech.filtres.pop().is_none() { self.rech.portee = Portee::Tout; }
                 self.relance();
             }
             (Key::Escape, ..) => {
                 // Le champ déjà vide : Échap retire aussi les filtres.
                 let filtres = r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout);
-                if self.rech.nom.take().is_some() { return true }
+                if self.rech.nom.take().is_some() || self.rech.redige.take().is_some() { return true }
                 if self.panneau.take().is_some() { return true }
                 if filtres {
                     (self.rech.filtres, self.rech.portee) = (vec![], Portee::Tout);

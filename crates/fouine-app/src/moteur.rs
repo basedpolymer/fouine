@@ -88,7 +88,7 @@ pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<
     pub tape: String, pub distance: u32,
     /// Son image ne se dessine pas : montrer le texte de l'index.
     pub texte: bool }
-pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64) }
+pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64), Note(i64, String), Sujet(i64, String) }
 pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String),
     /// Des fichiers trouvés par leur nom, hors des documents lus, pour ces mots.
     Ailleurs(String, Vec<Ailleurs>),
@@ -236,6 +236,8 @@ impl Moteur {
                     Carnet::Relis => Store::open_read_only(&base)?,
                     Carnet::Garde { doc, page, texte } => { let s = Store::open(&base)?; s.keep_passage(doc, page, &texte, None)?; s }
                     Carnet::Retire(id) => { let s = Store::open(&base)?; s.remove_passage(id)?; s }
+                    Carnet::Note(id, n) => { let s = Store::open(&base)?; s.set_passage_note(id, Some(&n))?; s }
+                    Carnet::Sujet(id, t) => { let s = Store::open(&base)?; s.set_passage_topic(id, Some(&t))?; s }
                 };
                 s.passages(None)
             })();
