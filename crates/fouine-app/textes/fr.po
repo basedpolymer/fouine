@@ -1952,3 +1952,26 @@ msgstr "Ce que tu en penses"
 
 msgid "A topic, in a word or two"
 msgstr "Un sujet, en un mot ou deux"
+
+# sante.rs, carte.rs : lire les scans maintenant
+
+msgid "Read the scans now"
+msgstr "Lire les scans maintenant"
+
+msgid "Reading the scans"
+msgstr "Lecture des scans"
+
+msgid "Waiting for the computer to cool down."
+msgstr "L’ordinateur est chaud : la lecture reprend dès qu’il a refroidi."
+
+msgid "Waiting for every folder to be readable."
+msgstr "Un dossier ne se lit pas : la lecture reprend dès qu’il est de retour."
+
+msgid "{done} / {total} pages"
+msgstr "{done} / {total} pages"
+
+msgid "Stopping: the page being read finishes first."
+msgstr "Arrêt demandé : la page en cours finit d’abord."
+
+msgid "Automatic index updates have stopped: nothing can read the scans."
+msgstr "La mise à jour automatique s’est arrêtée : rien ne peut lire les scans."

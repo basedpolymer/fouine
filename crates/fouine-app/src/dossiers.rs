@@ -51,7 +51,8 @@ pub enum Annonce { /// Les dossiers, et les réglages écrits dans l'index.
 pub struct Comptes { pub stats: Option<Stats>, pub derniere: Option<f64>, pub verrou: LockStatus, pub libre: Option<u64>, pub service: Service, pub sans_lecteur: bool }
 
 pub enum Ordre { /// Relire la liste, et l'index s'il n'a plus personne pour le tenir à jour.
-    Veille, Passe, Arret, Ajoute(Vec<PathBuf>), Retire(i64), Exclus(i64, String), Inclus(i64, String),
+    Veille, Passe, Arret, /// Lire les scans sans attendre que l'ordinateur soit libre.
+    LireScans, Ajoute(Vec<PathBuf>), Retire(i64), Exclus(i64, String), Inclus(i64, String),
     /// Allumer ou éteindre la mise à jour automatique, la relancer.
     Automatique(bool), Relance, /// Relire les comptes et l'état des dossiers.
     Recompte, /// Un réglage de l'index.
@@ -137,7 +138,7 @@ impl Fil {
                 match Store::open(&self.base) { Ok(s) => store = Some(s), Err(e) => { self.dit(&e); continue } }
             }
             let s = store.as_ref().expect("ouvert");
-            let (encore, discret) = (!matches!(ordre, Ordre::Arret), matches!(ordre, Ordre::Veille));
+            let (encore, discret) = (!matches!(ordre, Ordre::Arret | Ordre::LireScans), matches!(ordre, Ordre::Veille));
             // Une exclusion déjà couverte ne s'ajoute pas ; sinon on dit ce qu'elle retire.
             if let Ordre::Exclus(id, r) = &ordre && let Some(deja) = deja_exclu(s, *id, r) { (self.envoie)(Annonce::Erreur(deja)); continue }
             if let Ordre::Anki(true) = ordre && let Some(non) = anki_absent() { (self.envoie)(Annonce::Erreur(non)); continue }
@@ -229,10 +230,10 @@ fn suit(base: &Path, dossiers: &Dossiers, demon: &AtomicBool, travaille: &Atomic
             let (mut dernier, mut bilan, mut vu) = (None, None, None::<Status>);
             let _ = c.follow::<()>(|s| {
                 let a = avancement(&s);
-                travaille.store(a.is_some(), Ordering::Relaxed);
+                travaille.store(a.is_some() || s.phase == Phase::Ocr, Ordering::Relaxed);
                 if dernier != Some(a) { dernier = Some(a); envoie(Annonce::Avancement(a)); }
                 // Ce que la carte en montre : la phase, le document, les comptes.
-                let court = |x: &Status| (x.phase, x.detail.clone(), x.done, x.total, x.pass, x.ocr_queue);
+                let court = |x: &Status| (x.phase, x.detail.clone(), x.done, x.total, x.pass, x.ocr_queue, x.reading_now);
                 if vu.as_ref().map(court) != Some(court(&s)) { vu = Some(s.clone()); envoie(Annonce::Demon(Some(Box::new(s.clone())))); }
                 let b = s.reports.last().map(|r| (r.pass, r.finished_at));
                 if bilan != Some(b) {
@@ -284,6 +285,7 @@ fn confie(c: &mut Client, s: &Store, o: &Ordre) -> std::result::Result<(), Failu
         // Le démon n'a pas de demande pour cela : l'étiquette s'écrit dans la base, entre deux de ses écritures.
         Ordre::Renomme(id, nom) => s.set_root_label(*id, nom).map(drop).map_err(Into::into),
         Ordre::Passe => c.ask::<serde_json::Value>(&Request::Index { roots: vec![], crawl: true, extract: true, only: None }).map(drop),
+        Ordre::LireScans => c.ask::<serde_json::Value>(&Request::ReadScans { now: true }).map(drop),
         Ordre::Arret => c.ask::<serde_json::Value>(&Request::Stop).map(drop),
         Ordre::Ajoute(v) => v.iter().try_for_each(|p| c.ask::<Added>(&Request::AddRoot { path: p.clone(), label: None }).map(drop)),
         Ordre::Retire(id) => c.ask::<serde_json::Value>(&Request::RemoveRoot { id: *id, purge: true }).map(drop),
@@ -321,6 +323,8 @@ fn anki(s: &Store, oui: bool) -> Result<()> {
 fn execute(s: &Store, o: Ordre) -> Result<()> {
     match o {
         Ordre::Veille | Ordre::Passe | Ordre::Arret | Ordre::Automatique(_) | Ordre::Relance | Ordre::Recompte | Ordre::Lien(_) => Ok(()),
+        // Le service est parti entre l'affichage et le clic.
+        Ordre::LireScans => Err(FouineError::Usage(t!("Automatic index updates have stopped: nothing can read the scans.").into())),
         Ordre::Reglage(spec, v) => s.set_setting(spec.key, &v).map(drop),
         Ordre::Ajoute(v) => v.iter().try_for_each(|p| s.add_root(p, None).map(|_| ())),
         Ordre::Retire(id) => s.remove_root(id),

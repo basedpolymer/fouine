@@ -115,6 +115,8 @@ impl Etat {
             }
             Annonce::Demon(s) => {
                 self.reg.demon = s.is_some();
+                // Une lecture de scans n'est pas une passe : son arrêt se voit ici.
+                if s.as_ref().is_none_or(|s| !s.reading_now && s.pass.is_none()) { self.reg.arret = false; }
                 match &s {
                     Some(s) if s.total > 0 => self.reg.estime.observe(&format!("{:?}{:?}", s.phase, s.pass), s.done, s.total, maintenant()),
                     _ => if self.reg.avancement.is_none() { self.reg.estime.oublie() },

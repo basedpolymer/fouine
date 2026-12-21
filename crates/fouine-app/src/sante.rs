@@ -45,7 +45,7 @@ pub enum Gravite { Vert, Orange }
 
 /// Un geste proposé. Le libellé se tire du cas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Geste { MettreAJour, Arreter, AjouterDossier, Relancer, Reverifier }
+pub enum Geste { LireScans, MettreAJour, Arreter, AjouterDossier, Relancer, Reverifier }
 
 /// Ce qu'une ligne de santé dit, en données : la phrase est l'affaire de `phrase`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +108,8 @@ pub fn sante(auto: Automatique, verrou: &LockStatus, dossiers: &[(String, Option
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activite { MiseAJour, /// Un autre programme écrit (la commande).
-    Ailleurs }
+    Ailleurs, /// Le service lit les scans parce qu'on l'a demandé ; le compte est en pages.
+    Scans }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progres { pub fait: usize, pub total: usize }
@@ -129,8 +130,9 @@ pub enum Statut {
     Attention(Attention),
     Travail { activite: Activite, progres: Option<Progres>, detail: Option<String>, arretable: bool },
     /// `a_lire` : les documents trouvés pas encore lus ; `derniere` : le dernier document rangé, en
-    /// secondes depuis 1970.
-    Repos { auto: bool, a_lire: i64, scans: i64, derniere: Option<f64> },
+    /// secondes depuis 1970 ; `lire` : les scans peuvent se lire tout de suite, le service répond et le
+    /// modèle est là.
+    Repos { auto: bool, a_lire: i64, scans: i64, derniere: Option<f64>, lire: bool },
 }
 
 impl Statut {
@@ -140,6 +142,7 @@ impl Statut {
             Self::AucunDossier => Some(Geste::AjouterDossier),
             Self::Attention(a) => Some(a.geste()),
             Self::Travail { arretable, .. } => arretable.then_some(Geste::Arreter),
+            Self::Repos { lire: true, .. } => Some(Geste::LireScans),
             Self::Repos { auto, .. } => (!auto).then_some(Geste::MettreAJour),
         }
     }
@@ -168,6 +171,8 @@ pub struct Entree<'a> {
     /// Les documents trouvés pas encore lus : tant qu'il en reste, l'index n'est pas à jour.
     pub a_lire: i64,
     pub scans: i64,
+    /// Le modèle qui lit les scans n'est pas installé.
+    pub sans_lecteur: bool,
     pub derniere: Option<f64>,
 }
 
@@ -198,13 +203,26 @@ pub fn statut(e: &Entree) -> Statut {
             Phase::Optimize => return travail(Activite::MiseAJour),
             // Une file de scans qui attend un ordinateur libre n'est pas une écriture : c'est le repos.
             Phase::Waiting if s.ocr_queue == 0 => return Statut::Travail { activite: Activite::Ailleurs, progres: None, detail: None, arretable: false },
-            _ => return Statut::Repos { auto: true, a_lire: e.a_lire, scans: e.scans.max(s.ocr_queue), derniere: e.derniere },
+            // Demandés maintenant : ils se montrent et s'arrêtent. D'eux-mêmes, ils se lisent en silence.
+            _ if s.reading_now => return Statut::Travail { activite: Activite::Scans, progres: progres.filter(|_| s.phase == Phase::Ocr),
+                detail: if s.phase == Phase::Waiting { Some(attente(&s.detail)) } else { detail.filter(|_| s.phase == Phase::Ocr) }, arretable: true },
+            _ => {
+                let scans = e.scans.max(s.ocr_queue);
+                return Statut::Repos { auto: true, a_lire: e.a_lire, scans, derniere: e.derniere, lire: scans > 0 && e.a_lire == 0 && !e.sans_lecteur }
+            }
         }
     }
     if let Message::IndexEcrit { par: LockRole::Daemon, .. } = e.sante.index.message {
         return Statut::Travail { activite: Activite::MiseAJour, progres: None, detail: None, arretable: false }
     }
-    Statut::Repos { auto: e.auto, a_lire: e.a_lire, scans: e.scans, derniere: e.derniere }
+    Statut::Repos { auto: e.auto, a_lire: e.a_lire, scans: e.scans, derniere: e.derniere, lire: false }
+}
+
+/// Pourquoi le service ne lit pas encore ce qu'on lui a demandé : ses mots sont en anglais, pour son journal.
+fn attente(dit: &str) -> String {
+    if dit.contains("thermal") || dit.contains("CPU speed") { t!("Waiting for the computer to cool down.") }
+    else if dit.contains("unreadable root") { t!("Waiting for every folder to be readable.") }
+    else { t!("Another program is writing to the index; searching still works.") }.into()
 }
 
 /// Les lignes orange, en un cas qui porte son geste. Les dossiers d'abord.
@@ -232,6 +250,7 @@ pub fn titre(s: &Statut) -> String {
         },
         Statut::Travail { activite: Activite::MiseAJour, .. } => t!("Updating the index").into(),
         Statut::Travail { activite: Activite::Ailleurs, .. } => t!("The index is being updated").into(),
+        Statut::Travail { activite: Activite::Scans, .. } => t!("Reading the scans").into(),
         // Des documents trouvés attendent d'être lus (une passe arrêtée, le service qui démarre) : pas « à jour ».
         Statut::Repos { auto: true, a_lire: n @ 1.., .. } => tn!(*n, "{n} document to read", "{n} documents to read"),
         Statut::Repos { auto: false, a_lire: n @ 1.., .. } => tn!(*n, "Manual updates — {n} document to read", "Manual updates — {n} documents to read"),
@@ -267,6 +286,7 @@ pub fn detail(s: &Statut, maintenant: f64) -> Option<String> {
 
 pub fn libelle(g: Geste) -> &'static str {
     match g {
+        Geste::LireScans => t!("Read the scans now"),
         Geste::MettreAJour => t!("Update now"),
         Geste::Arreter => t!("Stop"),
         Geste::AjouterDossier => t!("Add a folder…"),
