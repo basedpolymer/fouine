@@ -19,12 +19,6 @@ const NOMS: f32 = 168.;
 /// Le code en nuances d'encre : la seule couleur de la page reste celle du surligneur.
 fn couleurs(texte: &str, l: &Langage, t: &Theme) -> Vec<Span> { teintes(&morceaux(texte, l), 0..texte.len(), t) }
 
-/// Latin Modern Mono n'a pas de gras : les mots-clés prennent celui de sa sœur maigre, de même chasse.
-fn code_gras(texte: String, spans: Vec<Span>) -> El {
-    let gras: Vec<_> = spans.iter().filter(|s| s.weight.is_some()).map(|s| s.start as usize..s.end as usize).collect();
-    gras.into_iter().fold(rich(texte, spans), |e, r| e.span_family(r, theme::FIXE_GRAS))
-}
-
 /// Les nuances des morceaux qui tombent dans `ligne`, comptées depuis son début.
 fn teintes(morceaux: &[(Range<usize>, Genre)], ligne: Range<usize>, t: &Theme) -> Vec<Span> {
     morceaux.iter().filter(|(r, _)| r.start < ligne.end && r.end > ligne.start).map(|(r, g)| {
@@ -227,7 +221,7 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
             debut = r.end + 1;
             let colonnes: usize = ligne.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
             let m = surligne(ligne);
-            lisible(code_gras(ligne.to_owned(), teintes(&genres, r, t)).font(police).color(t.encre), j).text_highlights(m)
+            lisible(rich(ligne.to_owned(), teintes(&genres, r, t)).font(police).color(t.encre), j).text_highlights(m)
                 // Un long appel sans espace se coupe où il faut plutôt que de sortir de la page.
                 .wrap_anywhere().hanging_indent(((colonnes + 8) as f32 * avance).min((l - 2. * marge) * 0.5)).min_h(police.line_height)
         }));
@@ -265,7 +259,7 @@ pub(crate) fn bloc_md(b: markdown::Bloc, police: TextStyle, t: &Theme, zoom: f32
         Sorte::Code(langue) => {
             let fixe = TextStyle { size: theme::CODE.size * zoom, line_height: theme::CODE.line_height * zoom, ..theme::CODE };
             let gris = Langage::de(markdown::extension(langue)).map(|l| couleurs(&b.texte, &l, t)).unwrap_or_default();
-            col().w_full().padding(12.).radius(6.).fill(t.bureau.alpha(0.6)).child(pose(code_gras(b.texte.clone(), gris).font(fixe).color(t.encre), &b.texte))
+            col().w_full().padding(12.).radius(6.).fill(t.bureau.alpha(0.6)).child(pose(rich(b.texte.clone(), gris).font(fixe).color(t.encre), &b.texte))
         }
         Sorte::Tableau => {
             // Chaque colonne prend la largeur de sa plus longue case, dans des bornes raisonnables.

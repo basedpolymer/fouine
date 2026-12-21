@@ -52,7 +52,7 @@ pub fn assistant(_s: &Etat, t: &Theme) -> El {
 /// Ce que contient Fouine et qu'il faut nommer.
 const COMPOSANTS: &[(&str, &str)] = &[
     ("Rune", "MIT"), ("SQLite", "public domain"), ("PDFium", "BSD-3-Clause / Apache-2.0"),
-    ("Latin Modern", "GUST Font License"),
+    ("New Computer Modern", "GUST Font License"),
     ("ONNX Runtime, Dawn", "MIT / BSD-3-Clause"), ("oar-ocr", "Apache-2.0"), ("transcribe.cpp, ggml", "MIT"),
     ("PP-OCRv6, Cohere Transcribe 2", "Apache-2.0"),
 ];
@@ -68,7 +68,7 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
         .child(planche::filet(true, t)).child(planche::nom(26., t)).child(planche::filet(false, t))
         .child(planche::BONDIT_APLAT.vue(400., t).py(6.))
         .child(col().items_center().gap(1.).child(ligne(t!("Martes foina, version {version}", version = env!("CARGO_PKG_VERSION"))).key("version"))
-            .child(ligne(t!("Set in Latin Modern, printed in one ink.").into())).child(ligne(COPYRIGHT.into())))
+            .child(ligne(t!("Set in New Computer Modern, printed in one ink.").into())).child(ligne(COPYRIGHT.into())))
         .child(planche::filet(true, t));
     let mut c = col().w_full().gap(10.)
         .child(colophon)

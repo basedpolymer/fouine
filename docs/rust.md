@@ -279,7 +279,7 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   demande) ; avec lui, jamais : il le tient déjà à jour.
 - Premier lancement : le dossier personnel est coché d'office (le Swift ne cochait rien).
 - Le surligneur et l'accent sont l'or de la Planche sous toutes les couleurs ; l'accent de Noctalia sur demande.
-  Toute l'application est en Latin Modern (le Swift : polices du système).
+  Toute l'application est en New Computer Modern (le Swift : polices du système).
 - Textes : anglais dans le code, français par `fr.po` (gettext) ; la voix française tutoie.
 - Un lien `fouine://open?path=…` hors de l'index n'ouvre qu'un fichier ordinaire sous un dossier lu,
   sa cible réelle comprise : ni exécutable ni lanceur `.desktop` (le Swift refusait les `.app`).

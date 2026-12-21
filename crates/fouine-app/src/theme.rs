@@ -4,17 +4,17 @@ use rune::tok::{Family, TextStyle};
 use rune::Color;
 use serde_json::Value;
 
-/// Latin Modern 2.005 (GUST), tel que CTAN le livre : sans pour l'interface, romain pour ce qui se
-/// lit, chasse fixe pour le code et les dessins.
+/// « Fouine Modern » : New Computer Modern 8.1.1 en graisse Book, le dessin de Latin Modern au trait plus épais,
+/// réduite et renommée par `Tools/polices.py`. Sans pour l'interface, romain pour ce qui se lit, chasse fixe pour le
+/// code et les dessins ; les symboles que les trois n'ont pas viennent de la quatrième.
 pub static POLICES: &[&[u8]] = &[
-    include_bytes!("../polices/lmsans10-regular.otf"), include_bytes!("../polices/lmsans10-bold.otf"), include_bytes!("../polices/lmsans10-oblique.otf"),
-    include_bytes!("../polices/lmroman10-regular.otf"), include_bytes!("../polices/lmroman10-italic.otf"),
-    include_bytes!("../polices/lmroman10-bold.otf"), include_bytes!("../polices/lmroman10-bolditalic.otf"),
-    include_bytes!("../polices/lmmono10-regular.otf"), include_bytes!("../polices/lmmono10-italic.otf"), include_bytes!("../polices/lmmonolt10-bold.otf")];
-/// Le gras de la chasse fixe : Latin Modern Mono n'en a pas, sa sœur maigre si, à la même chasse.
-pub const FIXE_GRAS: &str = "Latin Modern Mono Light";
-pub const FAMILLES: (&str, &str) = ("Latin Modern Sans", "Latin Modern Mono");
-const LIVRE: Family = Family::Named("Latin Modern Roman");
+    include_bytes!("../polices/fouine-modern-sans-regular.otf"), include_bytes!("../polices/fouine-modern-sans-bold.otf"), include_bytes!("../polices/fouine-modern-sans-italic.otf"),
+    include_bytes!("../polices/fouine-modern-roman-regular.otf"), include_bytes!("../polices/fouine-modern-roman-italic.otf"),
+    include_bytes!("../polices/fouine-modern-roman-bold.otf"), include_bytes!("../polices/fouine-modern-roman-bolditalic.otf"),
+    include_bytes!("../polices/fouine-modern-mono-regular.otf"), include_bytes!("../polices/fouine-modern-mono-italic.otf"), include_bytes!("../polices/fouine-modern-mono-bold.otf"),
+    include_bytes!("../polices/fouine-modern-symbols-regular.otf"), include_bytes!("../polices/fouine-modern-symbols-bold.otf")];
+pub const FAMILLES: (&str, &str) = ("Fouine Modern Sans, Fouine Modern Symbols", "Fouine Modern Mono, Fouine Modern Symbols");
+const LIVRE: Family = Family::Named("Fouine Modern Roman, Fouine Modern Symbols");
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
@@ -101,7 +101,7 @@ fn communautaire() -> Option<[Theme; 2]> {
 }
 
 const fn ui(size: f32, weight: f32, line_height: f32) -> TextStyle { TextStyle { line_height, ..TextStyle::new(size, weight) } }
-// Latin Modern a l'œil petit et le trait maigre : les corps sont d'un point à deux plus grands qu'avec
+// Computer Modern a l'œil petit : les corps sont d'un point à deux plus grands qu'avec
 // une linéale d'écran, pour la même taille apparente. Deux graisses seulement, 400 et 700.
 pub const TITRE: TextStyle = ui(26., 700., 32.);
 pub const SAISIE: TextStyle = ui(19., 400., 26.);
@@ -138,6 +138,15 @@ mod tests {
         }
         // Les couleurs de Noctalia gardent leur fond, seuls le surligneur et l'accent reviennent à l'or.
         assert_eq!(Theme::de(Choix::Noctalia, false, Some(&n), false).bureau, hex(0x2a2018));
+    }
+
+    /// Un nom de famille qui ne serait plus celui des fichiers rendrait la main à la police du système, sans rien dire.
+    #[test]
+    fn les_familles_sont_celles_des_fichiers() {
+        let mut rt = rune::Runtime::new((), |(), _| rune::el(), (10., 10.), rune::Env::new(false, 1.));
+        let lues: Vec<String> = POLICES.iter().flat_map(|p| rt.add_static_font(p)).collect();
+        let Family::Named(livre) = LIVRE else { panic!() };
+        for f in [FAMILLES.0, FAMILLES.1, livre].iter().flat_map(|l| l.split(", ")) { assert!(lues.iter().any(|x| x == f), "{f} : {lues:?}"); }
     }
 
     /// Les couleurs de la Planche (fouine-identite/INTEGRATION.md), et des gris sans teinte.

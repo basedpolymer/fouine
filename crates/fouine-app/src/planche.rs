@@ -17,7 +17,7 @@ pub const BONDIT: Dessin = Dessin { noir: include_str!("../dessins/bondit-trame-
 /// L'encre porte toute la silhouette : le colophon.
 pub const BONDIT_APLAT: Dessin = Dessin { noir: include_str!("../dessins/bondit-aplat-64-encre1.txt"), encre: include_str!("../dessins/bondit-aplat-64-encre2.txt"), dessous: true };
 
-/// La grille des dessins est faite pour Latin Modern Mono : 0,525 cadratin par caractère.
+/// La grille des dessins est faite pour la chasse fixe de Computer Modern : 0,525 cadratin par caractère.
 const CHASSE: f32 = 0.525;
 const COLONNES: f32 = 64.;
 pub const NOM: &str = "FOUINE";

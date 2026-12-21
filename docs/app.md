@@ -107,12 +107,11 @@ presse-papiers est alors en mémoire, « Ouvrir » écrit la commande au lieu de
 
 Celle de `~/Projects/fouine-identite` (`INTEGRATION.md`) : gris neutres, noir, une seule encre (l'or). `Theme::accent`
 est l'encre en petit texte : le signe, les numéros `[1]` des résultats, la seconde couche des dessins.
-- **Polices** : Latin Modern 2.005 (GUST Font License), dix OTF de CTAN non modifiés dans `polices/`, avec licence et
-  notice : sans pour l'interface, romain pour ce qui se lit, chasse fixe pour le code et les dessins. Deux graisses
-  seulement (400, 700) ; le gras de la chasse fixe est celui de Latin Modern Mono Light (`theme::FIXE_GRAS`). L'œil
-  est petit : les corps sont d'un à deux points au-dessus de ceux d'une linéale d'écran. Latin Modern n'a ni U+202F
-  ni ✓ ▶ ≈ : Rune les prend dans sa police de repli. Son espace insécable (U+00A0) a la largeur d'un chiffre :
-  devant une unité, c'est U+202F.
+- **Polices** : New Computer Modern 8.1.1 en graisse Book (GUST Font License), le dessin de Latin Modern au trait plus
+  épais. `Tools/polices.py` en tire les OTF de `polices/`, réduits et renommés « Fouine Modern », avec licence et
+  notice : sans pour l'interface, romain pour ce qui se lit, chasse fixe pour le code et les dessins ; une quatrième,
+  de secours, porte les symboles (maths, flèches, ✓ ▶, indices et exposants). Deux graisses (400, 700). L'œil est
+  petit : les corps sont d'un à deux points au-dessus de ceux d'une linéale d'écran.
 - **Dessins** (`dessins/`, grille de 64 colonnes pour la chasse 0,525) : deux textes superposés, interligne égal au
   corps. En trame l'encre est posée sur le noir sans décalage ; en aplat (le colophon) elle passe dessous, décalée
   de 0,5 % : posée dessus, elle noyait le dessin. « Elle épie » : rien trouvé (« Fig. 0 »). « Elle bondit » : la
