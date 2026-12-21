@@ -358,8 +358,10 @@ fn document_extensions_come_by_frequency() {
     add_doc(&db, "Users/alice/Livres/notes.txt", "txt", "Livres", 1_700_000_000.0, None);
     add_doc(&db, "Users/alice/Livres/roman.epub", "epub", "Livres", 1_700_000_000.0, None);
     add_doc(&db, "Users/alice/Livres/LISEZMOI", "", "Livres", 1_700_000_000.0, None);
-    assert_eq!(db.document_extensions(50).unwrap(), ["pdf", "epub", "txt"]);
-    assert_eq!(db.document_extensions(1).unwrap(), ["pdf"]);
+    assert_eq!(db.document_extensions(&[], 50).unwrap(), ["pdf", "epub", "txt"]);
+    assert_eq!(db.document_extensions(&[], 1).unwrap(), ["pdf"]);
+    assert_eq!(db.document_extensions(&["Livres".into()], 50).unwrap(), ["pdf", "epub", "txt"]);
+    assert!(db.document_extensions(&["Cours".into()], 50).unwrap().is_empty());
 }
 
 #[test]
@@ -507,4 +509,27 @@ fn a_removed_root_leaves_no_priority_behind() {
     assert_eq!(add("c"), b, "l'identifiant est bien redonné");
     db.remove_root(a).unwrap();
     assert_eq!(pinned(), None);
+}
+
+/// Une icône n'est pas un document illisible : les vrais échecs se perdaient parmi elles.
+#[test]
+fn unreadable_leaves_out_what_holds_no_text() {
+    let db = db();
+    let put = |name: &str, state: DocState, err: &str| {
+        let id = add(&db, &format!("Users/alice/Livres/{name}"));
+        db.set_doc_state(id, state, Some(err)).unwrap();
+    };
+    for (i, e) in ["no text", "minified source", "empty subtitle file", "image below the OCR size floor: 199x118 px", "image file below the OCR weight floor: 6335 bytes",
+                   "no readable text in this Outlook message", "no readable text: 48213-character run without a space — data dump?", "no metadata (silence)"].iter().enumerate() {
+        put(&format!("rien{i}.png"), DocState::Skipped, e);
+    }
+    for (i, e) in ["password-protected PDF", "file too large (9 B)", "no metadata", "no metadata (longer than 120 min)"].iter().enumerate() { put(&format!("dit{i}.pdf"), DocState::Skipped, e); }
+    put("abime.pdf", DocState::Failed, "no text");
+    let muet = add(&db, "Users/alice/Livres/sans-motif.pdf");
+    db.set_doc_state(muet, DocState::Skipped, None).unwrap();
+    let s = db.stats().unwrap();
+    assert_eq!((s.docs_skipped, s.docs_nothing_to_read, s.docs_unreadable()), (13, 8, 6));
+    let f = DocumentFilter { unreadable: true, ..Default::default() };
+    assert_eq!(db.count_documents(&f).unwrap(), 6, "le compte et la liste disent la même chose");
+    assert!(db.list_documents(&f, DocumentOrder::Path, 50, 0).unwrap().iter().all(|d| !d.rel_path.contains("rien")));
 }

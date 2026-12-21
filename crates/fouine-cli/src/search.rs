@@ -192,6 +192,7 @@ fn check_filters(store: &Store, q: &mut SearchQuery, a: &SearchArgs) -> Result<(
         q.folders = folders::resolve(&q.folders, &known)?;
         q.folder_excludes = folders::resolve(&q.folder_excludes, &known)?;
     }
+    if !q.exts.is_empty() { folders::check_extensions(&q.exts, &store.document_extensions(&[], usize::MAX >> 1)?)?; }
     if !a.lang.is_empty() {
         let known = store.known_languages(&[])?;
         let unknown = a.lang.iter().find(|l| **l != UNDETERMINED_LANGUAGE && !known.iter().any(|k| k.eq_ignore_ascii_case(l)));
@@ -238,7 +239,7 @@ pub fn list(a: ListArgs) -> Result<()> {
     }
     let states = a.state.iter().map(|s| match s { State::Indexed => DocState::Extracted, State::Failed => DocState::Failed,
                                                   State::Skipped => DocState::Skipped, State::Pending => DocState::Discovered }).collect::<Vec<_>>();
-    let filter = DocumentFilter { folder: a.folder, ext: a.ext, path_contains: a.path_contains, states: (!states.is_empty()).then_some(states) };
+    let filter = DocumentFilter { folder: a.folder, ext: a.ext, path_contains: a.path_contains, states: (!states.is_empty()).then_some(states), ..Default::default() };
     let order = match a.order { Order::Path => DocumentOrder::Path, Order::Pages => DocumentOrder::Pages, Order::Recent => DocumentOrder::Recent };
     let (total, limit) = (store.count_documents(&filter)?, a.limit as usize);
     // Un de plus que demandé : la suite s'observe, le total a pu changer entre deux requêtes.

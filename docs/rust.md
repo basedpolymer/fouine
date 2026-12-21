@@ -257,6 +257,13 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
 - Ajouts du Rust : un hit porte aussi `page_label` et `chapter` (lus dans l'index, plus dans le
   PDF), un document `copies` ; une page lue porte `chapters`. `fouine_list_documents` refuse un
   `folder` inconnu en nommant les vrais, comme `fouine_search` (le Swift rendait une liste vide).
+- Un `ext:` qu'aucun document ne porte est refusé en nommant les types présents, dans l'assistant, la
+  commande et le démon : zéro résultat se lisait « rien sur le sujet » (le Swift le rendait).
+- Tout argument refusé est une erreur d'outil (`isError`), comme MCP le demande depuis 2025-11-25 ; le
+  Swift répondait `-32602`, que plusieurs clients ne montrent pas au modèle.
+- Le serveur rouvre l'index quand son fichier a été remplacé (« Refaire l'index », sauvegarde remise) :
+  il servait l'ancien, effacé, jusqu'à sa fermeture. Le périmètre `--folders` se relit à chaque appel :
+  un dossier renommé se dit, au lieu de rendre zéro.
 - Clients sous Linux : Claude Code (`claude mcp`, une entrée périmée est remplacée, le Swift la
   gardait), Cursor (`~/.cursor/mcp.json`), Codex (`$CODEX_HOME`, sinon `~/.codex`), Antigravity
   (`~/.gemini/config`, sinon `~/.gemini/antigravity`). Claude Desktop n'a pas de version Linux

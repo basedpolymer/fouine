@@ -43,7 +43,17 @@ pub struct DocumentFilter {
     pub path_contains: Option<String>,
     /// `Some(vec![])` : aucun document.
     pub states: Option<Vec<DocState>>,
+    /// Les documents qui devraient se lire et ne se lisent pas ([`NOTHING_TO_READ`] mis à part).
+    pub unreadable: bool,
 }
+
+/// Mis de côté faute de texte, sans rien à corriger : images trop petites, fichiers vides, données
+/// brutes. Un dossier personnel en a des milliers, qui cachaient la poignée de vrais échecs.
+/// `coalesce` : un refus sans motif écrit n'est ni vrai ni faux pour SQL, et sortirait des deux comptes.
+const NOTHING_TO_READ: &str = "coalesce(state = 3 AND (err IN ('no text', 'minified source', 'empty subtitle file') \
+    OR err LIKE 'image below the OCR size floor%' OR err LIKE 'image file below the OCR weight floor%' \
+    OR err LIKE 'no readable text in this%' OR err LIKE 'no readable text: %-character run without a space%' \
+    OR (err LIKE 'no metadata (%' AND err NOT LIKE 'no metadata (longer than%')), 0)";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -70,6 +80,8 @@ pub struct Stats {
     pub docs_extracted: i64,
     pub docs_failed: i64,
     pub docs_skipped: i64,
+    /// Parmi `docs_skipped`, ceux où il n'y a rien à lire ni à corriger.
+    pub docs_nothing_to_read: i64,
     pub pages_indexed: i64,
     pub pages_native: i64,
     pub pages_ocr: i64,
@@ -93,7 +105,12 @@ fn clause(f: &DocumentFilter) -> (String, Vec<Value>) {
         args.push(format!("%{v}%").into());
     }
     if let Some(v) = &f.states { sql.push(format!("d.state IN ({})", ints(v.iter().map(|s| s.code())))); }
+    if f.unreadable { sql.push(format!("d.state IN (2, 3) AND NOT {NOTHING_TO_READ}")); }
     (sql.join(" AND "), args)
+}
+
+fn within(folders: &[String]) -> String {
+    if folders.is_empty() { String::new() } else { format!(" AND top_folder IN ({})", vec!["?"; folders.len()].join(",")) }
 }
 
 pub(super) fn ints(v: impl IntoIterator<Item = i64>) -> String {
@@ -103,6 +120,11 @@ pub(super) fn ints(v: impl IntoIterator<Item = i64>) -> String {
 /// `SELECT clé, valeur`, rangé.
 fn map(c: &Connection, sql: &str) -> Result<HashMap<i64, i64>> {
     Ok(c.prepare(sql)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+}
+
+impl Stats {
+    /// Échecs, et refus qui ont quelque chose à dire à l'utilisateur.
+    pub fn docs_unreadable(&self) -> i64 { self.docs_failed + self.docs_skipped - self.docs_nothing_to_read }
 }
 
 impl Store {
@@ -124,6 +146,12 @@ impl Store {
         self.read(|c| Ok(c.query_row(&format!("SELECT count(*) FROM docs d WHERE {clause}"), params_from_iter(&args), |r| r.get(0))?))
     }
 
+    /// Pages reconnues (OCR) par dossier : des heures de carte graphique, à dire avant de l'oublier.
+    pub fn recognised_pages(&self) -> Result<HashMap<String, i64>> {
+        self.read(|c| Ok(c.prepare("SELECT d.top_folder, count(*) FROM page_src p JOIN docs d ON d.id = p.doc_id WHERE p.src = 2 GROUP BY 1")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?))
+    }
+
     /// Échecs et refus, dossier par dossier.
     pub fn unreadable_documents(&self, limit: usize) -> Result<Vec<DocumentListing>> {
         self.read(|c| {
@@ -133,14 +161,18 @@ impl Store {
         })
     }
 
-    /// Les extensions présentes, la plus fréquente d'abord.
-    pub fn document_extensions(&self, limit: usize) -> Result<Vec<String>> {
-        self.read(|c| strings(c, &format!("SELECT ext FROM docs WHERE ext <> '' GROUP BY ext ORDER BY count(*) DESC, ext LIMIT {limit}")))
+    /// Les extensions présentes, la plus fréquente d'abord, dans ces dossiers s'il y en a.
+    pub fn document_extensions(&self, folders: &[String], limit: usize) -> Result<Vec<String>> {
+        let only = within(folders);
+        self.read(|c| {
+            let mut st = c.prepare(&format!("SELECT ext FROM docs WHERE ext <> ''{only} GROUP BY ext ORDER BY count(*) DESC, ext LIMIT {limit}"))?;
+            Ok(st.query_map(params_from_iter(folders), |r| r.get(0))?.collect::<Result<_, _>>()?)
+        })
     }
 
     /// Langues présentes, dans ces dossiers s'il y en a.
     pub fn known_languages(&self, folders: &[String]) -> Result<Vec<String>> {
-        let only = if folders.is_empty() { String::new() } else { format!(" AND top_folder IN ({})", vec!["?"; folders.len()].join(",")) };
+        let only = within(folders);
         self.read(|c| {
             let mut st = c.prepare(&format!("SELECT DISTINCT lang FROM docs WHERE lang IS NOT NULL AND lang != ''{only} ORDER BY lang"))?;
             Ok(st.query_map(params_from_iter(folders), |r| r.get(0))?.collect::<Result<_, _>>()?)
@@ -221,6 +253,7 @@ impl Store {
             let of = |s: PageSource| by_source.get(&s.code()).copied().unwrap_or(0);
             (s.pages_native, s.pages_ocr, s.pages_transcript) = (of(PageSource::Native), of(PageSource::Ocr), of(PageSource::Transcript));
             let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0));
+            s.docs_nothing_to_read = count(&format!("SELECT count(*) FROM docs WHERE {NOTHING_TO_READ}"))?;
             s.pages_indexed = count("SELECT count(*) FROM page_fts_docsize")?;
             s.pages_ocr_low_conf = count(&format!("SELECT count(*) FROM page_src WHERE src = 2 AND conf > 0 AND conf < {DOUBTFUL_CONFIDENCE}"))?;
             s.pages_ocr_no_lines = count("SELECT count(*) FROM page_src WHERE src = 2 AND (conf IS NULL OR conf <= 0)")?;

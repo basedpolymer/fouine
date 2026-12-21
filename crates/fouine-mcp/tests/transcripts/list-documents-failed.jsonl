@@ -35,7 +35,7 @@
 # 4. Un état qui n'existe pas est refusé par le SCHÉMA, pas par l'outil : le
 #    message énumère les cinq valeurs, ce qui suffit à se corriger.
 > {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"fouine_list_documents","arguments":{"state":"broken"}}}
-< {"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"Invalid params: fouine_list_documents.state must be one of indexed, failed, skipped, pending, any","data":{"reason":"fouine_list_documents.state must be one of indexed, failed, skipped, pending, any"}}}
+< {"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"fouine_list_documents.state must be one of indexed, failed, skipped, pending, any","type":"text"}],"isError":true}}
 
 # 5. `pending` — vu par le crawler, pas encore extrait. Vide ici, et c'est une
 #    information : rien n'attend.

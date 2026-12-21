@@ -114,10 +114,11 @@ fn une_seance_sur_le_corpus() {
     assert_eq!(by_id(&r, 9)["result"]["isError"], true);
     assert_eq!(by_id(&r, 10)["result"]["content"][0]["text"], "fouine_search: unknown folder “Ailleurs” — yours are: Corpus");
     assert_eq!(by_id(&r, 11)["error"]["code"], -32602);
-    assert_eq!(by_id(&r, 12)["error"]["data"]["reason"], "cursor is not a cursor produced by this server");
+    let refus = |id: i64| { let x = by_id(&r, id)["result"].clone(); assert_eq!(x["isError"], true, "{x}"); x["content"][0]["text"].as_str().unwrap().to_owned() };
+    assert_eq!(refus(12), "cursor is not a cursor produced by this server");
     assert!(r.iter().any(|x| x["id"].is_null() && x["error"]["code"] == -32700));
     assert_eq!(by_id(&r, 13)["result"], json!({}));
-    assert!(by_id(&r, 14)["error"]["message"].as_str().unwrap().contains("unknown argument \"pad\""));
+    assert!(refus(14).contains("unknown argument \"pad\""));
     assert_eq!(by_id(&r, 15)["result"]["supportedVersions"], json!(["2026-07-28"]));
     assert!(by_id(&r, 16)["result"]["structuredContent"]["hits"].is_array());
     // Le journal : une ligne par requête, jamais une requête ni un chemin de document.

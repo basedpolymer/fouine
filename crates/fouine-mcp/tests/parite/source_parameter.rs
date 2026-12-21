@@ -30,5 +30,5 @@ fn native_ecarte_la_page_scannee() {
 #[test]
 fn une_valeur_hors_enumeration_est_refusee() {
     let r = raw_call(&mut mixed().server(), "fouine_search", json!({"query": "electrolyse", "source": "scanned"}));
-    assert!(r.get("error").is_some(), "{r}");
+    refusal(&r["result"]);
 }

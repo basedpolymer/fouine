@@ -10,7 +10,7 @@
 //! Hors périmètre, un document n'existe pas : même refus qu'un identifiant inconnu.
 use fouine_core::query::folders;
 use fouine_core::{DocRow, DocumentFilter, DocumentListing, DocumentOrder, FouineError, PageReading, Result, RootRecord, SearchQuery, Store};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -23,8 +23,11 @@ pub struct Index {
     /// Tels qu'écrits par l'utilisateur ; vide = tout l'index.
     asked: Vec<String>,
     store: OnceCell<Store>,
+    /// Le fichier ouvert : disque et numéro. « Refaire l'index » en crée un autre au même chemin,
+    /// et une base ouverte continuerait de servir l'ancien, effacé, pendant des heures.
+    file: Cell<Option<(u64, u64)>>,
     failure: RefCell<Option<(FouineError, Instant)>>,
-    /// Les mêmes, à leur écriture réelle, une fois l'index lisible.
+    /// Les mêmes, à leur écriture réelle, le temps d'un appel : un dossier se renomme.
     scope: OnceCell<Vec<String>>,
 }
 
@@ -37,20 +40,35 @@ pub fn describe(e: &FouineError) -> String {
     }
 }
 
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
 fn same(a: &str, b: &str) -> bool { a.to_lowercase() == b.to_lowercase() }
 
 impl Index {
     /// N'ouvre rien : un index absent, d'un autre schéma ou à réparer doit se dire par une
     /// erreur d'outil sur une connexion qui tient, pas par un processus mort avant `initialize`.
     pub fn new(path: PathBuf, retry: Duration, asked: Vec<String>) -> Self {
-        Self { path, retry, asked, store: OnceCell::new(), failure: RefCell::new(None), scope: OnceCell::new() }
+        Self { path, retry, asked, store: OnceCell::new(), file: Cell::new(None), failure: RefCell::new(None), scope: OnceCell::new() }
     }
 
     pub fn path(&self) -> &Path { &self.path }
 
+    /// À appeler avant chaque outil. Vrai si le fichier n'est plus celui qui est ouvert.
+    pub fn refresh(&mut self) -> bool {
+        self.scope.take();
+        if self.store.get().is_none() || self.file.get() == identity(&self.path) { return false }
+        self.store.take();
+        self.failure.replace(None);
+        true
+    }
+
     pub fn store(&self) -> Result<&Store> {
         if let Some(s) = self.store.get() { return Ok(s) }
         if let Some((e, at)) = &*self.failure.borrow() && at.elapsed() < self.retry { return Err(e.clone()) }
+        self.file.set(identity(&self.path));
         match Store::open_read_only(&self.path) {
             Ok(s) => { self.failure.replace(None); Ok(self.store.get_or_init(|| s)) }
             Err(e) => { self.failure.replace(Some((e.clone(), Instant::now()))); Err(e) }
@@ -99,6 +117,11 @@ impl Index {
     pub fn known_languages(&self) -> Result<Vec<String>> {
         let scope = self.scope()?.map(<[String]>::to_vec).unwrap_or_default();
         self.store()?.known_languages(&scope)
+    }
+
+    pub fn known_extensions(&self) -> Result<Vec<String>> {
+        let scope = self.scope()?.map(<[String]>::to_vec).unwrap_or_default();
+        self.store()?.document_extensions(&scope, usize::MAX >> 1)
     }
 
     /// `None` hors périmètre, exactement comme un identifiant qui n'existe pas.

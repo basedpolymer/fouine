@@ -39,7 +39,7 @@ both languages:
 | Filter | Alias | Example | What it does |
 |---|---|---|---|
 | `folder:` | `dossier:` | `folder:"My courses" enthalpy` | one folder, by its label |
-| `ext:` | none | `ext:pdf nitrogen` | one extension |
+| `ext:` | none | `ext:pdf nitrogen` | one extension; several add up. A type no document has is refused, with the ones the index holds |
 | `near:` | `pres:` | `near:5 nitrogen reduction` | the words that follow, within 5 words |
 | `name:` | `nom:` | `name:"analyse BP"` | the file name and its parent folder name only |
 | `body:` | `texte:` | `body:report nitrogen` | an ordinary page word; the file name stops counting |

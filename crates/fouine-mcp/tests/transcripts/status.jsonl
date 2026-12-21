@@ -23,14 +23,14 @@
 > {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fouine_status","arguments":{"include_roots":false,"include_agent":false}}}
 < {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"database":"<any>","database_bytes":"<any>","documents":2,"ocr_queue":0,"pages_indexed":6}}}
 
-# 4. Un argument du mauvais TYPE : -32602, avec le chemin exact du fautif.
-#    Erreur de REQUÊTE, donc erreur JSON-RPC — pas un isError.
+# 4. Un argument du mauvais TYPE : le chemin exact du fautif, en erreur d'OUTIL
+#    (MCP 2025-11-25) — le modèle la lit et se corrige.
 > {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"fouine_status","arguments":{"include_roots":"oui"}}}
-< {"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"Invalid params: fouine_status.include_roots: expected a boolean","data":{"reason":"fouine_status.include_roots: expected a boolean"}}}
+< {"id":5,"jsonrpc":"2.0","result":{"content":[{"text":"fouine_status.include_roots: expected a boolean","type":"text"}],"isError":true}}
 
 # 5. Un argument INCONNU : `additionalProperties: false` est appliqué.
 > {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"fouine_status","arguments":{"include_everything":true}}}
-< {"jsonrpc":"2.0","id":6,"error":{"code":-32602,"message":"Invalid params: fouine_status: unknown argument \"include_everything\" — accepted: include_agent, include_roots","data":{"reason":"fouine_status: unknown argument \"include_everything\" — accepted: include_agent, include_roots"}}}
+< {"id":6,"jsonrpc":"2.0","result":{"content":[{"text":"fouine_status: unknown argument \"include_everything\" — accepted: include_agent, include_roots","type":"text"}],"isError":true}}
 
 # 6. Un outil qui n'existe pas — et n'existera pas : ce serveur n'écrit jamais.
 #    -32602, et le message ÉNUMÈRE ce qu'il expose vraiment, ce qui permet à un

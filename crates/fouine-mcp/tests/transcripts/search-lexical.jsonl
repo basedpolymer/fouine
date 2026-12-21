@@ -25,7 +25,7 @@
 # 2 bis. Un curseur tiré d'arguments qui ne sont plus ceux-là (ici, d'une version
 #    qui n'avait pas les mêmes défauts) est refusé.
 > {"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":2,"cursor":"eyJmIjoiYjBhYmIyNWIxOTU5NGZiYWI2YzI5ZWVkIiwibyI6MiwidiI6MX0"}}}
-< {"error":{"code":-32602,"data":{"reason":"cursor does not match these arguments"},"message":"Invalid params: cursor does not match these arguments"},"id":31,"jsonrpc":"2.0"}
+< {"id":31,"jsonrpc":"2.0","result":{"content":[{"text":"cursor does not match these arguments","type":"text"}],"isError":true}}
 
 # 3. Sans racine enregistrée, il n'y a rien à contredire : un filtre de dossier
 #    rend zéro hit, pas une erreur (avec des racines, il serait refusé en les
@@ -52,10 +52,10 @@
 
 # 6. Un jeton qui n'est pas un curseur de ce serveur.
 > {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","cursor":"pas-un-curseur"}}}
-< {"error":{"code":-32602,"data":{"reason":"cursor is not a cursor produced by this server"},"message":"Invalid params: cursor is not a cursor produced by this server"},"id":7,"jsonrpc":"2.0"}
+< {"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"cursor is not a cursor produced by this server","type":"text"}],"isError":true}}
 
 # 7. LE CAS QUI COMPTE : un curseur VALIDE, mais produit par une AUTRE requête.
 #    Sans ce refus, le client obtiendrait la page 2 d'une recherche appliquée
 #    aux résultats d'une autre — des trous et des doublons, sans un mot.
 > {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"enthalpie","limit":2,"cursor":"eyJmIjoiMGExZjEzY2Q5NTc1YmFlNWQ2YzliZjcwIiwibyI6MiwidiI6MX0"}}}
-< {"error":{"code":-32602,"data":{"reason":"cursor does not match these arguments"},"message":"Invalid params: cursor does not match these arguments"},"id":8,"jsonrpc":"2.0"}
+< {"id":8,"jsonrpc":"2.0","result":{"content":[{"text":"cursor does not match these arguments","type":"text"}],"isError":true}}

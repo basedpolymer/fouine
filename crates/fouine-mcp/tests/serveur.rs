@@ -126,7 +126,44 @@ fn une_requete_refusee_est_une_erreur_d_outil() {
     // Sans racine ni langue connues, rien à contredire : les filtres passent.
     assert_eq!(structured(&call(&mut s, "fouine_search", json!({"query": "electrolyse", "folder": "X", "lang": "xx"})))["total_pages"], 0);
     let e = ask(&mut s, r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"a","source":"scan"}}}"#);
-    assert_eq!(e["error"]["message"], "Invalid params: fouine_search.source must be one of native, ocr, transcript");
+    assert_eq!(refusal(&e["result"]), "fouine_search.source must be one of native, ocr, transcript");
+    // Aucun fichier de ce type : zéro résultat se lirait « rien sur le sujet ».
+    let absent = call(&mut s, "fouine_search", json!({"query": "electrolyse ext:djvu"}));
+    assert_eq!(refusal(&absent), "fouine_search: no “djvu” file in this index — it holds: pdf");
+    assert_eq!(refusal(&call(&mut s, "fouine_list_documents", json!({"ext": ".DJVU"}))), "fouine_list_documents: no “DJVU” file in this index — it holds: pdf");
+    // Deux types s'additionnent : un seul présent suffit.
+    assert_eq!(structured(&call(&mut s, "fouine_search", json!({"query": "electrolyse ext:djvu", "ext": "PDF"})))["total_pages"], 6);
+}
+
+/// « Refaire l'index » met un autre fichier au même chemin pendant que l'assistant travaille.
+#[test]
+fn un_index_remplace_se_rouvre() {
+    let b = Bench::new(Fixture::default());
+    let mut s = b.server();
+    let pages = |s: &mut fouine_mcp::Server, q: &str| structured(&call(s, "fouine_search", json!({"query": q})))["total_pages"].clone();
+    assert_eq!(pages(&mut s, "electrolyse"), 6);
+    for end in ["", "-wal", "-shm"] { let _ = std::fs::remove_file(format!("{}{end}", b.db().display())); }
+    assert!(refusal(&call(&mut s, "fouine_search", json!({"query": "electrolyse"}))).contains("no Fouine index"), "effacé, pas encore refait");
+    let mut s = b.server_with(|o| o.ttl = std::time::Duration::ZERO);
+    drop(b.writer());
+    assert_eq!(pages(&mut s, "electrolyse"), 0);
+    let other = Bench::new(Fixture::default());
+    for end in ["-wal", "-shm"] { let _ = std::fs::remove_file(format!("{}{end}", b.db().display())); }
+    drop(other.writer());
+    std::fs::rename(other.db(), b.db()).unwrap();
+    assert_eq!(pages(&mut s, "electrolyse"), 6, "le nouvel index, sans relancer le serveur");
+}
+
+/// Un dossier renommé dans l'application : le périmètre le dit, au lieu de rendre zéro pour toujours.
+#[test]
+fn un_dossier_du_perimetre_renomme_se_dit() {
+    let b = Bench::new(Fixture { roots: vec!["Livres"], ..Default::default() });
+    let mut s = b.server_with(|o| o.folders = vec!["Livres".into()]);
+    assert_eq!(structured(&call(&mut s, "fouine_search", json!({"query": "electrolyse"})))["total_pages"], 6);
+    let w = b.writer();
+    w.set_root_label(w.roots().unwrap()[0].id, "Bibliothèque").unwrap();
+    let r = call(&mut s, "fouine_search", json!({"query": "electrolyse"}));
+    assert!(refusal(&r).contains("unknown folder “Livres” — yours are: Bibliothèque"), "{r}");
 }
 
 #[test]
@@ -176,7 +213,7 @@ fn le_fil_tient_bon() {
     s.serve(input.as_bytes(), &mut out);
     let lines: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines.len(), 5, "{lines:?}");
-    assert!(lines[0]["error"]["message"].as_str().unwrap().contains("unknown argument \"pad\""), "2 Mio passent : {}", lines[0]);
+    assert!(refusal(&lines[0]["result"]).contains("unknown argument \"pad\""), "2 Mio passent : {}", lines[0]);
     assert_eq!((lines[1]["error"]["code"].as_i64(), lines[2]["error"]["code"].as_i64(), lines[3]["error"]["code"].as_i64()), (Some(-32700), Some(-32600), Some(-32700)));
     assert!(lines[3]["error"]["data"]["reason"].as_str().unwrap().ends_with("bytes exceeds the line limit"));
     assert_eq!((&lines[4]["id"], &lines[4]["result"]), (&json!("fin"), &json!({})));

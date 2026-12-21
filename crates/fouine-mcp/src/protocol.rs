@@ -2,9 +2,10 @@
 //! message, deux révisions servies dans le même processus, la validation des arguments.
 //!
 //! Deux niveaux d'erreur, et la distinction est fonctionnelle. Une requête MALFORMÉE (outil
-//! inconnu, argument du mauvais type, curseur d'une autre requête) est une erreur JSON-RPC.
-//! Une requête bien formée qui ne donne rien (page absente, index illisible) est un résultat
-//! `isError: true` : c'est cette forme que le modèle lit et sait corriger.
+//! inconnu, `arguments` qui n'est pas un objet) est une erreur JSON-RPC. Un argument refusé
+//! (type, borne, curseur d'une autre requête) ou un appel qui ne donne rien (page absente, index
+//! illisible) est un résultat `isError: true` : c'est cette forme que le modèle lit et sait
+//! corriger, et celle que demande MCP depuis la révision 2025-11-25.
 use serde_json::{Map, Value, json};
 
 pub const PARSE_ERROR: i64 = -32700;
@@ -45,6 +46,8 @@ impl RpcError {
     pub fn invalid_params(reason: &str) -> Self {
         Self { code: INVALID_PARAMS, message: format!("Invalid params: {reason}"), data: Some(json!({"reason": reason})) }
     }
+    /// La phrase seule, sans le « Invalid params » du protocole.
+    pub fn reason(&self) -> &str { self.data.as_ref().and_then(|d| d["reason"].as_str()).unwrap_or(&self.message) }
     pub fn internal(reason: &str) -> Self { Self::with_reason(INTERNAL_ERROR, "Internal error", reason) }
     /// `data.supported` : ce que le client doit relire pour renégocier.
     pub fn unsupported_version(asked: &str) -> Self {

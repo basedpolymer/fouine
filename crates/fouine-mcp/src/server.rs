@@ -175,24 +175,30 @@ impl Server {
             Some(Value::Object(a)) => a,
             Some(_) => return Err(RpcError::invalid_params("tools/call arguments must be an object")),
         };
-        // Un index illisible, d'un autre schéma ou hors périmètre se dit par une erreur d'OUTIL :
-        // `initialize` et `tools/list` continuent de répondre, et le modèle lit le geste à faire.
-        if let Some(refusal) = self.preflight() { return Ok(ToolResult::failure(refusal)) }
         let Some(schema) = tools::input_schema(name) else {
             return Err(RpcError::invalid_params(&format!("unknown tool \"{name}\" — this server exposes: {}", tools::NAMES.join(", "))));
         };
-        let args = protocol::validate(args, &schema, name)?;
-        match name {
+        // Un index illisible, d'un autre schéma ou hors périmètre se dit par une erreur d'OUTIL :
+        // `initialize` et `tools/list` continuent de répondre, et le modèle lit le geste à faire.
+        if let Some(refusal) = self.preflight() { return Ok(ToolResult::failure(refusal)) }
+        // Un argument refusé aussi (révision 2025-11-25) : le modèle le lit et se corrige, là où
+        // plusieurs clients gardent une erreur JSON-RPC pour eux.
+        let called = protocol::validate(args, &schema, name).and_then(|args| match name {
             tools::SEARCH => self.search(&args),
             tools::READ_PAGE => Ok(self.read_page(&args)),
             tools::LIST_DOCUMENTS => self.list_documents(&args),
             _ => Ok(self.status_tool(&args)),
-        }
+        });
+        Ok(called.unwrap_or_else(|e| ToolResult::failure(e.reason())))
     }
 
     /// L'ouverture d'abord, puis le schéma, puis le périmètre : sans quoi « unknown folder »
     /// serait la seule phrase lue d'un index qu'on n'a même pas pu ouvrir.
     fn preflight(&mut self) -> Option<String> {
+        if self.index.refresh() {
+            self.log.note(Level::Info, &["reopen", "the index file was replaced", "-", "0"]);
+            (self.schema, self.status, self.agent) = (None, None, None);
+        }
         if let Err(e) = self.index.store() { return Some(describe(&e)) }
         self.schema_refusal().or_else(|| self.index.scope_refusal())
     }

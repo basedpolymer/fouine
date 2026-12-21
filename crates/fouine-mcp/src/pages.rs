@@ -78,7 +78,7 @@ impl Server {
             _ => Some(vec![DocState::Extracted]),
         };
         let filter = DocumentFilter { folder: string(a, "folder").map(str::to_owned), ext: string(a, "ext").map(str::to_owned),
-                                      path_contains: string(a, "path_contains").map(str::to_owned), states };
+                                      path_contains: string(a, "path_contains").map(str::to_owned), states, ..Default::default() };
         Ok(self.listing(filter, order, limit, offset, a)
             .unwrap_or_else(|e| ToolResult::failure(format!("cannot list documents: {}", describe(&e)))))
     }
@@ -91,6 +91,10 @@ impl Server {
                 Ok(mut f) => filter.folder = f.pop(),
                 Err(e) => return Ok(ToolResult::failure(format!("fouine_list_documents: {e}"))),
             }
+        }
+        if let Some(x) = filter.ext.as_ref().map(|x| x.trim_matches('.').to_owned())
+            && let Err(e) = folders::check_extensions(&[x], &self.index.known_extensions()?) {
+            return Ok(ToolResult::failure(format!("fouine_list_documents: {e}")));
         }
         let total = self.index.count_documents(&filter)?;
         // Une ligne de plus que demandé : la suite s'observe, le total a pu bouger entre-temps.

@@ -46,7 +46,7 @@ fn a_cursor_does_not_cross_from_one_tool_to_another() {
     let mut s = b.server();
     let c = next(structured(&call(&mut s, "fouine_search", json!({"query": "electrolyse", "limit": 2})))).unwrap();
     let e = raw_call(&mut s, "fouine_list_documents", json!({"limit": 2, "cursor": c}));
-    assert_eq!((e["error"]["code"].as_i64(), e["error"]["data"]["reason"].as_str()), (Some(-32602), Some("cursor does not match these arguments")));
+    assert_eq!(refusal(&e["result"]), "cursor does not match these arguments");
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn changing_a_filter_mid_walk_is_refused() {
     let mut s = b.server();
     let c = next(structured(&call(&mut s, "fouine_search", json!({"query": "electrolyse", "limit": 3})))).unwrap();
     let e = raw_call(&mut s, "fouine_search", json!({"query": "electrolyse", "limit": 3, "folder": "Livres", "cursor": c}));
-    assert_eq!(e["error"]["code"], -32602);
+    assert_eq!(refusal(&e["result"]), "cursor does not match these arguments");
 }
 
 #[test]

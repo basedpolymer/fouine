@@ -156,7 +156,7 @@ Usage: fouine <COMMAND>
 | `fouine ocr` | read the scans and listen to the recordings that are waiting |
 | `fouine models` | the recognition models: list, install, remove |
 | `fouine why` | say why a file is, or is not, in the index |
-| `fouine index` | `crawl --delta` then `extract` |
+| `fouine index` | `crawl` then `extract` |
 | `fouine search` | search the index |
 | `fouine list` | browse the indexed documents, without searching |
 | `fouine read` | read the indexed text of one page |
@@ -363,7 +363,7 @@ fouine extract --jobs 4 --budget-minutes 30
 
 ### `fouine index [--with-ocr] [--jobs N] [--budget-minutes M]`
 
-`crawl --delta` then `extract`. With `--with-ocr`, the recognition pass follows.
+`crawl` then `extract`. With `--with-ocr`, the recognition pass follows.
 
 ```sh
 systemd-inhibit --what=sleep fouine index --with-ocr

@@ -74,6 +74,9 @@ impl Server {
                 return Ok(ToolResult::failure(format!("fouine_search: unknown language “{l}” — languages in this index: {}", known.join(", "))));
             }
         }
+        if !q.exts.is_empty() && let Err(e) = folders::check_extensions(&q.exts, &index.known_extensions()?) {
+            return Ok(ToolResult::failure(format!("fouine_search: {e}")));
+        }
         let unknown = index.unknown_doc_ids(&q.in_doc_ids)?;
         if !unknown.is_empty() {
             let ids: Vec<_> = unknown.iter().map(i64::to_string).collect();

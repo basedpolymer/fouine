@@ -64,7 +64,7 @@ fn les_chemins_sont_par_document_et_pas_par_hit() {
 #[test]
 fn compact_n_existe_plus() {
     let b = Bench::new(Fixture::default());
-    assert!(raw_call(&mut b.server(), "fouine_search", json!({"query": "electrolyse", "compact": true})).get("error").is_some());
+    refusal(&call(&mut b.server(), "fouine_search", json!({"query": "electrolyse", "compact": true})));
 }
 
 #[test]
@@ -90,15 +90,14 @@ fn le_curseur_refuse_un_autre_jeu_de_parametres() {
     let mut s = b.server();
     let c = structured(&call(&mut s, "fouine_search", json!({"query": "electrolyse", "limit": 2, "marks": "brackets"})))["next_cursor"].as_str().unwrap().to_owned();
     let e = raw_call(&mut s, "fouine_search", json!({"query": "electrolyse", "limit": 2, "cursor": c}));
-    assert_eq!(e["error"]["data"]["reason"], "cursor does not match these arguments");
+    assert_eq!(refusal(&e["result"]), "cursor does not match these arguments");
 }
 
 #[test]
 fn le_message_d_une_enumeration_dit_ses_valeurs() {
     let b = Bench::new(Fixture::default());
     let e = raw_call(&mut b.server(), "fouine_search", json!({"query": "electrolyse", "source": "scanne"}));
-    assert_eq!(e["error"]["message"], "Invalid params: fouine_search.source must be one of native, ocr, transcript");
-    assert_eq!(e["error"]["data"]["reason"], "fouine_search.source must be one of native, ocr, transcript");
+    assert_eq!(refusal(&e["result"]), "fouine_search.source must be one of native, ocr, transcript");
 }
 
 #[test]

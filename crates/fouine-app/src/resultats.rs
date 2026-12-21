@@ -429,7 +429,7 @@ fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
     }).collect();
     let st = s.stats()?;
     let facettes = vec![(Genre::Dossier, s.roots()?.into_iter().map(|r| (r.label, 0)).collect()),
-                        (Genre::Type, s.document_extensions(VALEURS)?.into_iter().map(|e| (e, 0)).collect())];
+                        (Genre::Type, s.document_extensions(&[], VALEURS)?.into_iter().map(|e| (e, 0)).collect())];
     Ok(Tranche { generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, docs: s.count_documents(&f)?, vide: true, facettes,
                  illisibles: st.docs_failed + st.docs_skipped, ..Default::default() })
 }

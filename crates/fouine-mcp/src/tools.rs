@@ -17,7 +17,7 @@ pub const NAMES: [&str; 4] = [SEARCH, READ_PAGE, LIST_DOCUMENTS, STATUS];
 /// Ce qu'un client met dans chaque session, outils chargés ou non.
 pub const INSTRUCTIONS: &str = "Fouine is a local full-text index of the user's own documents (PDFs, scans read by OCR, slides, \
     recordings, notes). Start with fouine_search; fouine_status only when results look incomplete. Read-only: it returns the \
-    text Fouine extracted, never the files, and nothing leaves the machine.";
+    text Fouine extracted, never the files, and Fouine itself sends nothing over the network.";
 
 pub const SEARCH_MAX_LIMIT: i64 = 50;
 pub const SEARCH_LIMIT: i64 = 10;

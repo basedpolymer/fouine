@@ -191,7 +191,8 @@ What is outside the scope does not exist for that server:
 still describes the whole index, and the text form says so. A label that names no root does not stop the
 server: it starts, and every tool returns an error naming the roots that exist.
 `fouine mcp` on a readable index, however, exits with code 64 before answering
-anything.
+anything. The labels are read again at every call: rename a served root in the
+app, and the tools say which roots exist now, until the configuration follows.
 
 ```json
 "scope": {"folders": ["Livres", "Cours"]}
@@ -371,11 +372,13 @@ when it says something:
   that only say "polymers".
 - `next_cursor` is there when more pages follow. The cursor is opaque and
   carries a fingerprint of the arguments: pass it back with the same arguments.
-  A cursor taken from another query is refused (`-32602`), which is better than
+  A cursor taken from another query is refused, which is better than
   silently returning page 2 of a different search.
-- A refused query is a tool error (`isError: true`), not a JSON-RPC error. The
-  `query` argument is a valid string; what the model must rewrite is its
-  content. A `-32602` breaks out of the tool loop in several clients, while an
+- A refused query is a tool error (`isError: true`), not a JSON-RPC error, and so
+  is any refused argument (wrong type, out of range, unknown name, foreign
+  cursor), as MCP asks since revision 2025-11-25. Only an unknown tool or
+  `arguments` that is not an object is a `-32602`.
+  A `-32602` breaks out of the tool loop in several clients, while an
   `isError` puts the sentence where the model reads it and tries again. The
   command line makes the same choice: exit 64 (usage), never 1.
 
@@ -443,6 +446,8 @@ default, or `failed`, `skipped`, `pending`, `any`), `limit` (20, up to 200),
   `skipped` (too big, or a format not supported), `pending` (seen by the
   crawler, not extracted yet).
 - `total` is the number of documents the filter keeps, not the number returned.
+- An `ext` no served document has is refused, here and in `fouine_search`, with
+  the types the index does hold: an empty list would read as "nothing on that".
 - `ocr_pages` gives how many pages come from text recognition. A page
   transcribed from a recording does not count in it.
 - `doc_date` is the date the document carries (`YYYY-MM-DD`), read from its

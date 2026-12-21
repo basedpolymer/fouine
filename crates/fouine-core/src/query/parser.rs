@@ -15,6 +15,8 @@ pub enum QueryError {
     /// `AND`, `OR`, `NOT`, `NEAR(` tapés tels quels.
     Operator(String),
     UnknownFolder { asked: String, known: Vec<String> },
+    /// Aucun document de ce type : le filtre rendrait zéro, lu « rien sur le sujet ».
+    UnknownExtension { asked: String, known: Vec<String> },
     /// `type:pdf` : ressemble à un filtre et n'en est pas un.
     UnknownPrefix(String),
     /// `-texte:mot`, `-pres:5` : un filtre qui ne s'exclut pas.
@@ -33,6 +35,7 @@ impl fmt::Display for QueryError {
             Self::Operator(w) => write!(f, "“{w}” is a search operator, not a word: Fouine combines words with AND by \
                 default; to exclude a word, write -word (put it in quotes to search for the word itself)"),
             Self::UnknownFolder { asked, known } => write!(f, "unknown folder “{asked}” — yours are: {}", known.join(", ")),
+            Self::UnknownExtension { asked, known } => write!(f, "no “{asked}” file in this index — it holds: {}", known.join(", ")),
             Self::UnknownPrefix(p) => write!(f, "“{p}” is not a filter — filters are {FILTERS}"),
             Self::NotExcludable(p) => write!(f, "“{p}” cannot be excluded. The filters that can are {EXCLUDABLE}. \
                 To leave out a word, write -word."),
