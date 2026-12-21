@@ -1025,6 +1025,9 @@ msgstr "Trouvé parce que cette page contient {found} ; {missing} n’y figure
 msgid "Found by a close spelling: “{typed}” → “{found}”."
 msgstr "Trouvé par une orthographe proche : « {typed} » → « {found} »."
 
+msgid "Found in the other language: “{typed}” → “{found}”."
+msgstr "Trouvé dans l’autre langue : « {typed} » → « {found} »."
+
 msgid "found by exact search"
 msgstr "trouvé par recherche exacte"
 

@@ -105,6 +105,7 @@ pub fn pourquoi(e: &Explanation) -> String {
         Explanation::Partial { found, missing } =>
             t!("Found because this page contains {found}; {missing} are not on it.", found = liste(found), missing = liste(missing)),
         Explanation::Fuzzy { typed, found, .. } => t!("Found by a close spelling: “{typed}” → “{found}”.", typed = typed, found = found),
+        Explanation::Translated { terms, .. } => t!("Found in the other language: “{typed}” → “{found}”.", typed = terms.iter().map(|t| t.typed.as_str()).collect::<Vec<_>>().join(", "), found = e.found_words()),
     }
 }
 
