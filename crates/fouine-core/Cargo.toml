@@ -19,5 +19,9 @@ rustix.workspace = true
 jiff.workspace = true
 flate2.workspace = true
 
+[build-dependencies]
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true

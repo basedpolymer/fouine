@@ -3,6 +3,9 @@
 //! `azote reduction` = ET ; `"gaz parfait"` ; `spectro*` ; `-biologie` (écarte le DOCUMENT) ;
 //! `pres:5 a b` ; filtres `dossier:` `ext:` `nom:` `chemin:`, qui s'excluent avec un tiret ;
 //! `texte:mot` ignore le nom du fichier. Chaque préfixe a son alias anglais.
+//!
+//! Un mot se cherche sans ce que la phrase lui a collé : `l'azote`, `polyester ?`, `Young's`,
+//! `produit-elle` (voir [`core_word`]).
 use super::{SearchQuery, morphology};
 use crate::{FouineError, relpath, text};
 use std::fmt;
@@ -76,14 +79,7 @@ impl ParsedQuery {
     /// Les nœuds positifs. Les exclusions valent pour le document : voir [`Self::negative`].
     pub fn fts(&self) -> String {
         self.nodes.iter().filter_map(|n| Some(match n {
-            Node::Term(t) => match amount_variants(t) {
-                // Les deux écritures d'un montant, la forme tapée d'abord.
-                Some((compact, grouped)) => {
-                    let (a, b) = if t.contains(' ') { (grouped, compact) } else { (compact, grouped) };
-                    format!("({} OR {})", quote(&a), quote(&b))
-                }
-                None => bare(t),
-            },
+            Node::Term(t) => term_fts(t),
             Node::Phrase(p) => quote(p),
             Node::Prefix(p) => bare(p) + "*",
             Node::Near(ts, n) => format!("NEAR({}, {n})", ts.iter().map(|t| bare(t)).collect::<Vec<_>>().join(" ")),
@@ -153,7 +149,7 @@ pub fn parse(input: &str) -> Result<ParsedQuery, QueryError> {
                     if split_filter(w).is_some() || (w.len() > 1 && w.starts_with('-')) { break }
                     check_operator(w)?;
                     check_prefix(w)?;
-                    members.push(text::plain_letters(w));
+                    members.extend(core_word(w).map(text::plain_letters));
                     i += 1;
                 }
                 let n = n.parse::<i64>().unwrap_or(5).max(1);
@@ -164,7 +160,7 @@ pub fn parse(input: &str) -> Result<ParsedQuery, QueryError> {
                 q.body_only = true;
                 let v = v.trim();
                 if v.contains(char::is_whitespace) { q.nodes.push(Node::Phrase(text::plain_letters(v))); }
-                else if !v.is_empty() { check_operator(v)?; q.nodes.push(word(v)?); }
+                else if !v.is_empty() { check_operator(v)?; q.nodes.extend(word(v)?); }
             }
             Some((_, kind, v)) => {
                 let v = v.trim();
@@ -182,13 +178,13 @@ pub fn parse(input: &str) -> Result<ParsedQuery, QueryError> {
             }
             None => if let Some(w) = excluded {
                 check_prefix(w)?;
-                q.nodes.push(Node::Not(text::plain_letters(w)));
+                q.nodes.extend(core_word(w).map(|w| Node::Not(text::plain_letters(w))));
             } else {
                 if !raw.ends_with('*') { check_prefix(raw)?; }
                 // « 1 512,50 » arrive en deux jetons.
                 match joined_amount(raw, &tokens, &mut i) {
                     Some(amount) => q.nodes.push(Node::Term(amount)),
-                    None => q.nodes.push(word(raw)?),
+                    None => q.nodes.extend(word(raw)?),
                 }
             },
         }
@@ -201,15 +197,45 @@ pub fn parse(input: &str) -> Result<ParsedQuery, QueryError> {
 }
 
 /// Mot nu ou `racine*`. Sous quatre lettres, un préfixe ramènerait la moitié de l'index.
-fn word(w: &str) -> Result<Node, QueryError> {
-    let w = text::plain_letters(w);
+/// `None` : rien à chercher (« ? » entre deux blancs).
+fn word(w: &str) -> Result<Option<Node>, QueryError> {
+    let Some(w) = core_word(w).map(text::plain_letters) else { return Ok(None) };
     match w.strip_suffix('*') {
         Some(stem) if !stem.is_empty() => {
             if text::char_count(stem) < 4 { return Err(QueryError::PrefixTooShort(stem.into())) }
-            Ok(Node::Prefix(stem.into()))
+            Ok(Some(Node::Prefix(stem.into())))
         }
-        _ => Ok(Node::Term(w)),
+        _ => Ok(Some(Node::Term(w))),
     }
+}
+
+/// Ce qui s'élide devant une voyelle. « aujourd'hui », « presqu'île », « quelqu'un » et
+/// « prud'homme » n'y sont pas : ce sont des mots, cherchés comme une phrase.
+const ELISIONS: [&str; 13] = ["l", "d", "j", "m", "t", "s", "n", "c", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu"];
+/// Le pronom d'une question, derrière un verbe en -t ou -d : « produit-elle », « peut-on ».
+const INVERSIONS: [&str; 6] = ["il", "ils", "elle", "elles", "on", "ce"];
+
+/// Le mot, sans la ponctuation de la phrase, l'article ou le pronom élidé, le possessif anglais ni
+/// le pronom d'une question. Restaient collés, ils en faisaient une phrase entre guillemets : ni
+/// pluriel, ni fautes tolérées, et plus aucun élargissement pour toute la requête. L'index coupe
+/// déjà sur l'apostrophe : « azote » y trouve « l'azote ». `None` : il ne reste rien à chercher.
+fn core_word(raw: &str) -> Option<&str> {
+    let mut w = raw.trim_matches(|c: char| "?!,;:.…¿¡[]{}".contains(c));
+    // « c(n) » garde les siennes.
+    if !w.trim_start_matches('(').contains('(') { w = w.trim_end_matches(')'); }
+    if !w.trim_end_matches(')').contains(')') { w = w.trim_start_matches('('); }
+    w = w.trim_matches(|c: char| "?!,;:.…".contains(c));
+    let elided = |head: &str| ELISIONS.iter().any(|e| head.eq_ignore_ascii_case(e));
+    // « l'"énergie libre" » : l'article reste seul devant la phrase.
+    if w.strip_suffix('\'').is_some_and(elided) { return None }
+    w = w.trim_matches('\'');
+    while let Some((head, rest)) = w.split_once('\'') && elided(head) && rest.starts_with(char::is_alphabetic) { w = rest; }
+    if let Some(owner) = w.strip_suffix("'s").or_else(|| w.strip_suffix("'S")) { w = owner; }
+    if let Some((verb, pronoun)) = w.rsplit_once('-') && INVERSIONS.iter().any(|i| pronoun.eq_ignore_ascii_case(i)) {
+        let linked = ["-t", "-T"].iter().find_map(|t| verb.strip_suffix(t));
+        if linked.is_some() || verb.ends_with(['t', 'd', 'T', 'D']) { w = linked.unwrap_or(verb); }
+    }
+    w.contains(char::is_alphanumeric).then_some(w)
 }
 
 fn check_operator(raw: &str) -> Result<(), QueryError> {
@@ -239,6 +265,17 @@ fn bare(s: &str) -> String {
     if ok { s.to_owned() } else { quote(s) }
 }
 
+/// Un terme dans l'expression : tel quel, entre guillemets s'il le faut, ou les deux écritures
+/// d'un montant, la forme tapée d'abord.
+fn term_fts(t: &str) -> String {
+    match amount_forms(t) { Some([a, b]) => format!("({} OR {})", quote(&a), quote(&b)), None => bare(t) }
+}
+
+/// L'expression ne demande que ces termes, tous : ni phrase, ni préfixe, ni `pres:`.
+pub(crate) fn is_only(terms: &[String], fts: &str) -> bool {
+    !terms.is_empty() && terms.iter().map(|t| term_fts(t)).collect::<Vec<_>>().join(" AND ") == fts
+}
+
 // Montants : le document porte « 1 512,50 », on tape « 1512,50 ».
 
 fn is_number(s: &str) -> bool { !s.is_empty() && s.chars().all(char::is_numeric) }
@@ -266,6 +303,11 @@ fn amount_variants(term: &str) -> Option<(String, String)> {
     Some((format!("{}{sep}{decimals}", groups.concat()), format!("{grouped}{sep}{decimals}")))
 }
 
+pub(crate) fn amount_forms(t: &str) -> Option<[String; 2]> {
+    let (compact, grouped) = amount_variants(t)?;
+    Some(if t.contains(' ') { [grouped, compact] } else { [compact, grouped] })
+}
+
 fn joined_amount(raw: &str, tokens: &[Token], i: &mut usize) -> Option<String> {
     if !is_number(raw) || raw.chars().count() > 3 { return None }
     let mut out = raw.to_owned();
@@ -284,7 +326,7 @@ fn joined_amount(raw: &str, tokens: &[Token], i: &mut usize) -> Option<String> {
 pub fn normalize_quotes(input: &str) -> String {
     input.chars().map(|c| match c {
         '“' | '”' | '„' | '‟' | '«' | '»' | '″' => '"',
-        '’' => '\'',
+        '’' | '‘' | 'ʼ' => '\'',
         c => c,
     }).collect()
 }
@@ -329,15 +371,22 @@ const STOPWORDS: &[&str] = &[
 
 /// `(A AND B AND C) OR (A AND B AND D) …` ; `None` sous trois mots porteurs.
 pub(crate) fn quorum_fts(terms: &[String]) -> Option<String> {
-    let mut kept: Vec<(usize, &String)> = terms.iter().enumerate()
-        .filter(|(_, t)| text::char_count(t) >= QUORUM_MIN_LENGTH && !STOPWORDS.contains(&morphology::fold(t).as_str()))
-        .collect();
+    most_of(terms.iter().filter(|t| carries_meaning(t)).map(|t| (text::char_count(t), term_fts(t))).collect())
+}
+
+/// Un mot assez long, et qui n'est pas un mot-outil.
+pub(crate) fn carries_meaning(t: &str) -> bool { text::char_count(t) >= QUORUM_MIN_LENGTH && !is_stopword(&morphology::fold(t)) }
+pub(crate) fn is_stopword(folded: &str) -> bool { STOPWORDS.contains(&folded) }
+
+/// Six sur dix de ces expressions (longueur du terme, expression) ; `None` sous trois.
+pub(crate) fn most_of(terms: Vec<(usize, String)>) -> Option<String> {
+    let mut kept: Vec<_> = terms.into_iter().enumerate().collect();
     if kept.len() < 3 { return None }
     // Au-delà de six, les plus longs : ce sont les plus discriminants.
-    kept.sort_by_key(|(i, t)| (std::cmp::Reverse(text::char_count(t)), *i));
+    kept.sort_by_key(|(i, t)| (std::cmp::Reverse(t.0), *i));
     kept.truncate(QUORUM_MAX_WORDS);
     kept.sort_by_key(|k| k.0);
-    let words: Vec<String> = kept.iter().map(|k| bare(k.1)).collect();
+    let words: Vec<String> = kept.into_iter().map(|k| k.1.1).collect();
     let k = (QUORUM_FRACTION * words.len() as f64).ceil() as usize;
     let mut groups = Vec::new();
     combine(&words, k, &mut Vec::new(), &mut groups);
@@ -371,8 +420,27 @@ mod tests {
             ("https://exemple.org", "\"https://exemple.org\""), ("10:30", "\"10:30\""), ("\"type:pdf\"", "\"type:pdf\""),
             ("batch_uree.py", "\"batch_uree.py\""), ("uree.py*", "\"uree.py\"*"), ("batch_uree", "batch_uree"),
             ("re\u{301}acteur", "réacteur"), ("“gaz parfait”", "\"gaz parfait\""), ("« catalyse »", "\"catalyse\""),
-            ("l’azote", "\"l'azote\""), ("H₂SO₄ ﬁltration", "H2SO4 AND filtration"),
+            ("H₂SO₄ ﬁltration", "H2SO4 AND filtration"),
         ] { assert_eq!(fts(typed), want, "{typed}"); }
+    }
+    #[test]
+    fn un_mot_se_cherche_sans_ce_que_la_phrase_lui_colle() {
+        for (typed, want) in [
+            ("l'azote", "azote"), ("L’Azote", "Azote"), ("rôle de l'eau", "rôle AND de AND eau"), ("jusqu'au", "au"),
+            ("qu'est-ce que l'entropie ?", "est AND que AND entropie"), ("lorsqu'on d'abord", "on AND abord"),
+            ("aujourd'hui", "\"aujourd'hui\""), ("presqu'île", "\"presqu'île\""), ("d'aujourd'hui", "\"aujourd'hui\""),
+            ("quelqu'un", "\"quelqu'un\""), ("\"l'azote\"", "\"l'azote\""), ("O'Brien", "\"O'Brien\""),
+            ("Young's modulus", "Young AND modulus"), ("Young’s", "Young"), ("the students' work", "the AND students AND work"),
+            ("polyester ?", "polyester"), ("polyester?", "polyester"), ("azote, carbone; fer.", "azote AND carbone AND fer"),
+            ("(azote)", "azote"), ("c(n),", "\"c(n)\""), ("Fe(OH)3", "\"Fe(OH)3\""), ("CH3(CH2)2", "\"CH3(CH2)2\""), ("définition:", "définition"),
+            ("l'\"énergie libre\"", "\"énergie libre\""), ("l'hydro*", "hydro*"), ("azote / carbone", "azote AND carbone"),
+            ("produit-elle", "produit"), ("y a-t-il", "y AND a"), ("peut-on", "peut"), ("Saint-Malo", "\"Saint-Malo\""),
+            ("add-ons", "\"add-ons\""), ("rendez-vous", "\"rendez-vous\""), ("pres:5 l'eau d’azote", "NEAR(eau azote, 5)"),
+            ("texte:l'azote", "azote"), ("C++ 50%", "\"C++\" AND \"50%\""), ("1512,50 ?", "(\"1512,50\" OR \"1 512,50\")"),
+        ] { assert_eq!(fts(typed), want, "{typed}"); }
+        assert_eq!(query("azote -l'eau").unwrap().negative.as_deref(), Some("eau"));
+        assert_eq!((err("?"), err("- ' …")), (QueryError::Empty, QueryError::Empty));
+        assert_eq!(err("l'eau*"), QueryError::PrefixTooShort("eau".into()));
     }
     #[test]
     fn montants() {

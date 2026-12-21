@@ -14,13 +14,13 @@
 #    son chemin DANS le volume et `unmounted: true`, et les hits sortent quand
 #    même.
 > {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":2}}}
-< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"1":{"pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true}},"hits":[{"doc_id":1,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 1"},{"doc_id":1,"page":2,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 2 du document 1"}],"next_cursor":"eyJmIjoiZGY4YWI5MmI4NzlmM2FiMzZlNDYwNDczIiwibyI6MiwidiI6MX0","total_docs":2,"total_pages":6}}}
+< {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"1":{"pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true}},"hits":[{"doc_id":1,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 1"},{"doc_id":1,"page":2,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 2 du document 1"}],"next_cursor":"eyJmIjoiOWMzNDAyODI1Y2NjZGU0ZGRhM2U2ZTZjIiwibyI6MiwidiI6MX0","total_docs":2,"total_pages":6}}}
 
 # 2. La page suivante, par le curseur rendu ci-dessus (empreinte des arguments,
 #    défauts compris, calculée comme en Swift). Le décalage est DANS le jeton ;
 #    les autres arguments doivent être identiques, et l'empreinte le vérifie.
-> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":2,"cursor":"eyJmIjoiZGY4YWI5MmI4NzlmM2FiMzZlNDYwNDczIiwibyI6MiwidiI6MX0"}}}
-< {"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"1":{"pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true},"2":{"pages":3,"path":"Users/essai/Livres/document-2.pdf","unmounted":true}},"hits":[{"doc_id":1,"page":3,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 3 du document 1"},{"doc_id":2,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 2"}],"next_cursor":"eyJmIjoiZGY4YWI5MmI4NzlmM2FiMzZlNDYwNDczIiwibyI6NCwidiI6MX0","total_docs":2,"total_pages":6}}}
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fouine_search","arguments":{"query":"electrolyse","limit":2,"cursor":"eyJmIjoiOWMzNDAyODI1Y2NjZGU0ZGRhM2U2ZTZjIiwibyI6MiwidiI6MX0"}}}
+< {"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"<any>","type":"text"}],"structuredContent":{"documents":{"1":{"pages":3,"path":"Users/essai/Livres/document-1.pdf","unmounted":true},"2":{"pages":3,"path":"Users/essai/Livres/document-2.pdf","unmounted":true}},"hits":[{"doc_id":1,"page":3,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 3 du document 1"},{"doc_id":2,"page":1,"relevance_pct":100,"snippet":"«electrolyse» enthalpie page 1 du document 2"}],"next_cursor":"eyJmIjoiOWMzNDAyODI1Y2NjZGU0ZGRhM2U2ZTZjIiwibyI6NCwidiI6MX0","total_docs":2,"total_pages":6}}}
 
 # 2 bis. Un curseur tiré d'arguments qui ne sont plus ceux-là (ici, d'une version
 #    qui n'avait pas les mêmes défauts) est refusé.

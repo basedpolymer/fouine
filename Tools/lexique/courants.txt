@@ -1,0 +1,30 @@
+# Mots seuls qui ne se traduisent jamais : courants, ou à double sens dans un livre de science. Mieux vaut un
+# trou qu'un faux ami. Un terme de plusieurs mots qui les contient, lui, se traduit (« loi normale »).
+[fr]
+# courants
+livre jour année homme femme enfant ville école matin soir hier journée argent main tête mort cou poil arme monnaie chose
+personne nombre recherche nouveau vrai faux bref objectif amélioration contenu emploi intérieur civil forme niveau marque chiffre
+reste chance satisfaction devoir offre preuve effort distinction correction boire lancer mordre toucher
+# à double sens
+plomb droit connaissance pensée radiodiffusion lutte vol pousse chasse poste serre couverture alimentation bassin poêle anneau faille
+carreau son saut culte rate rondelle lance entraînement moyenne conservateur plateau débit coque altération relèvement seuil phare
+achat souvenir battement moi voisement pansement formulaire milieu certificat viseur épuration patrimoine chute recouvrement aigre
+liaison chair couplage plongement intrusion attribut inactivateur neuvième onzième retraite gauche comble rendu dessin escalade
+continental collation membre poursuite relier carter cloison chevalet horaire butin moelle scissiparité fourré devenir placard
+allumeur décrochage doigté mue patte griffe canard pelle boule humeur trame règle réserve profil matière usure rosace séminaire génie
+schéma compagnie enseigne empreinte marron more longe stance traité tranchée appendice graphique planche échecs manie ferme parc
+essai pilier frise frite palais croupe tactisme vanne garniture cotation commutation coupe poche parcours injure primeur
+sensibilisation fugue noue valet broche conduit entrelacs aune manille allure cours corps temps base champ terme ordre mode classe
+résistance courant charge puissance travail rapport facteur valeur solution état point ligne plan tour action ton masse carte
+expérience contrainte déformation souche filière rendement
+application accord acteur ara assistant catastrophe détermination essence excavation fixation finale front fût gigue grève hausse handicap
+inclination journal lie limon miniature modelé orchestration pas plat ponce pat panse rectification règne relief remédiation sabot scission
+soi suite tas variété verge vie dames dot défilé feuillet combiné colin choix cap cri croc box parage ergot donnée fusion carré caillette
+chant automobile bureau jeu mot cristalline cristallin régime mélange affluent agence sève peinture noyau démonstration
+[en]
+# courants
+car card man woman day year book school city hand head light mean may can will more most use used change number person work time state
+set get well like part order term point case line form level rate long short high low free open close even odd left right
+# à double sens dans l'autre langue ou dans la sienne
+lead lime fault weir beam bearing cover stress strain yield current power field charge spring matter power force
+bond stall trap track plant cell mole pitch sound seal bank board plate cast rest pound foot match change press fly rose fell

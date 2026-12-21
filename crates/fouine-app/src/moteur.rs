@@ -358,7 +358,8 @@ fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<Strin
     if o.tape.trim().is_empty() || o.requete.is_none() { return Ok(None) }
     let mots = explain::words_of(&o.tape);
     let Some((_, texte)) = s.page_texts(o.doc, page, 1)?.into_iter().find(|p| p.0 == page) else { return Ok(None) };
-    Ok(explain::explain(&mots, &texte, o.distance, explain::Evidence::WholePage).map(|e| crate::aide::pourquoi(&e)))
+    let Some(q) = o.requete.as_deref() else { return Ok(None) };
+    Ok(explain::explain_in(q, &mots, &texte, o.distance, explain::Evidence::WholePage, None).map(|e| crate::aide::pourquoi(&e)))
 }
 
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",

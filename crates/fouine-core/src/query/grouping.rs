@@ -35,7 +35,7 @@ pub fn group(hits: &[Hit]) -> Vec<DocGroup> {
 mod tests {
     use super::*;
     fn hit(doc_id: i64, page: u32, score: f64) -> Hit {
-        Hit { doc_id, path: String::new(), page, score, snippet: String::new(), source: crate::PageSource::Native,
+        Hit { doc_id, path: String::new(), page, score, snippet: String::new(), source: crate::PageSource::Native, translated: false,
               fuzzy_distance: 0, table_of_contents: false }
     }
     #[test]
