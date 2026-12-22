@@ -2278,3 +2278,6 @@ msgstr "Bureau"
 
 msgid "Downloads"
 msgstr "Téléchargements"
+
+msgid "macOS holds this back: allow Fouine in System Settings › General › Login Items."
+msgstr "macOS le retient : autorise Fouine dans Réglages Système › Général › Ouverture."

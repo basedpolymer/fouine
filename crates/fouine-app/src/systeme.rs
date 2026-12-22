@@ -103,7 +103,8 @@ pub fn branche(app: rune::App<Etat>, d: &Demande, ecran: bool) -> rune::App<Etat
         if rapide { s.rapide(tx) }
     }); }
     #[cfg(target_os = "macos")]
-    { crate::macos::menus(app) }
+    // Un dossier déposé sur l'icône du Dock : comme sur la fenêtre.
+    { crate::macos::menus(app.on_open_files(|s, v, tx| { s.devant(); s.depose(v, tx) })) }
     #[cfg(not(target_os = "macos"))]
     app
 }
@@ -341,12 +342,20 @@ pub fn a_la_connexion() -> Option<bool> {
     s.is_supported().then(|| s.is_enabled())
 }
 impl Etat {
-    pub fn ouvre_a_la_connexion(&mut self, tx: &mut Tx) {
-        let voulu = !self.reg.a_la_connexion.unwrap_or(false);
-        match rune::login_item::set_enabled_with(voulu, &connexion()) {
-            Ok(s) => self.reg.a_la_connexion = Some(s.is_enabled()),
-            Err(e) => self.dire(t!("Fouine could not change this setting: {error}", error = format!("{e:?}")), tx),
-        }
+    /// macOS met une à deux secondes à répondre : pas dans le fil de la fenêtre.
+    pub fn ouvre_a_la_connexion(&mut self, _tx: &mut Tx) {
+        let (voulu, Some(h)) = (!self.reg.a_la_connexion.unwrap_or(false), crate::poignee()) else { return };
+        std::thread::spawn(move || {
+            let r = rune::login_item::set_enabled_with(voulu, &connexion());
+            h.update(move |s: &mut Etat, tx| match r {
+                Ok(rune::LoginItemStatus::RequiresApproval) => {
+                    s.reg.a_la_connexion = Some(false);
+                    s.dire(t!("macOS holds this back: allow Fouine in System Settings › General › Login Items.").into(), tx);
+                }
+                Ok(e) => s.reg.a_la_connexion = Some(e.is_enabled()),
+                Err(e) => s.dire(t!("Fouine could not change this setting: {error}", error = format!("{e:?}")), tx),
+            });
+        });
     }
 }
 
