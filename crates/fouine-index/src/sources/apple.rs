@@ -11,6 +11,8 @@ pub const MAX_NOTE: u64 = 128 << 20;
 const APPLE_EPOCH: f64 = 978_307_200.0;
 
 pub fn open(store: &Path, source: Source) -> Result<Connection, SourceError> {
+    // SQLite dit d'un refus de macOS « unable to open database file » : seul le fichier dit pourquoi.
+    if std::fs::File::open(store).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) { return Err(SourceError::Denied(source)) }
     let path = store.to_string_lossy().replace('%', "%25").replace('?', "%3F").replace('#', "%23");
     let uri = format!("file:{path}?mode=ro&immutable=1");
     let db = Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)

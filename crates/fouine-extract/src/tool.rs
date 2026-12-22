@@ -15,8 +15,9 @@ const MAX_STDERR: u64 = 64 << 10;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// L'environnement des outils, figé : ni le `PATH` ni la langue de l'utilisateur. Les noms
-/// d'entrées accentués d'une archive n'en sortent lisibles qu'en UTF-8.
-pub const ENVIRONMENT: [(&str, &str); 3] = [("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"), ("LANG", "C.UTF-8"), ("LC_ALL", "C.UTF-8")];
+/// d'entrées accentués d'une archive n'en sortent lisibles qu'en UTF-8 (`C.UTF-8` n'est pas sur tous les Mac).
+pub const ENVIRONMENT: [(&str, &str); 3] = [("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"), ("LANG", UTF8), ("LC_ALL", UTF8)];
+const UTF8: &str = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
 
 /// La sortie standard. `what` nomme le fichier dans les messages, comme le Swift
 /// (« output too large (a.cbr!p1.png): … »).

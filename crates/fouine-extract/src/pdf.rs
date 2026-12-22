@@ -4,6 +4,14 @@ use fouine_core::{DocMeta, Extraction, FouineError, PageSource, PageText, Result
 use pdfium_render::prelude::*;
 use std::{collections::HashSet, path::{Path, PathBuf}, sync::OnceLock};
 
+/// Où PDFium se range, vu de l'exécutable. Une application du Mac a ses programmes dans `Contents/MacOS`
+/// et `Contents/Helpers`, ses bibliothèques dans `Contents/Frameworks`.
+const NEAR: &[&str] = if cfg!(target_os = "macos") {
+    &["../Frameworks/libpdfium.dylib", "../lib/fouine/libpdfium.dylib", "libpdfium.dylib"]
+} else { &["../lib/fouine/libpdfium.so", "libpdfium.so"] };
+
+fn near(dir: &Path) -> Option<PathBuf> { NEAR.iter().map(|p| dir.join(p)).find(|p| p.is_file()) }
+
 /// `FOUINE_PDFIUM`, à côté de l'exécutable, puis le système.
 fn library() -> std::result::Result<Pdfium, String> {
     let fail = |e: PdfiumError| format!("PDFium is missing or unusable (set FOUINE_PDFIUM): {e}");
@@ -12,8 +20,7 @@ fn library() -> std::result::Result<Pdfium, String> {
     }
     let exe = std::env::current_exe().and_then(std::fs::canonicalize).unwrap_or_default();
     let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
-    let near = ["../lib/fouine/libpdfium.so", "libpdfium.so"].map(|p| dir.join(p));
-    match near.iter().find(|p| p.is_file()) {
+    match near(&dir) {
         Some(path) => Pdfium::bind_to_library(path),
         None => Pdfium::bind_to_system_library(),
     }.map(Pdfium::new).map_err(fail)
@@ -47,23 +54,27 @@ pub fn read_bytes(data: Vec<u8>, o: &ExtractOptions) -> Result<Extraction> {
 const REOPEN_BYTES: u64 = 256 << 20;
 const REOPEN_EVERY: u32 = 8;
 
-/// La mémoire résidente de ce processus. Ailleurs que sous Linux avec la glibc : `None`, et chaque
-/// page compte pour un mégaoctet.
+/// La mémoire de ce processus : résidente sous Linux avec la glibc, « empreinte » sur le Mac (la
+/// compressée compte). Ailleurs : `None`, et chaque page compte pour un mégaoctet.
 fn resident() -> Option<u64> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
         Some(statm.split(' ').nth(1)?.parse::<u64>().ok()? * 4096)
     }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    #[cfg(target_os = "macos")]
+    { fouine_core::macos::footprint(std::process::id()) }
+    #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
     None
 }
 
-/// La même, une fois rendu au système ce que la glibc garde de libre : sans cela, elle ne
+/// La même, une fois rendu au système ce que l'allocateur garde de libre : sans cela, elle ne
 /// redescend pas après une fermeture, et le lecteur garderait le poids de son plus gros document.
 fn settled() -> Option<u64> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe { libc::malloc_trim(0); }
+    #[cfg(target_os = "macos")]
+    fouine_core::macos::give_memory_back();
     resident()
 }
 
@@ -476,6 +487,16 @@ fn metadata(document: &PdfDocument) -> DocMeta {
 #[cfg(test)]
 mod tests {
     use crate::parite::{drawn, escaped, read, tmp, write};
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pdfium_dans_une_application_et_a_cote() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |p: &str| { let p = d.path().join(p); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(&p, "").unwrap(); };
+        assert_eq!(super::near(&d.path().join("F.app/Contents/MacOS")), None);
+        for p in ["F.app/Contents/Frameworks/libpdfium.dylib", "F.app/Contents/MacOS/x", "F.app/Contents/Helpers/x", "u/lib/fouine/libpdfium.dylib", "u/bin/x"] { at(p); }
+        for dir in ["F.app/Contents/MacOS", "F.app/Contents/Helpers", "u/bin"] { assert!(super::near(&d.path().join(dir)).is_some(), "{dir}"); }
+    }
 
     #[test]
     fn titres_mal_encodes() {

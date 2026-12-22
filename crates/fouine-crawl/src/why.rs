@@ -1,8 +1,8 @@
 //! « Pourquoi ce fichier n'est-il pas dans l'index ? »
-use crate::crawl::Crawler;
+use crate::crawl::{Crawler, on_disk};
 use crate::exclusions::{self, Markers, Rule};
 use crate::walk::{Dir, join};
-use fouine_core::{FouineError, Result, RootRecord, volumes};
+use fouine_core::{FouineError, Result, RootRecord, local::LocalOnly, volumes};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,16 +17,19 @@ pub enum Verdict {
 
 /// Rejoue sur ce seul chemin les décisions du parcours.
 pub fn why(crawler: &Crawler, path: &Path) -> Result<Verdict> {
+    let _local = LocalOnly::thread();
     // Le dernier segment n'est pas résolu : un lien symbolique doit être dit tel.
     let unreadable = |e: std::io::Error| FouineError::Usage(format!("{}: {e}", path.display()));
     let parent = match path.parent() { Some(p) if p.as_os_str().is_empty() => Path::new("."), Some(p) => p, None => path };
-    let mut real = parent.canonicalize().map_err(unreadable)?;
-    match path.file_name() { Some(n) => real.push(n), None => real = path.canonicalize().map_err(unreadable)? }
+    let mut real = volumes::real(parent).map_err(unreadable)?;
+    match path.file_name() { Some(n) => real.push(n), None => real = volumes::real(path).map_err(unreadable)? }
     let meta = real.symlink_metadata().map_err(unreadable)?;
+    // Le Mac ouvre « COURS.PDF » pour « cours.pdf » : l'index garde le nom du disque.
+    if cfg!(target_os = "macos") && !meta.is_symlink() { real = volumes::real(&real).map_err(unreadable)?; }
 
     let all = crawler.store.roots()?;
     let own = all.iter().filter(|r| r.enabled)
-        .filter_map(|r| Some((volumes::absolute(&r.vol_uuid, &r.rel_path).ok().filter(|p| real.starts_with(p))?, r)))
+        .filter_map(|r| Some((volumes::absolute(&r.vol_uuid, &r.rel_path).ok().map(on_disk).filter(|p| real.starts_with(p))?, r)))
         .max_by_key(|(p, _)| p.as_os_str().len());
     let Some((_, root)) = own else {
         let secret = exclusions::is_secret_path(&real, meta.is_dir());

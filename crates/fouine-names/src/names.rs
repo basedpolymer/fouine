@@ -66,7 +66,7 @@ impl Names {
     /// rendue. Rend vrai quand il vaut mieux reparcourir.
     pub fn note(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> bool {
         let before = self.fresh.len();
-        self.fresh.extend(paths);
+        self.fresh.extend(paths.into_iter().filter(|p| !self.plan.is_closed(p)));
         if self.fresh.len() > before {
             // Les fichiers de passage (téléchargements, sauvegardes d'éditeur) ne s'accumulent pas.
             self.fresh.retain(|p| p.symlink_metadata().is_ok());
@@ -184,6 +184,9 @@ mod tests {
         fs::write(root.join("zone/zeta neuf.txt"), "x").unwrap();
         n.note([root.join("zone/zeta.pem"), root.join("zone/.ssh/zeta.txt"), root.join("zone/zeta neuf.txt")]);
         assert_eq!(found(&n, "zeta").len(), 2);
+        // Un fichier apparu dans un dossier fermé : ni nommé, ni son dossier lu.
+        fs::write(root.join("ferme/zeta clos.txt"), "x").unwrap();
+        assert!(!n.note([root.join("ferme/zeta clos.txt")]) && found(&n, "zeta clos").is_empty());
         fs::remove_file(root.join("zone/zeta.txt")).unwrap();
         assert_eq!(found(&n, "zeta"), ["zeta neuf.txt"]);
         // Un profil neuf, que seul son contenu trahit.

@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 
 /// Les dossiers du système, jamais le `PATH` hérité : sous systemd il n'est pas celui du terminal.
-pub const SEARCH_PATHS: [&str; 3] = ["/usr/bin", "/usr/local/bin", "/bin"];
+/// Sur le Mac, ceux de Homebrew (puces Apple, puis Intel) et de MacPorts : launchd ne les connaît pas.
+pub const SEARCH_PATHS: &[&str] = if cfg!(target_os = "macos") {
+    &["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/bin"]
+} else { &["/usr/bin", "/usr/local/bin", "/bin"] };
 
 /// Ceux dont l'absence fait sauter des documents sans que rien d'autre ne le dise.
 pub const OPTIONAL: [(&str, &str); 4] = [
@@ -58,6 +61,6 @@ mod tests {
         assert_eq!(missing_in("encrypted PDF"), None);
         assert_eq!(override_variable("ffmpeg"), "FOUINE_FFMPEG");
         assert!(find("sh").is_some() && find("aucun-outil-de-ce-nom").is_none());
-        assert!(!runnable(Path::new("/etc/hostname")) && !runnable(Path::new("/usr/bin")));
+        assert!(!runnable(Path::new("/etc/hosts")) && !runnable(Path::new("/usr/bin")));
     }
 }
