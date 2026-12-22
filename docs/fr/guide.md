@@ -57,9 +57,10 @@ sous le champ. Un clic sur cette ligne ne cherche que tes mots ; Général l�
 
 Un document ouvert sans recherche s’ouvre à la dernière page que tu as lue.
 
-Pour lire deux documents côte à côte, **Ctrl Entrée**, ou les deux feuilles en haut de la page, montre
-celui-ci dans sa propre fenêtre : la même page et les mêmes mots surlignés, sans la liste. Les flèches
-et Espace la font défiler, Échap la ferme ; fermer la fenêtre principale les ferme toutes.
+Pour lire deux documents côte à côte, double-clique sur un résultat : il s’ouvre dans sa propre fenêtre,
+à la même page et avec les mêmes mots surlignés, sans la liste. **Ctrl Entrée**, ou les deux feuilles en
+haut de la page, le fait pour le document que tu lis. Les flèches et Espace la font défiler, Échap la
+ferme ; fermer la fenêtre principale les ferme toutes.
 
 Un enregistrement ou une vidéo se lit au-dessus de sa transcription : ▶ le lance, la barre s’y déplace,
 et un clic sur un moment lit à partir de là. Le paragraphe que tu entends est marqué. Ce que Fouine ne

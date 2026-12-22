@@ -56,9 +56,10 @@ says so under the field. A click on that line searches only your words; General 
 
 A document opened without a search opens at the last page you read.
 
-To read two documents side by side, **Ctrl Return**, or the two sheets at the top of the page, shows
-this one in its own window: the same page and the same highlighted words, without the list. The arrows
-and Space scroll it, Esc closes it; closing the main window closes them all.
+To read two documents side by side, double-click a result: it opens in its own window, at the same page
+and with the same highlighted words, without the list. **Ctrl Return**, or the two sheets at the top of
+the page, does it for the document you are reading. The arrows and Space scroll it, Esc closes it;
+closing the main window closes them all.
 
 A recording or a video plays above its transcript: ▶ starts it, the bar moves through it, and a click
 on a time plays from there. The paragraph you hear is marked. What Fouine cannot play opens in your
