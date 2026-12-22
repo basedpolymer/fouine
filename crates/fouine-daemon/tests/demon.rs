@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 struct Bench { dir: tempfile::TempDir, child: Child }
 
+/// Tout est sous `/tmp`, ici et dans les essais voisins : le dossier temporaire du Mac est trop long pour une prise.
 /// `XDG_RUNTIME_DIR` et `HOME` valent pour tout le processus : un seul banc, donc un seul essai.
 fn start(dir: &tempfile::TempDir) -> Child {
     let root = dir.path().canonicalize().unwrap();
@@ -19,7 +20,7 @@ fn start(dir: &tempfile::TempDir) -> Child {
 
 impl Bench {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         for d in ["home/Cours", "home/Vrac", "run"] { fs::create_dir_all(dir.path().join(d)).unwrap(); }
         // SAFETY: avant tout fil.
         unsafe { std::env::set_var("XDG_RUNTIME_DIR", dir.path().canonicalize().unwrap().join("run")); }

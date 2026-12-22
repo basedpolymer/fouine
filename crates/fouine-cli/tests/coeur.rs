@@ -10,7 +10,7 @@ struct Bench { dir: tempfile::TempDir }
 
 impl Bench {
     fn new() -> Self {
-        let b = Self { dir: tempfile::tempdir().unwrap() };
+        let b = Self { dir: tempfile::tempdir_in("/tmp").unwrap() };
         fs::create_dir(b.home()).unwrap();
         b
     }
@@ -360,7 +360,10 @@ fn l_identite_ne_parait_que_dans_un_terminal() {
     let b = Bench::indexed();
     let terminal = |args: &str, env: &[(&str, &str)]| {
         let mut c = Command::new("/usr/bin/script");
-        c.args(["-qec", &format!("{} {args}", env!("CARGO_BIN_EXE_fouine")), "/dev/null"]).env("FOUINE_DB", b.db()).env("HOME", b.home())
+        let typed = format!("{} {args}", env!("CARGO_BIN_EXE_fouine"));
+        // Celui de BSD prend la commande après le fichier, sans interpréteur.
+        if cfg!(target_os = "macos") { c.args(["-q", "/dev/null", "/bin/sh", "-c", &typed]) } else { c.args(["-qec", &typed, "/dev/null"]) };
+        c.env("FOUINE_DB", b.db()).env("HOME", b.home())
             .env("XDG_RUNTIME_DIR", b.dir.path()).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("COLORFGBG", "15;0")
             .env_remove("NO_COLOR").stdin(std::process::Stdio::null());
         for (k, v) in env { c.env(k, v); }

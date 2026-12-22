@@ -144,7 +144,10 @@ impl Memory {
         let now: BTreeMap<i64, String> = places.iter().filter_map(|p| {
             let why = match &p.path {
                 None => "its disk is not connected, or the folder is gone: its documents stay in the index".to_owned(),
-                Some(path) => std::fs::read_dir(path).err()?.kind().to_string(),
+                Some(path) => match std::fs::read_dir(path).err()?.kind() {
+                    k @ std::io::ErrorKind::PermissionDenied if cfg!(target_os = "macos") => format!("{k}. {}", fouine_core::PRIVACY_GUIDANCE),
+                    k => k.to_string(),
+                },
             };
             Some((p.root.id, why))
         }).collect();

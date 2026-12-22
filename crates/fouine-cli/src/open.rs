@@ -23,7 +23,7 @@ pub struct OpenArgs {
 
 pub fn open(a: OpenArgs) -> Result<()> {
     let command = match DeepLink::parse(&a.document) {
-        Some(DeepLink::Search { query }) => search(&query)?,
+        Some(DeepLink::Search { query }) => search(&query, &a.document)?,
         Some(DeepLink::Open { target, page, time, .. }) => {
             let path = match target { Target::Path(p) => PathBuf::from(p), Target::Doc(id) => document(id)? };
             place(&path, a.folder, a.page.or(page), a.time.or(time))?
@@ -44,8 +44,12 @@ fn place(path: &std::path::Path, folder: bool, page: Option<u32>, time: Option<u
 }
 
 /// Une recherche s'ouvre dans l'application, installée à côté de la commande.
-fn search(query: &str) -> Result<Vec<OsString>> {
+fn search(query: &str, link: &str) -> Result<Vec<OsString>> {
     let here = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| FouineError::Usage(format!("cannot find the fouine program: {e}")))?;
+    // Dans le paquet du Mac, c'est lui qui reçoit le lien : une fenêtre déjà ouverte y répond.
+    if cfg!(target_os = "macos") && let Some(bundle) = here.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")) {
+        return Ok(vec!["open".into(), "-a".into(), bundle.into(), link.into()])
+    }
     let app = here.with_file_name("fouine-app");
     if !app.is_file() { return usage(format!("the Fouine application is not installed next to {}", here.display())) }
     Ok(vec![app.into(), query.into()])

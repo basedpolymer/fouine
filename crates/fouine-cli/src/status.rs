@@ -315,9 +315,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
     }
 }
 
-const PERMISSION_GUIDANCE: &str = if cfg!(target_os = "macos") {
-    "System Settings ▸ Privacy & Security ▸ Files and Folders: allow your terminal, then open it again (Full Disk Access covers every folder)"
-} else { "give your user the right to read this folder (`ls -ld` on it shows who may)" };
+const PERMISSION_GUIDANCE: &str = if cfg!(target_os = "macos") { fouine_core::PRIVACY_GUIDANCE } else { "give your user the right to read this folder (`ls -ld` on it shows who may)" };
 
 /// Le démon a ses propres droits : il peut être refusé là où ce terminal lit.
 fn refused_to_fouined(s: &fouine_daemon::Status) -> Option<String> {

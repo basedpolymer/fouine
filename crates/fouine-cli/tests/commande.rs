@@ -6,11 +6,12 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+/// Sous `/tmp`, ici et dans les essais voisins : le dossier temporaire du Mac est trop long pour une prise.
 struct Bench { dir: tempfile::TempDir }
 
 impl Bench {
     fn new() -> Self {
-        let b = Self { dir: tempfile::tempdir().unwrap() };
+        let b = Self { dir: tempfile::tempdir_in("/tmp").unwrap() };
         fs::create_dir(b.home()).unwrap();
         b
     }
@@ -486,6 +487,12 @@ fn ouvrir_dans_son_application() {
     assert_eq!(open(&[&format!("fouine://open?path={}&page=4", p.replace(' ', "%20"))]).last().unwrap(), p);
     assert_eq!(b.refused(&["open", "/nulle/part"]).0, 64);
     assert_eq!(b.refused(&["open", "https://exemple.org"]).0, 64);
+    // Une recherche va au paquet qui contient la commande.
+    let bundle = b.dir.path().canonicalize().unwrap().join("Essai.app");
+    fs::create_dir_all(bundle.join("Contents/Helpers")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_fouine"), bundle.join("Contents/Helpers/fouine")).unwrap();
+    let o = Command::new(bundle.join("Contents/Helpers/fouine")).args(["open", "fouine://search?q=azote", "--print"]).output().unwrap();
+    assert_eq!(String::from_utf8(o.stdout).unwrap(), format!("open\n-a\n{}\nfouine://search?q=azote\n", bundle.display()));
 }
 
 #[cfg(target_os = "linux")]
@@ -558,9 +565,11 @@ fn les_notes_d_autres_applications() {
     let list = b.json(&["sources", "list", "--json"]);
     let ids: Vec<_> = list["sources"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["notes", "bear", "anki"]);
-    assert_eq!((&list["sources"][0]["available"], &list["sources"][2]["present"]), (&false.into(), &false.into()));
-    assert!(b.ok(&["sources"]).contains("not available on this system"));
-    for (name, says) in [("anki", "Anki: not installed on this computer"), ("notes", "Apple Notes: not available on this system")] {
+    let mac = cfg!(target_os = "macos");
+    assert_eq!((&list["sources"][0]["available"], &list["sources"][2]["present"]), (&mac.into(), &false.into()));
+    assert_eq!(b.ok(&["sources"]).contains("not available on this system"), !mac);
+    let notes = if mac { "Apple Notes: not installed on this computer" } else { "Apple Notes: not available on this system" };
+    for (name, says) in [("anki", "Anki: not installed on this computer"), ("notes", notes)] {
         let (code, why) = b.refused(&["sources", "enable", name]);
         assert!(code == 1 && why.contains(says) && why.contains("Setting left unchanged."), "{name}: {code} {why}");
     }

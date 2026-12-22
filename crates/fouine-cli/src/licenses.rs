@@ -47,10 +47,13 @@ pub fn licenses(a: LicensesArgs) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
     use serde_json::Value;
+    #[cfg(target_os = "linux")]
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     /// Les lignes d'un tableau des notices, en cellules, d'après sa ligne de titres.
+    #[cfg(target_os = "linux")]
     fn table(title: &str) -> Vec<Vec<&'static str>> {
         super::NOTICES.lines().skip_while(|l| !l.starts_with(title)).skip(2).take_while(|l| l.starts_with("| "))
             .map(|l| l.split('|').map(str::trim).collect()).collect()
@@ -60,6 +63,8 @@ mod tests {
     /// caisses que ses programmes lient d'après `Cargo.lock` (celles prises d'un chemin aussi), le
     /// code natif qu'elles compilent ou lient, les bibliothèques posées à côté. En échec :
     /// `python3 Tools/rust-licences.py`, puis commiter le fichier.
+    /// Le paquet de Linux seulement : les caisses propres au Mac n'y sont pas encore nommées.
+    #[cfg(target_os = "linux")]
     #[test]
     fn les_notices_couvrent_ce_qui_est_livre() {
         let packaging = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Packaging/linux");

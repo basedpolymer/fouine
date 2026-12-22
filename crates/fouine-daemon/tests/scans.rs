@@ -17,7 +17,7 @@ fn scan(path: &Path) {
 
 #[test]
 fn la_file_attend_son_modele_et_le_journal_le_dit() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path().canonicalize().unwrap();
     for d in ["home/scans", "run", "modeles"] { fs::create_dir_all(root.join(d)).unwrap(); }
     for n in ["a", "b"] { scan(&root.join(format!("home/scans/{n}.bmp"))); }

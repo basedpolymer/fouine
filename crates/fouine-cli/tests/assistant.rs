@@ -10,7 +10,7 @@ struct Bench { dir: tempfile::TempDir }
 
 impl Bench {
     fn new() -> Self {
-        let b = Self { dir: tempfile::tempdir().unwrap() };
+        let b = Self { dir: tempfile::tempdir_in("/tmp").unwrap() };
         fs::create_dir_all(b.home()).unwrap();
         fs::create_dir_all(b.dir.path().join("bin")).unwrap();
         b
