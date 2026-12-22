@@ -147,3 +147,35 @@ fn the_picture_of_a_page_does_not_exist_unless_allowed() {
     // Le fichier n'est plus là : dit en mots, et le texte reste lisible.
     assert!(refusal(&call(&mut s, "fouine_page_image", json!({"doc_id": id, "page": 1}))).starts_with("cannot draw this page: "));
 }
+
+/// Des milliers de pages sans texte, ou des chapitres emboîtés aux titres sans fin, laissent à la page
+/// moins de place que ce qui la décrit : la réponse s'arrête, et la suivante avance.
+#[test]
+fn a_page_described_by_more_than_the_room_left_still_ends() {
+    let b = Bench::empty();
+    b.root("Livres");
+    let w = b.writer();
+    let add = |name: &str, page: u32, chapters: Vec<Chapter>| {
+        let id = w.upsert_doc(&record(&format!("Users/essai/Livres/{name}.pdf"), "Livres", 1_000, 0, DocState::Discovered, None)).unwrap();
+        w.store_extraction(id, &Extraction { pages: vec![PageText { page, text: "le seul texte".into(), source: PageSource::Native }], page_count: page,
+            ocr_candidates: vec![], meta: DocMeta { chapters, ..Default::default() } }, 1).unwrap();
+        id
+    };
+    let long = "x".repeat(300);
+    let blank = add("vide", 2_401, vec![Chapter { page: 1, level: 1, title: long.clone() }]);
+    let deep = add("profond", 1, (1..=120).map(|level| Chapter { page: 1, level, title: long.clone() }).collect());
+    let (send, receive) = std::sync::mpsc::channel();
+    let mut s = b.server();
+    std::thread::spawn(move || for id in [blank, deep] {
+        let mut args = json!({"doc_id": id, "first_page": 1});
+        for _ in 0..3 {
+            let r = call(&mut s, "fouine_read_pages", args.clone());
+            let p = structured(&r);
+            if !p["pages"].as_array().unwrap().is_empty() { send.send((id, p["pages"][0]["text"].clone())).unwrap(); break }
+            args["cursor"] = p["next_cursor"].clone();
+        }
+    });
+    for id in [blank, deep] {
+        assert_eq!(receive.recv_timeout(std::time::Duration::from_secs(30)).expect("sans fin"), (id, json!("le seul texte")));
+    }
+}
