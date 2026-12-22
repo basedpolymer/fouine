@@ -32,9 +32,12 @@ impl Speech {
         let dir = models::dir();
         let (fast, light) = (models::speech(&dir, true), models::speech(&dir, false));
         let (Some(fast), Some(light)) = (fast, light) else { return Err(wanted().missing()) };
-        for m in if fast == light { vec![fast] } else { vec![fast, light] } { m.verify(&dir)?; }
+        // Sans carte, le grand modèle ne servirait pas : ne pas relire son gigaoctet.
+        let gpu = !no_gpu();
+        light.verify(&dir)?;
+        if gpu && fast != light { fast.verify(&dir)?; }
         let args = |device: &str, m: &Model| vec![device.to_owned(), threads.max(1).to_string(), dir.join(m.pieces[0].name).to_string_lossy().into_owned()];
-        Ok(Self { link: Link::new(program("fouine-speech")?, Some(args("gpu", fast)), args("cpu", light)), models: [fast, light] })
+        Ok(Self { link: Link::new(program("fouine-speech")?, gpu.then(|| args("gpu", fast)), args("cpu", light)), models: [fast, light] })
     }
 
     /// Ce qui s'écrit dans `page_src.engine_rev` : le modèle qui sert en ce moment.
