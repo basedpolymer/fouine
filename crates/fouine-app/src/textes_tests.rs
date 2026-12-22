@@ -246,6 +246,21 @@ fn langue_du_systeme() {
     assert_eq!(choisit(&env(&[])), Langue::Anglais);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn langue_d_un_mac() {
+    let mac = |v: &'static [&'static str]| move || v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(choisit_mac(None, mac(&["fr-FR", "en-US"])), Langue::Francais);
+    assert_eq!(choisit_mac(None, mac(&["en-US", "fr-FR"])), Langue::Anglais);
+    // Une langue que Fouine ne parle pas laisse la place à la suivante.
+    assert_eq!(choisit_mac(None, mac(&["de-DE", "fr-CA"])), Langue::Francais);
+    assert_eq!(choisit_mac(None, mac(&["ja-JP"])), Langue::Anglais);
+    assert_eq!(choisit_mac(Some("fr".into()), mac(&["en-US"])), Langue::Francais);
+    // La virgule et les milliers viennent du système.
+    assert_eq!(de_separateurs('\u{202f}', ',').avant_pour_cent, "\u{202f}");
+    assert_eq!(de_separateurs(',', '.').avant_pour_cent, "");
+}
+
 #[test]
 fn les_comptes_s_accordent_selon_la_langue() {
     let po = lit_po(PO);

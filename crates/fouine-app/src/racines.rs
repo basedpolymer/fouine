@@ -73,7 +73,22 @@ impl Etat {
     pub fn commence(&mut self, tx: &mut Tx) {
         let v: Vec<PathBuf> = self.reg.proposes.iter().filter(|p| p.1).map(|p| p.0.clone()).collect();
         if v.is_empty() { return self.dire(t!("Tick at least one folder.").into(), tx) }
-        self.ordonne(Ordre::Ajoute(v));
+        self.lit_apres_accord(v, |s, bons| s.ordonne(Ordre::Ajoute(bons)), tx);
+    }
+    /// Les dossiers permis vont à `suite`, le refus des autres se dit. Sur un Mac, lire Documents, Bureau ou
+    /// Téléchargements fait paraître la demande du système, et la lecture attend la réponse : pas dans le fil de
+    /// la fenêtre.
+    fn lit_apres_accord(&mut self, v: Vec<PathBuf>, suite: fn(&mut Self, Vec<PathBuf>), tx: &mut Tx) {
+        let trie = move |s: &mut Self, v: Vec<Result<PathBuf, String>>, tx: &mut Tx| {
+            let mut bons = vec![];
+            for p in v { match p { Ok(p) => bons.push(p), Err(e) => s.dire(e, tx) } }
+            if !bons.is_empty() { suite(s, bons) }
+        };
+        let juge = |v: &[PathBuf]| v.iter().map(|p| dossiers::permis(p)).collect::<Vec<_>>();
+        match self.fen.moi.clone().filter(|_| cfg!(target_os = "macos")) {
+            Some(h) => { std::thread::spawn(move || { let v = juge(&v); h.update(move |s, tx| trie(s, v, tx)); }); }
+            None => trie(self, juge(&v), tx),
+        }
     }
     /// Le sélecteur du bureau. Au premier lancement il coche, ensuite il ajoute.
     pub fn choisit_dossier(&mut self, tx: &mut Tx) {
@@ -85,25 +100,12 @@ impl Etat {
         });
     }
     fn ajoute(&mut self, v: Vec<PathBuf>, tx: &mut Tx) {
-        // Sur un Mac, lire Documents, Bureau ou Téléchargements fait paraître la demande du système, et la lecture
-        // attend la réponse : pas dans le fil de la fenêtre.
-        if cfg!(target_os = "macos") && let Some(h) = self.fen.moi.clone() {
-            std::thread::spawn(move || {
-                let v: Vec<_> = v.iter().map(|p| dossiers::permis(p)).collect();
-                h.update(move |s, tx| s.ajoute_permis(v, tx));
-            });
-            return
-        }
-        self.ajoute_permis(v.iter().map(|p| dossiers::permis(p)).collect(), tx);
-    }
-    fn ajoute_permis(&mut self, v: Vec<Result<PathBuf, String>>, tx: &mut Tx) {
-        let mut bons = vec![];
-        for p in v { match p { Ok(p) => bons.push(p), Err(e) => self.dire(e, tx) } }
-        if bons.is_empty() { return }
-        if !self.accueil() { return self.ordonne(Ordre::Ajoute(bons)) }
-        for p in bons {
-            match self.reg.proposes.iter_mut().find(|x| x.0 == p) { Some(x) => x.1 = true, None => self.reg.proposes.insert(0, (p, true)) }
-        }
+        self.lit_apres_accord(v, |s, bons| {
+            if !s.accueil() { return s.ordonne(Ordre::Ajoute(bons)) }
+            for p in bons {
+                match s.reg.proposes.iter_mut().find(|x| x.0 == p) { Some(x) => x.1 = true, None => s.reg.proposes.insert(0, (p, true)) }
+            }
+        }, tx);
     }
     /// Des fichiers déposés sur la fenêtre : seuls les dossiers comptent.
     pub fn depose(&mut self, v: &[PathBuf], tx: &mut Tx) {

@@ -25,7 +25,7 @@ pub fn source(l: Langue) -> String {
 
 #[cfg(any(target_os = "macos", test))]
 fn mac(texte: &str, autres: &str) -> String {
-    let mut parties: Vec<String> = texte.split("\n## ").map(|p| crate::touches::du_mac(p)).collect();
+    let mut parties: Vec<String> = texte.split("\n## ").map(crate::touches::du_mac).collect();
     for (rang, p) in RANGS.into_iter().zip(format!("\n{autres}").split("\n## ").skip(1)) { parties[rang] = p.to_owned(); }
     parties.join("\n## ")
 }
