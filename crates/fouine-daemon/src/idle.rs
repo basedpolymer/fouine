@@ -35,7 +35,7 @@ impl Scans {
     pub fn work(&mut self, d: &Daemon, presence: &Presence) -> Rest {
         let rest = self.read(d, presence);
         // Plus rien à lire : la demande est servie, la prochaine page attendra comme les autres.
-        if rest == Rest::Idle && !d.is_cancelled() { d.update(|s| s.reading_now = false); }
+        if rest == Rest::Idle { d.update(|s| s.reading_now = false); }
         rest
     }
 
@@ -209,4 +209,22 @@ fn notify_queue_drained() {
                         "susssasa{sv}i", "Fouine", "0", "io.github.basedpolymer.fouine", "Fouine — text recognition finished",
                         "Every scanned page has been read: all your scanned documents are searchable now.", "0", "0", "-1"]);
     if sent.is_none() { journal::warn("the notification could not be sent: no notification service answers"); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un arrêt passé ne laisse pas « Lire les scans » allumé quand il n'y a rien à lire.
+    #[test]
+    fn une_demande_sans_rien_a_lire_s_eteint_meme_apres_un_arret() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = crate::state::tests::daemon(&dir);
+        let pass = d.begin();
+        d.stop();
+        drop(pass);
+        d.read_now(true);
+        assert_eq!(Scans::default().work(&d, &Presence::start()), Rest::Idle);
+        assert!(!d.reads_now());
+    }
 }
