@@ -27,8 +27,9 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
     let r = &s.rech;
     let portee = r.portee.etiquette().map(|nom| puce("puce-portee".into(), nom, t).on_press(|s: &mut Etat, tx: &mut Tx| { s.sans_portee(); s.focus_recherche(tx); }));
     let rangee = dossiers(s, t);
-    // La rangée montre déjà le dossier choisi.
-    let puces = r.filtres.iter().enumerate().filter(|(_, f)| f.0 != Genre::Dossier || rangee.is_none()).map(|(i, f)| {
+    // La rangée montre déjà le dossier choisi, s'il en est : un dossier retiré garde son étiquette.
+    let montre = |d: &str| rangee.is_some() && r.reponse.dossiers.iter().any(|x| x.0 == d);
+    let puces = r.filtres.iter().enumerate().filter(|(_, f)| f.0 != Genre::Dossier || !montre(&f.1)).map(|(i, f)| {
         let f2 = f.clone();
         puce(format!("puce-{i}"), f.0.etiquette(&f.1), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.sans_filtre(&f2, tx))
     });
@@ -114,7 +115,7 @@ fn dossiers(s: &Etat, t: &Theme) -> Option<El> {
     let tout = v.iter().map(|d| d.1).sum::<Option<i64>>();
     let reste = v.len() - vus.len();
     Some(row().key("dossiers").role("radiogroup").label(t!("Folder searched")).min_w(0.).max_w_frac(1.).gap(4.).flex_wrap().items_center()
-        .child(un("d-tout".into(), t!("All"), tout, !v.iter().any(|d| pose(&d.0)), None))
+        .child(un("d-tout".into(), t!("All"), tout, !s.rech.filtres.iter().any(|f| f.0 == Genre::Dossier), None))
         .children(vus.into_iter().map(|(d, n)| un(format!("d-{d}"), d, *n, pose(d), Some(d.clone()))))
         .children((reste > 0).then(|| lien("d-autres".into(), tn!(reste as i64, "{n} other…", "{n} others…"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Filtres)))))
 }

@@ -365,6 +365,28 @@ fn les_dossiers_se_choisissent_d_un_clic() {
     assert!(debordements(&rt, PETITE).is_empty(), "{:#?}", debordements(&rt, PETITE));
 }
 
+/// Un dossier filtré que la rangée ne montre pas (retiré, renommé, repris d'une session) garde son étiquette,
+/// et « Tout » ne se dit pas choisi : sinon rien n'explique une liste vide.
+#[test]
+fn un_dossier_hors_de_la_rangee_reste_visible() {
+    use crate::resultats::Genre;
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), PETITE);
+    let mut vu = |nom: &'static str, t: f64| {
+        rt.update(move |s, tx| {
+            let g = s.rech.generation;
+            s.rech.filtres = vec![(Genre::Dossier, nom.to_owned())];
+            s.recoit(Nouvelle::Tranche(Tranche { dossiers: vec![("Livres".into(), None), ("Cours".into(), None)], ..tranche(g) }), tx);
+        });
+        for i in 0..4 { rt.frame(t + f64::from(i) / 60.); }
+        let e = rt.elements();
+        let par = |cle: &str| e.iter().find(|x| x.key.as_deref() == Some(cle));
+        (par("puce-0").is_some(), par("d-tout").unwrap().fill.a > 0.5)
+    };
+    assert_eq!(vu("Ancien", 1.), (true, false));
+    assert_eq!(vu("Cours", 2.), (false, false));
+}
+
 /// Alt ← revient au lieu qu'on lisait, Alt → y retourne ; ce que les flèches n'ont fait que montrer ne compte pas.
 #[test]
 fn alt_fleche_revient_ou_l_on_lisait() {
