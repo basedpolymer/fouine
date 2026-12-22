@@ -32,6 +32,7 @@ syntax.
 | `-name:draft` | exclude documents whose name matches |
 | `-path:Archive` | exclude documents whose path contains this |
 | `1512,50` | an amount: both spellings, with and without the thousands separator |
+| `0.262608695652174` | a number with more digits than a spreadsheet shows, or a power of ten (`3.5E-3`): also as the cell shows it, “0,262608696”, “0,0035” |
 
 There are six filters, each with a French alias, because the app is available in
 both languages:

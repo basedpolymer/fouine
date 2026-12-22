@@ -848,7 +848,7 @@ fn named_branches(c: &Connection, q: &SearchQuery, filter: &Filter) -> Result<Ve
 fn term_forms(q: &SearchQuery) -> Vec<Vec<String>> {
     let m = applies_morphology(q);
     q.terms.iter().map(|t| match parser::amount_forms(t) {
-        Some(both) => both.to_vec(),
+        Some(forms) => forms,
         None if m => morphology::forms_among(t, &q.terms),
         None => vec![morphology::fold(t)],
     }).collect()
