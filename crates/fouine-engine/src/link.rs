@@ -158,7 +158,7 @@ mod tests {
     fn une_panne_du_pilote_ne_coute_que_du_temps() {
         let d = tempfile::tempdir().unwrap();
         // La demande 0 tue le processus de la carte ; les autres passent.
-        let mut link = fake(d.path(), "get(); put({'Ok':on})\nwhile True:\n q=get()\n if q==0 and on=='gpu': os.abort()\n put({'Ok':on})");
+        let mut link = fake(d.path(), "get(); put({'Ok':on})\nwhile True:\n q=get()\n if q==0 and on=='gpu': os.kill(os.getpid(),9)\n put({'Ok':on})");
         let mut ask = |n: u32| link.ask::<String>(&n, &[], NOW, &|| false).unwrap().unwrap();
         assert_eq!([ask(1), ask(0), ask(1), ask(0), ask(1), ask(0), ask(1)], ["gpu", "cpu", "gpu", "cpu", "gpu", "cpu", "cpu"]);
         assert_eq!(link.notices().len(), 1);
@@ -187,7 +187,7 @@ mod tests {
         // Le deuxième lancement sur la carte échoue, les autres réussissent.
         let count = d.path().join("lancements");
         let mut link = fake(d.path(), &format!("get(); n=os.path.exists({count:?}) and len(open({count:?}).read())\nif on=='gpu': open({count:?},'a').write('x')\n\
-            put({{'Err':'busy'}} if on=='gpu' and n==1 else {{'Ok':on}})\nwhile True:\n if get()==0 and n==0: os.abort()\n put({{'Ok':on}})"));
+            put({{'Err':'busy'}} if on=='gpu' and n==1 else {{'Ok':on}})\nwhile True:\n if get()==0 and n==0: os.kill(os.getpid(),9)\n put({{'Ok':on}})"));
         let mut ask = |n: u32| link.ask::<String>(&n, &[], NOW, &|| false).unwrap().unwrap();
         assert_eq!([ask(1), ask(0), ask(1)], ["gpu", "cpu", "gpu"]);
         assert!(link.notices().is_empty() && link.on_gpu());

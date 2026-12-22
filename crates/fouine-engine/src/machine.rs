@@ -47,7 +47,13 @@ const FAIR_MARGIN: f64 = 10.0;
 pub struct Machine { sys: PathBuf, proc: PathBuf, #[cfg(target_os = "macos")] real: bool }
 
 impl Default for Machine {
-    fn default() -> Self { Self { #[cfg(target_os = "macos")] real: true, ..Self::at("/sys", "/proc") } }
+    fn default() -> Self {
+        #[allow(unused_mut)]
+        let mut m = Self::at("/sys", "/proc");
+        #[cfg(target_os = "macos")]
+        { m.real = true; }
+        m
+    }
 }
 
 fn read(p: &Path) -> Option<String> { std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned()) }

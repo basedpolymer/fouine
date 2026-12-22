@@ -22,7 +22,7 @@ get(); put({'Ok': 'processor (stand-in)'})
 while True:
     q = get()
     if q['width'] == 310: put({'Err': 'unreadable image'}); continue
-    if q['width'] == 320: os.abort()
+    if q['width'] == 320: os.kill(os.getpid(),9)
     text = 'Le polymère ' + WORDS[q['height'] - 300] + ' cristallise lentement dans la solution, et les chercheurs mesurent sa température avec patience.'
     put({'Ok': [{'text': text, 'x': 0.1, 'y': 0.8, 'w': 0.8, 'h': 0.05, 'confidence': 0.9}]})
 ";

@@ -163,7 +163,7 @@ struct Background { state: Option<fouine_daemon::Status>, installed: bool, log: 
 
 impl Background {
     fn probe() -> Self {
-        let installed = service::installed();
+        let installed = service::file().is_some_and(|p| p.is_file());
         Self { state: daemon::state(), installed, log: installed.then(service::last_log_line).flatten() }
     }
     fn status(&self) -> &'static str {
