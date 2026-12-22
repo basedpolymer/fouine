@@ -133,6 +133,24 @@ pub enum Failure {
     Cancelled,
 }
 
+/// Sous Linux, un enfant hérite de la priorité du fil qui le lance. Pas sur le Mac : le démon le dit ici.
+#[cfg(target_os = "macos")]
+static BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+pub fn keep_children_behind() { BEHIND.store(true, std::sync::atomic::Ordering::Relaxed); }
+
+/// La commande qui lance ce programme ; après le reste, disque compris, si le démon l'a demandé.
+/// `taskpolicy` se remplace par lui (même numéro), et les outils qu'il lancera suivent.
+pub fn command(program: &Path) -> Command {
+    #[cfg(target_os = "macos")]
+    if BEHIND.load(std::sync::atomic::Ordering::Relaxed) {
+        let mut c = Command::new("/usr/sbin/taskpolicy");
+        c.args(["-c", "utility", "-d", "throttle"]).arg(program);
+        return c
+    }
+    Command::new(program)
+}
+
 /// Le côté parent. Abandonné, l'enfant est tué avec tout ce qu'il a lancé.
 pub struct Process { child: Child, input: ChildStdin, output: ChildStdout, pub served: usize, reaped: bool }
 
@@ -141,7 +159,7 @@ impl Process {
         // Pour comprendre une panne de pilote : ce que l'enfant écrit sur sa sortie d'erreur.
         let told = if std::env::var_os("FOUINE_ENGINE_LOG").is_some() { Stdio::inherit() } else { Stdio::null() };
         // Un groupe à lui : le tuer emporte aussi les outils qu'il aurait lancés.
-        let mut command = Command::new(program);
+        let mut command = command(program);
         command.args(args).process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(told);
         // Un programme qu'on vient d'écrire peut rester « occupé » le temps qu'un autre fil, qui
         // vient de bifurquer, ferme sa copie du descripteur (ETXTBSY) : on réessaie un peu.

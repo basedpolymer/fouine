@@ -25,7 +25,7 @@ pub struct Options {
     pub links: bool,
     /// Le programme qui dessine une page (`fouine __read`) ; `None` : l'outil de l'image n'existe pas.
     pub page_images: Option<PathBuf>,
-    /// Le service systemd de `fouined`, s'il est installé là ; `None` : ne pas regarder.
+    /// Le fichier du service de `fouined` (unité systemd, LaunchAgent), s'il est installé là ; `None` : ne pas regarder.
     pub service_unit: Option<PathBuf>,
     pub version: String,
 }

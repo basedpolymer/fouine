@@ -20,7 +20,6 @@ fn main() {
     }
     let program = fouine_core::paths::this_program();
     if let Err(e) = fouine_daemon::run(&fouine_core::paths::database(), program) {
-        eprintln!("fouined: {e}");
         std::process::exit(e.exit_code());
     }
 }

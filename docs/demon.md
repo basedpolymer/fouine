@@ -74,6 +74,29 @@ qui est coupée sera reprise. Tué, il ne laisse rien d'incohérent, et systemd 
 `maintain`, `doctor --deep` et `config set` écrivent toujours eux-mêmes ; le verrou de l'index les
 sépare du démon, qui attend son tour (phase `waiting`).
 
+## Sur macOS
+
+Même démon, mêmes règles. Ce qui change :
+
+- **Service** : un LaunchAgent (`~/Library/LaunchAgents/io.github.basedpolymer.fouined.plist`, modèle dans
+  `Packaging/macos`). Relancé seulement s'il sort en erreur, pas plus d'une fois par minute. `HOME`,
+  `XDG_RUNTIME_DIR`, `FOUINE_DB` et `FOUINE_PDFIUM` y sont écrits quand ils sont posés.
+- **Journal** : `~/Library/Logs/io.github.basedpolymer.fouine/fouine.log` ; launchd ne garde pas la sortie d'erreur.
+  **Prise** : `~/Library/Caches/io.github.basedpolymer.fouine/` (`$XDG_RUNTIME_DIR/fouine` s'il est posé).
+- **Conditions** : secteur et `CPU_Speed_Limit` par IOKit, économie d'énergie et état thermique par
+  `NSProcessInfo` (un état, pas de degrés), charge par `getloadavg`. Un Mac à puce Apple n'a pas de
+  `CPU_Speed_Limit` : l'état thermique décide seul. Présence : `HIDIdleTime`, et ce qui retient l'écran allumé.
+- **Priorité** : `nice` n'y change rien, c'est la classe de service du fil qui compte. Les deux fils de fond sont
+  en `UTILITY`, disque compris ; ceux qui répondent en `USER_INITIATED`. Rien de cela ne s'hérite :
+  lecteurs, moteurs et parcours des noms se lancent par `taskpolicy -c utility -d throttle`. L'agent est
+  `ProcessType Interactive` exprès : `Background` plafonne tout le processus au rang 4 (mesuré), et sur un Mac
+  chargé une recherche n'aboutirait plus.
+- **Droits** : l'accès à Documents, Bureau, Téléchargements et aux disques externes se donne au démon, pas au
+  terminal. `unreadable` dans l'état nomme les racines refusées, et `fouine doctor` dit quoi faire.
+- **Noms** : `/Applications`, `/usr/local/bin` et les `Cellar` d'Homebrew disent qu'un logiciel s'installe.
+- **Notification** de fin par `osascript`, donc au nom de l'Éditeur de script : `UNUserNotificationCenter` abat un
+  programme qui n'est pas l'exécutable principal d'un paquet.
+
 ## La prise
 
 `$XDG_RUNTIME_DIR/fouine/fouined.sock`, dossier en 0700, prise en 0600, et l'identité de l'autre bout est
@@ -118,12 +141,13 @@ elle-même : c'est la même réponse, sans la mise en forme.
              "documents":{"total":2,"done":2,"extracted":2,"failed":0,"skipped":0,"pages":31,"queued":0}}],
  "watch":{"folders":8200,"complete":true},
  "names":{"entries":705000,"recent":12,"built_at":1797000000,"walking":false},
- "ocr_queue":0,"reading_now":false}
+ "ocr_queue":0,"unreadable":[],"reading_now":false}
 ```
 
 - `phase` : `starting`, `idle`, `crawl`, `extract`, `optimize`, `ocr` (`done` et `total` comptent des
   pages), `waiting` (un autre programme écrit, ou une condition de la reconnaissance manque : `detail`
   dit laquelle), `stopped`. Un client affiche une phase inconnue telle quelle.
+- `unreadable` : les racines montées que le démon n'a pas le droit de lire, par étiquette.
 - `detail` : le document en cours. `done` et `total` comptent les documents de la passe.
 - `pass` : le numéro de la passe demandée en cours ; `null` pendant une passe automatique.
 - `reports` : les huit derniers bilans. Pour attendre une passe : `follow`, jusqu'à ce que son numéro y

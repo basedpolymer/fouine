@@ -21,6 +21,7 @@ const PACE: Duration = Duration::from_millis(150);
 
 pub(crate) fn accept(d: &Arc<Daemon>, listener: &UnixListener) {
     static CLIENTS: AtomicUsize = AtomicUsize::new(0);
+    crate::answer_first();
     for stream in listener.incoming() {
         let Ok(stream) = stream else { std::thread::sleep(Duration::from_millis(100)); continue };
         // Les droits du dossier le disent déjà ; un dossier partagé par erreur ne suffit pas.
@@ -28,6 +29,7 @@ pub(crate) fn accept(d: &Arc<Daemon>, listener: &UnixListener) {
         CLIENTS.fetch_add(1, Ordering::Relaxed);
         let d = d.clone();
         let served = std::thread::Builder::new().name("client".into()).spawn(move || {
+            crate::answer_first();
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&d, &stream)));
             CLIENTS.fetch_sub(1, Ordering::Relaxed);
         });

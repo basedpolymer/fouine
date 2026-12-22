@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by `fouine daemon install`. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.basedpolymer.fouined</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@FOUINED@</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+@VARIABLES@
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Only after a crash: fouined leaves with 0 when it is asked to stop. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>60</integer>
+	<!-- fouined gives the page in progress 15 s, then leaves by itself. -->
+	<key>ExitTimeOut</key>
+	<integer>20</integer>
+	<!-- Not Background, nor LowPriorityIO: they hold back the whole process, answers to searches included. The
+	     indexing threads, and what they start, already run behind everything else. -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>Umask</key>
+	<integer>63</integer>
+	<!-- Shows “Fouine” in System Settings ▸ General ▸ Login Items. -->
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.basedpolymer.fouine</string>
+	</array>
+</dict>
+</plist>

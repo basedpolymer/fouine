@@ -38,7 +38,7 @@ edit; restart the client afterwards.
 | Cursor | writes `~/.cursor/mcp.json` (`mcpServers`) |
 | Codex (CLI, app, VS Code extension) | adds a `[mcp_servers.fouine]` table to `$CODEX_HOME/config.toml` (`~/.codex` by default), replacing it if it is there and leaving every other line untouched |
 | Antigravity (2.0, IDE, CLI) | writes `~/.gemini/config/mcp_config.json` |
-| Claude Desktop | has no official Linux version: looked for in `~/.config/Claude`, where unofficial builds keep `claude_desktop_config.json`, and usually reported as not installed. When it is there, the entry carries `--links` |
+| Claude Desktop | on a Mac, writes `~/Library/Application Support/Claude/claude_desktop_config.json`; quit and reopen it afterwards. It has no official Linux version: looked for in `~/.config/Claude`, where unofficial builds keep `claude_desktop_config.json`, and usually reported as not installed. When it is there, the entry carries `--links` |
 
 A client whose folder does not exist is reported as skipped ("Codex is not
 installed"). An entry that Fouine already wrote keeps the other keys you may
@@ -161,7 +161,7 @@ by hand.
 ### What the answers carry
 
 `fouine_status.agent` describes `fouined` (see [the daemon](demon.md)):
-`registered` means its systemd user service is installed (`fouine daemon
+`registered` means its service (systemd user unit, or launchd agent on a Mac) is installed (`fouine daemon
 install`). Search hits carry `page_label` and `chapter`, read from the index
 rather than from the PDF, and a document can list its `copies`: documents with
 the same text, whose pages are not repeated.

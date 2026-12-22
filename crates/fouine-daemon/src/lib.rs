@@ -12,6 +12,7 @@ mod idle;
 mod journal;
 mod names;
 mod pass;
+#[cfg_attr(target_os = "macos", path = "presence_mac.rs")]
 mod presence;
 pub mod protocol;
 mod state;
@@ -32,6 +33,13 @@ use std::sync::Arc;
 /// Revient quand un signal d'arrêt est reçu.
 pub fn run(database: &Path, program: PathBuf) -> Result<()> {
     journal::open(&paths::log());
+    // Au journal aussi : launchd ne garde pas la sortie d'erreur.
+    serve(database, program).inspect_err(|e| journal::error(&e.to_string()))
+}
+
+fn serve(database: &Path, program: PathBuf) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    fouine_extract::process::keep_children_behind();
     let fail = |what: &str, e: std::io::Error| FouineError::Usage(format!("{what}: {e}"));
     let mut signals = signal_hook::iterator::Signals::new([signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP])
         .map_err(|e| fail("cannot listen to signals", e))?;
@@ -127,16 +135,29 @@ fn announce(d: &Daemon) {
 /// Le journal (`journal`). Ni chemin de document ni nom : il se colle dans un rapport de bogue.
 fn log(message: &str) { journal::info(message); }
 
-/// Le fil courant, et ceux qu'il lancera, passent après tout le reste.
+/// Le fil courant, et ce qu'il lancera, passent après tout le reste.
 fn lower_priority() {
-    let _ = rustix::process::setpriority_process(None, 19);
+    // `nice` n'y change rien sur le Mac : c'est la classe de service d'un fil qui fait son rang, processeur
+    // et disque. `UTILITY` et non `BACKGROUND`, qui sur une machine chargée n'avance plus du tout ; et sans
+    // `setiopolicy_np` en plus : il retire au fil sa classe (mesuré).
+    #[cfg(target_os = "macos")]
+    // SAFETY: deux valeurs en argument, pour le fil courant seul ; un refus ne change rien.
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
     #[cfg(target_os = "linux")]
     {
+        let _ = rustix::process::setpriority_process(None, 19);
         const THIS_THREAD: libc::c_int = 1;
         const IDLE: libc::c_int = 3 << 13;
         // SAFETY: deux entiers en argument, aucun pointeur ; un refus ne change rien.
         unsafe { libc::syscall(libc::SYS_ioprio_set, THIS_THREAD, 0, IDLE) };
     }
+}
+
+/// Le fil courant répond à quelqu'un qui attend.
+fn answer_first() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: deux valeurs en argument, pour le fil courant seul.
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0) };
 }
 
 /// Rend au système la mémoire d'un gros travail fini.
@@ -151,6 +172,13 @@ fn give_memory_back() {
         unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0); }
     }
 }
+
+/// Ce qu'on dit quand [`protocol::Watch::complete`] est faux.
+pub const PARTLY_WATCHED: &str = if cfg!(target_os = "macos") { "macOS does not report the changes of every folder" }
+    else { "the system refuses to watch more folders (fs.inotify.max_user_watches)" };
+
+/// Relancer le service qu'installe `fouine daemon install`.
+pub const START: &str = if cfg!(target_os = "macos") { "launchctl kickstart gui/$(id -u)/io.github.basedpolymer.fouined" } else { "systemctl --user start fouined" };
 
 /// Un démon répond-il déjà pour cette base ?
 pub fn is_running(database: &Path) -> bool { socket_path(database).is_ok_and(|p| UnixStream::connect(p).is_ok()) }
