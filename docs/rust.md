@@ -226,8 +226,8 @@ Le système est appelé depuis deux fichiers du cœur, `macos.rs` et `local.rs` 
   d'un mot à 2 ou 3 pixels, 3 à 4 s la page, mémoire étale à 270 Mo sur 100 pages. Une page n'occupe qu'un cœur :
   deux processus en liraient 1,7 fois plus, quatre 1,9 fois.
 - La parole sous macOS : Metal avec une puce d'Apple (jamais essayé), le processeur et Accelerate sur Intel, où
-  `speech-small` va environ 5 fois plus vite que la parole à 4 fils quand la machine est libre ; 8 fils vont moins
-  vite. 900 Mo pour un morceau de dix minutes, dont 530 du fichier du modèle, que le système peut reprendre.
+  `speech-small` va 10 fois plus vite que la parole à 4 fils quand la machine est libre, 3 fois ou moins quand
+  elle compile à côté ; 8 fils vont moins vite. 900 Mo pour un morceau de dix minutes, dont 530 du fichier du modèle, que le système peut reprendre.
 
 `ocr_layout.blob` est du JSON en DEFLATE brut. Pour un scan, une liste de lignes `{t, x, y, w, h, c, m}` :
 repère 0..1 depuis le BAS à gauche, `c` la confiance. `m`, la place des mots, est absent des index venus du
