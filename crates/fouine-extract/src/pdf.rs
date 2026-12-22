@@ -12,7 +12,8 @@ fn library() -> std::result::Result<Pdfium, String> {
     }
     let exe = std::env::current_exe().and_then(std::fs::canonicalize).unwrap_or_default();
     let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
-    let near = ["../lib/fouine/libpdfium.so", "libpdfium.so"].map(|p| dir.join(p));
+    // Sur un Mac, dans le paquet : `Contents/Frameworks`, que `MacOS` et `Helpers` voient au même endroit.
+    let near = if cfg!(target_os = "macos") { ["../Frameworks/libpdfium.dylib", "libpdfium.dylib"] } else { ["../lib/fouine/libpdfium.so", "libpdfium.so"] }.map(|p| dir.join(p));
     match near.iter().find(|p| p.is_file()) {
         Some(path) => Pdfium::bind_to_library(path),
         None => Pdfium::bind_to_system_library(),
