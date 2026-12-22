@@ -203,7 +203,8 @@ Le système est appelé depuis deux fichiers du cœur, `macos.rs` et `local.rs` 
 - `fouine-ocr` et `fouine-speech` tiennent seuls les bibliothèques de la carte graphique et ne reçoivent
   que des pixels ou des échantillons. Un seul tourne à la fois ; le quitter rend la mémoire de la carte.
   Carte absente, pleine ou en panne : le processeur prend le relais, et c'est dit.
-- Les deux programmes, et `libwebgpu_dawn.so`, se rangent à côté de `fouine` ou dans `../lib/fouine`.
+- Les deux programmes, et `libwebgpu_dawn.so`, se rangent à côté de `fouine` ou dans `../lib/fouine` (`../Helpers`
+  dans une application du Mac, sans Dawn).
 - `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié. Les balises
   et la durée des WAV, FLAC, Ogg (Vorbis, Opus), MP3 et MP4 se lisent sans eux (`probe.rs`, même JSON
   que ffprobe 9) : 60 ms par fichier avant, moins d'une milliseconde après ; 600 sons inventés en 41 s
@@ -217,6 +218,16 @@ Le système est appelé depuis deux fichiers du cœur, `macos.rs` et `local.rs` 
 - Modèles : `fouine models install <ocr|speech|speech-small>`, seule commande qui va sur le réseau (par
   `curl`). L'empreinte est vérifiée à l'arrivée, puis avant chaque chargement.
 - Langues : le lecteur de scans les connaît toutes à la fois ; `ocr.languages` ne sert qu'à la parole.
+- **Sous macOS, les scans se lisent par Vision** (`fouine-ocr/src/vision.rs`), avec le même protocole : ONNX Runtime
+  n'a pas de binaire pour un Mac Intel, et Vision `.accurate` y gagnait le banc d'août. Révision 3, correction de
+  langue, jamais de détection automatique ; `ocr.languages` y est filtré sur ce que la machine lit. Aucun modèle :
+  `Ocr::missing()` dit s'il en manque un. Mesuré sur un i5 4 cœurs de 2019 (13 pages inventées à 150 points par
+  pouce : bruit, JPEG, rotations, deux colonnes, page couchée ou renversée) : 0,09 % d'erreurs sur les lettres, bord
+  d'un mot à 2 ou 3 pixels, 3 à 4 s la page, mémoire étale à 270 Mo sur 100 pages. Une page n'occupe qu'un cœur :
+  deux processus en liraient 1,7 fois plus, quatre 1,9 fois.
+- La parole sous macOS : Metal avec une puce d'Apple (jamais essayé), le processeur et Accelerate sur Intel, où
+  `speech-small` va environ 5 fois plus vite que la parole à 4 fils quand la machine est libre ; 8 fils vont moins
+  vite. 900 Mo pour un morceau de dix minutes, dont 530 du fichier du modèle, que le système peut reprendre.
 
 `ocr_layout.blob` est du JSON en DEFLATE brut. Pour un scan, une liste de lignes `{t, x, y, w, h, c, m}` :
 repère 0..1 depuis le BAS à gauche, `c` la confiance. `m`, la place des mots, est absent des index venus du
