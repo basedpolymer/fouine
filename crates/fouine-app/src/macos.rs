@@ -38,7 +38,7 @@ pub fn ouvre_volet(url: &str) { let _ = std::process::Command::new("/usr/bin/ope
 pub fn icone(f: Famille) -> TrayIcon {
     macro_rules! dessin { ($n:literal) => { [include_bytes!(concat!("../icones/barre-", $n, ".png")).as_slice(), include_bytes!(concat!("../icones/barre-", $n, "@2x.png")).as_slice()] } }
     let [petite, grande] = match f { Famille::Calme => dessin!("calme"), Famille::Travail => dessin!("travail"), Famille::Attention => dessin!("attention") }
-        .map(|b| TrayIcon::from_png(b).expect("une icône livrée"));
+        .map(|b| TrayIcon::from_png(b).expect("PNG"));
     petite.with_representation(grande).point_size(18., 18.).template(true)
 }
 
@@ -63,7 +63,7 @@ pub fn nomme_les_menus() {
 pub fn menus(app: App<Etat>) -> App<Etat> {
     let c = |k: char| Key::Command(k);
     let rejoue = |menu: &str, nom: &'static str, touche: &str, key: Key| {
-        let raccourci: rune::Shortcut = touche.parse().expect("un raccourci du menu");
+        let raccourci: rune::Shortcut = touche.parse().expect("accelerator");
         let mods: Mods = raccourci.modifiers();
         let e = KeyEvent { key, mods };
         MenuItem::with_action(nom, move |s: &mut Etat, tx: &mut Tx| s.du_menu_mac(&e, tx)).id(touche).menu(menu).key_equivalent(raccourci).keys_first()
@@ -72,7 +72,7 @@ pub fn menus(app: App<Etat>) -> App<Etat> {
     [
         MenuItem::about(t!("About Fouine"), |s: &mut Etat, _| { s.devant(); s.reglages_sur(crate::reglages::Onglet::Apropos) }),
         MenuItem::separator(),
-        MenuItem::with_action(t!("Settings…"), |s: &mut Etat, _| { s.devant(); if s.panneau != Some(Panneau::Reglages) { s.bascule(Panneau::Reglages) } }).id("reglages").key_equivalent("cmd+,".parse().expect("⌘,")).keys_first(),
+        MenuItem::with_action(t!("Settings…"), |s: &mut Etat, _| { s.devant(); if s.panneau != Some(Panneau::Reglages) { s.bascule(Panneau::Reglages) } }).id("reglages").key_equivalent("cmd+,".parse().expect("accelerator")).keys_first(),
         rejoue("File", t!("Open in its application"), "cmd+o", c('o')),
         rejoue("File", t!("Open in another window"), "cmd+enter", Key::Enter),
         filet("File"),

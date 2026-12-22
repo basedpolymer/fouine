@@ -155,8 +155,8 @@ fn aucun_texte_francais_hors_du_catalogue() {
     // clé, c'est un texte qui s'afficherait sans traduction.
     let marques = |s: &str| s.chars().any(|c| "éèêëàâçôîïûùœÉÈÀÇ«»’“”".contains(c));
     let mut fautes = vec![];
-    // Les fichiers d'essais (`*_tests.rs`) parlent la langue qu'ils veulent.
-    for (p, src) in sources().into_iter().filter(|(p, _)| !p.to_string_lossy().ends_with("_tests.rs")) {
+    // Les fichiers d'essais (`*_tests.rs`) parlent la langue qu'ils veulent ; `touches.rs` récrit les touches des deux langues.
+    for (p, src) in sources().into_iter().filter(|(p, _)| !p.ends_with("touches.rs") && !p.to_string_lossy().ends_with("_tests.rs")) {
         let nom = p.file_name().unwrap().to_string_lossy().into_owned();
         let mut pluriel = false;
         for (n, s, avant) in litteraux(&src) {
