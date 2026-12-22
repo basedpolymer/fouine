@@ -9,11 +9,11 @@ const LIST: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
 // --- Le catalogue.
 
 #[test]
-fn le_catalogue_n_a_que_quatre_outils_qui_lisent() {
+fn le_catalogue_n_a_que_des_outils_qui_lisent() {
     let b = Bench::new(Fixture::default());
     let tools = ask(&mut b.server(), LIST)["result"]["tools"].clone();
     let names: Vec<_> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["fouine_search", "fouine_read_page", "fouine_list_documents", "fouine_status"]);
+    assert_eq!(names, ["fouine_search", "fouine_read_page", "fouine_table_of_contents", "fouine_read_pages", "fouine_list_documents", "fouine_status"]);
     for t in tools.as_array().unwrap() {
         let a = &t["annotations"];
         assert!(a["readOnlyHint"] == true && a["destructiveHint"] == false && a["idempotentHint"] == true && a["openWorldHint"] == false, "{t}");
