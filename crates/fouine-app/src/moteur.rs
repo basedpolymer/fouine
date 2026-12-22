@@ -1,5 +1,5 @@
 //! Les fils qui parlent à l'index. La vue poste une demande ; seule la dernière compte.
-use crate::surligne::Formes;
+use crate::surligne::{Formes, Termes};
 use fouine_core::{cite::{self, Reference}, open};
 use fouine_daemon::{Client, Request};
 use fouine_names::{Names, answer, path_for};
@@ -334,7 +334,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     };
     Ok((Doc {
         cle: format!("{}:{}", d.vol_uuid, d.rel_path), sans_page: o.page.is_none() && touches.is_empty(),
-        id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
+        id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes, Termes::new(&o.tape, o.requete.as_deref())),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page, &d.rel_path)?.map(|p| (page, p)),
         illisible: crate::resultats::etat(d.state, d.err.as_deref()), densite: HashMap::new(),

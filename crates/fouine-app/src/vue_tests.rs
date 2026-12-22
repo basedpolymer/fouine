@@ -149,7 +149,7 @@ fn le_champ_vide_la_page_ne_surligne_plus_rien() {
     let mut rt = fenetre(d.path(), (944., 1025.));
     rt.update(|s, tx| {
         let doc = s.lect.doc.as_mut().unwrap();
-        doc.formes = crate::surligne::Formes::new(["quadrats"]);
+        doc.formes = crate::surligne::Formes::new(["quadrats"], Default::default());
         doc.densite = HashMap::from([(3, 2)]);
         assert!(!doc.formes.dans(LONG).is_empty());
         let g = s.rech.generation;

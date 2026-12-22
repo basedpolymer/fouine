@@ -34,12 +34,27 @@ impl Choix {
 
 fn hex(c: u32) -> Color { Color::srgb(c) }
 
+/// Les surligneurs, un par terme cherché : l'or, puis quatre encres éteintes de même clarté. Cherchées par le
+/// calcul pour rester distinctes entre elles, à la vue ordinaire comme sans rouge, sans vert ou sans bleu, le
+/// texte lisible dessus et, mêlées au blanc d'une page dessinée, le noir aussi.
+const SURLIGNEURS: [[u32; 5]; 2] = [[0xdabf97, 0x81bdda, 0xe29cb1, 0xabe1cd, 0xdbc9fe], [0x8a6b3b, 0x2f6790, 0x924563, 0x478678, 0x7a6db2]];
+
 fn clair() -> Theme { Theme { bureau: hex(0xeceef0), panneau: hex(0xf9fafb), papier: hex(0xffffff), encre: hex(0x1b1616), doux: hex(0x595959),
     trait_: hex(0xbfbfbf), choix: hex(0xffffff), surligneur: hex(0xdabf97), sur: hex(0x1b1616), accent: hex(0x926c33), sombre: false } }
 fn sombre() -> Theme { Theme { bureau: hex(0x222222), panneau: hex(0x292929), papier: hex(0x303030), encre: hex(0xdbdbdb), doux: hex(0xa6a6a6),
     trait_: hex(0x5c5c5c), choix: hex(0x3a3a3a), surligneur: hex(0x8a6b3b), sur: hex(0xdbdbdb), accent: hex(0xcfae7a), sombre: true } }
 
 impl Theme {
+    /// La couleur d'un terme, par son rang dans la requête. Le premier garde celle du surligneur ; la teinte
+    /// qui en est la plus proche (l'or, sauf si l'accent de Noctalia le remplace) ne sert pas aux autres.
+    pub fn surligneur_de(&self, terme: usize) -> Color {
+        let loin = |c: Color| { let (a, b) = (c.to_oklab(), self.surligneur.to_oklab()); (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() };
+        let mut autres = SURLIGNEURS[self.sombre as usize].map(hex).to_vec();
+        let proche = (0..autres.len()).min_by(|a, b| loin(autres[*a]).total_cmp(&loin(autres[*b]))).unwrap_or(0);
+        autres[proche..].rotate_left(1);
+        autres.pop();
+        match terme % (autres.len() + 1) { 0 => self.surligneur, n => autres[n - 1] }
+    }
     /// L'or d'office, quelles que soient les couleurs ; `accent` fait suivre au surligneur et à
     /// l'accent ceux de Noctalia, s'il est là.
     pub fn de(choix: Choix, sombre: bool, noctalia: Option<&[Theme; 2]>, accent: bool) -> Self {
@@ -138,6 +153,23 @@ mod tests {
         }
         // Les couleurs de Noctalia gardent leur fond, seuls le surligneur et l'accent reviennent à l'or.
         assert_eq!(Theme::de(Choix::Noctalia, false, Some(&n), false).bureau, hex(0x2a2018));
+    }
+
+    /// Le premier terme garde le surligneur, les suivants ont chacun leur teinte, puis elles se répètent.
+    #[test]
+    fn une_couleur_par_terme() {
+        let mut accent = clair();
+        accent.surligneur = hex(0x8fb8d8);
+        for t in [clair(), sombre(), accent] {
+            let c: Vec<Color> = (0..5).map(|n| t.surligneur_de(n)).collect();
+            assert_eq!((c[0], t.surligneur_de(5), t.surligneur_de(6)), (t.surligneur, c[0], c[1]));
+            for (i, a) in c.iter().enumerate() { for b in &c[i + 1..] {
+                let (a, b) = (a.to_oklab(), b.to_oklab());
+                let d = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+                assert!(d > 0.08, "{d}");
+            } }
+        }
+        assert_eq!((clair().surligneur_de(1), accent.surligneur_de(1)), (hex(0x81bdda), hex(0xdabf97)), "le bleu de l'accent ne revient pas");
     }
 
     /// Un nom de famille qui ne serait plus celui des fichiers rendrait la main à la police du système, sans rien dire.
