@@ -1,24 +1,27 @@
 //! Ce qu'un dossier a le droit d'être avant de devenir une racine.
 //! Le dossier personnel entier est permis : caches et secrets sont écartés au parcours.
 use crate::exclusions;
-use fouine_core::paths;
+use fouine_core::{PRIVACY_GUIDANCE, paths, volumes};
 use std::path::{Path, PathBuf};
 
 /// Arbres du système : des centaines de milliers d'entrées, aucun document.
-const SYSTEM: &[&str] = if cfg!(target_os = "macos") { &["/System", "/Library", "/Applications"] } else {
+const SYSTEM: &[&str] = if cfg!(target_os = "macos") {
+    &["/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/dev", "/cores", "/private/etc", "/private/var"]
+} else {
     &["/proc", "/sys", "/dev", "/boot", "/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/nix", "/snap",
       "/lost+found", "/var", "/run"]
 };
 /// Montages de disques et dossiers personnels rangés sous un arbre du système.
-const ALLOWED: &[&str] = &["/run/media", "/var/home", "/var/mnt", "/var/media", "/var/srv"];
+/// `/private/var/folders` : les dossiers temporaires d'une session du Mac.
+const ALLOWED: &[&str] = if cfg!(target_os = "macos") { &["/private/var/folders"] } else { &["/run/media", "/var/home", "/var/mnt", "/var/media", "/var/srv"] };
 
 /// Le chemin réel à inscrire, ou la raison du refus, en anglais.
 pub fn check(path: &Path) -> Result<PathBuf, String> { check_in(path, &paths::home()) }
 
 fn check_in(path: &Path, home: &Path) -> Result<PathBuf, String> {
     let shown = display_in(path, home);
-    let real = path.canonicalize().map_err(|e| match e.kind() {
-        std::io::ErrorKind::PermissionDenied => format!("“{shown}” is not readable by Fouine (file permissions)."),
+    let real = volumes::real(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => denied(&shown),
         _ => format!("“{shown}” cannot be found (folder moved, renamed or deleted)."),
     })?;
     if !real.is_dir() { return Err(format!("“{shown}” is a file, not a folder. Choose the folder that contains it.")) }
@@ -26,14 +29,18 @@ fn check_in(path: &Path, home: &Path) -> Result<PathBuf, String> {
         return Err("The whole disk cannot be a root: Fouine would index the system and the caches. Choose your home \
                     folder or a folder of documents.".into());
     }
+    // Ce qu'il contient se choisit (`/private/tmp`), pas lui.
+    if cfg!(target_os = "macos") && real == Path::new("/private") {
+        return Err("“/private” is a system folder: it only holds the system's temporary files.".into());
+    }
     if let Some(tree) = SYSTEM.iter().find(|t| real.starts_with(t)).filter(|_| !ALLOWED.iter().any(|a| real.starts_with(a) && real != Path::new(a))) {
-        return Err(format!("“{tree}” is a system folder: it holds no documents to index."));
+        return Err(format!("“{}” is a system folder: it holds no documents to index.", tree.strip_prefix("/private").unwrap_or(tree)));
     }
     if let Some((name, id, noun)) = application(&real, home) {
         return Err(format!("“{shown}” is where {name} keeps its data: it cannot be added as a folder. Run `fouine sources enable {id}` \
                             to search your {noun} instead."));
     }
-    if cfg!(target_os = "macos") && real.starts_with(home.join("Library")) {
+    if cfg!(target_os = "macos") && real.starts_with(volumes::real(home).as_deref().unwrap_or(home).join("Library")) {
         return Err("“~/Library” is a system folder: it holds no documents to index.".into());
     }
     if exclusions::is_secret_path(&real, true) {
@@ -42,9 +49,14 @@ fn check_in(path: &Path, home: &Path) -> Result<PathBuf, String> {
     match std::fs::read_dir(&real) {
         Ok(_) => Ok(real),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied =>
-            Err(format!("“{shown}” is not readable by Fouine (file permissions).")),
+            Err(denied(&shown)),
         Err(e) => Err(format!("“{shown}” is not readable: {e}")),
     }
+}
+
+fn denied(shown: &str) -> String {
+    if cfg!(target_os = "macos") { format!("“{shown}” is not readable by Fouine. {PRIVACY_GUIDANCE}") }
+    else { format!("“{shown}” is not readable by Fouine (file permissions).") }
 }
 
 /// Le dossier de données d'une application que `fouine sources` sait lire, ou un dossier dessous :
@@ -65,6 +77,15 @@ fn application(path: &Path, home: &Path) -> Option<(&'static str, &'static str, 
     stores.into_iter().find(|(store, _)| path.starts_with(store.canonicalize().as_deref().unwrap_or(store))).map(|(_, a)| a)
 }
 
+/// Ce qu'il faut dire d'un dossier accepté. Téléchargements a sa propre autorisation sur le Mac, celle
+/// qu'on oublie : sans elle, il paraît vide.
+pub fn warning(path: &Path) -> Option<&'static str> {
+    if !cfg!(target_os = "macos") { return None }
+    let downloads = volumes::real(&paths::home().join("Downloads")).ok()?;
+    volumes::real(path).ok()?.starts_with(downloads).then_some("The Downloads folder needs a specific macOS permission: if indexing turns up \
+        nothing, grant it to Fouine in System Settings ▸ Privacy & Security ▸ Files and Folders.")
+}
+
 /// `~/Cours` plutôt que `/home/moi/Cours`.
 pub fn display(path: &Path) -> String { display_in(path, &paths::home()) }
 
@@ -79,6 +100,31 @@ fn display_in(path: &Path, home: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const ANKI: &str = if cfg!(target_os = "macos") { "Library/Application Support/Anki2" } else { ".local/share/Anki2" };
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn les_dossiers_du_mac() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().canonicalize().unwrap();
+        for s in ["Library/Mail", "Library/Group Containers/group.com.apple.notes", "Livres"] { std::fs::create_dir_all(home.join(s)).unwrap(); }
+        let said = |p: &Path| check_in(p, &home).unwrap_err();
+        for (path, tree) in [("/var/db", "“/var”"), ("/etc", "“/etc”"), ("/System/Library", "“/System”"), ("/Applications", "“/Applications”"),
+                             ("/usr/local", "“/usr”"), ("/private", "“/private”"), ("/System/Volumes/Data/Library", "“/Library”")] {
+            let why = said(Path::new(path));
+            assert!(why.starts_with(tree) && why.contains("is a system folder"), "{path} : {why}");
+        }
+        assert!(check(Path::new("/private/tmp")).is_ok(), "ce que `/private` contient se choisit");
+        assert!(check(Path::new("/System/Volumes/Data/Users/Shared")).is_ok_and(|p| p == Path::new("/Users/Shared")));
+        assert!(said(&home.join("Library/Mail")).starts_with("“~/Library” is a system folder"));
+        assert!(said(&home.join("Library/Group Containers/group.com.apple.notes")).contains("fouine sources enable notes"));
+        // Le dossier personnel atteint par un lien (`/var` pour `/private/var`) reste le même.
+        let through = d.path().join("lien");
+        std::os::unix::fs::symlink(&home, &through).unwrap();
+        assert!(check_in(&through.join("Library/Mail"), &through).unwrap_err().contains("system folder"));
+        assert!(check_in(&home.join("Livres"), &home).is_ok());
+    }
+
     #[test]
     fn racines_permises_et_refusees() {
         let d = tempfile::tempdir().unwrap();
@@ -92,10 +138,10 @@ mod tests {
             assert!(ok(s).unwrap_err().contains(why), "{s}");
         }
         assert!(check(Path::new("/")).is_err() && check(Path::new("/usr/share")).unwrap_err().contains("“/usr”"));
-        std::fs::create_dir_all(home.join(".local/share/Anki2/Profil 1")).unwrap();
-        assert_eq!(ok(".local/share/Anki2/Profil 1").unwrap_err(), "“~/.local/share/Anki2/Profil 1” is where Anki keeps its data: it cannot be \
-            added as a folder. Run `fouine sources enable anki` to search your cards instead.");
-        assert!(ok(".local/share").is_ok(), "le dossier parent n'est pas celui d'Anki");
+        std::fs::create_dir_all(home.join(ANKI).join("Profil 1")).unwrap();
+        assert_eq!(ok(&format!("{ANKI}/Profil 1")).unwrap_err(), format!("“~/{ANKI}/Profil 1” is where Anki keeps its data: it cannot be \
+            added as a folder. Run `fouine sources enable anki` to search your cards instead."));
+        assert_eq!(application(home.join(ANKI).parent().unwrap(), &home), None, "le dossier parent n'est pas celui d'Anki");
         // Un lien vers un secret ne le contourne pas.
         std::os::unix::fs::symlink(home.join(".ssh"), home.join("lien")).unwrap();
         assert!(ok("lien").is_err());
@@ -106,14 +152,14 @@ mod tests {
     fn le_dossier_d_une_application_et_pas_ses_voisins() {
         let d = tempfile::tempdir().unwrap();
         let home = d.path().canonicalize().unwrap();
-        for s in [".local/share/Anki2/Profil", ".local/share/Anki2-sauvegarde", ".var/app/net.ankiweb.Anki/data"] {
+        for s in [&format!("{ANKI}/Profil"), &format!("{ANKI}-sauvegarde"), ".var/app/net.ankiweb.Anki/data"] {
             std::fs::create_dir_all(home.join(s)).unwrap();
         }
         let refused = |s: &str| check_in(&home.join(s), &home).err();
-        assert!(refused(".local/share/Anki2").unwrap().contains("fouine sources enable anki"));
-        assert!(refused(".var/app/net.ankiweb.Anki/data").unwrap().contains("where Anki keeps its data"));
-        assert_eq!(refused(".local/share/Anki2-sauvegarde"), None);
-        assert_eq!(application(&home.join(".local/share"), &home), None);
+        assert!(refused(ANKI).unwrap().contains("fouine sources enable anki"));
+        assert!(cfg!(target_os = "macos") || refused(".var/app/net.ankiweb.Anki/data").unwrap().contains("where Anki keeps its data"));
+        assert_eq!(application(&home.join(format!("{ANKI}-sauvegarde")), &home), None);
+        assert_eq!(application(home.join(ANKI).parent().unwrap(), &home), None);
     }
 
     /// Les arbres du système, avec leur contenu ; un dossier illisible, avec la raison.
@@ -122,15 +168,14 @@ mod tests {
         for p in ["/proc", "/usr/share/fonts", "/etc", "/var/lib"] {
             if Path::new(p).exists() { assert!(check(Path::new(p)).unwrap_err().contains("is a system folder"), "{p}"); }
         }
-        if fs_is_root() { return }
         let d = tempfile::tempdir().unwrap();
+        if std::os::unix::fs::MetadataExt::uid(&d.path().metadata().unwrap()) == 0 { return }
         let closed = d.path().join("verrouille");
         std::fs::create_dir(&closed).unwrap();
         std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
         let why = check(&closed).unwrap_err();
         std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        assert!(why.contains("not readable by Fouine (file permissions)"), "{why}");
+        assert!(why.contains(if cfg!(target_os = "macos") { "not readable by Fouine. System Settings" } else { "not readable by Fouine (file permissions)" }), "{why}");
         assert_eq!(check(d.path()).unwrap(), d.path().canonicalize().unwrap(), "un dossier temporaire ordinaire passe");
     }
-    fn fs_is_root() -> bool { std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap()) == 0 }
 }

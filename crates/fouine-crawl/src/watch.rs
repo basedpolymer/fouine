@@ -4,12 +4,18 @@
 //! inotify veut une surveillance par dossier : seuls les dossiers retenus par le parcours en ont une,
 //! les caches et les dépendances n'en coûtent pas. Des dossiers hors de toute racine peuvent s'y
 //! ajouter, pour les noms seulement.
+//!
+//! Sur le Mac, FSEvents suit un arbre entier d'une seule demande, sans rien lister (ni déclencher de
+//! demande d'autorisation), mais parle alors de TOUT ce qu'il contient : [`Walked`] écarte ce que le
+//! parcours n'aurait pas visité.
 use crate::crawl::{Crawler, Place};
+use crate::exclusions::Markers;
+use crate::walk::Dir;
 use crate::{IgnoreRules, exclusions, ignore};
 use fouine_core::{FouineError, Result, RootRecord, Store};
-use notify::event::{AccessKind, AccessMode, EventKind, EventKindMask, ModifyKind, RemoveKind, RenameMode};
+use notify::event::{AccessKind, AccessMode, EventKind, EventKindMask, MetadataKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher as _};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,12 +49,16 @@ const QUICK_FILES: usize = 4;
 enum Lone { #[default] Nothing, Files { root: i64, dir: PathBuf, files: BTreeSet<PathBuf>, written: bool, last: Instant }, Burst }
 
 impl Lone {
-    fn see(&mut self, root: i64, path: &Path, is_dir: bool, kind: &EventKind) {
+    /// `exists` : le chemin est encore là. Un renommage du Mac ne dit pas s'il en part ou s'il y arrive.
+    fn see(&mut self, root: i64, path: &Path, is_dir: bool, exists: bool, e: &Event) {
+        let kind = &e.kind;
         let file = !is_dir && matches!(kind, EventKind::Create(_) | EventKind::Access(_) | EventKind::Remove(_)
-            | EventKind::Modify(ModifyKind::Name(_) | ModifyKind::Data(_)));
-        // La fin d'une écriture, ou le renommage qui l'achève.
+            | EventKind::Modify(ModifyKind::Name(_) | ModifyKind::Data(_) | ModifyKind::Metadata(_)));
+        // La fin d'une écriture, ou le renommage qui l'achève. Le noyau du Mac ne dit un contenu changé
+        // qu'à la fermeture du fichier ; une copie par clonage (le Finder, `cp`) n'écrit rien du tout.
         let written = matches!(kind, EventKind::Access(AccessKind::Close(AccessMode::Write))
-            | EventKind::Modify(ModifyKind::Name(RenameMode::To | RenameMode::Both)));
+            | EventKind::Modify(ModifyKind::Name(RenameMode::To | RenameMode::Both)))
+            || cfg!(target_os = "macos") && exists && (matches!(kind, EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Name(_))) || e.info() == Some("is: clone"));
         let Some(parent) = path.parent().filter(|_| file) else { *self = Self::Burst; return };
         match self {
             Self::Nothing => *self = Self::Files { root, dir: parent.into(), files: BTreeSet::from([path.into()]), written, last: Instant::now() },
@@ -85,17 +95,18 @@ impl Watcher {
         let (send, receive) = channel();
         let forward = send.clone();
         // La fin d'écriture plutôt que chaque écriture : un téléchargement en ferait des milliers.
-        let content = if cfg!(target_os = "linux") { EventKindMask::ACCESS_CLOSE } else { EventKindMask::MODIFY_DATA };
+        // Le Mac dit `MODIFY_META` d'une date changée, et d'un fichier arrivé d'un nuage.
+        let content = if cfg!(target_os = "linux") { EventKindMask::ACCESS_CLOSE } else { EventKindMask::MODIFY_DATA | EventKindMask::MODIFY_META };
         let config = Config::default().with_follow_symlinks(false).with_event_kinds(
             EventKindMask::CREATE | EventKindMask::REMOVE | EventKindMask::MODIFY_NAME | content);
         let inner = RecommendedWatcher::new(move |e| { let _ = forward.send(Message::Event(e)); }, config)
             .map_err(|e| FouineError::RootUnreadable { path: String::new(), reason: format!("cannot watch folders: {e}") })?;
         let (partial, stopping, watched) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Watched::default());
         let mut state = State { store, extensions, inner: Arc::new(Mutex::new(inner)), watched: watched.clone(), places: vec![], names: names.to_vec(),
-                                partial: partial.clone(), stopping: stopping.clone() };
+                                partial: partial.clone(), stopping: stopping.clone(), home: home() };
         state.cover_roots(roots)?;
         let names = State { places: state.names_places(), names: vec![], inner: state.inner.clone(), watched: watched.clone(), store: state.store.clone(),
-                            extensions: state.extensions.clone(), partial: partial.clone(), stopping: stopping.clone() };
+                            extensions: state.extensions.clone(), partial: partial.clone(), stopping: stopping.clone(), home: home() };
         let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| std::thread::Builder::new().name(name.into()).spawn(f)
             .map_err(|e| FouineError::RootUnreadable { path: String::new(), reason: e.to_string() });
         let mut me = Self { send, threads: vec![], partial, stopping, watched };
@@ -132,6 +143,7 @@ struct State {
     partial: Arc<AtomicBool>,
     /// La surveillance s'en va : une couverture en cours s'arrête.
     stopping: Arc<AtomicBool>,
+    home: PathBuf,
 }
 
 impl State {
@@ -164,25 +176,31 @@ impl State {
 
     /// Surveille `from` et ce qu'il contient, chaque dossier AVANT d'être listé.
     fn cover(&self, place: &Place, from: &Path) {
-        let home = fouine_core::paths::home();
-        let home = home.canonicalize().unwrap_or(home);
-        let scan = place.scan(&home, &self.extensions);
+        if cfg!(target_os = "macos") {
+            // Tout l'arbre d'une seule demande : un dossier neuf y est déjà.
+            if from == place.path { self.watch(from, RecursiveMode::Recursive); }
+            return
+        }
+        let scan = place.scan(&self.home, &self.extensions);
         let sub = from.strip_prefix(&place.path).ok().and_then(Path::to_str).unwrap_or_default();
-        let mode = if cfg!(target_os = "macos") { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
-        let enter = |dir: &Path| {
-            if cfg!(target_os = "macos") && dir != place.path || !self.watched().insert(dir.to_owned()) { return }
-            let added = self.inner.lock().unwrap_or_else(PoisonError::into_inner).watch(dir, mode);
-            if let Err(e) = added {
-                self.watched().remove(dir);
-                // Un dossier disparu entre-temps n'est pas un trou.
-                if !matches!(e.kind, notify::ErrorKind::PathNotFound) && dir.exists() { self.partial.store(true, Ordering::Relaxed); }
-            }
-        };
-        scan.walk_from(from.to_path_buf(), fouine_core::relpath::normalized(sub), &enter, &|| self.stopping.load(Ordering::Relaxed));
+        scan.walk_from(from.to_path_buf(), fouine_core::relpath::normalized(sub), &|dir| self.watch(dir, RecursiveMode::NonRecursive),
+                       &|| self.stopping.load(Ordering::Relaxed));
+    }
+
+    fn watch(&self, dir: &Path, mode: RecursiveMode) {
+        if !self.watched().insert(dir.to_owned()) { return }
+        let added = self.inner.lock().unwrap_or_else(PoisonError::into_inner).watch(dir, mode);
+        if let Err(e) = added {
+            self.watched().remove(dir);
+            // Un dossier disparu entre-temps n'est pas un trou.
+            if !matches!(e.kind, notify::ErrorKind::PathNotFound) && dir.exists() { self.partial.store(true, Ordering::Relaxed); }
+        }
     }
 
     /// Un dossier parti ou renommé : sa surveillance suit l'inode et parlerait sous l'ancien nom.
     fn forget(&self, path: &Path) {
+        // FSEvents suit un chemin : une racine qui revient (disque rebranché, dossier remis) reparle.
+        if cfg!(target_os = "macos") { return }
         let mut watched = self.watched();
         let gone: Vec<_> = watched.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
             .take_while(|p| p.starts_with(path)).cloned().collect();
@@ -192,7 +210,7 @@ impl State {
 
     fn run(&mut self, receive: &Receiver<Message>, latency: Duration, on_batch: &dyn Fn(Batch)) {
         let (mut batch, mut since, mut rules_changed) = (Batch::default(), None::<Instant>, false);
-        let (mut lone, mut quick_at) = (Lone::Nothing, None::<Instant>);
+        let (mut lone, mut quick_at, mut walked) = (Lone::Nothing, None::<Instant>, Walked::default());
         loop {
             // Pas deux lots rapides de suite : une suite d'enregistrements attend le calme.
             let quick = lone.due().filter(|_| !batch.overflow && !rules_changed && quick_at.is_none_or(|t| t.elapsed() >= latency));
@@ -206,7 +224,7 @@ impl State {
                 Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Ok(Message::Event(Ok(e))) => {
                     rules_changed |= self.places.iter().any(|p| e.paths.contains(&p.path.join(ignore::FILE_NAME)));
-                    self.see(&e, &mut batch, &mut lone);
+                    self.see(&e, &mut batch, &mut lone, &mut walked);
                 }
                 Ok(Message::Event(Err(_))) => batch.overflow = true,
                 Err(RecvTimeoutError::Timeout) => {
@@ -235,17 +253,26 @@ impl State {
     /// Un renommage arrive en trois événements : `From`, `To`, puis `Both`. Regarder le DISQUE à
     /// chacun, dans l'ordre, rend les trois idempotents ; et l'ancien nom est oublié avant que le
     /// nouveau soit surveillé.
-    fn see(&self, e: &Event, batch: &mut Batch, lone: &mut Lone) {
-        if e.need_rescan() { batch.overflow = true; return }
+    fn see(&self, e: &Event, batch: &mut Batch, lone: &mut Lone, walked: &mut Walked) {
+        if e.need_rescan() {
+            if cfg!(target_os = "macos") { self.missed(e, batch, lone) } else { batch.overflow = true }
+            return
+        }
+        // Un attribut étendu ou une étiquette du Finder : lire un document en change déjà.
+        if matches!(e.kind, EventKind::Modify(ModifyKind::Metadata(k)) if k != MetadataKind::Any) { return }
         for path in &e.paths {
             let Some(place) = self.places.iter().filter(|p| path.starts_with(&p.path))
                 .max_by_key(|p| p.path.as_os_str().len()) else { continue };
+            // Avant tout regard sur le disque : `~/Library` ne se tait jamais.
+            if cfg!(target_os = "macos") && !self.plain(place, path) { continue }
             let is_dir = match path.symlink_metadata() {
                 Ok(m) => m.is_dir(),
                 Err(_) => {
                     let known = self.watched().contains(path);
                     if known { self.forget(path); }
-                    known || matches!(e.kind, EventKind::Remove(RemoveKind::Folder))
+                    // Le Mac ne dit pas qu'un nom parti était celui d'un dossier : l'index s'en souvient.
+                    let renamed = cfg!(target_os = "macos") && matches!(e.kind, EventKind::Modify(ModifyKind::Name(_)));
+                    known || matches!(e.kind, EventKind::Remove(RemoveKind::Folder)) || renamed && self.held_documents(place, path)
                 }
             };
             let exists = path.symlink_metadata().is_ok();
@@ -253,17 +280,54 @@ impl State {
             if appeared && named(path, is_dir) { batch.paths.insert(path.clone()); }
             if !self.concerns(place, path, is_dir) { continue }
             if place.root.id != NAMES_ONLY {
+                // Déjà à revoir en entier : rien de plus à apprendre, et juger coûte des lectures de dossiers.
+                let settled = batch.roots.contains(&place.root.id) && matches!(lone, Lone::Burst);
+                if cfg!(target_os = "macos") && !settled && !walked.reaches(self, place, path, is_dir) { continue }
                 batch.roots.insert(place.root.id);
-                lone.see(place.root.id, path, is_dir, &e.kind);
+                lone.see(place.root.id, path, is_dir, exists, e);
             }
             if is_dir && appeared { self.cover(place, path); }
         }
+    }
+
+    /// FSEvents a renoncé au détail sous un dossier. Des événements perdus font tout revoir ; un simple
+    /// regroupement (une archive qu'on ouvre), les racines qu'il touche seulement.
+    fn missed(&self, e: &Event, batch: &mut Batch, lone: &mut Lone) {
+        let lost = e.info().is_some_and(|i| i.contains("dropped"));
+        let Some(at) = e.paths.first().filter(|_| !lost) else { batch.overflow = true; return };
+        for p in &self.places {
+            if !p.path.starts_with(at) && !(at.starts_with(&p.path) && self.plain(p, at)) { continue }
+            if p.root.id != NAMES_ONLY { batch.roots.insert(p.root.id); *lone = Lone::Burst; }
+            // Un dossier neuf vient avec ce qu'il contient ; tout un disque, par un parcours.
+            else if p.path.starts_with(at) { batch.overflow = true }
+            else if at.is_dir() { batch.paths.insert(at.clone()); }
+        }
+    }
+
+    /// Les dossiers entre la surveillance et ce chemin, à en croire leurs seuls noms : aucun que le
+    /// parcours refuserait. Rien n'est lu.
+    fn plain(&self, place: &Place, path: &Path) -> bool {
+        let Ok(below) = path.strip_prefix(&place.path) else { return false };
+        let library = |p: &Path| p.strip_prefix(&self.home).ok().and_then(Path::to_str).is_some_and(exclusions::is_home_dependency);
+        !library(path) && below.ancestors().skip(1).filter(|a| !a.as_os_str().is_empty()).all(|a| {
+            let dir = place.path.join(a);
+            let name = dir.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let ext = exclusions::ext(&name);
+            named(&dir, true) && !library(&dir) && (!exclusions::is_package(ext) || exclusions::is_document_package(ext))
+        })
+    }
+
+    fn held_documents(&self, place: &Place, path: &Path) -> bool {
+        let Some(sub) = path.strip_prefix(&place.path).ok().and_then(Path::to_str) else { return false };
+        let rel = if place.root.rel_path.is_empty() { sub.to_owned() } else { format!("{}/{sub}", place.root.rel_path) };
+        place.root.id != NAMES_ONLY && self.store.has_docs_below(&place.root.vol_uuid, &rel).unwrap_or(true)
     }
 
     fn concerns(&self, place: &Place, path: &Path, is_dir: bool) -> bool {
         if path == place.path { return true }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
         if name == ignore::FILE_NAME { return true }
+        if cfg!(target_os = "macos") && in_document(place, path) { return true }
         if !named(path, is_dir) { return false }
         let lower = name.to_lowercase();
         let sub = path.strip_prefix(&place.path).ok().and_then(Path::to_str).unwrap_or_default();
@@ -275,6 +339,58 @@ impl State {
 fn named(path: &Path, is_dir: bool) -> bool {
     let lower = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     exclusions::by_name(&lower(Some(path)), is_dir, &lower(path.parent())).is_none()
+}
+
+fn home() -> PathBuf {
+    let home = fouine_core::paths::home();
+    fouine_core::volumes::real(&home).unwrap_or(home)
+}
+
+/// Dans un document qui est un dossier (`.pages`, `.rtfd`) : c'est lui qui a changé.
+fn in_document(place: &Place, path: &Path) -> bool {
+    path.strip_prefix(&place.path).is_ok_and(|below| below.ancestors().skip(1).any(|a|
+        a.file_name().is_some_and(|n| exclusions::is_document_package(exclusions::ext(&n.to_string_lossy().to_lowercase())))))
+}
+
+/// Ce que le parcours visiterait, jugé dossier par dossier comme lui : `target` à côté d'un `Cargo.toml`,
+/// un profil de navigateur, une règle de l'utilisateur. Les réponses se gardent un instant : une compilation
+/// écrit des milliers de fichiers au même endroit.
+#[derive(Default)]
+struct Walked { since: Option<Instant>, folders: HashMap<PathBuf, (bool, Markers)> }
+
+const REMEMBERED: Duration = Duration::from_secs(2);
+
+impl Walked {
+    fn reaches(&mut self, state: &State, place: &Place, path: &Path, is_dir: bool) -> bool {
+        if path == place.path || in_document(place, path) { return true }
+        if self.since.is_none_or(|t| t.elapsed() > REMEMBERED) { *self = Self { since: Some(Instant::now()), folders: HashMap::new() }; }
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return false };
+        let scan = place.scan(&state.home, &state.extensions);
+        self.visits(&scan, place, parent) && (!is_dir || self.admits(&scan, place, parent, name))
+    }
+
+    /// Le parcours entre-t-il dans ce dossier, et y reste-t-il après l'avoir listé ?
+    fn visits(&mut self, scan: &crate::Scan, place: &Place, dir: &Path) -> bool {
+        if let Some((yes, _)) = self.folders.get(dir) { return *yes }
+        let is_root = dir == place.path;
+        let mut markers = Markers::default();
+        let entered = is_root || dir.parent().zip(dir.file_name().and_then(|n| n.to_str()))
+            .is_some_and(|(up, name)| self.visits(scan, place, up) && self.admits(scan, place, up, name));
+        if entered {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() { markers.see(&e.file_name().to_string_lossy().to_lowercase()); }
+        }
+        let yes = entered && markers.verdict(is_root).is_none();
+        self.folders.insert(dir.into(), (yes, markers));
+        yes
+    }
+
+    fn admits(&self, scan: &crate::Scan, place: &Place, parent: &Path, name: &str) -> bool {
+        let markers = self.folders.get(parent).map(|f| f.1).unwrap_or_default();
+        let sub = parent.strip_prefix(&place.path).ok().and_then(Path::to_str).unwrap_or_default();
+        let around = parent.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let dir = Dir { path: parent, sub: &fouine_core::relpath::normalized(sub), lower: &around, markers };
+        scan.judge_folder(&dir, name, &name.to_lowercase()).is_none()
+    }
 }
 
 #[cfg(test)]
