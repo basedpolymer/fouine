@@ -44,9 +44,9 @@ Choisis un document dans la liste : les pages qui répondent se déplient dessou
 **Les … pages** montre les autres. **Chercher dedans** limite la recherche à ce document, jusqu’à ce que
 tu fermes l’étiquette posée dans le champ. Chaque mot cherché a sa couleur, dans la liste et sur la page.
 
-Clic droit sur un résultat, ou touche Menu quand il a le focus : l’ouvrir dans son application, le
-montrer dans son dossier, chercher dedans, copier son lien ou son chemin. Un résultat se glisse aussi
-vers une autre application.
+Clic droit sur un résultat ou sur la page, ou touche Menu quand un résultat a le focus : l’ouvrir dans
+son application, le montrer dans son dossier, chercher dedans, copier son lien ou son chemin. Un
+résultat se glisse aussi vers une autre application.
 
 Sous le champ, chaque dossier dit ce qu’il donne pour cette recherche : un clic ne garde que lui, un
 second ramène les autres.

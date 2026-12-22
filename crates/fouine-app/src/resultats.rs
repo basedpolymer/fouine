@@ -432,8 +432,9 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
     let copies = s.fold_copies(&mut r.hits)?;
     let (m, racines) = (Mounts::now(), racines(s)?);
     let mut infos = HashMap::new();
-    for h in &r.hits {
-        if !infos.contains_key(&h.doc_id) && let Some(row) = s.doc_row(h.doc_id)? { infos.insert(h.doc_id, info(row, &m, &racines)); }
+    // Les documents trouvés par leur nom aussi : le clic droit et le glisser y prennent leur chemin.
+    for id in r.hits.iter().map(|h| h.doc_id).chain(r.name_matches.iter().map(|d| d.id)) {
+        if !infos.contains_key(&id) && let Some(row) = s.doc_row(id)? { infos.insert(id, info(row, &m, &racines)); }
     }
     for (id, v) in &copies {
         let chemins = v.iter().filter_map(|c| s.doc_row(*c).ok().flatten())
@@ -596,7 +597,7 @@ mod tests {
     fn les_pages_depliees_sont_celles_que_la_page_compte() {
         let dir = tempfile::tempdir().unwrap();
         let s = &Store::open(&dir.path().join("fouine.db")).unwrap();
-        let r = DocRecord { vol_uuid: "ESSAI".into(), rel_path: "home/essai/a.txt".into(), ext: "txt".into(), top_folder: "Essai".into(), size: 10,
+        let r = DocRecord { vol_uuid: "ESSAI".into(), rel_path: "home/essai/gadolinium.txt".into(), ext: "txt".into(), top_folder: "Essai".into(), size: 10,
                             mtime: 1e6, n_pages: 2, state: DocState::Extracted, ocr_state: OcrState::NotNeeded, lang: None, err: None, inode: 0, doc_date: None };
         let id = s.upsert_doc(&r).unwrap();
         s.replace_pages(id, &[PageText { page: 1, text: "un module élastique de polymère".into(), source: PageSource::Native },
@@ -605,6 +606,9 @@ mod tests {
         assert!(faite.quorum && s.search(&faite).unwrap().quorum, "sans quoi l'essai ne prouve rien");
         let p: Vec<u32> = pages(s, &faite, &Termes::default(), id).unwrap().iter().map(|h| h.page).collect();
         assert_eq!((&p, s.matched_pages(&faite, id).unwrap()), (&vec![1], vec![1]));
+        // Trouvé par son nom seul, il est connu de la liste : le clic droit et le glisser y prennent son chemin.
+        let t = cherche(s, &demande("gadolinium"), &|| false).unwrap().unwrap();
+        assert_eq!((t.touches.len(), t.noms.len(), t.infos.contains_key(&id)), (0, 1, true));
     }
 
     #[test]

@@ -231,7 +231,9 @@ fn resultats(s: &Etat, t: &Theme) -> El {
         rangs = rangs.child(col().w_full().pt(16.).px(10.).pb(4.).child(mot(aide::noms_trouves(r.noms.len(), rech.faite().trim()), theme::PETIT, t.doux).wrap().w_full()))
             .children(r.noms.iter().map(|(d, lieu)| {
                 let id = d.id;
-                rang(format!("n{id}"), s.lect.doc.as_ref().is_some_and(|x| x.id == id), t).label(t!("Open {name}", name = d.file_name())).on_press(move |s: &mut Etat| s.choisit(id, None))
+                let e = rang(format!("n{id}"), s.lect.doc.as_ref().is_some_and(|x| x.id == id), t).label(t!("Open {name}", name = d.file_name())).on_press(move |s: &mut Etat| s.choisit(id, None))
+                    .on_secondary_press(move |s: &mut Etat, p: PointerPress, tx: &mut Tx| s.menu_ligne(id, None, p, tx));
+                crate::menu::glisse(e, id)
                     .child(mot(d.file_name(), theme::CORPS, t.encre).wrap().w_full())
                     .child(mot(lieu.clone(), theme::PETIT, t.doux).truncate_middle())
             }));
@@ -407,9 +409,10 @@ fn suite(s: &Etat, t: &Theme) -> El {
 
 impl Etat {
     fn menu_ligne(&mut self, doc: i64, page: Option<u32>, point: PointerPress, tx: &mut Tx) {
-        let Some(g) = self.rech.reponse.groupes.iter().find(|g| g.doc == doc) else { return };
-        let (titre, ligne) = (g.titre.clone(), crate::recherche::cle_ligne(g));
-        let chemin = self.rech.reponse.infos.get(&doc).and_then(|i| i.absolu.clone()).filter(|p| p.exists());
+        let r = &self.rech.reponse;
+        let Some(i) = r.infos.get(&doc) else { return };
+        let ligne = r.groupes.iter().find(|g| g.doc == doc).map_or_else(|| format!("n{doc}"), crate::recherche::cle_ligne);
+        let (titre, chemin) = (i.titre.to_string(), i.absolu.clone().filter(|p| p.exists()));
         self.menu(crate::menu::Cible { doc, page, titre, chemin, point, ligne }, tx);
     }
 }

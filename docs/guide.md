@@ -44,7 +44,7 @@ Choose a document in the list and the pages that answer unfold under it; a click
 pages** shows the rest. **Search inside** keeps the search to that document until you close the label in
 the field. Each word of the search has its own colour, in the list and on the page.
 
-Right-click a result, or press the Menu key on it, to open it in its application, show it in its folder,
+Right-click a result or the page, or press the Menu key on a result, to open it in its application, show it in its folder,
 search inside it, or copy its link or its path. You can also drag a result to another application.
 
 Under the field, each folder shows what it holds for this search: a click keeps only that folder, a
