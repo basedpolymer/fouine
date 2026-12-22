@@ -10,9 +10,10 @@ use crate::export::lien_seul;
 use fouine_core::deeplink::DeepLink;
 use fouine_core::{OcrLine, cite};
 use rune::{Pixels, PositionedText, Tx};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 pub const ECART: f32 = 18.;
 const LARGEUR: f32 = 860.;
@@ -96,8 +97,8 @@ pub struct Lecture {
     pub lien: Option<u64>,
     /// Le lieu où l'on revient, tant que son document n'est pas là.
     cible: Option<Lieu>,
-    /// La dernière page lue de chaque document, et quand l'écrire.
-    pages: Pages, a_ecrire: Option<f64>,
+    /// La dernière page lue de chaque document, la même pour toutes les fenêtres, et quand l'écrire.
+    pub pages: Rc<RefCell<Pages>>, a_ecrire: Option<f64>,
     /// Les images des pages sorties de l'écran, à reprendre.
     reserve: Vec<Pixels>,
     /// L'enregistrement qu'on écoute, et les formats que cet ordinateur ne lit pas dans Fouine.
@@ -133,7 +134,7 @@ impl Default for Lecture {
     fn default() -> Self {
         Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], moment: None, page: 1, zoom: 1., haut: 0., zone: [800., 700.], corps: 700.,
                echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None, reserve: vec![],
-               retour: vec![], avance: vec![], lu: false, lien: None, cible: None, pages: Pages::lues(), a_ecrire: None, lecteur: None, sourds: HashSet::new() }
+               retour: vec![], avance: vec![], lu: false, lien: None, cible: None, pages: Rc::new(RefCell::new(Pages::lues())), a_ecrire: None, lecteur: None, sourds: HashSet::new() }
     }
 }
 
@@ -179,16 +180,16 @@ impl Etat {
     fn note_page(&mut self, tx: &mut Tx) {
         let l = &mut self.lect;
         let Some(d) = l.doc.as_ref().filter(|_| l.lu || !l.immobile) else { return };
-        if l.pages.note(&d.cle, l.page) && l.a_ecrire.is_none() {
+        if l.pages.borrow_mut().note(&d.cle, l.page) && l.a_ecrire.is_none() {
             l.a_ecrire = Some(tx.clock() + REPIT);
             tx.wake_at(tx.clock() + REPIT + 0.05);
         }
     }
     /// Écrit les pages lues, l'heure venue ou Fouine quittée.
-    pub fn ecrit_pages(&mut self, t: f64) { if self.lect.a_ecrire.is_some_and(|q| t >= q) { self.lect.a_ecrire = None; self.lect.pages.garde(); } }
+    pub fn ecrit_pages(&mut self, t: f64) { if self.lect.a_ecrire.is_some_and(|q| t >= q) { self.lect.a_ecrire = None; self.lect.pages.borrow().garde(); } }
 
     pub fn pose_doc(&mut self, d: Doc, page: u32, tx: &mut Tx) {
-        let page = if d.sans_page { self.lect.pages.de(&d.cle).unwrap_or(page) } else { page };
+        let page = if d.sans_page { self.lect.pages.borrow().de(&d.cle).unwrap_or(page) } else { page };
         self.lect.cible = None;
         let meme = self.lect.doc.as_ref().is_some_and(|a| a.id == d.id && matches!(a.contenu, Contenu::Dessin { .. }) && matches!(d.contenu, Contenu::Attente));
         self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);

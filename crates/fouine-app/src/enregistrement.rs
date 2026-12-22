@@ -56,6 +56,7 @@ impl Etat {
             self.lect.lecteur = Some(Lecteur { doc: d.id, ext, player, lance: tx.clock(), demande: secondes, glisse: None, vu: Default::default(), paragraphe: None, suit: true, saut: false });
         }
         if let Some(l) = &mut self.lect.lecteur { l.va(f64::from(secondes)); l.player.play(); }
+        self.joue_seul();
         tx.wake_after(PAS);
     }
     /// ▶ et pause.
@@ -63,18 +64,19 @@ impl Etat {
         let Some(id) = self.lect.doc.as_ref().map(|d| d.id) else { return };
         match self.lect.lecteur.as_mut().filter(|l| l.doc == id) {
             Some(l) if l.player.is_playing() => l.player.pause(),
-            Some(l) => { l.suit = true; l.player.play() }
+            Some(l) => { l.suit = true; l.player.play(); self.joue_seul(); }
             None => { if let Some(m) = self.moment_lu() { self.ecoute(m, tx); } }
         }
         tx.wake_after(PAS);
     }
+    pub fn suspend(&mut self) { if let Some(l) = &self.lect.lecteur { l.player.pause(); } }
     /// Plus de son : le document se ferme, la fenêtre se cache.
     pub fn tait(&mut self) { self.lect.lecteur = None; }
 
     /// Le lecteur du bureau, à ce moment de l'enregistrement.
     pub fn ecoute_dehors(&mut self, secondes: u32, tx: &mut Tx) {
         // Jamais deux sons à la fois.
-        if let Some(l) = &self.lect.lecteur { l.player.pause(); }
+        self.suspend();
         match self.lect.doc.as_ref().map(|d| d.chemin.clone()) {
             Some(Some(c)) => self.moteur.dehors(Dehors { chemin: c, page: None, dossier: false, programme: false, temps: Some(secondes) }),
             Some(None) => self.dire(t!("The file is not there: is its disk plugged in?").into(), tx),

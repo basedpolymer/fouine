@@ -222,14 +222,54 @@ fn le_lien_de_la_page_mene_a_la_page() {
     });
 }
 
-/// Un lien suivi au lancement, ou qui porte une recherche : la réponse qui arrive après lui n'ouvre pas
+/// Un document à côté : une fenêtre par document, avec les mots cherchés et la mémoire des pages de la
+/// principale, sans sa liste ; à sa plus petite taille rien ne dépasse.
+#[test]
+fn un_document_s_ouvre_a_cote_une_seule_fois() {
+    use rune::{App, AppSpec, Key, KeyEvent, Mods};
+    let d = tempfile::tempdir().unwrap();
+    let poignee = || App::new(AppSpec::new("Fouine", PETITE, || unreachable!(), crate::fenetre::vue_seconde)).handle();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    rect(&rt, "a-cote");
+    rt.update(|s, tx| {
+        s.fen.moi = Some(poignee());
+        let entree = KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Default::default() } };
+        assert!(s.touche(&entree, tx) && s.touche(&entree, tx));
+        assert_eq!(s.fen.ouverts(), [1]);
+        s.ouvre_fenetre(2, None, tx);
+        assert_eq!(s.fen.ouverts(), [1, 2]);
+        s.ferme_autres();
+        assert!(s.fen.ouverts().is_empty());
+    });
+    let mut seconde = None;
+    rt.update(|s, _| seconde = Some(s.compagne(&poignee(), poignee(), 1, Some(3), s.rech.reponse.groupes.first().cloned())));
+    let mut s = seconde.unwrap();
+    assert!(s.rech.reponse.requete.is_some() && s.choisi() == Some(1) && s.rech.memoire == Default::default());
+    // Elle n'en ouvre pas d'autre.
+    let petite = (480., 420.);
+    s.lect.page = 3;
+    let mut rt2 = monte(s, crate::fenetre::vue_seconde, petite);
+    rt2.update(|s, tx| { s.recoit(Nouvelle::Doc(Box::new(document()), 3), tx); s.ouvre_fenetre(2, None, tx); assert!(s.fen.ouverts().is_empty()); });
+    for i in 4..10 { rt2.frame(f64::from(i) / 60.); }
+    let v = debordements(&rt2, petite);
+    assert!(v.is_empty(), "{v:#?}");
+    let tete = rect(&rt2, "tete");
+    assert!(tete[0] == 0. && tete[2] == petite.0 && rt2.elements().iter().all(|x| !matches!(x.key.as_deref(), Some("q" | "a-cote"))));
+    // Une page lue à côté est lue pour les deux.
+    rt2.update(|s, tx| s.feuillette(1, tx));
+    rt.update(|s, _| assert_eq!(s.lect.pages.borrow().de("V:a.md"), Some(4)));
+}
+
+/// Un lien suivi au lancement, même quand Fouine reprend la dernière recherche, ou qui en porte une : la réponse qui arrive après lui n'ouvre pas
 /// son premier document à la place.
 #[test]
 fn la_reponse_n_ecrase_pas_ce_que_montre_un_lien() {
     use crate::systeme::Action;
     let d = tempfile::tempdir().unwrap();
-    for vide in [true, false] {
-        let mut rt = monte(etat(d.path()), crate::vue::vue, (944., 1025.));
+    for (vide, reprise) in [(true, None), (false, None), (false, Some((1, 3)))] {
+        let mut s = etat(d.path());
+        s.rech.reprise = reprise;
+        let mut rt = monte(s, crate::vue::vue, (944., 1025.));
         rt.update(|s, tx| {
             let g = s.rech.generation;
             s.suit_lien(Action::Page { doc: 9, page: 2, manquante: None, temps: None }, tx);

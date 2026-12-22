@@ -162,6 +162,7 @@ impl Etat {
         let avant = self.reg.prefs;
         f(&mut self.reg.prefs);
         if self.reg.prefs.zone != avant.zone { self.zone_change(tx); }
+        self.habille_autres();
         if let Err(e) = self.reg.prefs.garde() { self.dire(t!("Choice not saved: {error}", error = e), tx); }
     }
     /// Un réglage de l'index : il s'écrit dans la base, où le démon et la commande le lisent aussi.

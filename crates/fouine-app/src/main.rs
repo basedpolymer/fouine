@@ -76,7 +76,8 @@ fn main() {
     file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
     let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
     let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
-    let etat = Etat::new(moteur, file, dossiers, &demande.requete);
+    let mut etat = Etat::new(moteur, file, dossiers, &demande.requete);
+    etat.fen.moi = Some(h);
     rune::marks::mark("fouine.etat");
     let app = app.init(move || { rune::marks::mark("fouine.init"); etat }).on_key_capture(Etat::touche);
     let app = systeme::branche(app, &demande, ecran);

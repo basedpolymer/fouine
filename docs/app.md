@@ -12,6 +12,8 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `markdown.rs`, `code.rs`, `transcription.rs` | Markdown mis en forme, code en nuances d'encre, moments des enregistrements |
 | `aide.rs`, `export.rs`, `memoire.rs` | l'aide à la requête et ce qui se dit à voix haute, l'export, ce qui est retenu |
 | `ouverture.rs`, `illisibles.rs` | l'index qui ne s'ouvre pas ; pourquoi un document n'a pas pu être lu |
+| `enregistrement.rs` | un enregistrement ou une vidéo lus dans la page |
+| `fenetre.rs` | un document dans sa propre fenêtre, à côté |
 | `etat.rs` | ce que l'application sait, et les gestes |
 | `vue.rs`, `reglages.rs` | l'écran ; l'accueil et les réglages |
 | `surligne.rs` | retrouver sur la page les mots que le moteur a marqués, et le terme tapé dont chacun vient (sa couleur) |
@@ -42,10 +44,15 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   d'office jusqu'à la fermeture de Fouine.
   Le paragraphe entendu est marqué et la page le suit ; défiler soi-même arrête le suivi. Un autre
   document, ou la fenêtre fermée ou cachée, arrête le son.
+- **À côté** (`fenetre.rs`) : `Etat::ouvre_fenetre` montre un document dans une seconde fenêtre, qui a son
+  `Etat`, ses fils de lecture et son dessinateur, rendus à la fermeture ; rien n'y cherche ni n'y écrit
+  l'index. Elle partage la dernière page lue et les réglages, et envoie au carnet de la principale. Une
+  fenêtre par document. Un rappel de la page passe par `fen.moi`, jamais par `poignee()`, qui est la
+  principale.
 - **Clavier** : Ctrl F (ou L, K) le champ ; ↑ ↓ un document ; Entrée le passage suivant ; Alt ← et Alt → (ou les
   boutons de côté de la souris) le lieu d'avant et d'après ; Ctrl G, Maj
   Ctrl G le mot suivant ou précédent dans la page ; Ctrl D garder ; Ctrl B le carnet ; Ctrl I citer ;
-  Maj Ctrl C copier le nom, la page et le lien `fouine://` ; Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
+  Maj Ctrl C copier le nom, la page et le lien `fouine://` ; Ctrl O ouvrir ; Ctrl Entrée le document à côté ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
   documents est un seul arrêt de Tab (le document choisi) ; les flèches y emportent le focus. Chaque
   bouton dit sa touche au survol et au lecteur d'écran (`shortcut_hint`).
 - **Dossiers sous le champ** : `Reponse::dossiers`, tous les dossiers lus dans l'ordre où ils ont été

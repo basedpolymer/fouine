@@ -28,6 +28,7 @@ de sa couleur. Au-dessus de la page, chaque mot dit combien de fois il y est ; u
 | Ctrl I | la référence de la page, pour citer |
 | Maj Ctrl C | copier le nom, la page et un lien qui ouvre Fouine à cette page |
 | Ctrl O | ouvrir le document à cette page dans son application |
+| Ctrl Entrée | montrer le document dans sa propre fenêtre, pour en lire un autre à côté |
 | Ctrl E | exporter les résultats |
 | Ctrl F | revenir au champ de recherche |
 | Ctrl + , Ctrl - , Ctrl 0 | agrandir, réduire, revenir à la taille normale |
@@ -46,6 +47,10 @@ Quand Fouine connaît un terme dans l’autre langue, français ou anglais, il l
 sous le champ. Un clic sur cette ligne ne cherche que tes mots ; Général l’éteint pour de bon.
 
 Un document ouvert sans recherche s’ouvre à la dernière page que tu as lue.
+
+Pour lire deux documents côte à côte, **Ctrl Entrée**, ou les deux feuilles en haut de la page, montre
+celui-ci dans sa propre fenêtre : la même page et les mêmes mots surlignés, sans la liste. Les flèches
+et Espace la font défiler, Échap la ferme ; fermer la fenêtre principale les ferme toutes.
 
 Un enregistrement ou une vidéo se lit au-dessus de sa transcription : ▶ le lance, la barre s’y déplace,
 et un clic sur un moment lit à partir de là. Le paragraphe que tu entends est marqué. Ce que Fouine ne

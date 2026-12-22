@@ -5,6 +5,7 @@ use crate::dossiers::Dossiers;
 use crate::lecture::Lecture;
 use crate::moteur::Moteur;
 use crate::dessin::File;
+use crate::fenetre::Fenetres;
 use crate::recherche::Recherche;
 use crate::reglages::Reglages;
 use rune::{KeyEvent, Tx};
@@ -23,12 +24,16 @@ pub struct Etat {
     pub rech: Recherche,
     pub lect: Lecture,
     pub reg: Reglages,
+    pub fen: Fenetres,
 }
 
 impl Etat {
     pub fn new(moteur: Moteur, dessins: File, ecrit: Dossiers, depart: &str) -> Self {
         let rech = Recherche::new(&moteur, depart);
-        Self { moteur, dessins, panneau: None, dit: None, emporte: false, rech, lect: Lecture::default(), reg: Reglages::new(ecrit) }
+        Self::avec(moteur, dessins, ecrit, rech)
+    }
+    pub fn avec(moteur: Moteur, dessins: File, ecrit: Dossiers, rech: Recherche) -> Self {
+        Self { moteur, dessins, panneau: None, dit: None, emporte: false, rech, lect: Lecture::default(), reg: Reglages::new(ecrit), fen: Fenetres::default() }
     }
 
     pub fn copie(&mut self, texte: String, dit: &str, tx: &mut Tx) { tx.copy(texte); self.emporter(dit.into(), tx); }

@@ -2045,3 +2045,9 @@ msgstr "Position dans l’enregistrement, {time}"
 
 msgid "The picture of the video"
 msgstr "L’image de la vidéo"
+
+msgid "Open in its own window"
+msgstr "Ouvrir dans sa propre fenêtre"
+
+msgid "Shows this document in its own window, to read another one next to it (Ctrl Return)"
+msgstr "Montre ce document dans sa propre fenêtre, pour en lire un autre à côté (Ctrl Entrée)"

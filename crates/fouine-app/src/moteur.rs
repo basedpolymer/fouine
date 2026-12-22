@@ -63,25 +63,33 @@ impl Doc {
     }
 }
 
-struct Boite<T>(Arc<(Mutex<Option<T>>, Condvar)>);
+/// La dernière demande faite à un fil, et si elle est fermée : le fil s'arrête alors.
+type Case<T> = (Option<T>, bool);
+struct Boite<T>(Arc<(Mutex<Case<T>>, Condvar)>);
 impl<T> Clone for Boite<T> { fn clone(&self) -> Self { Self(self.0.clone()) } }
 impl<T> Boite<T> {
-    fn new() -> Self { Self(Arc::new((Mutex::new(None), Condvar::new()))) }
+    fn new() -> Self { Self(Arc::new((Mutex::new((None, false)), Condvar::new()))) }
     fn pose(&self, t: T) { self.pose_puis(t, || {}) }
     /// `f` passe avant que le fil ne puisse prendre `t` ; s'il rend la main sur ce qu'il faisait,
     /// `perimee` le lui dit déjà.
     fn pose_puis(&self, t: T, f: impl FnOnce()) {
         let mut g = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Some(t);
+        g.0 = Some(t);
         f();
         drop(g);
         self.0.1.notify_one();
     }
-    fn attend(&self) -> T {
+    fn ferme(&self) { self.0.0.lock().unwrap_or_else(|e| e.into_inner()).1 = true; self.0.1.notify_one(); }
+    /// La demande suivante ; `None` une fois fermée.
+    fn attend(&self) -> Option<T> {
         let mut g = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
-        loop { if let Some(t) = g.take() { return t } g = self.0.1.wait(g).unwrap_or_else(|e| e.into_inner()); }
+        loop {
+            if g.1 { return None }
+            if let Some(t) = g.0.take() { return Some(t) }
+            g = self.0.1.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
     }
-    fn perimee(&self) -> bool { self.0.0.lock().unwrap_or_else(|e| e.into_inner()).is_some() }
+    fn perimee(&self) -> bool { let g = self.0.0.lock().unwrap_or_else(|e| e.into_inner()); g.1 || g.0.is_some() }
 }
 
 pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<SearchQuery>>, pub mots: Vec<String>,
@@ -101,7 +109,7 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     Densite { doc: i64, comptes: Densite } }
 
 #[derive(Clone)]
-pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>,
+pub struct Moteur { base: PathBuf, diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>,
     /// De quoi arrêter la recherche en cours quand une autre la dépasse.
     arret: Arc<OnceLock<ReadInterrupt>>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
     dehors: std::sync::mpsc::Sender<Dehors> }
@@ -114,11 +122,11 @@ pub struct Dehors { pub chemin: PathBuf, pub page: Option<u32>, pub dossier: boo
     pub temps: Option<u32> }
 
 impl Moteur {
+    /// Tout ce que la fenêtre principale demande : chercher, et lire.
     pub fn demarre(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (dehors, sortants) = std::sync::mpsc::channel::<Dehors>();
-        let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
+        let mut m = Self::lit(base.clone(), envoie.clone());
         let (diagnostic, demandes) = std::sync::mpsc::channel::<()>();
+        m.diagnostic = diagnostic;
         let e = envoie.clone();
         fil("diagnostic", move || for () in demandes {
             // L'outil en ligne de commande est installé à côté de l'application.
@@ -129,38 +137,12 @@ impl Moteur {
             };
             e(Nouvelle::Diagnostic(dit));
         });
-        let m = Self { diagnostic, recherche: Boite::new(), arret: Arc::default(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
         let (b, e, d) = (m.noms.clone(), envoie.clone(), base.clone());
         fil("noms", move || {
             let mut noms = Noms::default();
-            loop {
-                let mots = b.attend();
+            while let Some(mots) = b.attend() {
                 let v = noms.cherche(&d, &mots);
                 if !b.perimee() { e(Nouvelle::Ailleurs(mots, v)); }
-            }
-        });
-        let e = envoie.clone();
-        fil("dehors", move || for x in sortants {
-            // Demander au bureau quel lecteur ouvre ce type prend un instant : pas dans la fenêtre.
-            let c = if x.programme { vec![x.chemin.into_os_string()] } else if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, x.temps) };
-            if sans_ecran() {
-                let c = c.iter().map(|m| m.to_string_lossy()).collect::<Vec<_>>().join(" ");
-                eprintln!("fouine-app: {c}");
-                e(Nouvelle::Erreur(c));
-                continue
-            }
-            match open::launch(&c) {
-                // Ramassé quand il finit, sans retenir la suite.
-                Ok(mut p) => fil("lecteur", move || { let _ = p.wait(); }),
-                Err(x) => e(Nouvelle::Erreur(t!("It does not open: {error}", error = x))),
-            }
-        });
-        let (e, d) = (envoie.clone(), base.clone());
-        fil("calques", move || {
-            let mut store = None;
-            for (doc, page) in voulus {
-                // Sans calque, la page se lit quand même : rien à dire.
-                if let Ok(Some(lignes)) = lecteur(&mut store, &d).and_then(|s| s.ocr_layout(doc, page)) { e(Nouvelle::Calque { doc, page, lignes }); }
             }
         });
         let (b, e, d, arret) = (m.recherche.clone(), envoie.clone(), base.clone(), m.arret.clone());
@@ -168,8 +150,7 @@ impl Moteur {
         let (premiere, attendue) = std::sync::mpsc::channel::<()>();
         fil("recherche", move || {
             let mut store = None;
-            loop {
-                let q = b.attend();
+            while let Some(q) = b.attend() {
                 let perimee = || b.perimee();
                 // Un index qui ne s'ouvre pas a son écran ; un index pas encore créé n'est pas une panne.
                 let panne = store.is_none() && d.exists();
@@ -213,11 +194,43 @@ impl Moteur {
             rangs.sort();
             let _ = v.set(rangs);
         });
+        m
+    }
+    /// De quoi lire un document du même index, sans chercher : une seconde fenêtre n'a besoin que de cela.
+    pub fn a_cote(&self, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self { Self::lit(self.base.clone(), envoie) }
+    fn lit(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (dehors, sortants) = std::sync::mpsc::channel::<Dehors>();
+        let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
+        let m = Self { base: base.clone(), diagnostic: std::sync::mpsc::channel().0, recherche: Boite::new(), arret: Arc::default(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
+        let e = envoie.clone();
+        fil("dehors", move || for x in sortants {
+            // Demander au bureau quel lecteur ouvre ce type prend un instant : pas dans la fenêtre.
+            let c = if x.programme { vec![x.chemin.into_os_string()] } else if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, x.temps) };
+            if sans_ecran() {
+                let c = c.iter().map(|m| m.to_string_lossy()).collect::<Vec<_>>().join(" ");
+                eprintln!("fouine-app: {c}");
+                e(Nouvelle::Erreur(c));
+                continue
+            }
+            match open::launch(&c) {
+                // Ramassé quand il finit, sans retenir la suite.
+                Ok(mut p) => fil("lecteur", move || { let _ = p.wait(); }),
+                Err(x) => e(Nouvelle::Erreur(t!("It does not open: {error}", error = x))),
+            }
+        });
+        let (e, d) = (envoie.clone(), base.clone());
+        fil("calques", move || {
+            let mut store = None;
+            for (doc, page) in voulus {
+                // Sans calque, la page se lit quand même : rien à dire.
+                if let Ok(Some(lignes)) = lecteur(&mut store, &d).and_then(|s| s.ocr_layout(doc, page)) { e(Nouvelle::Calque { doc, page, lignes }); }
+            }
+        });
         let (b, e, d) = (m.ouvre.clone(), envoie.clone(), base.clone());
         fil("document", move || {
             let mut store = None;
-            loop {
-                let o = b.attend();
+            while let Some(o) = b.attend() {
                 match lecteur(&mut store, &d).and_then(|s| document(s, &o)) {
                     Ok((doc, page)) => {
                         let (id, touches, formes) = (doc.id, doc.touches.clone(), doc.formes.clone());
@@ -260,6 +273,8 @@ impl Moteur {
         trouves.sort_by_key(|m| m.1);
         trouves.into_iter().take(8).map(|m| m.0.clone()).collect()
     }
+    /// La fenêtre se ferme : ses fils finissent, les autres avec l'état qui tenait leur canal.
+    pub fn finit(&self) { self.recherche.ferme(); self.noms.ferme(); self.ouvre.ferme(); }
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
     pub fn noms(&self, mots: &str) { self.noms.pose(mots.into()); }
     pub fn dehors(&self, d: Dehors) { let _ = self.dehors.send(d); }
