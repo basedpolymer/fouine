@@ -2,7 +2,7 @@
 use crate::roots::Report;
 use crate::search::state_word;
 use crate::signe::Signe;
-use crate::{config, daemon, names, open_reader, open_writer, out, say};
+use crate::{config, daemon, names, open_reader, open_writer, out, say, service};
 use clap::Args;
 use fouine_engine::models;
 use fouine_core::{AgentPhase, AgentStatus, DOUBTFUL_CONFIDENCE, DeepCheckReport, DocState, DocumentListing, FouineError, LockStatus, Result, Settings,
@@ -153,24 +153,26 @@ fn recognizer(name: &str, model: bool) -> &'static str {
     }
 }
 
-const CONTEXT: &str = "CLI — reads with the permissions of the user who runs it, like fouined";
-const TOOL_GUIDANCE: &str = "install it with your package manager; the FOUINE_<TOOL> variable (FOUINE_FFMPEG…) points at one installed elsewhere";
+const CONTEXT: &str = if cfg!(target_os = "macos") { "CLI — reads with the permissions of the terminal that runs it; fouined has its own" }
+    else { "CLI — reads with the permissions of the user who runs it, like fouined" };
+const TOOL_GUIDANCE: &str = if cfg!(target_os = "macos") { "Homebrew has it (`brew install ffmpeg`, `brew install djvulibre`); the FOUINE_<TOOL> variable (FOUINE_FFMPEG…) points at one installed elsewhere" }
+    else { "install it with your package manager; the FOUINE_<TOOL> variable (FOUINE_FFMPEG…) points at one installed elsewhere" };
 
-/// Le service d'arrière-plan : systemd sait s'il est installé, la prise s'il tourne.
+/// Le service d'arrière-plan : son fichier dit s'il est installé, la prise s'il tourne.
 struct Background { state: Option<fouine_daemon::Status>, installed: bool, log: Option<String> }
 
 impl Background {
     fn probe() -> Self {
-        let installed = daemon::unit_path().is_some_and(|p| p.is_file());
-        Self { state: daemon::state(), installed, log: installed.then(last_log_line).flatten() }
+        let installed = service::installed();
+        Self { state: daemon::state(), installed, log: installed.then(service::last_log_line).flatten() }
     }
     fn status(&self) -> &'static str {
         match (&self.state, self.installed) { (Some(_), _) => "running", (None, true) => "not_running", (None, false) => "not_registered" }
     }
-    fn guidance(&self) -> Option<&'static str> {
+    fn guidance(&self) -> Option<String> {
         match self.status() {
-            "not_running" => Some("start it: `systemctl --user start fouined`"),
-            "not_registered" => Some("`fouine daemon install` keeps the index up to date on its own"),
+            "not_running" => Some(format!("start it: `{}`", service::START)),
+            "not_registered" => Some("`fouine daemon install` keeps the index up to date on its own".into()),
             _ => None,
         }
     }
@@ -182,7 +184,7 @@ impl Background {
         };
         format!("running — {}", daemon::line(s))
     }
-    /// Ce que la base sait et que systemd ne dit pas : depuis quand l'index n'a rien avalé. Sous
+    /// Ce que la base sait et que le système ne dit pas : depuis quand l'index n'a rien avalé. Sous
     /// une heure, le silence ne veut rien dire.
     fn idle(&self, stored: Option<&AgentStatus>) -> Option<(String, i64, String)> {
         let at = stored?.updated_at.filter(|_| self.state.is_none())?;
@@ -196,6 +198,7 @@ impl Background {
         if let Some(s) = &self.state {
             out["phase"] = agent_phase(s.phase).name().into();
             out["detail"] = s.detail.as_str().into();
+            if let Some(w) = refused_to_fouined(s) { (out["unreadable_roots"], out["permission_guidance"]) = (json!(s.unreadable), w.into()); }
             (out["done"], out["total"], out["pid"]) = (s.done.into(), s.total.into(), s.pid.into());
         }
         if let Some(g) = self.guidance() { out["guidance"] = g.into(); }
@@ -210,14 +213,6 @@ impl Background {
 fn duration(seconds: i64) -> String {
     let (d, h, m) = (seconds / 86_400, seconds % 86_400 / 3_600, seconds % 3_600 / 60);
     if d > 0 { format!("{d} d {h} h") } else if h > 0 { format!("{h} h {m} min") } else { format!("{m} min") }
-}
-
-/// La dernière ligne de fouined dans le journal : le seul endroit où un incident se voit.
-fn last_log_line() -> Option<String> {
-    let out = std::process::Command::new("journalctl").args(["--user", "-u", "fouined", "-n", "1", "-o", "cat", "--no-pager", "-q"])
-        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines().map(str::trim).rfind(|l| !l.is_empty()).map(out::plain)
 }
 
 fn agent_phase(p: Phase) -> AgentPhase {
@@ -261,11 +256,19 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
             "roots": reports.iter().map(Report::json).collect::<Vec<_>>()});
         if let Some(d) = disk { out["disk_space_guidance"] = d.into(); }
         if tools.iter().any(|t| t.1.is_none()) { out["external_tools_guidance"] = TOOL_GUIDANCE.into(); }
+        #[cfg(target_os = "macos")]
+        { out["full_disk_access"] = full_disk_access().into(); }
         if reports.iter().any(denied) { out["permission_guidance"] = PERMISSION_GUIDANCE.into(); }
         if let Some(d) = &deep { out["database"] = serde_json::to_value(d).expect("un rapport"); }
         out::json(&out);
     } else {
         say!("context tested : {CONTEXT}");
+        #[cfg(target_os = "macos")]
+        say!("full disk access : {}", match full_disk_access() {
+            Some(true) => "granted to this terminal",
+            Some(false) => "not granted to this terminal (only needed for Apple Notes, and for folders macOS refuses below)",
+            None => "unknown",
+        });
         say!("database       : {} ({} bytes)", store.path().display(), s.db_bytes);
         if let Some(d) = disk { say!("disk space     : {d}"); }
         say!("write lock     : {}", match &lock {
@@ -281,6 +284,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
         say!("scans          : {}", recognizer("fouine-ocr", models::OCR.installed(&models::dir())));
         say!("speech         : {}", recognizer("fouine-speech", models::speech(&models::dir(), true).is_some()));
         say!("background agent : {}", background.line(stored.as_ref()));
+        if let Some(w) = background.state.as_ref().and_then(refused_to_fouined) { say!("  what to do: {w}"); }
         if let Some(l) = &background.log { say!("log            : {l}"); }
         if reports.is_empty() { say!("no root registered"); }
         for r in &reports {
@@ -311,7 +315,26 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
     }
 }
 
-const PERMISSION_GUIDANCE: &str = "give your user the right to read this folder (`ls -ld` on it shows who may)";
+const PERMISSION_GUIDANCE: &str = if cfg!(target_os = "macos") {
+    "System Settings ▸ Privacy & Security ▸ Files and Folders: allow your terminal, then open it again (Full Disk Access covers every folder)"
+} else { "give your user the right to read this folder (`ls -ld` on it shows who may)" };
+
+/// Le démon a ses propres droits : il peut être refusé là où ce terminal lit.
+fn refused_to_fouined(s: &fouine_daemon::Status) -> Option<String> {
+    (!s.unreadable.is_empty()).then(|| format!("fouined cannot read {}: {}", s.unreadable.join(", "), if cfg!(target_os = "macos") {
+        "System Settings ▸ Privacy & Security ▸ Files and Folders, or Full Disk Access: allow Fouine (or fouined), then restart it"
+    } else { "check the permissions of the folder and of the service" }))
+}
+
+/// L'accès complet au disque de ce terminal. La base des autorisations n'est lisible qu'avec lui, et la
+/// demander ne fait paraître aucune fenêtre. `None` : elle n'est pas là, on ne sait pas.
+#[cfg(target_os = "macos")]
+fn full_disk_access() -> Option<bool> {
+    match std::fs::File::open(fouine_core::paths::home().join("Library/Application Support/com.apple.TCC/TCC.db")) {
+        Ok(_) => Some(true),
+        Err(e) => (e.kind() == std::io::ErrorKind::PermissionDenied).then_some(false),
+    }
+}
 
 #[cfg(test)]
 mod tests {

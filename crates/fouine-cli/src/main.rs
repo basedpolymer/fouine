@@ -12,6 +12,7 @@ mod open;
 mod out;
 mod roots;
 mod search;
+mod service;
 mod signe;
 mod sources;
 mod status;
