@@ -64,6 +64,7 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
 }
 
 /// La hauteur du champ et de ses marges : la barre de titre d'un Mac, avec ses boutons au milieu.
+#[cfg(target_os = "macos")]
 pub const BARRE: f32 = 62.;
 /// Sans champ, le haut de la fenêtre la déplace.
 fn poignee_de_fenetre() -> El {
