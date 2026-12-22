@@ -61,7 +61,7 @@ fn word97(ole: &Ole, o: &ExtractOptions) -> Result<Extraction> {
             WINDOWS_1252.decode_without_bom_handling(body.get(from..to.min(body.len())).unwrap_or_default()).0.into_owned()
         }
     };
-    let text = symbols::plain(clean(&raw));
+    let text = symbols::readable(clean(&raw));
     plausible(&text)?;
     Ok(paginate::from_text(text, &[], ole.properties(), &o.limits))
 }

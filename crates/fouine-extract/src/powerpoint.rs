@@ -79,7 +79,7 @@ fn texts(r: Record, depth: usize, title: &mut bool, out: &mut Slide) {
             return;
         }
     };
-    let text = symbols::plain(text.replace(['\r', '\u{B}'], "\n"));
+    let text = symbols::readable(text.replace(['\r', '\u{B}'], "\n"));
     let text = text.trim();
     // `___PPT10` : une étiquette interne, pas du texte.
     if text.is_empty() || text.starts_with("___PPT") { return; }

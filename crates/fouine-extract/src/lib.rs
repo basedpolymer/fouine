@@ -61,7 +61,8 @@ pub const READER_MARKS: &[(&str, u32)] = &[
     // 19/12/2026 : notes de l'orateur, descriptions d'images, une diapositive par page.
     ("key", 1),
     // 22/12/2026 : les signes des polices Symbol et Wingdings (Δ, η, →) au lieu de carrés.
-    ("doc", 1), ("docx", 2), ("odt", 1), ("ppt", 2), ("pptx", 2),
+    // Puis « σ repliements » : un mot collé à une lettre grecque ne se trouvait pas.
+    ("doc", 2), ("docx", 3), ("odt", 2), ("ppt", 3), ("pptx", 3),
     // Le même jour : des nombres lisibles, chaque cellule à sa colonne.
     ("csv", 1), ("ods", 1), ("tsv", 1), ("xls", 1), ("xlsx", 1),
 ];

@@ -24,7 +24,7 @@ pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     };
     properties(&mut a, &mut out.meta);
     // OpenDocument nomme la police dans un style, loin du texte : au mieux.
-    for text in out.pages.iter_mut().map(|p| &mut p.text).chain(out.meta.chapters.iter_mut().map(|c| &mut c.title)) { *text = symbols::plain(std::mem::take(text)); }
+    for text in out.pages.iter_mut().map(|p| &mut p.text).chain(out.meta.chapters.iter_mut().map(|c| &mut c.title)) { *text = symbols::readable(std::mem::take(text)); }
     // Les images embarquées (figures scannées, schémas) : des pages à reconnaître, APRÈS le texte.
     let images = pictures(&a).len() as u32;
     out.ocr_candidates.extend(out.page_count + 1..=out.page_count + images);

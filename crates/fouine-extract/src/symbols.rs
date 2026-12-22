@@ -76,6 +76,22 @@ pub fn plain(text: String) -> String {
     out
 }
 
+/// [`plain`], et une lettre grecque détachée du mot qu'elle touche : l'indice d'une formule s'y colle
+/// (« σrepliements », « sinθ »), et le mot ne se chercherait plus. « ΔG » et « μmol » restent entiers.
+pub fn readable(text: String) -> String {
+    let text = plain(text);
+    let greek = |c: char| matches!(c, 'Α'..='ω' | 'ϑ' | 'ϕ' | 'ϖ' | 'ϒ') && c != 'μ';
+    let word = |c: &char| c.is_lowercase() && !matches!(c, 'Α'..='ϖ');
+    if !text.contains(greek) { return text; }
+    let mut out = String::with_capacity(text.len() + 16);
+    for (i, c) in text.char_indices() {
+        if greek(c) && text[..i].chars().rev().take_while(word).take(3).count() == 3 { out.push(' '); }
+        out.push(c);
+        if greek(c) && text[i + c.len_utf8()..].chars().take_while(word).take(3).count() == 3 { out.push(' '); }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +114,11 @@ mod tests {
         assert_eq!(run("D\u{F0E0}", None, Some(Font::Symbol)), "D◊");
         assert_eq!(run("a\u{F061}b", None, Some(Font::Other)), "ab");
         assert_eq!(plain("\u{F067}\u{F0E0}\u{E123}\u{F8FF}x".into()), "γ→x");
+    }
+    #[test]
+    fn un_mot_colle_a_une_lettre_grecque_se_cherche() {
+        let r = |t: &str| readable(t.into());
+        assert_eq!(r("2xy\u{F073}repliements, sin\u{F071}/cosθ"), "2xyσ repliements, sin θ/cos θ");
+        for t in ["ΔG = ΔHfus", "5 μmol", "l'α-hélice", "αβγ", "ε = σ/E"] { assert_eq!(r(t), t); }
     }
 }
