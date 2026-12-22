@@ -65,7 +65,8 @@ impl Server {
         if rebuilt { lines.push("(rebuilt by Fouine from the contents page printed in the book: a title or a page may be off)".into()); }
         for (n, c) in &rows[..kept.len()] {
             let printed = labels.get(&c.page).map_or(String::new(), |l| format!(" (printed \"{l}\")"));
-            lines.push(format!("{}{}. {} · p.{}{printed}", "  ".repeat(usize::from(c.level.clamp(1, 9)) - 1), n + 1, c.title, c.page));
+            // « #2 » : « 2. 1 Introduction » mêlerait le rang au numéro du livre.
+            lines.push(format!("{}#{} {} · p.{}{printed}", "  ".repeat(usize::from(c.level.clamp(1, 9)) - 1), n + 1, c.title, c.page));
         }
         if kept.len() < rows.len() {
             let next = cursor::encode_offset(from + kept.len(), a);
@@ -108,7 +109,7 @@ impl Server {
                 let plan = self.index.store()?.chapters(id)?;
                 let Some(c) = usize::try_from(n - 1).ok().and_then(|n| plan.get(n)) else {
                     return Ok(ToolResult::failure(if plan.is_empty() { format!("document {id} has no table of contents — give first_page and last_page instead") }
-                        else { format!("no chapter {n} in document {id} (its table of contents has {} lines, see fouine_table_of_contents)", plan.len()) }));
+                        else { format!("no chapter #{n} in document {id} (its table of contents has {} lines, see fouine_table_of_contents)", plan.len()) }));
                 };
                 out["title"] = c.title.as_str().into();
                 title = format!(" · {}", c.title);

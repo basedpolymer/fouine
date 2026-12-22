@@ -59,8 +59,8 @@ pub fn descriptor(name: &str, links: bool) -> Option<Value> {
             not the file). The header line says what to cite when it is not the page number: the number printed on the page, a \
             slide, a picture in the file, or a time in a recording. Long pages come in slices: pass the offset given at the end.".into(),
             read_input(), read_output()),
-        CONTENTS => tool(CONTENTS, "Table of contents of a document", "Table of contents of a book or long document: numbered chapters and \
-            sections with their pages. Then read one whole with fouine_read_pages.".into(), contents_input(), contents_output()),
+        CONTENTS => tool(CONTENTS, "Table of contents of a document", "Table of contents of a book or long document: chapters and \
+            sections with their pages, each after its number (#12). Then read one whole with fouine_read_pages.".into(), contents_input(), contents_output()),
         READ_PAGES => tool(READ_PAGES, "Read a chapter or a run of pages", "Read a whole chapter (its number in fouine_table_of_contents) or \
             consecutive pages. A long one comes in parts of about 10 pages: repeat with the cursor given at the end.".into(),
             pages_input(), pages_output()),
@@ -210,7 +210,7 @@ fn contents_output() -> Value {
         "doc_id": {"type": "integer"},
         "page_count": {"type": "integer"},
         "chapters": {"type": "array", "items": {"type": "object", "required": ["chapter", "level", "title", "page"], "properties": {
-            "chapter": {"type": "integer", "description": "Pass it to fouine_read_pages."},
+            "chapter": {"type": "integer", "description": "Its number, shown as #N; pass it to fouine_read_pages. Not the number the book prints."},
             "level": {"type": "integer"},
             "title": {"type": "string"},
             "page": {"type": "integer"},
@@ -225,7 +225,7 @@ fn contents_output() -> Value {
 fn pages_input() -> Value {
     json!({"type": "object", "additionalProperties": false, "required": ["doc_id"], "properties": {
         "doc_id": {"type": "integer", "minimum": 1},
-        "chapter": {"type": "integer", "minimum": 1, "description": "Number in fouine_table_of_contents; its sections come with it."},
+        "chapter": {"type": "integer", "minimum": 1, "description": "The N of #N in fouine_table_of_contents; its sections come with it."},
         "first_page": {"type": "integer", "minimum": 1, "maximum": fouine_core::schema::MAX_PAGE, "description": "Instead of chapter."},
         "last_page": {"type": "integer", "minimum": 1, "maximum": fouine_core::schema::MAX_PAGE, "description": "With first_page; the end of the document by default."},
         "cursor": {"type": "string", "description": "next_cursor of the previous call; repeat its arguments."},
