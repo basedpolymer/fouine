@@ -11,7 +11,9 @@ workspace = true
 
 [dependencies]
 fouine-core.workspace = true
+fouine-crawl.workspace = true
 fouine-daemon.workspace = true
+fouine-extract.workspace = true
 serde_json.workspace = true
 jiff.workspace = true
 rustix = { workspace = true, features = ["stdio"] }

@@ -65,7 +65,10 @@ automated test checks that sentence on every change to the code (see below).
 - **The assistant server reads, nothing more.** `fouine mcp` answers only the
   program that started it, on its standard input and output. It opens no network
   connection, never writes to the index, and its log (on standard error) never
-  holds a query, a snippet or a document path. On Linux it also asks `fouined`,
+  holds a query, a snippet or a document path. What the assistant does with the
+  answers is up to it: **an online assistant sends the text it reads to its
+  provider**, and the picture of a page too if you allowed it with
+  `--page-images`, which is off by default. On Linux it also asks `fouined`,
   over a socket that only your user can open, whether it is running.
 
 This is a design rule, written into [`CONTRIBUTING.md`](../CONTRIBUTING.md):

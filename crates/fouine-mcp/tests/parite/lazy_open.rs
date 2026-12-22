@@ -12,7 +12,7 @@ fn server(b: &Bench) -> fouine_mcp::Server { b.server_with(|o| o.ttl = quick()) 
 /// Poignée de main et catalogue répondent quoi qu'il arrive ; l'appel porte le motif.
 fn expect_handshake_then_refusal(s: &mut fouine_mcp::Server, motif: &str) {
     assert_eq!(ask(s, HELLO)["result"]["protocolVersion"], "2025-06-18", "initialize doit répondre");
-    assert_eq!(ask(s, LIST)["result"]["tools"].as_array().unwrap().len(), 4, "tools/list doit répondre");
+    assert_eq!(ask(s, LIST)["result"]["tools"].as_array().unwrap().len(), 6, "tools/list doit répondre");
     let r = ask(s, STATUS);
     assert!(r.get("error").is_none(), "{r}");
     assert!(refusal(&r["result"]).contains(motif), "{r}");

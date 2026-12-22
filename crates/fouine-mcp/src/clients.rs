@@ -118,13 +118,28 @@ pub fn resolve_binary(current: &Path, path: Option<&OsStr>) -> Binary {
 }
 
 /// Le périmètre est écrit dans la configuration du client : c'est elle qui relance le serveur.
-/// `--links` pour une application qui affiche les liens cliquables.
-pub fn server_args(folders: &[String], links: bool) -> Vec<String> {
+/// `--links` pour une application qui affiche les liens cliquables, `--page-images` quand
+/// l'utilisateur permet l'image d'une page.
+pub fn server_args(folders: &[String], links: bool, images: bool) -> Vec<String> {
     let mut args = vec!["mcp".to_owned(), "--stdio".to_owned()];
     let kept: Vec<_> = folders.iter().filter(|f| !f.is_empty()).map(String::as_str).collect();
     if !kept.is_empty() { args.extend(["--folders".to_owned(), kept.join(",")]); }
     if links { args.push("--links".into()); }
+    if images { args.push(PAGE_IMAGES.into()); }
     args
+}
+
+const PAGE_IMAGES: &str = "--page-images";
+
+/// Ce que `install` doit écrire. Une chose non dite garde ce que la configuration porte déjà.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Wanted<'a> { pub folders: &'a [String], pub images: Option<bool> }
+
+impl Wanted<'_> {
+    fn over(&self, existing: &[String]) -> (Vec<String>, bool) {
+        let folders = if self.folders.is_empty() { folders_in_args(existing).unwrap_or_default() } else { self.folders.to_vec() };
+        (folders, self.images.unwrap_or_else(|| existing.iter().any(|a| a == PAGE_IMAGES)))
+    }
 }
 
 /// Le périmètre déjà écrit : une réinstallation sans `--folders` ne doit pas rouvrir en grand
@@ -139,14 +154,14 @@ fn serving(folders: &[String]) -> String {
     if folders.is_empty() { "already configured".into() } else { format!("already configured (serving {})", folders.join(", ")) }
 }
 
-pub fn install(only: Option<Client>, places: &Places, binary: &str, folders: &[String], dry_run: bool) -> Vec<Report> {
+pub fn install(only: Option<Client>, places: &Places, binary: &str, wanted: Wanted, dry_run: bool) -> Vec<Report> {
     let clients = only.map_or_else(|| Client::ALL.to_vec(), |c| vec![c]);
     clients.into_iter().map(|c| match c {
-        Client::ClaudeDesktop => json_client(c, &places.claude_desktop(), "claude_desktop_config.json", binary, folders, true, dry_run),
-        Client::ClaudeCode => claude_code(places, binary, folders, dry_run),
-        Client::Cursor => json_client(c, &places.cursor(), "mcp.json", binary, folders, false, dry_run),
-        Client::Codex => codex(&places.codex, binary, folders, dry_run),
-        Client::Antigravity => json_client(c, &places.antigravity(), "mcp_config.json", binary, folders, false, dry_run),
+        Client::ClaudeDesktop => json_client(c, &places.claude_desktop(), "claude_desktop_config.json", binary, wanted, true, dry_run),
+        Client::ClaudeCode => claude_code(places, binary, wanted, dry_run),
+        Client::Cursor => json_client(c, &places.cursor(), "mcp.json", binary, wanted, false, dry_run),
+        Client::Codex => codex(&places.codex, binary, wanted, dry_run),
+        Client::Antigravity => json_client(c, &places.antigravity(), "mcp_config.json", binary, wanted, false, dry_run),
     }).collect()
 }
 
@@ -158,7 +173,7 @@ fn json_object(bytes: &[u8]) -> Option<Map<String, Value>> {
     match serde_json::from_slice(bytes) { Ok(Value::Object(m)) => Some(m), _ => None }
 }
 
-fn json_client(c: Client, dir: &Path, name: &str, binary: &str, folders: &[String], links: bool, dry_run: bool) -> Report {
+fn json_client(c: Client, dir: &Path, name: &str, binary: &str, asked: Wanted, links: bool, dry_run: bool) -> Report {
     let file = dir.join(name);
     if !dir.is_dir() { return Report::new(c, Outcome::Skipped, Some(&file), format!("{} is not installed", c.product())) }
     let fail = |why: String| Report::new(c, Outcome::Failed, Some(&file), why);
@@ -170,8 +185,8 @@ fn json_client(c: Client, dir: &Path, name: &str, binary: &str, folders: &[Strin
     let mut servers = match root.remove("mcpServers") { Some(Value::Object(m)) => m, _ => Map::new() };
     let mut entry = match servers.remove("fouine") { Some(Value::Object(m)) => m, _ => Map::new() };
     let existing: Option<Vec<String>> = entry.get("args").and_then(Value::as_array).and_then(|a| a.iter().map(|v| v.as_str().map(str::to_owned)).collect());
-    let folders = if folders.is_empty() { existing.as_deref().and_then(folders_in_args).unwrap_or_default() } else { folders.to_vec() };
-    let wanted = server_args(&folders, links);
+    let (folders, images) = asked.over(existing.as_deref().unwrap_or_default());
+    let wanted = server_args(&folders, links, images);
     if entry.get("command").and_then(Value::as_str) == Some(binary) && existing.as_ref() == Some(&wanted) {
         return Report::new(c, Outcome::Already, Some(&file), serving(&folders));
     }
@@ -280,7 +295,7 @@ fn toml_unquote(v: &str) -> Option<String> {
     (!escaped).then_some(out)
 }
 
-fn codex(dir: &Path, binary: &str, folders: &[String], dry_run: bool) -> Report {
+fn codex(dir: &Path, binary: &str, asked: Wanted, dry_run: bool) -> Report {
     let c = Client::Codex;
     let file = dir.join("config.toml");
     if !dir.is_dir() { return Report::new(c, Outcome::Skipped, Some(&file), format!("{} is not installed", c.product())) }
@@ -291,8 +306,8 @@ fn codex(dir: &Path, binary: &str, folders: &[String], dry_run: bool) -> Report 
     let lines: Vec<&str> = text.split('\n').collect();
     let range = codex_range(&lines);
     let (command, existing) = range.clone().map(|r| codex_entry(&lines[r])).unwrap_or_default();
-    let folders = if folders.is_empty() { existing.as_deref().and_then(folders_in_args).unwrap_or_default() } else { folders.to_vec() };
-    let wanted = server_args(&folders, false);
+    let (folders, images) = asked.over(existing.as_deref().unwrap_or_default());
+    let wanted = server_args(&folders, false, images);
     if range.is_some() && command.as_deref() == Some(binary) && existing.as_ref() == Some(&wanted) {
         return Report::new(c, Outcome::Already, Some(&file), serving(&folders));
     }
@@ -339,18 +354,18 @@ fn claude_get(claude: &Path) -> io::Result<Option<ClaudeEntry>> {
     Ok(Some(ClaudeEntry { scope: field("Scope:"), command: field("Command:"), args: field("Args:"), lines }))
 }
 
-fn claude_code(places: &Places, binary: &str, folders: &[String], dry_run: bool) -> Report {
+fn claude_code(places: &Places, binary: &str, asked: Wanted, dry_run: bool) -> Report {
     let c = Client::ClaudeCode;
     let add = |args: &[String]| format!("claude mcp add --scope user fouine -- {binary} {}", args.join(" "));
     let Some(claude) = &places.claude else {
-        return Report::new(c, Outcome::Skipped, None, format!("claude CLI not found on PATH — run manually: {}", add(&server_args(folders, false))));
+        return Report::new(c, Outcome::Skipped, None, format!("claude CLI not found on PATH — run manually: {}", add(&server_args(asked.folders, false, asked.images == Some(true)))));
     };
     let report = |o, why: String| Report::new(c, o, Some(claude), why);
     let run = |args: &[&str]| Command::new(claude).args(args).stdin(Stdio::null()).output();
     let existing = match claude_get(claude) { Ok(e) => e, Err(e) => return report(Outcome::Failed, format!("could not execute claude: {e}")) };
-    let kept = existing.as_ref().and_then(|e| folders_in_args(&e.args.split(' ').map(str::to_owned).collect::<Vec<_>>()));
-    let folders = if folders.is_empty() { kept.unwrap_or_default() } else { folders.to_vec() };
-    let wanted = server_args(&folders, false);
+    let written: Vec<String> = existing.iter().flat_map(|e| e.args.split(' ')).map(str::to_owned).collect();
+    let (folders, images) = asked.over(&written);
+    let wanted = server_args(&folders, false, images);
     if let Some(e) = &existing {
         if e.command == binary && e.args == wanted.join(" ") { return report(Outcome::Already, serving(&folders)) }
         // Une entrée de projet ou locale appartient à ce projet : on ne la remplace pas d'ici.

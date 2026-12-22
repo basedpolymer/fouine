@@ -1487,7 +1487,7 @@ locked or absent.
 
 ## Assistant
 
-### `fouine mcp --stdio [--db <path>] [--folders <labels>...] [--links]`
+### `fouine mcp --stdio [--db <path>] [--folders <labels>...] [--links] [--page-images]`
 
 Serves the index to an MCP client (Claude Code, Cursor, Codex…), speaking
 JSON-RPC on standard input and output. The server is read-only: it cannot write
@@ -1501,10 +1501,15 @@ The log goes to standard error only, one line per request, never with the text
 of a query or of a snippet; `FOUINE_MCP_LOG` is `quiet`, `info` (default) or
 `debug`.
 
-There are four tools: `fouine_search` (returns pages), `fouine_read_page` (the
-indexed text of a page, in slices), `fouine_list_documents` (what is indexed,
+There are six tools: `fouine_search` (returns pages), `fouine_read_page` (the
+indexed text of a page, in slices), `fouine_table_of_contents`,
+`fouine_read_pages` (a whole chapter, or a run of pages), `fouine_list_documents` (what is indexed,
 and why a document is not) and `fouine_status` (health and coverage). Each
 answers with a text form for the model and short JSON for programs.
+
+`--page-images` adds a seventh, `fouine_page_image`: the picture of a page. An
+online assistant sends it to its provider, so the tool does not exist without
+the option.
 
 `--links` gives each document its `fouine://` address, for a client that shows
 links as clickable. Without it, no answer carries a link: in a
@@ -1541,7 +1546,7 @@ claude mcp add --scope user fouine -- ~/.local/bin/fouine mcp --stdio
 Everything else (installation client by client, one example call and answer per
 tool, measurements and troubleshooting) is in [the assistant server](mcp.md).
 
-### `fouine mcp install [--client all|claude-desktop|claude-code|cursor|codex|antigravity] [--folders <labels>...] [--dry-run] [--print] [--json]`
+### `fouine mcp install [--client all|claude-desktop|claude-code|cursor|codex|antigravity] [--folders <labels>...] [--page-images|--no-page-images] [--dry-run] [--print] [--json]`
 
 Configures the local clients to use Fouine as an MCP server. It registers the
 `fouine` found on the `PATH` when it is this same program (the configuration
@@ -1609,6 +1614,9 @@ antigravity: skipped (Antigravity is not installed)
 restarting the server on its own. Running `install` again without `--folders`
 keeps the scope already written, so that an update or a new binary path
 cannot widen a server the user had restricted.
+
+`--page-images` writes that option, `--no-page-images` removes it; without either,
+what the configuration already says is kept.
 
 The merged configuration file is never printed: `mcpServers` is where other MCP
 servers keep their API tokens, and the output of a `--dry-run` may end up in a

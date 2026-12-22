@@ -4,10 +4,11 @@
 Antigravity…) read the index Fouine keeps of your documents, on your
 machine, with nothing going out on the network. The server is read-only: it
 cannot modify the index, start an indexing pass or hand over your original
-files.
+files. The assistant itself may be online: what it reads here, it sends to its
+provider.
 
 - [Installing](#installing)
-- [The four tools](#the-four-tools)
+- [The tools](#the-tools)
 - [Citing a page](#citing-a-page)
 - [What the server does not do](#what-the-server-does-not-do)
 - [What it costs](#what-it-costs)
@@ -48,6 +49,8 @@ followed.
 Useful options: `--client claude-code` (or `cursor`, `codex`, `antigravity`,
 `claude-desktop`) targets one client; `--folders <labels>` serves only some
 roots (see [restricting what an assistant can see](#restricting-what-an-assistant-can-see));
+`--page-images` lets the assistant ask for [the picture of a
+page](#fouine_page_image-only-with---page-images), `--no-page-images` takes it back;
 `--dry-run` shows what would be written without touching a file; `--json` prints
 a machine-readable result.
 
@@ -183,8 +186,9 @@ What is outside the scope does not exist for that server:
   an invented label gets. A `lang` outside the scope is refused the same way, and
   the refusal names only the languages of the served documents, so it reveals
   nothing about the documents outside the scope;
-- `fouine_read_page` gives the same answer for a `doc_id` outside the scope as for a `doc_id` that does not exist, so the
-  refusal cannot be used to learn that the document is there;
+- `fouine_read_page`, `fouine_read_pages`, `fouine_table_of_contents` and
+  `fouine_page_image` give the same answer for a `doc_id` outside the scope as
+  for a `doc_id` that does not exist, so the refusal cannot be used to learn that the document is there;
 - `fouine_list_documents` lists and counts the scope only.
 
 `documents` in `fouine_status` is the count inside the scope; `pages_indexed`
@@ -207,12 +211,15 @@ file at the top of the root. See
 
 ---
 
-## The four tools
+## The tools
 
 | Tool | What it answers |
 |---|---|
 | `fouine_search` | which pages talk about this? (and, per hit, what the page really is: a slide, a moment in a recording, a picture inside a file) |
 | `fouine_read_page` | what does this page say, exactly, and what does "page N" actually mean here? |
+| `fouine_table_of_contents` | what are the chapters of this book, and on which pages? |
+| `fouine_read_pages` | what does this whole chapter say? |
+| `fouine_page_image` | what does this page look like? Only with `--page-images` |
 | `fouine_list_documents` | what is in a folder, what changed recently, and why is this document missing? |
 | `fouine_status` | is anything missing from the index right now? |
 
@@ -230,7 +237,7 @@ with no `slide` is not a slide, a page with no `source` is native text, a reply
 with no `quorum` means every page carries every word. The `outputSchema` states
 this once, so no reply has to spell out `null`, `false` or `0`.
 
-All four carry the same annotations: `readOnlyHint: true`, `destructiveHint:
+All carry the same annotations: `readOnlyHint: true`, `destructiveHint:
 false`, `idempotentHint: true`, `openWorldHint: false`. A client reads them
 before calling, and they let it skip a confirmation prompt on every call: none of
 these tools can modify anything, and they only reach your index.
@@ -426,6 +433,60 @@ The text form is one header line, then the page:
 This tool shares its whole implementation with `fouine read` on the command
 line: same reading, same slicing, same two forms.
 
+### `fouine_table_of_contents`
+
+The chapters and sections of a document, numbered, each with its level, its page
+and the number printed on that page when it differs. Parameters: `doc_id`,
+`levels` (`1` = main chapters only), `cursor` (a table of several hundred lines
+comes in parts).
+
+```
+[780] Précis d'électrochimie.pdf · 800 pages
+1. Introduction · p.13 (printed "1")
+2. Les électrodes · p.29 (printed "17")
+  3. Double couche · p.31 (printed "19")
+```
+
+- The number at the start of a line is what `fouine_read_pages` takes as
+  `chapter`. It counts the lines of the whole table, whatever `levels` is.
+- `rebuilt: true` (and a line of the text) says the file has no table of its own:
+  Fouine found this one in the contents page printed in the book. See
+  [rebuilt tables of contents](formats.md#rebuilt-tables-of-contents).
+- A document without any table is a success with an empty list and a `note`.
+
+### `fouine_read_pages`
+
+A whole chapter, sections included, or a run of pages. Parameters: `doc_id`, then
+either `chapter`, or `first_page` and `last_page` (the end of the document by
+default), and `cursor`.
+
+- A chapter ends where the next one of the same level starts. When that one
+  starts in the middle of a page, the page belongs to both.
+- An answer holds about ten pages. A longer run ends with `(not the end: pages
+  352–371 left, cursor="…")`, and the JSON carries `next_page` and `next_cursor`.
+  Nothing is dropped in between: a page too long for one answer is cut and
+  resumed at the same character.
+- Pages without text (blank, or waiting for OCR) are listed in `without_text`.
+
+### `fouine_page_image` (only with `--page-images`)
+
+The picture of one page (`doc_id`, `page`), for what the text loses: a figure, a
+formula, a table, a misread scan. It is a WebP image of at most 1 568 pixels a
+side, drawn by the same isolated process that reads files during indexing.
+
+**With an online assistant, that picture is sent to its provider**, like the text
+of the other answers, but with everything the page shows: signatures, photos,
+handwriting. That is why the tool does not exist unless you ask for it:
+
+```sh
+fouine mcp install --page-images      # allow it
+fouine mcp install --no-page-images   # take it back
+```
+
+A later `install` without either option keeps what the configuration says. A PDF,
+a DjVu, a comic book archive, an image and a picture inside an office file have a picture; a text
+file, a web page or an e-book does not, and the refusal says so.
+
 ### `fouine_list_documents`
 
 The contents of the index, with filters. With `state: "failed"`, it answers "why
@@ -561,15 +622,16 @@ scheme, not the server.
   tool: an assistant able to start an indexing pass would use your battery and
   your disk without being asked. `fouine_status` shows what is missing, and you
   act in the app.
-- It does not hand over your original files. `fouine_read_page` returns the
-  *text* Fouine extracted or recognised, plus the absolute path of the file.
+- It does not hand over your original files. The tools return the *text* Fouine
+  extracted or recognised, plus the absolute path of the file, and the picture of
+  a page if you started the server with `--page-images`.
   Opening the PDF is up to you. A search server that returned whole documents
   would leak context and raise copyright issues.
 - It never returns an unlimited answer. Each answer stays under about 60 000
   characters (~20 000 tokens) for its two forms together. Beyond that, snippets
   are shortened first, then items are dropped, and the answer says so
   (`truncated: true`, "(shortened to fit the size limit)") with a cursor when the
-  tool paginates. A truncation is never silent, and the JSON is never cut in half.
+  tool paginates. The picture of a page comes on top, under 1 MB. A truncation is never silent, and the JSON is never cut in half.
 - It does not go out on the network, ever. The connections Fouine can make are
   listed in [privacy](privacy.md), and none of them comes from the server.
 
@@ -597,7 +659,7 @@ a token is about three to four characters.
 
 | What | Text form | JSON |
 |---|---:|---:|
-| the four tool definitions (`tools/list`, read once per session) | n/a | 11 676 characters, 5 051 without the output schemas |
+| the six tool definitions (`tools/list`, read once per session) | n/a | 16 087 characters, 6 762 without the output schemas; about 1 000 and 500 more with `--page-images` |
 | `fouine_search`, 10 hits | 2 612 | 3 232 |
 | `fouine_read_page`, one page | 2 744 | 2 798 |
 | `fouine_list_documents`, 10 documents | 1 853 | 2 133 |

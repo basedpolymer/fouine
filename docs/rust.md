@@ -149,6 +149,9 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 
 ## Scans et enregistrements
 
+- Un livre sans table des matières (PDF, DjVu, 40 pages et plus) la retrouve dans son sommaire imprimé
+  (`fouine-index/contents.rs`), depuis le texte de l'index, une fois par document : la marque
+  `contents.<id>` de `meta` porte la version de la méthode. Le Swift n'en avait pas.
 - La file est `ocr_queue`. Une « page » d'enregistrement est un morceau de dix minutes, coupé dans un
   silence ; elle suit les pages de balises. La passe est dans `fouine-index` (`Recognition`).
 - `fouine-ocr` et `fouine-speech` tiennent seuls les bibliothèques de la carte graphique et ne reçoivent
@@ -259,6 +262,8 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   `folder` inconnu en nommant les vrais, comme `fouine_search` (le Swift rendait une liste vide).
 - Un `ext:` qu'aucun document ne porte est refusé en nommant les types présents, dans l'assistant, la
   commande et le démon : zéro résultat se lisait « rien sur le sujet » (le Swift le rendait).
+- Outils en plus : `fouine_table_of_contents`, `fouine_read_pages` (un chapitre ou une suite de pages) et,
+  avec `--page-images` seulement, `fouine_page_image`.
 - Tout argument refusé est une erreur d'outil (`isError`), comme MCP le demande depuis 2025-11-25 ; le
   Swift répondait `-32602`, que plusieurs clients ne montrent pas au modèle.
 - Le serveur rouvre l'index quand son fichier a été remplacé (« Refaire l'index », sauvegarde remise) :

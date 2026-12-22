@@ -161,15 +161,23 @@ impl ServerInfo {
 /// Ce qu'un outil rend. Un échec métier n'a pas de `structuredContent` : il ne validerait pas
 /// `outputSchema`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ToolResult { pub structured: Value, pub is_error: bool, pub text: String }
+pub struct ToolResult { pub structured: Value, pub is_error: bool, pub text: String, /// Une image à côté du texte.
+    pub image: Option<Picture> }
+
+/// Un contenu `image` : les octets en base64, et leur type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture { pub data: String, pub mime: &'static str }
 
 impl ToolResult {
-    pub fn ok(structured: Value, text: String) -> Self { Self { structured, is_error: false, text } }
-    pub fn failure(message: impl Into<String>) -> Self { Self { structured: Value::Null, is_error: true, text: message.into() } }
+    pub fn ok(structured: Value, text: String) -> Self { Self { structured, is_error: false, text, image: None } }
+    pub fn failure(message: impl Into<String>) -> Self { Self { structured: Value::Null, is_error: true, text: message.into(), image: None } }
 }
 
 pub fn call_tool(r: &ToolResult, era: &Era, info: &ServerInfo) -> Value {
     let mut out = json!({"content": [{"type": "text", "text": r.text}]});
+    if let (Some(i), Some(content)) = (&r.image, out["content"].as_array_mut()) {
+        content.push(json!({"type": "image", "data": i.data, "mimeType": i.mime}));
+    }
     if r.is_error { out["isError"] = true.into(); } else { out["structuredContent"] = r.structured.clone(); }
     if *era == Era::Modern {
         out["resultType"] = "complete".into();
