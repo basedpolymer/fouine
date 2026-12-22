@@ -47,6 +47,7 @@ pub fn assistant(_s: &Etat, t: &Theme) -> El {
         .child(col().w_full().padding(12.).radius(6.).fill(t.bureau).child(mot(texte.clone(), theme::PETIT, t.encre).wrap_anywhere().w_full().selectable(true)))
         .child(row().gap(8.).child(bouton("copie-demande", t!("Copy the request"), t).on_press(move |s: &mut Etat, tx: &mut Tx| s.copie(texte.clone(), t!("Request copied."), tx))))
         .child(aide(t!("The assistant only reads: it never changes the index. It receives the text of the passages it finds, never your files; an online assistant sends that text to its provider."), t))
+        .child(aide(t!("It cannot see your pages, unless you add `--page-images` to the command: the picture of a page it asks for then goes to its provider too."), t))
 }
 
 /// Ce que contient Fouine et qu'il faut nommer.
