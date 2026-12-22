@@ -5,7 +5,7 @@ use fouine_daemon::{Client, Request};
 use fouine_names::{Names, answer, path_for};
 use serde_json::Value;
 use crate::resultats::{self, Comptes, Demande, Tranche};
-use fouine_core::query::{explain, place::Place};
+use fouine_core::query::{explain, place::Place, worth_marking};
 use fouine_core::{Chapter, FouineError, OcrLine, Passage, ReadInterrupt, SearchQuery, Store, volumes::Mounts};
 use std::sync::OnceLock;
 use std::collections::HashMap;
@@ -312,7 +312,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let d = s.doc_row(o.doc)?.ok_or_else(|| FouineError::Usage(t!("This document is no longer in the index.").into()))?.record;
     let touches = match &o.requete { Some(q) => s.matched_pages(q, o.doc)?, None => vec![] };
     let page = o.page.or_else(|| touches.first().copied()).unwrap_or(1).max(1);
-    let mut formes = o.mots.clone();
+    let mut formes = worth_marking(o.mots.clone(), o.mots.last());
     if let Some(q) = &o.requete {
         // Quelques centaines de pages suffisent à connaître toutes les formes du mot.
         let mut lues: Vec<u32> = touches.iter().copied().take(300).collect();

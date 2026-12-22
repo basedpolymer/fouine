@@ -180,13 +180,18 @@ impl Store {
                     if !form.is_empty() && !out.contains(&form) { out.push(form); }
                 }
             }
-            // « de » et « dans » noirciraient la page ; le dernier mot reste : « vitamine D ».
-            let last = q.terms.last().map(|t| morphology::fold(t));
-            let dull = |f: &String| parser::is_linking(f) && last.as_ref() != Some(f);
-            if !out.iter().all(dull) { out.retain(|f| !dull(f)); }
-            Ok(out)
+            Ok(worth_marking(out, q.terms.last()))
         })
     }
+}
+
+/// Les mots à surligner : « de » et « dans » noirciraient la page. `last`, le dernier mot tapé, reste
+/// (« vitamine D »), et des mots de liaison seuls se montrent.
+pub fn worth_marking(mut words: Vec<String>, last: Option<&String>) -> Vec<String> {
+    let last = last.map(|t| morphology::fold(t));
+    let dull = |w: &String| { let w = morphology::fold(w); parser::is_linking(&w) && last.as_ref() != Some(&w) };
+    if !words.iter().all(dull) { words.retain(|w| !dull(w)); }
+    words
 }
 
 // Les filtres

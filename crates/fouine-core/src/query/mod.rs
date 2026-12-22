@@ -14,6 +14,7 @@ pub mod place;
 pub(crate) mod search;
 mod stem;
 pub mod toc;
+pub use search::worth_marking;
 
 use crate::{DocumentListing, PageSource, schema};
 use serde::{Deserialize, Serialize};
