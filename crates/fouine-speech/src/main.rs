@@ -3,7 +3,7 @@
 use fouine_engine::{Heard, SpeechRequest, Word};
 use fouine_extract::process::{background, serve};
 use std::path::Path;
-use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, Session, SessionOptions, TimestampKind, devices};
+use transcribe_cpp::{Backend, Error, Model, ModelOptions, RunOptions, Session, SessionOptions, TimestampKind, devices};
 
 /// Vulkan, ou Metal sur un Mac à puce Apple. Un Mac Intel n'a que son processeur : `fouine-engine` ne demande pas la carte.
 #[cfg(not(target_os = "macos"))]
@@ -59,9 +59,52 @@ fn hear(session: &mut Session, request: &SpeechRequest, sound: &[u8]) -> Result<
         request.languages.iter().find(|l| can.languages.contains(l)).or(request.languages.first()).cloned()
     };
     let options = RunOptions { language, timestamps: TimestampKind::Word, ..Default::default() };
-    let t = session.run(&pcm, &options).map_err(|e| e.to_string())?;
-    let words = if t.words.is_empty() {
-        t.segments.iter().map(|s| (s.t0_ms, &s.text)).chain(t.segments.is_empty().then_some((0, &t.text))).map(|(t, text)| Word { start: t as f64 / 1000.0, text: text.clone() }).collect()
-    } else { t.words.iter().map(|w| Word { start: w.t0_ms as f64 / 1000.0, text: w.text.clone() }).collect() };
-    Ok(Heard { words, language: t.language })
+    let mut heard = Heard::default();
+    listen(session, &pcm, 0.0, &options, &mut heard)?;
+    Ok(heard)
+}
+
+const RATE: usize = 16_000;
+/// Un bout plus court où le modèle s'emballe encore est laissé de côté.
+const SMALLEST: usize = 15 * RATE;
+
+/// Sur un passage sans parole (bruit, musique, silence), le modèle peut écrire sans fin jusqu'à sa limite : tout le
+/// morceau, dix minutes au plus, était perdu. Il se recoupe au plus calme, et chaque moitié se réécoute.
+fn listen(session: &mut Session, pcm: &[f32], start: f64, options: &RunOptions, heard: &mut Heard) -> Result<(), String> {
+    let t = match session.run(pcm, options) {
+        Ok(t) => t,
+        Err(Error::OutputTruncated { .. } | Error::OutputRepetition { .. }) => {
+            if pcm.len() < 2 * SMALLEST { return Ok(()) }
+            let cut = quietest(pcm);
+            listen(session, &pcm[..cut], start, options, heard)?;
+            return listen(session, &pcm[cut..], start + cut as f64 / RATE as f64, options, heard)
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut add = |ms: i64, text: &str| heard.words.push(Word { start: start + ms as f64 / 1000.0, text: text.to_owned() });
+    if !t.words.is_empty() { t.words.iter().for_each(|w| add(w.t0_ms, &w.text)) }
+    else if !t.segments.is_empty() { t.segments.iter().for_each(|s| add(s.t0_ms, &s.text)) }
+    else { add(0, &t.text) }
+    heard.language = heard.language.take().or(t.language);
+    Ok(())
+}
+
+/// Le dixième de seconde le plus calme du tiers central.
+fn quietest(pcm: &[f32]) -> usize {
+    let (window, third) = (RATE / 10, pcm.len() / 3);
+    let energy = |at: usize| pcm[at..(at + window).min(pcm.len())].iter().map(|x| x * x).sum::<f32>();
+    (third..2 * third).step_by(window).min_by(|a, b| energy(*a).total_cmp(&energy(*b))).unwrap_or(pcm.len() / 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn on_coupe_dans_le_silence() {
+        let mut pcm = vec![0.5; 60 * RATE];
+        pcm[..RATE].fill(0.0);
+        pcm[35 * RATE..36 * RATE].fill(0.0);
+        assert!((35 * RATE..36 * RATE).contains(&quietest(&pcm)), "pas le silence du début, qui ne couperait rien");
+        assert_eq!(quietest(&[]), 0);
+    }
 }

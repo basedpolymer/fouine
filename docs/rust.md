@@ -209,6 +209,8 @@ Le système est appelé depuis deux fichiers du cœur, `macos.rs` et `local.rs` 
   Carte absente, pleine ou en panne : le processeur prend le relais, et c'est dit.
 - Les deux programmes, et `libwebgpu_dawn.so`, se rangent à côté de `fouine` ou dans `../lib/fouine` (`../Helpers`
   dans une application du Mac, sans Dawn).
+- Sur un passage sans parole, le modèle peut écrire sans fin jusqu'à sa limite : le morceau se recoupe au plus calme et
+  chaque moitié se réécoute, jusqu'à quinze secondes, au lieu d'être perdu en entier.
 - `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié. Les balises
   et la durée des WAV, FLAC, Ogg (Vorbis, Opus), MP3 et MP4 se lisent sans eux (`probe.rs`, même JSON
   que ffprobe 9) : 60 ms par fichier avant, moins d'une milliseconde après ; 600 sons inventés en 41 s
