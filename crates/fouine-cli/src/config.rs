@@ -67,8 +67,8 @@ pub fn config(a: ConfigArgs) -> Result<()> {
             // Une langue qu'aucun moteur ne lit est refusée tout de suite, et la forme canonique est retenue.
             let value = if spec == &settings::OCR_LANGUAGES {
                 settings::canonical_languages(&normal).or_else(|unknown| usage(format!(
-                    "language(s) unknown to the speech model: {} — choose among {} (nothing was written)",
-                    unknown.join(", "), settings::SPEECH_LANGUAGES.join(", "))))?
+                    "language(s) unknown to the speech model{}: {} — choose among {} (nothing was written)",
+                    if cfg!(target_os = "macos") { " and to the reader of scans" } else { "" }, unknown.join(", "), settings::LANGUAGES.join(", "))))?
             } else { value };
             let store = open_writer()?;
             if spec.kind == Kind::Ids { refuse_unknown_roots(&store, &normal)?; }
