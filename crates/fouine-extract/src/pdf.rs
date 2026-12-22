@@ -133,14 +133,29 @@ fn extract<'a>(open: &dyn Fn() -> std::result::Result<PdfDocument<'a>, PdfiumErr
         }
         let page = document.pages().get(index as i32);
         if let Some(label) = page.as_ref().ok().and_then(|p| printed(p, number)) { labels.push((number, label)); }
-        let raw = page.and_then(|p| p.text().map(|t| page_text(&t))).unwrap_or_default();
-        if raw.trim().chars().count() < o.limits.ocr_threshold_chars { out.ocr_candidates.push(number); continue; }
+        let raw = page.as_ref().ok().and_then(|p| p.text().ok()).map(|t| page_text(&t)).unwrap_or_default();
+        let (written, few) = (raw.trim().chars().count(), o.limits.ocr_threshold_chars);
+        if written < few || written < 2 * few && page.as_ref().is_ok_and(is_picture) { out.ocr_candidates.push(number); continue; }
         let text = budget.take(paginate::rejoin(&raw));
         if !text.trim().is_empty() { out.pages.push(PageText { page: number, text, source: PageSource::Native }); }
         if budget.cut { paginate::add_note(&mut out.meta, &format!("text cut at page {number} of {count}")); break; }
     }
     out.meta.page_labels = labels;
     Ok(out)
+}
+
+/// Une image couvre-t-elle au moins la moitié de la page ? Un livre scanné peut porter en vrai texte son
+/// titre courant et la ligne de l'imprimeur : assez pour passer le seuil, et la page restait introuvable.
+fn is_picture(page: &PdfPage) -> bool {
+    let area = |o: &PdfPageObject| o.bounds().map_or(0.0, |b| { let r = b.to_rect(); r.width().value * r.height().value });
+    // Un scan en bandes : leurs surfaces s'ajoutent. Dans un formulaire, c'est lui qui est à sa place.
+    let pictures: f32 = page.objects().iter().filter(|o| match o {
+        PdfPageObject::Image(_) => true,
+        PdfPageObject::XObjectForm(f) => f.iter().any(|o| o.as_image_object().is_some()),
+        _ => false,
+    }).map(|o| area(&o)).sum();
+    let whole = page.page_size();
+    pictures >= 0.5 * whole.width().value * whole.height().value
 }
 
 const MAX_LABEL: usize = 20;

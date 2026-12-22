@@ -68,6 +68,8 @@ pub const READER_MARKS: &[(&str, u32)] = &[
     ("csv", 1), ("ods", 1), ("tsv", 1), ("xls", 1), ("xlsx", 1),
     // Puis les pages web : titres des encadrés, numéro séparé du titre, une formule de KaTeX une seule fois.
     ("htm", 1), ("html", 1),
+    // Un scan qui porte un titre courant en vrai texte part à la reconnaissance.
+    ("pdf", 1),
 ];
 
 /// Ce que les réglages allument.

@@ -17,6 +17,36 @@ fn une_page_sous_le_seuil_part_aux_scans() {
     assert!(r.pages.iter().all(|p| p.text.trim().chars().count() >= 100));
 }
 
+/// Une page de 600 × 800 points : ces lignes en vrai texte, une image grise de `iw` × `ih` points.
+fn with_picture(lines: &[String], iw: u32, ih: u32) -> Vec<u8> {
+    let text: String = lines.iter().enumerate().map(|(i, l)| format!("BT /F1 9 Tf 20 {} Td ({l}) Tj ET\n", 780 - 12 * i)).collect();
+    let content = format!("q {iw} 0 0 {ih} 0 0 cm /I Do Q\n{text}");
+    let objects = ["<</Type/Catalog/Pages 2 0 R>>".to_string(), "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+                   "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R>>/XObject<</I 6 0 R>>>>/Contents 4 0 R>>".into(),
+                   format!("<</Length {}>>stream\n{content}\nendstream", content.len()), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".into(),
+                   "<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 1>>stream\n@\nendstream".into()];
+    let (mut out, mut offsets) = (String::from("%PDF-1.4\n"), Vec::new());
+    for (i, o) in objects.iter().enumerate() { offsets.push(out.len()); out += &format!("{} 0 obj{o}endobj\n", i + 1); }
+    let start = out.len();
+    out += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for o in offsets { out += &format!("{o:010} 00000 n \n"); }
+    out += &format!("trailer<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1);
+    out.into_bytes()
+}
+
+/// Un livre scanné garde souvent en vrai texte son titre courant et la ligne de l'imprimeur : passé le
+/// seuil de peu, son corps restait introuvable. Un logo, ou une page vraiment écrite, n'y change rien.
+#[test]
+fn un_scan_au_titre_courant_ecrit_part_aux_scans() {
+    let d = tmp();
+    let heading = ["LIVRE17.fm Page 285 Vendredi 6 aout 2004 7:33".to_string(), "Un titre courant assez long pour passer le seuil des cent caracteres, 285".into()];
+    let sent = |name: &str, bytes: Vec<u8>| { let r = read(&write(d.path(), name, &bytes)).unwrap(); (r.pages.len(), r.ocr_candidates) };
+    assert_eq!(sent("scan.pdf", with_picture(&heading, 600, 800)), (0, vec![1]));
+    assert_eq!(sent("logo.pdf", with_picture(&heading, 150, 100)), (1, vec![]));
+    let written: Vec<String> = (0..6).map(|i| format!("Une page de diapositive {i} avec son image de fond et de vraies phrases.")).collect();
+    assert_eq!(sent("fond.pdf", with_picture(&written, 600, 800)), (1, vec![]));
+}
+
 #[test]
 fn le_seuil_se_regle() {
     let d = tmp();

@@ -100,6 +100,9 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   plus. Sur l'index réel, 79,0 % des documents ont la langue du Swift (78,3 % avec whatlang) ; là
   où les mots-outils tranchent, le Swift n'a raison que 25 fois (50 avec whatlang) contre 467.
   Mesure : exemple `langues` de `fouine-index`.
+- **Une page de PDF part aux scans** sous 100 caractères écrits, comme dans le Swift, et sous 200 quand une image en couvre
+  la moitié : un livre scanné porte souvent en vrai texte son titre courant et la ligne de l'imprimeur, que PDFium rend
+  un peu plus longs que PDFKit. Sur un index réel, 209 pages sur 1 108 lues autrement que par le Swift ne donnaient plus que cela.
 - `docs.err` porte les phrases du Swift : `extraction: …` pour un échec, le motif seul pour un refus,
   `file too large (N B)`, `unsupported format`.
 - Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du
