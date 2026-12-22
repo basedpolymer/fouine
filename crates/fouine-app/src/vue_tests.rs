@@ -549,4 +549,12 @@ fn le_clic_droit_vise_un_document() {
         assert_eq!(s.lect.doc.as_ref().map(|d| d.id), Some(1));
         assert!(s.touche(&rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() }, tx) && s.panneau.is_none() && s.cible.is_none());
     });
+    // Aux flèches puis à Entrée, comme à la souris.
+    rt.update(|s, tx| s.menu(crate::menu::Cible { doc: 2, page: Some(3), titre: LONG.into(), chemin: None, point: rune::PointerPress { x: 600., y: 380. }, ligne: "g2".into() }, tx));
+    for i in 16..20 { rt.frame(f64::from(i) / 60.); }
+    rt.update(|_, tx| tx.focus("m-dedans", true));
+    rt.frame(20. / 60.);
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    rt.frame(21. / 60.);
+    rt.update(|s, _| assert!(s.panneau.is_none() && matches!(s.rech.portee, crate::resultats::Portee::Document(2, ..))));
 }

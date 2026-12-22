@@ -18,18 +18,19 @@ pub fn mot(s: impl Into<String>, f: TextStyle, c: Color) -> El { text(s.into()).
 pub fn encres(m: &[Marque], t: &Theme, sur: Option<Color>) -> Vec<TextHighlight> {
     m.iter().flat_map(|(r, terme)| marques(std::slice::from_ref(r), t.surligneur_de(*terme), sur)).collect()
 }
+/// Entrée presse un bouton comme Espace, à la façon de GTK : Rune suit le Mac, où Espace est seul à le faire.
 pub fn bouton(cle: &str, nom: &str, t: &Theme) -> El {
-    row().key(cle).role("button").label(nom).focusable(true).h(32.).px(11.).center().radius(6.).fill(t.papier).border(1., t.trait_).hover(t.encre.alpha(0.06))
+    row().key(cle).role("button").label(nom).focusable(true).press_on_return().h(32.).px(11.).center().radius(6.).fill(t.papier).border(1., t.trait_).hover(t.encre.alpha(0.06))
         .cursor(Cursor::Pointer).child(mot(nom, theme::CORPS, t.encre))
 }
 pub fn lien(cle: String, nom: impl Into<String>, t: &Theme) -> El {
     let nom = nom.into();
     // 24 points de haut au moins : une cible qu'on touche sans viser.
-    row().key(cle).role("button").focusable(true).min_h(24.).items_center().radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.doux))
+    row().key(cle).role("button").focusable(true).press_on_return().min_h(24.).items_center().radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.doux))
 }
 /// Une ligne de menu, et sa touche.
 pub fn entree(cle: &str, nom: &str, touche: Option<&str>, t: &Theme) -> El {
-    row().key(cle.to_owned()).role("menuitem").label(nom.to_owned()).focusable(true).w_full().px(8.).py(6.).gap(22.).justify_between().radius(5.).hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer)
+    row().key(cle.to_owned()).role("menuitem").label(nom.to_owned()).focusable(true).press_on_return().w_full().px(8.).py(6.).gap(22.).justify_between().radius(5.).hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer)
         .child(mot(nom, theme::CORPS, t.encre)).children(touche.map(|k| mot(k, theme::PETIT, t.doux)))
 }
 pub fn barre(e: El, t: &Theme) -> El {
