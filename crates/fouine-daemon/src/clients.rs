@@ -64,7 +64,12 @@ fn follow(d: &Daemon, stream: &UnixStream) -> std::io::Result<()> {
             continue;
         }
         // Rien à dire depuis un moment : le client est-il encore là ?
-        let mut end = [PollFd::new(stream, PollFlags::RDHUP)];
+        // Hors de Linux, une prise raccrochée se lit : un abonné n'envoie plus rien.
+        #[cfg(target_os = "linux")]
+        const GONE: PollFlags = PollFlags::RDHUP;
+        #[cfg(not(target_os = "linux"))]
+        const GONE: PollFlags = PollFlags::IN;
+        let mut end = [PollFd::new(stream, GONE)];
         if poll(&mut end, Some(&Duration::ZERO.try_into().expect("zéro")))? > 0 { return Ok(()) }
     }
     Ok(())

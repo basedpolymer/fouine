@@ -110,7 +110,7 @@ fn serve(a: McpArgs) -> Result<()> {
     // Une étiquette mal écrite, sur un index lisible MAINTENANT, est une faute d'usage : le
     // serveur ne servirait rien. Index illisible : chaque outil dira la phrase, plus tard.
     if let Some(refusal) = fouine_mcp::scope_refusal(&database, &folders) { return usage(refusal) }
-    let opts = Options { log: wire::Level::from_env(), folders, links: a.links, page_images: a.page_images.then(crate::index::this_program).transpose()?,
+    let opts = Options { log: wire::Level::from_env(), folders, links: a.links, page_images: a.page_images.then(fouine_core::paths::this_program),
                          service_unit: service_unit(), ..Options::new(database) };
     fouine_mcp::run(opts).map_err(|e| fouine_core::FouineError::Database(format!("the assistant server stopped: {e}")))
 }

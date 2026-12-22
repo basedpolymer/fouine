@@ -150,7 +150,7 @@ impl File {
     fn demande(&self, enfant: &mut Option<Process>, d: &Demande, tour: u64) -> Result<Option<(Reponse, Vec<u8>)>, String> {
         let mut p = match enfant.take() {
             Some(p) => p,
-            None => Process::start(Path::new("/proc/self/exe"), [DESSIN]).map_err(|e| e.to_string())?,
+            None => Process::start(&fouine_core::paths::this_program(), [DESSIN]).map_err(|e| e.to_string())?,
         };
         match p.ask(d, &[], PATIENCE, &|| self.verrou().tour != tour) {
             Ok(r) => { *enfant = Some(p); Ok(Some(r)) }

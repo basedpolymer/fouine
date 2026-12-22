@@ -18,9 +18,7 @@ fn main() {
         }
         Some(other) => { eprintln!("fouined: unknown option {other}"); std::process::exit(64) }
     }
-    // Le lien reste bon quand une mise à jour remplace le fichier.
-    let same = Path::new("/proc/self/exe");
-    let program = if same.is_file() { same.into() } else { std::env::current_exe().unwrap_or_else(|_| PathBuf::from("fouined")) };
+    let program = fouine_core::paths::this_program();
     if let Err(e) = fouine_daemon::run(&fouine_core::paths::database(), program) {
         eprintln!("fouined: {e}");
         std::process::exit(e.exit_code());

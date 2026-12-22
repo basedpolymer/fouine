@@ -13,9 +13,29 @@ fn var(name: &str) -> Option<PathBuf> {
 /// Les tests posent TOUJOURS `FOUINE_DB` : ils n'écrivent jamais dans l'index réel.
 pub fn database() -> PathBuf { var("FOUINE_DB").unwrap_or_else(|| data_dir().join("fouine.db")) }
 
+/// Sur le Mac, pas `Fouine` tout court : ce dossier-là est celui de l'application Swift, et le premier
+/// programme d'ici qui écrirait dans son index le viderait (schéma plus ancien).
+#[cfg(target_os = "macos")]
+const MAC_DIR: &str = "io.github.basedpolymer.fouine";
+
 pub fn data_dir() -> PathBuf {
-    if cfg!(target_os = "macos") { return home().join("Library/Application Support/Fouine"); }
+    #[cfg(target_os = "macos")]
+    { home().join("Library/Application Support").join(MAC_DIR) }
+    #[cfg(not(target_os = "macos"))]
     var("XDG_DATA_HOME").unwrap_or_else(|| home().join(".local/share")).join("fouine")
+}
+
+/// Où le démon pose sa prise. `XDG_RUNTIME_DIR` d'abord (Linux, et les essais partout). Le Mac n'a pas de
+/// dossier de session : ses caches, un chemin court (une prise tient en 104 octets), que rien ne balaie.
+pub fn runtime_dir() -> Option<PathBuf> {
+    let asked = var("XDG_RUNTIME_DIR").map(|d| d.join("fouine"));
+    #[cfg(target_os = "macos")]
+    { asked.or_else(|| Some(home().join("Library/Caches").join(MAC_DIR))) }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let uid = rustix::process::getuid().as_raw();
+        asked.or_else(|| Some(PathBuf::from(format!("/run/user/{uid}"))).filter(|p| p.is_dir()).map(|d| d.join("fouine")))
+    }
 }
 
 /// Le verrou d'écriture suit le nom de la base : `copie.db` → `copie.lock`.
@@ -36,6 +56,14 @@ pub fn notebook(database: &Path) -> PathBuf {
 
 pub fn log() -> PathBuf {
     if let Some(p) = var("FOUINE_AGENT_LOG") { return p; }
-    if cfg!(target_os = "macos") { return home().join("Library/Logs/Fouine/fouine.log"); }
+    #[cfg(target_os = "macos")]
+    { home().join("Library/Logs").join(MAC_DIR).join("fouine.log") }
+    #[cfg(not(target_os = "macos"))]
     var("XDG_STATE_HOME").unwrap_or_else(|| home().join(".local/state")).join("fouine/fouine.log")
+}
+
+/// L'exécutable, même remplacé par une mise à jour pendant qu'il tourne : Linux en garde un lien.
+pub fn this_program() -> PathBuf {
+    let same = Path::new("/proc/self/exe");
+    if same.is_file() { same.into() } else { std::env::current_exe().unwrap_or_else(|_| same.into()) }
 }

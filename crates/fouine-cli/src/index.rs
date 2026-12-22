@@ -3,6 +3,7 @@ use crate::signe::{self, Signe};
 use crate::{daemon, expand, open_writer, out, roots, say, usage};
 use clap::Args;
 use fouine_core::settings::{self, Kind};
+use fouine_core::paths::this_program;
 use fouine_core::{CrawlSummary, FouineError, LockRole, RootRecord, Result, Store, paths};
 use fouine_daemon::Request;
 use fouine_extract::WorkerPool;
@@ -108,7 +109,7 @@ fn pass(store: &Store, roots: &[RootRecord], limits: &Limits, adjust: impl FnOnc
     adjust(&mut options);
     if let Some(end) = delegate(store, roots, limits, &options) { return end }
 
-    let readers = WorkerPool::new(&this_program()?, options.jobs, reading.options)?;
+    let readers = WorkerPool::new(&this_program(), options.jobs, reading.options)?;
     let stopped = stop_on_signal();
     let stop = || stopped.load(Ordering::Relaxed);
     let mut progress = Progress::new();
@@ -182,12 +183,6 @@ fn crawled(label: &str, s: &CrawlSummary) -> String {
     format!("[{label}] seen {} · added {} · updated {} · removed {} · skipped {}{moved}", s.seen, s.added, s.updated, s.removed, s.skipped)
 }
 
-/// L'exécutable, même remplacé par une mise à jour pendant la passe.
-pub fn this_program() -> Result<std::path::PathBuf> {
-    let same = Path::new("/proc/self/exe");
-    if same.is_file() { return Ok(same.into()) }
-    std::env::current_exe().map_err(|e| FouineError::Extraction(format!("cannot find the fouine program: {e}")))
-}
 
 /// Le premier Ctrl-C arrête proprement, le second tue.
 pub fn stop_on_signal() -> Arc<AtomicBool> {

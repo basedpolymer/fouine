@@ -19,7 +19,14 @@ pub const WALK_ARG: &str = "--walk-names";
 pub fn walk_main(file: &Path) -> ! {
     // Le démon parti (tué net), le parcours n'a plus de raison d'être.
     // SAFETY: deux entiers en argument, aucun pointeur.
+    #[cfg(target_os = "linux")]
     unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) };
+    // Le noyau du Mac n'a pas ce signal : un orphelin est adopté par le processus 1.
+    #[cfg(not(target_os = "linux"))]
+    std::thread::spawn(|| loop {
+        if rustix::process::getppid().is_none_or(|p| p.as_raw_nonzero().get() == 1) { std::process::exit(1) }
+        std::thread::sleep(Duration::from_secs(1));
+    });
     let done = Names::walk(1, &|| false).and_then(|(n, r)| { n.save(file)?; Ok(r) });
     match done {
         Ok(r) => { println!("{}", serde_json::to_string(&r).unwrap_or_default()); std::process::exit(0) }

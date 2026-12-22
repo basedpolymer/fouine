@@ -1,6 +1,8 @@
 //! Ce qu'on vérifie d'un fichier avant de l'ouvrir.
 use fouine_core::{FouineError, Result};
-use std::{fs, io::{Read, Write}, os::fd::AsRawFd, path::{Path, PathBuf}};
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
+use std::{fs, io::{Read, Write}, path::{Path, PathBuf}};
 
 pub fn io_error(e: std::io::Error) -> FouineError { FouineError::Extraction(format!("cannot read the file: {e}")) }
 
@@ -28,12 +30,31 @@ fn package_size(root: &Path, stop_above: u64) -> u64 {
 
 /// Des octets vus comme un fichier, sans rien écrire sur le disque : rien ne reste si le lecteur est tué.
 /// Le chemin vaut tant que le fichier rendu est gardé, y compris pour un outil externe.
+#[cfg(target_os = "linux")]
 pub fn in_memory(data: &[u8]) -> Result<(fs::File, PathBuf)> {
     let mut file = fs::File::from(rustix::fs::memfd_create("fouine", rustix::fs::MemfdFlags::CLOEXEC).map_err(|e| io_error(e.into()))?);
     file.write_all(data).map_err(io_error)?;
     let path = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd()).into();
     Ok((file, path))
 }
+
+/// Ailleurs, un fichier anonyme n'a pas de chemin qu'un outil externe puisse ouvrir : un fichier privé
+/// du dossier temporaire, retiré dès qu'on le lâche.
+#[cfg(not(target_os = "linux"))]
+pub fn in_memory(data: &[u8]) -> Result<(Kept, PathBuf)> {
+    use std::{os::unix::fs::OpenOptionsExt, sync::atomic::{AtomicU32, Ordering}};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let path = std::env::temp_dir().join(format!("fouine-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let mut file = fs::File::options().write(true).create_new(true).mode(0o600).open(&path).map_err(io_error)?;
+    let kept = Kept(path.clone());
+    file.write_all(data).map_err(io_error)?;
+    Ok((kept, path))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub struct Kept(PathBuf);
+#[cfg(not(target_os = "linux"))]
+impl Drop for Kept { fn drop(&mut self) { let _ = fs::remove_file(&self.0); } }
 
 /// Les clients de téléchargement réservent la place d'avance : un fichier inachevé commence par des zéros.
 pub fn starts_empty(path: &Path) -> bool { read_up_to(path, 4096).is_ok_and(|(head, _)| head.len() == 4096 && head.iter().all(|b| *b == 0)) }

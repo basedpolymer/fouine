@@ -1,5 +1,6 @@
 //! `fouine ocr` : lire les scans, écouter les enregistrements, et les échanges avec un autre moteur.
-use crate::index::{Progress, reading, document, jobs, stop_on_signal, this_program};
+use crate::index::{Progress, reading, document, jobs, stop_on_signal};
+use fouine_core::paths::this_program;
 use crate::signe::Signe;
 use crate::{expand, open_reader, open_writer, out, roots, say};
 use clap::{Args, Subcommand};
@@ -82,7 +83,7 @@ pub fn run(store: &Store, asked: Option<usize>, budget_minutes: Option<u64>, fir
         deadline: budget_minutes.map(|m| Instant::now() + Duration::from_secs(m.saturating_mul(60).min(1 << 32))),
         languages: s.list(&settings::OCR_LANGUAGES), transcribe: s.transcribes(), role: LockRole::Cli,
     };
-    let readers = WorkerPool::new(&this_program()?, options.jobs, reading.options)?;
+    let readers = WorkerPool::new(&this_program(), options.jobs, reading.options)?;
     let stopped = stop_on_signal();
     let stop = || stopped.load(Ordering::Relaxed);
     let (mut progress, total) = (Progress::new(), store.ocr_queue_length()?);
@@ -169,7 +170,7 @@ fn export(a: ExportArgs) -> Result<()> {
          if a.pending { "OCR queue" } else if a.no_lines { "pages with no recognised line" } else { "doubtful pages" });
     let Some(dir) = a.render_png.as_deref().map(expand) else { return Ok(()) };
     fs::create_dir_all(&dir).map_err(|e| cannot(&dir, e))?;
-    let (readers, mounts) = (WorkerPool::new(&this_program()?, 1, reading(&store).options)?, Mounts::now());
+    let (readers, mounts) = (WorkerPool::new(&this_program(), 1, reading(&store).options)?, Mounts::now());
     let (stopped, mut written) = (stop_on_signal(), 0);
     let stop = || stopped.load(Ordering::Relaxed);
     for p in &pages {

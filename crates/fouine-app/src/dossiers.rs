@@ -206,7 +206,7 @@ fn met_a_jour(store: &Store, stop: &(dyn Fn() -> bool + Sync), raconte: &mut dyn
     if roots.is_empty() { return Ok(false) }
     let Reading { options: lecture, extensions, jobs, pinned, .. } = Reading::load(store, &settings::EXTRACT_JOBS);
     let options = Options { crawl: true, extract: true, only: None, jobs, deadline: None, consolidate: true, pinned_roots: pinned, role: LockRole::App };
-    let readers = WorkerPool::new(Path::new("/proc/self/exe"), jobs, lecture)?;
+    let readers = WorkerPool::new(&fouine_core::paths::this_program(), jobs, lecture)?;
     let (mut total, mut dernier) = (0, Instant::now());
     let fin = Pass { store, extensions: &extensions, readers: &readers, stop }.run(&roots, &options, &mut |e| match e {
         Event::ExtractionStarts { total: n } => { total = n; if n > 0 { raconte(Avancement { etape: Etape::Lecture, fait: 0, total }) } }

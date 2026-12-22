@@ -139,13 +139,11 @@ impl Documents {
 /// La prise, réservée à l'utilisateur. Chaque base a la sienne : une copie ouverte par `FOUINE_DB`
 /// ne parle jamais au démon de l'index réel.
 pub fn socket_path(database: &Path) -> Result<PathBuf> {
-    let uid = rustix::process::getuid().as_raw();
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(format!("/run/user/{uid}"))).filter(|p| p.is_dir()))
+    let dir = paths::runtime_dir()
         .ok_or_else(|| FouineError::Usage("XDG_RUNTIME_DIR is not set: there is no private place for the socket of fouined".into()))?;
     let usual = paths::data_dir().join("fouine.db");
     let name = if database == usual { "fouined.sock".into() } else { format!("fouined-{:016x}.sock", fnv(database)) };
-    Ok(dir.join("fouine").join(name))
+    Ok(dir.join(name))
 }
 
 /// Le même nombre dans tous les programmes, quelle que soit leur version (FNV-1a).
@@ -157,7 +155,17 @@ fn fnv(database: &Path) -> u64 {
 
 /// L'autre bout de la prise est-il au même utilisateur ?
 pub(crate) fn same_user(s: &UnixStream) -> bool {
-    rustix::net::sockopt::socket_peercred(s).is_ok_and(|c| c.uid == rustix::process::getuid())
+    let me = rustix::process::getuid();
+    #[cfg(target_os = "linux")]
+    { rustix::net::sockopt::socket_peercred(s).is_ok_and(|c| c.uid == me) }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::os::fd::AsRawFd;
+        let (mut uid, mut gid) = (libc::uid_t::MAX, libc::gid_t::MAX);
+        // SAFETY: une prise ouverte, deux entiers à remplir.
+        let read = unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) };
+        read == 0 && uid == me.as_raw()
+    }
 }
 
 pub struct Client { stream: BufReader<UnixStream> }

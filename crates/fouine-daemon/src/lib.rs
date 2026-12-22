@@ -130,10 +130,13 @@ fn log(message: &str) { journal::info(message); }
 /// Le fil courant, et ceux qu'il lancera, passent après tout le reste.
 fn lower_priority() {
     let _ = rustix::process::setpriority_process(None, 19);
-    const THIS_THREAD: libc::c_int = 1;
-    const IDLE: libc::c_int = 3 << 13;
-    // SAFETY: deux entiers en argument, aucun pointeur ; un refus ne change rien.
-    unsafe { libc::syscall(libc::SYS_ioprio_set, THIS_THREAD, 0, IDLE) };
+    #[cfg(target_os = "linux")]
+    {
+        const THIS_THREAD: libc::c_int = 1;
+        const IDLE: libc::c_int = 3 << 13;
+        // SAFETY: deux entiers en argument, aucun pointeur ; un refus ne change rien.
+        unsafe { libc::syscall(libc::SYS_ioprio_set, THIS_THREAD, 0, IDLE) };
+    }
 }
 
 /// Rend au système la mémoire d'un gros travail fini.
@@ -141,6 +144,12 @@ fn give_memory_back() {
     #[cfg(target_env = "gnu")]
     // SAFETY: aucun argument à respecter ; l'allocateur se protège lui-même.
     unsafe { libc::malloc_trim(0); }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" { fn malloc_zone_pressure_relief(zone: *mut libc::c_void, goal: libc::size_t) -> libc::size_t; }
+        // SAFETY: toutes les zones, sans objectif chiffré.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0); }
+    }
 }
 
 /// Un démon répond-il déjà pour cette base ?
