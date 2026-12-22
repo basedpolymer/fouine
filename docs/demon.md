@@ -87,7 +87,7 @@ Même démon, mêmes règles. Ce qui change :
   `NSProcessInfo` (un état, pas de degrés), charge par `getloadavg`. Un Mac à puce Apple n'a pas de
   `CPU_Speed_Limit` : l'état thermique décide seul. Présence : `HIDIdleTime`, et ce qui retient l'écran allumé.
 - **Priorité** : `nice` n'y change rien, c'est la classe de service du fil qui compte. Les deux fils de fond sont
-  en `UTILITY`, disque en `IOPOL_THROTTLE` ; ceux qui répondent en `USER_INITIATED`. Rien de cela ne s'hérite :
+  en `UTILITY`, disque compris ; ceux qui répondent en `USER_INITIATED`. Rien de cela ne s'hérite :
   lecteurs, moteurs et parcours des noms se lancent par `taskpolicy -c utility -d throttle`. L'agent est
   `ProcessType Interactive` exprès : `Background` plafonne tout le processus au rang 4 (mesuré), et sur un Mac
   chargé une recherche n'aboutirait plus.

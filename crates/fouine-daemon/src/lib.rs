@@ -137,20 +137,12 @@ fn log(message: &str) { journal::info(message); }
 
 /// Le fil courant, et ce qu'il lancera, passent après tout le reste.
 fn lower_priority() {
-    // `nice` n'y change rien sur le Mac : c'est la classe de service d'un fil qui fait son rang. `UTILITY` et
-    // non `BACKGROUND`, qui sur une machine chargée n'avance plus du tout.
+    // `nice` n'y change rien sur le Mac : c'est la classe de service d'un fil qui fait son rang, processeur
+    // et disque. `UTILITY` et non `BACKGROUND`, qui sur une machine chargée n'avance plus du tout ; et sans
+    // `setiopolicy_np` en plus : il retire au fil sa classe (mesuré).
     #[cfg(target_os = "macos")]
-    {
-        unsafe extern "C" { fn setiopolicy_np(kind: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int; }
-        const DISK: libc::c_int = 0;
-        const THIS_THREAD: libc::c_int = 1;
-        const THROTTLE: libc::c_int = 3;
-        // SAFETY: des nombres en argument, pour le fil courant seul ; un refus ne change rien.
-        unsafe {
-            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
-            setiopolicy_np(DISK, THIS_THREAD, THROTTLE);
-        }
-    }
+    // SAFETY: deux valeurs en argument, pour le fil courant seul ; un refus ne change rien.
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
     #[cfg(target_os = "linux")]
     {
         let _ = rustix::process::setpriority_process(None, 19);
