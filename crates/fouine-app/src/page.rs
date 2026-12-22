@@ -8,6 +8,7 @@ use crate::moteur::{Contenu, Densite, Doc, Mise, Parts};
 use crate::planche;
 use crate::sante::Statut;
 use crate::theme::{self, Theme};
+use crate::touches;
 use crate::textes::nombre;
 use crate::vue::{barre, bouton, encres, message, mot};
 use std::ops::Range;
@@ -61,9 +62,9 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let fleches = n > 0 && place >= 480.;
     if fleches {
         tete = tete.child(row().key("passages").gap(4.).items_center()
-            .child(fleche("avant", "↑", t!("Previous passage"), -1).shortcut_hint("Shift+Return").help(t!("Previous passage (Shift Return)")))
+            .child(fleche("avant", "↑", t!("Previous passage"), -1).shortcut_hint(touches::indice("Shift+Return")).help(t!("Previous passage (Shift Return)")))
             .child(mot(rang, theme::CORPS, t.doux).key("rang").help(t!("The pages where your search appears; Return goes to the next one")))
-            .child(fleche("apres", "↓", t!("Next passage"), 1).shortcut_hint("Return").help(t!("Next passage (Return)"))));
+            .child(fleche("apres", "↓", t!("Next passage"), 1).shortcut_hint(touches::indice("Return")).help(t!("Next passage (Return)"))));
     }
     // Dans sa propre fenêtre, un document n'en ouvre pas une autre.
     let cote = !s.seconde() && place >= 480.;
@@ -71,15 +72,15 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
         + if d.n > 1 { 12. + 8.5 * d.lieu(s.lect.page).chars().count() as f32 } else { 0. } + if fleches { 132. } else { 0. };
     tete = tete.children(comptes_vus(s, d, place - prises, t));
     // Chaque bouton dit sa touche : au survol, et au lecteur d'écran.
-    tete = tete.child(bouton("garder", if large { t!("Keep this passage") } else { t!("Keep") }, t).shortcut_hint("Ctrl+D").help(t!("Keeps the selected sentence, or the passage, in the notebook (Ctrl D)"))
+    tete = tete.child(bouton("garder", if large { t!("Keep this passage") } else { t!("Keep") }, t).shortcut_hint(touches::indice("Ctrl+D")).help(t!("Keeps the selected sentence, or the passage, in the notebook (Ctrl D)"))
             .keeps_text_selection().on_press(|s: &mut Etat, tx: &mut Tx| s.garde(tx)))
-        .child(bouton("citer", t!("Cite"), t).shortcut_hint("Ctrl+I").help(t!("The reference of this page, to copy (Ctrl I)")).on_press(|s: &mut Etat| s.bascule(Panneau::Citer)))
+        .child(bouton("citer", t!("Cite"), t).shortcut_hint(touches::indice("Ctrl+I")).help(t!("The reference of this page, to copy (Ctrl I)")).on_press(|s: &mut Etat| s.bascule(Panneau::Citer)))
         // Un paquet Anki recopié : l'application d'où il vient, si elle est là (le Swift : SourceLink).
         .children(d.anki.clone().map(|a| bouton("anki", t!("Open in Anki"), t).help(t!("Opens Anki, where this deck comes from"))
             .on_press(move |s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: a.clone(), page: None, dossier: false, programme: true, temps: None }))))
         // « À cette page » seulement pour un document que son application sait ouvrir à une page.
         .child(row().gap(4.).children(cote.then(|| a_cote(d.id, t)))
-            .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(if crate::lecture::pagine(&d.ext) { t!("Opens the document at this page in its application (Ctrl O)") } else { t!("Opens the document in its application (Ctrl O)") }).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx))));
+            .child(bouton("ouvrir", t!("Open"), t).shortcut_hint(touches::indice("Ctrl+O")).help(if crate::lecture::pagine(&d.ext) { t!("Opens the document at this page in its application (Ctrl O)") } else { t!("Opens the document in its application (Ctrl O)") }).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx))));
     let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).on_layout_tx(|s: &mut Etat, r, _| s.lect.corps = r[3])
         .on_secondary_press(|s: &mut Etat, p: rune::PointerPress, tx: &mut Tx| s.menu_page(p, tx)).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
@@ -90,7 +91,7 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
 fn a_cote(doc: i64, t: &Theme) -> El {
     let feuille = |x: f32, y: f32| el().absolute(x, y).size(11., 13.).radius(2.).fill(t.papier).border(1.4, t.encre);
     row().key("a-cote").role("button").label(t!("Open in its own window")).focusable(true).size(32., 32.).center().radius(6.).fill(t.papier).border(1., t.trait_)
-        .hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer).shortcut_hint("Ctrl+Return").help(t!("Shows this document in its own window, to read another one next to it (Ctrl Return)"))
+        .hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer).shortcut_hint(touches::indice("Ctrl+Return")).help(t!("Shows this document in its own window, to read another one next to it (Ctrl Return)"))
         .child(el().size(17., 17.).child(feuille(6., 0.)).child(feuille(0., 4.))).on_press(move |s: &mut Etat, tx: &mut Tx| s.ouvre_a_cote(doc, tx))
 }
 
@@ -130,7 +131,7 @@ fn comptes_vus(s: &Etat, d: &Doc, reste: f32, t: &Theme) -> Option<El> {
     let souligne = |nom: Option<&str>, combien: &str, c: Color| col().gap(1.).min_w(16.)
         .child(row().gap(5.).justify_center().children(nom.map(|n| mot(n, theme::PETIT, t.encre).truncate().max_w(116.))).child(mot(combien, theme::PETIT, t.doux)))
         .child(el().w_full().h(3.).radius(1.5).fill(c));
-    let total = en_tout.then(|| bouton("mots".into(), &voix).shortcut_hint("Ctrl+G").help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
+    let total = en_tout.then(|| bouton("mots".into(), &voix).shortcut_hint(touches::indice("Ctrl+G")).help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
         // Un filet gris : tous les mots.
         .child(if nommes || (mots.is_empty() && 12. + 6.7 * long(&dit) <= reste) { mot(dit, theme::PETIT, t.doux) } else { souligne(None, &bref(ici.map(|k| k + 1), n), t.trait_) })
         .on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));

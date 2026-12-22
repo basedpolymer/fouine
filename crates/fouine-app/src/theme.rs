@@ -81,7 +81,7 @@ impl Theme {
 }
 
 /// La palette de Noctalia, claire puis sombre. `None` si Noctalia n'est pas là.
-pub fn noctalia() -> Option<[Theme; 2]> { communautaire().or_else(appliquee) }
+pub fn noctalia() -> Option<[Theme; 2]> { if cfg!(target_os = "macos") { return None } communautaire().or_else(appliquee) }
 
 /// Les couleurs que Noctalia applique en ce moment aux applications GTK : le seul endroit où se
 /// lisent ses palettes intégrées et celles tirées du fond d'écran. Un seul mode, donc deux fois le même.

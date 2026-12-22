@@ -18,6 +18,8 @@ mod guide;
 mod lecture;
 mod markdown;
 mod liste;
+#[cfg(target_os = "macos")]
+mod macos;
 mod memoire;
 mod menu;
 mod moteur;
@@ -39,6 +41,7 @@ mod tableau;
 mod tex;
 mod toile;
 mod theme;
+mod touches;
 mod transcription;
 mod vue;
 
@@ -66,7 +69,11 @@ fn main() {
     rune::set_app_id(systeme::ID);
     rune::url_schemes(["fouine"]);
     if ecran && !rune::single_instance(&systeme::identifiant()) { return }
-    // Là où aucun lanceur ne porte l'identifiant (un essai sans paquet), la fenêtre garde sa tête.
+    #[cfg(target_os = "macos")]
+    macos::nomme_les_menus();
+    // Là où aucun lanceur ne porte l'identifiant (un essai sans paquet), la fenêtre garde sa tête. Le paquet d'un
+    // Mac a son icône, dessinée sur la grille d'Apple.
+    #[cfg(not(target_os = "macos"))]
     let _ = rune::set_app_icon(include_bytes!("../../../Packaging/linux/icons/256.png").as_slice());
     let spec = AppSpec {
         fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),

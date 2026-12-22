@@ -164,8 +164,9 @@ fn langues(s: &Etat, t: &Theme) -> El {
             s.regle_base(spec, apres.join(","));
         })
     });
-    col().w_full().gap(6.).child(titre(t!("Languages spoken in your recordings"), t))
-        .child(aide(t!("Scanned pages are read in every language at once. These languages guide the writing down of what is said; ticking several makes it slower."), t))
+    col().w_full().gap(6.).child(titre(if cfg!(target_os = "macos") { t!("Languages of your scans and recordings") } else { t!("Languages spoken in your recordings") }, t))
+        .child(aide(if cfg!(target_os = "macos") { t!("They guide the reading of scanned pages and the writing down of what is said; ticking several makes it slower.") }
+            else { t!("Scanned pages are read in every language at once. These languages guide the writing down of what is said; ticking several makes it slower.") }, t))
         .child(row().w_full().flex_wrap().children(cases))
         .children((!libre).then(|| note_imposee(spec, t)))
 }
@@ -194,7 +195,8 @@ fn modeles(s: &Etat, t: &Theme) -> El {
         None => None,
     };
     col().w_full().gap(8.).child(titre(t!("Recognition models"), t))
-        .child(aide(t!("Reading scans and writing down speech need a model. Installing one downloads it once from its publisher; its fingerprint is checked before use."), t))
+        .child(aide(if cfg!(target_os = "macos") { t!("macOS reads the scans by itself. Writing down speech needs a model: installing one downloads it once from its publisher; its fingerprint is checked before use.") }
+            else { t!("Reading scans and writing down speech need a model. Installing one downloads it once from its publisher; its fingerprint is checked before use.") }, t))
         .children(lignes)
         .children(fin.map(|f| mot(f, theme::PETIT_FORT, t.encre).wrap().w_full()))
 }

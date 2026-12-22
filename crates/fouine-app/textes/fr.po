@@ -835,13 +835,13 @@ msgstr "Composé en New Computer Modern, tiré en une encre."
 msgid "Your AI assistant"
 msgstr "Ton assistant d’IA"
 
-msgid "“fouine-app --self-test” checks, from a terminal, that the index opens, that a search answers and that every program Fouine needs is in place."
-msgstr "« fouine-app --self-test » vérifie, depuis un terminal, que l’index s’ouvre, qu’une recherche répond et que chaque programme dont Fouine a besoin est en place."
+msgid "“{command} --self-test” checks, from a terminal, that the index opens, that a search answers and that every program Fouine needs is in place."
+msgstr "« {command} --self-test » vérifie, depuis un terminal, que l’index s’ouvre, qu’une recherche répond et que chaque programme dont Fouine a besoin est en place."
 
 # service.rs : la mise à jour automatique
 
-msgid "The fouine command is missing next to Fouine: {path}"
-msgstr "La commande fouine manque à côté de Fouine : {path}"
+msgid "The fouine command is missing from this installation of Fouine."
+msgstr "Il manque la commande fouine à cette installation de Fouine."
 
 # guide.rs : le guide
 
@@ -2077,3 +2077,195 @@ msgstr "Ouvrir dans sa propre fenêtre"
 
 msgid "Shows this document in its own window, to read another one next to it (Ctrl Return)"
 msgstr "Montre ce document dans sa propre fenêtre, pour en lire un autre à côté (Ctrl Entrée)"
+
+msgid "Paste"
+msgstr "Coller"
+
+msgid "Cut"
+msgstr "Couper"
+
+msgid "Select All"
+msgstr "Tout sélectionner"
+
+msgid "Undo"
+msgstr "Annuler"
+
+msgid "Redo"
+msgstr "Rétablir"
+
+msgid "Minimize"
+msgstr "Placer dans le Dock"
+
+msgid "Zoom"
+msgstr "Réduire/agrandir"
+
+msgid "Bring All to Front"
+msgstr "Tout ramener au premier plan"
+
+msgid "Start Dictation…"
+msgstr "Démarrer la dictée…"
+
+msgid "Emoji & Symbols"
+msgstr "Emoji et symboles"
+
+msgid "Services"
+msgstr "Services"
+
+msgid "Hide Others"
+msgstr "Masquer les autres"
+
+msgid "Show All"
+msgstr "Tout afficher"
+
+msgid "About Fouine"
+msgstr "À propos de Fouine"
+
+msgid "Hide Fouine"
+msgstr "Masquer Fouine"
+
+msgid "Spelling and Grammar"
+msgstr "Orthographe et grammaire"
+
+msgid "Check Spelling While Typing"
+msgstr "Vérifier l’orthographe lors de la saisie"
+
+msgid "Substitutions"
+msgstr "Substitutions"
+
+msgid "Smart Quotes"
+msgstr "Guillemets courbes"
+
+msgid "Smart Dashes"
+msgstr "Tirets intelligents"
+
+msgid "Text Replacement"
+msgstr "Remplacement de texte"
+
+msgid "Learn Spelling"
+msgstr "Apprendre l’orthographe"
+
+msgid "No Guesses Found"
+msgstr "Aucune suggestion"
+
+msgid "File"
+msgstr "Fichier"
+
+msgid "Edit"
+msgstr "Édition"
+
+msgid "View"
+msgstr "Présentation"
+
+msgid "Go"
+msgstr "Aller"
+
+msgid "Window"
+msgstr "Fenêtre"
+
+msgid "Help"
+msgstr "Aide"
+
+msgid "Settings…"
+msgstr "Réglages…"
+
+msgid "Find…"
+msgstr "Rechercher…"
+
+msgid "Find in this document"
+msgstr "Rechercher dans ce document"
+
+msgid "Next word found"
+msgstr "Mot trouvé suivant"
+
+msgid "Previous word found"
+msgstr "Mot trouvé précédent"
+
+msgid "Copy the name, page and link"
+msgstr "Copier le nom, la page et le lien"
+
+msgid "Cite this page"
+msgstr "Citer cette page"
+
+msgid "Notebook"
+msgstr "Carnet"
+
+msgid "Larger text"
+msgstr "Agrandir le texte"
+
+msgid "Smaller text"
+msgstr "Réduire le texte"
+
+msgid "Normal size"
+msgstr "Taille normale"
+
+msgid "Back"
+msgstr "Précédent"
+
+msgid "Forward"
+msgstr "Suivant"
+
+msgid "macOS does not allow Fouine’s notifications: allow them in System Settings › Notifications › Fouine."
+msgstr "macOS n’autorise pas les notifications de Fouine : autorise-les dans Réglages Système › Notifications › Fouine."
+
+msgid "Notifications need the Fouine application, opened from the Applications folder."
+msgstr "Les notifications demandent l’application Fouine, ouverte depuis le dossier Applications."
+
+msgid "Search from anywhere with ⌥⌘F"
+msgstr "Chercher de partout avec ⌥⌘F"
+
+msgid "Another application already uses ⌥⌘F: quit it, then tick this box again."
+msgstr "Une autre application se sert déjà de ⌥⌘F : quitte-la, puis coche de nouveau cette case."
+
+msgid "It opens the small search window, whatever the application in front."
+msgstr "Il ouvre la petite fenêtre de recherche, quelle que soit l’application au premier plan."
+
+msgid "Keep Fouine in the menu bar"
+msgstr "Garder Fouine dans la barre des menus"
+
+msgid "Fouine starts with your session and stays in the menu bar, without opening a window."
+msgstr "Fouine démarre avec ta session et reste dans la barre des menus, sans ouvrir de fenêtre."
+
+msgid "Show in Finder"
+msgstr "Afficher dans le Finder"
+
+msgid "The Finder does not open."
+msgstr "Le Finder ne s’ouvre pas."
+
+msgid "Fouine’s own command does not answer: install the application again."
+msgstr "La commande de Fouine ne répond pas : réinstalle l’application."
+
+msgid "A new version is installed by replacing the application. Fouine never checks anything on the network by itself."
+msgstr "Une nouvelle version s’installe en remplaçant l’application. Fouine ne va jamais rien vérifier sur le réseau de lui-même."
+
+msgid "Its documents stay searchable. Allow Fouine to read it in System Settings › Privacy & Security › Files and Folders › Fouine, then check again."
+msgstr "Ses documents restent cherchables. Autorise Fouine à le lire dans Réglages Système › Confidentialité et sécurité › Fichiers et dossiers › Fouine, puis vérifie de nouveau."
+
+msgid "Restarting them usually fixes it. If not, the file {path} says why."
+msgstr "Les relancer suffit d’ordinaire. Sinon, le fichier {path} dit pourquoi."
+
+msgid "Open System Settings"
+msgstr "Ouvrir les Réglages Système"
+
+msgid "macOS does not let Fouine read this folder. Allow it in System Settings › Privacy & Security › Files and Folders › Fouine. What was read from it can still be searched."
+msgstr "macOS n’autorise pas Fouine à lire ce dossier. Autorise-le dans Réglages Système › Confidentialité et sécurité › Fichiers et dossiers › Fouine. Ce qui en a été lu reste cherchable."
+
+msgid "macOS does not let Fouine read {name}. Allow it in System Settings › Privacy & Security › Files and Folders › Fouine, then add it again."
+msgstr "macOS n’autorise pas Fouine à lire {name}. Autorise-le dans Réglages Système › Confidentialité et sécurité › Fichiers et dossiers › Fouine, puis ajoute-le de nouveau."
+
+msgid "macOS does not play this format by itself."
+msgstr "macOS ne lit pas ce format de lui-même."
+
+msgid "Languages of your scans and recordings"
+msgstr "Langues de tes scans et de tes enregistrements"
+
+msgid "They guide the reading of scanned pages and the writing down of what is said; ticking several makes it slower."
+msgstr "Elles guident la lecture des pages scannées et la mise par écrit de ce qui se dit ; en cocher plusieurs la ralentit."
+
+msgid "macOS reads the scans by itself. Writing down speech needs a model: installing one downloads it once from its publisher; its fingerprint is checked before use."
+msgstr "macOS lit les scans de lui-même. Mettre la parole par écrit demande un modèle : l’installer le télécharge une fois chez son éditeur ; son empreinte est vérifiée avant usage."
+
+msgid "Desktop"
+msgstr "Bureau"
+
+msgid "Downloads"
+msgstr "Téléchargements"

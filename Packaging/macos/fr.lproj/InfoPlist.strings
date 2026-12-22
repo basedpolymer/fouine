@@ -1,0 +1,6 @@
+"NSDesktopFolderUsageDescription" = "Fouine lit les documents que vous lui indiquez sur le Bureau pour les indexer.";
+"NSDocumentsFolderUsageDescription" = "Fouine lit les documents de votre dossier Documents pour les indexer et les rendre cherchables. Elle n’y écrit jamais.";
+"NSDownloadsFolderUsageDescription" = "Fouine lit les documents de votre dossier Téléchargements pour les indexer et les rendre cherchables. Elle n’y écrit jamais.";
+"NSHumanReadableCopyright" = "© 2026 basedpolymer — source-available";
+"NSNetworkVolumesUsageDescription" = "Fouine lit les documents du volume réseau que vous lui indiquez pour les indexer. Elle n’y écrit jamais.";
+"NSRemovableVolumesUsageDescription" = "Fouine lit les documents du volume que vous lui indiquez pour les indexer. Elle n’y écrit jamais.";

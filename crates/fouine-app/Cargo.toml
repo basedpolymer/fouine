@@ -33,6 +33,11 @@ ab_glyph = "0.2.33"
 ab_glyph_rasterizer = "0.1.10"
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"] }
 
+# Le même Rune, pour le Mac : ses notifications, et de quoi demander au système le format des nombres.
+[target.'cfg(target_os = "macos")'.dependencies]
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fcfa4eafec70ff7c6366f" }
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fcfa4eafec70ff7c6366f" }
+
 [features]
 # `FOUINE_IMAGES=fichier` écrit le temps de chaque image, `RUNE_FRAME_LOG=fichier` le détail : pour mesurer, jamais dans le paquet.
 mesure = ["rune/frame-profile"]

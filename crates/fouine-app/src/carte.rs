@@ -116,8 +116,19 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
             c = c.child(mot(l, theme::PETIT, t.doux).key("progres"));
         }
     }
-    if let Some(g) = statut.geste() { c = c.child(row().pt(2.).child(bouton_geste(g, s.reg.arret, t))); }
+    if let Some(g) = statut.geste() {
+        c = c.child(row().pt(2.).gap(10.).items_center().child(bouton_geste(g, s.reg.arret, t))
+            .children((cfg!(target_os = "macos") && matches!(statut, Statut::Attention(sante::Attention::Illisible(_)))).then(|| autorise("autoriser", t))));
+    }
     c.child(trait_(t)).child(automatique(s, auto, t)).children(sante_vue(&sante, statut.geste(), t)).child(trait_(t)).child(contenu(s, t))
+}
+
+/// Le volet des Réglages Système où un dossier refusé s'autorise.
+pub fn autorise(cle: &str, t: &Theme) -> El {
+    bouton(cle, t!("Open System Settings"), t).on_press(|_: &mut Etat| {
+        #[cfg(target_os = "macos")]
+        std::thread::spawn(|| crate::macos::ouvre_volet(crate::macos::VOLET_DOSSIERS));
+    })
 }
 
 /// L'interrupteur, ce qu'il fait, et ce qu'a répondu le dernier geste.
@@ -133,6 +144,7 @@ fn automatique(s: &Etat, auto: Automatique, t: &Theme) -> El {
     if possible { k = k.on_press(move |s: &mut Etat| s.automatique(!allume)); }
     c = c.child(k).child(aide(match (service, vide) {
         (_, true) => t!("Add a folder first: there would be nothing to keep up to date."),
+        (Service::Inconnu, _) if !s.reg.demon && cfg!(target_os = "macos") => t!("Fouine’s own command does not answer: install the application again."),
         (Service::Inconnu, _) if !s.reg.demon => t!("This session has no systemd: run “fouined” yourself to keep the index up to date."),
         _ => t!("The index follows your files, even when Fouine is closed. The work runs at the lowest priority and gives way to everything else."),
     }, t));
@@ -183,5 +195,5 @@ fn contenu(s: &Etat, t: &Theme) -> El {
     }
     c = c.children(Place::de(k.libre, st.db_bytes.max(0) as u64).phrase().map(|p| mot(p, theme::CORPS, t.encre).wrap().w_full().key("place")));
     c.child(aide(t!("It takes {size} on disk. Your documents are not copied there: Fouine only keeps their text.", size = crate::textes::octets(st.db_bytes.max(0) as u64)), t))
-        .child(row().gap(8.).pt(4.).child(bouton("montrer-index", t!("Show in the file manager"), t).on_press(|s: &mut Etat| s.montre_index())))
+        .child(row().gap(8.).pt(4.).child(bouton("montrer-index", if cfg!(target_os = "macos") { t!("Show in Finder") } else { t!("Show in the file manager") }, t).on_press(|s: &mut Etat| s.montre_index())))
 }

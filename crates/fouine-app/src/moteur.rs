@@ -229,7 +229,7 @@ impl Moteur {
         let e = envoie.clone();
         fil("dehors", move || for x in sortants {
             // Demander au bureau quel lecteur ouvre ce type prend un instant : pas dans la fenêtre.
-            let c = if x.programme { vec![x.chemin.into_os_string()] } else if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, x.temps) };
+            let c = if x.programme { if cfg!(target_os = "macos") { vec!["/usr/bin/open".into(), x.chemin.into_os_string()] } else { vec![x.chemin.into_os_string()] } } else if x.dossier { open::reveal(&x.chemin) } else { open::command(&x.chemin, x.page, x.temps) };
             if sans_ecran() {
                 let c = c.iter().map(|m| m.to_string_lossy()).collect::<Vec<_>>().join(" ");
                 eprintln!("fouine-app: {c}");

@@ -8,10 +8,11 @@ use crate::dossiers::{Avancement, Etape};
 use fouine_core::{LockRole, LockStatus};
 use fouine_daemon::protocol::{Phase, Status};
 
-/// Le service `fouined` vu par systemd.
+/// Le service `fouined` vu par systemd ou launchd.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service { /// Pas d'unité : jamais installé.
     Absent, /// Installé, pas lancé avec la session.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Desactive, Active, /// Pas de systemd, ou il ne répond pas.
     Inconnu }
 
@@ -268,7 +269,9 @@ pub fn detail(s: &Statut, maintenant: f64) -> Option<String> {
         Statut::Attention(a) => Some(match a {
             Attention::Debranche(_) => t!("Its documents stay searchable. Plug the disk in to keep them up to date."),
             Attention::Introuvable(_) => t!("Its documents stay searchable. If you moved or renamed it, remove it from your folders and add it again from its new place."),
+            Attention::Illisible(_) if cfg!(target_os = "macos") => t!("Its documents stay searchable. Allow Fouine to read it in System Settings › Privacy & Security › Files and Folders › Fouine, then check again."),
             Attention::Illisible(_) => t!("Its documents stay searchable. Check that the folder still holds your documents and that its disk works, then check again."),
+            Attention::AutoMuette if cfg!(target_os = "macos") => return Some(t!("Restarting them usually fixes it. If not, the file {path} says why.", path = fouine_crawl::policy::display(&fouine_core::paths::log()))),
             Attention::AutoMuette => t!("Restarting them usually fixes it. If not, “journalctl --user -u fouined” says why."),
         }.into()),
         Statut::Travail { detail: Some(d), .. } => Some(d.clone()),

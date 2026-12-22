@@ -11,6 +11,7 @@
 //! ```
 //!
 //! `cargo test -p fouine-app textes` vérifie que chaque clé du code est traduite, et la typographie.
+use crate::touches::du_mac;
 use std::collections::HashMap;
 use std::fmt::{Display, Write};
 use std::sync::OnceLock;
@@ -24,21 +25,32 @@ const CATALOGUES: [(Langue, &str); 1] = [(Langue::Francais, include_str!("../tex
 /// La langue de l'interface, lue une fois.
 pub fn langue() -> Langue {
     static L: OnceLock<Langue> = OnceLock::new();
-    // Sous macOS, il faudra lire AppleLanguages : une app lancée du Dock n'a pas de LANG.
+    #[cfg(target_os = "macos")]
+    return *L.get_or_init(|| choisit_mac(std::env::var("LANGUAGE").ok(), rune::system_languages));
+    #[cfg(not(target_os = "macos"))]
     *L.get_or_init(|| choisit(&|k| std::env::var(k).ok()))
+}
+
+/// Une application lancée par le Finder n'a pas de `LANG`, et celui d'un terminal ne dit pas la langue du Mac :
+/// ce sont les langues des Réglages Système, celle choisie pour Fouine d'abord. `LANGUAGE` force, pour un essai.
+#[cfg(target_os = "macos")]
+fn choisit_mac(force: Option<String>, systeme: impl FnOnce() -> Vec<String>) -> Langue {
+    let forcee = force.filter(|v| !v.is_empty()).map(|v| v.split(':').map(str::to_owned).collect());
+    forcee.unwrap_or_else(systeme).iter().find_map(|l| connue(l)).unwrap_or(Langue::Anglais)
+}
+
+fn connue(l: &str) -> Option<Langue> {
+    match l.split(['_', '.', '@', '-']).next()? { "fr" => Some(Langue::Francais), "en" => Some(Langue::Anglais), _ => None }
 }
 
 /// Comme gettext : `LANGUAGE` (une liste) passe d'abord, sauf en locale « C » ; puis `LC_ALL`,
 /// `LC_MESSAGES`, `LANG`. La première langue connue l'emporte ; l'anglais est la langue de base.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn choisit(env: &dyn Fn(&str) -> Option<String>) -> Langue {
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(|k| env(k).filter(|v| !v.is_empty())).unwrap_or_default();
     if locale.is_empty() || locale == "C" || locale.starts_with("C.") || locale == "POSIX" { return Langue::Anglais }
     let liste = env("LANGUAGE").unwrap_or_default();
-    liste.split(':').chain([locale.as_str()]).find_map(|l| match l.split(['_', '.', '@', '-']).next()? {
-        "fr" => Some(Langue::Francais),
-        "en" => Some(Langue::Anglais),
-        _ => None,
-    }).unwrap_or(Langue::Anglais)
+    liste.split(':').chain([locale.as_str()]).find_map(connue).unwrap_or(Langue::Anglais)
 }
 
 /// Les formes d'une clé : une seule, ou singulier et pluriel.
@@ -46,8 +58,16 @@ type Catalogue = HashMap<String, Vec<String>>;
 
 fn catalogue(l: Langue) -> Option<&'static Catalogue> {
     static C: OnceLock<Vec<(Langue, Catalogue)>> = OnceLock::new();
-    C.get_or_init(|| CATALOGUES.iter().map(|(l, po)| (*l, lit_po(po).into_iter().filter(|e| !e.floue).map(|e| (e.cle, e.formes)).collect())).collect())
-        .iter().find(|c| c.0 == l).map(|c| &c.1)
+    C.get_or_init(|| {
+        let mut v: Vec<(Langue, Catalogue)> = CATALOGUES.iter().map(|(l, po)| (*l, lit_po(po).into_iter().filter(|e| !e.floue).map(|e| (e.cle, e.formes)).collect())).collect();
+        // Les touches s'y écrivent comme sous Linux ; sur un Mac, l'anglais a donc son catalogue aussi, tiré des clés.
+        if cfg!(target_os = "macos") {
+            let anglais = v.iter().flat_map(|c| c.1.keys()).filter_map(|k| Some(du_mac(k)).filter(|m| m != k).map(|m| (k.clone(), vec![m]))).collect();
+            v.iter_mut().flat_map(|c| c.1.values_mut()).flatten().for_each(|f| *f = du_mac(f));
+            v.push((Langue::Anglais, anglais));
+        }
+        v
+    }).iter().find(|c| c.0 == l).map(|c| &c.1)
 }
 
 impl Langue {
@@ -115,9 +135,14 @@ pub struct Chiffres { pub milliers: char, pub decimale: char, /// Ce qui précè
 
 pub fn chiffres() -> Chiffres {
     static C: OnceLock<Chiffres> = OnceLock::new();
+    // Le format des nombres se règle à part de la langue : un Mac en anglais, en France, écrit « 1 527,5 ».
+    #[cfg(target_os = "macos")]
+    return *C.get_or_init(|| { let (milliers, decimale) = crate::macos::separateurs(); de_separateurs(milliers, decimale) });
+    #[cfg(not(target_os = "macos"))]
     *C.get_or_init(|| region(&["LC_ALL", "LC_NUMERIC", "LANG"].into_iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default()))
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn region(locale: &str) -> Chiffres {
     let l = locale.split(['_', '.', '@', '-']).next().unwrap_or("");
     let (milliers, decimale) = match l {
@@ -126,7 +151,11 @@ fn region(locale: &str) -> Chiffres {
         "sv" | "nb" | "nn" | "fi" | "ru" | "uk" | "pl" | "cs" | "sk" => ('\u{a0}', ','),
         _ => (',', '.'),
     };
-    Chiffres { milliers, decimale, avant_pour_cent: if l == "fr" { "\u{202f}" } else if decimale == ',' { "\u{a0}" } else { "" } }
+    de_separateurs(milliers, decimale)
+}
+
+fn de_separateurs(milliers: char, decimale: char) -> Chiffres {
+    Chiffres { milliers, decimale, avant_pour_cent: match (milliers, decimale) { ('\u{202f}', _) => "\u{202f}", (_, ',') => "\u{a0}", _ => "" } }
 }
 
 /// Un entier groupé dès quatre chiffres : « 1 527 » comme « 408 951 », jamais l'un sans l'autre.

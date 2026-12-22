@@ -26,13 +26,15 @@ pub struct Preferences {
     pub accent: bool,
     /// Chercher pendant la frappe ; sinon, Entrée cherche. Absent : allumé, comme le Swift.
     pub frappe: bool,
+    /// Le raccourci qui ouvre la recherche rapide de partout (Mac).
+    pub raccourci: bool,
     /// Chercher aussi dans l'autre langue, français ou anglais, les termes que Fouine connaît.
     pub deux_langues: bool,
 }
 
 impl Default for Preferences {
     /// Sans service, la fenêtre met l'index à jour à son ouverture ; avec lui, c'est déjà fait.
-    fn default() -> Self { Self { apparence: Choix::Systeme, au_lancement: true, zone: true, accent: false, frappe: true, deux_langues: true } }
+    fn default() -> Self { Self { apparence: Choix::Systeme, au_lancement: true, zone: true, accent: false, frappe: true, raccourci: true, deux_langues: true } }
 }
 
 impl Preferences {
@@ -44,10 +46,10 @@ impl Preferences {
         Self {
             apparence: Choix::TOUS.into_iter().find(|c| v["apparence"] == format!("{:?}", c.0)).map_or(d.apparence, |c| c.0),
             au_lancement: oui("au_lancement", d.au_lancement), zone: oui("zone", d.zone), accent: oui("accent", d.accent),
-            frappe: oui("frappe", d.frappe), deux_langues: oui("deux_langues", d.deux_langues),
+            frappe: oui("frappe", d.frappe), raccourci: oui("raccourci", d.raccourci), deux_langues: oui("deux_langues", d.deux_langues),
         }
     }
-    fn json(&self) -> Value { json!({ "apparence": format!("{:?}", self.apparence), "au_lancement": self.au_lancement, "zone": self.zone, "accent": self.accent, "frappe": self.frappe, "deux_langues": self.deux_langues }) }
+    fn json(&self) -> Value { json!({ "apparence": format!("{:?}", self.apparence), "au_lancement": self.au_lancement, "zone": self.zone, "accent": self.accent, "frappe": self.frappe, "raccourci": self.raccourci, "deux_langues": self.deux_langues }) }
     pub fn garde(&self) -> std::io::Result<()> { std::fs::write(Self::fichier(), self.json().to_string()) }
 }
 
@@ -85,6 +87,8 @@ pub struct Reglages {
     pub modele: contenus::Installation,
     /// L'icône de la zone de notification, la petite fenêtre de recherche. `bureau` faux : sans
     /// écran (`--snap`), rien ne se pose chez l'utilisateur.
+    #[cfg(target_os = "macos")]
+    pub raccourci: Option<Result<rune::ShortcutId, String>>,
     pub zone: Option<systeme::Zone>, pub fenetre_rapide: Option<rune::WindowHandle>, pub fenetre_guide: Option<rune::WindowHandle>, pub bureau: bool,
     /// Le temps qui reste à la passe en cours.
     pub estime: crate::sante::Estimateur,
@@ -99,6 +103,8 @@ impl Reglages {
                proposes: dossiers::proposes(), demon: false, etat_demon: None, comptes: None, base: None, onglet: Onglet::General,
                deplie: None, a_retirer: None, regle: TextEdit::new(""), deposes: vec![], renomme: None, nom: TextEdit::new(""), arret: false, allumee_a: None, reponse_service: None, service_en_cours: false,
                a_la_connexion: None, notifications: systeme::Notifications::default(), modele: contenus::Installation::default(),
+               #[cfg(target_os = "macos")]
+               raccourci: None,
                zone: None, fenetre_rapide: None, fenetre_guide: None, licence: false, estime: Default::default(), bureau: !std::env::args().any(|a| a.starts_with("--snap") || a.starts_with("--tree") || a.starts_with("--script")) }
     }
 }
@@ -174,7 +180,7 @@ impl Etat {
         match e.key {
             Key::Command('q') => { tx.quit(); return Some(true) }
             Key::Command('w') => { self.ferme_fenetre(tx); return Some(true) }
-            Key::Function(1) => { self.guide(tx); return Some(true) }
+            Key::Function(1) | Key::Command('?') => { self.guide(tx); return Some(true) }
             _ => {}
         }
         if !(self.accueil() || self.panneau == Some(Panneau::Reglages)) {
@@ -302,17 +308,18 @@ fn general(s: &Etat, t: &Theme) -> El {
         .child(case("deux-langues", t!("Also search in the other language"), p.deux_langues, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.regle_deux_langues(tx)))
         .child(aide(t!("“transition vitreuse” also finds “glass transition”, and the other way round. Only French and English, and only the terms Fouine knows."), t));
     c = c.child(trait_(t)).child(titre(t!("Fouine on this computer"), t))
-        .child(case("zone", t!("Keep Fouine in the system tray"), p.zone, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.zone ^= true, tx)))
+        .child(case("zone", if cfg!(target_os = "macos") { t!("Keep Fouine in the menu bar") } else { t!("Keep Fouine in the system tray") }, p.zone, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.zone ^= true, tx)))
         .child(aide(t!("The small icon lets you search your documents and open Fouine. It also shows what the index is doing. While it is there, closing the window no longer quits Fouine."), t))
         .child(match s.reg.a_la_connexion {
             Some(oui) => case("connexion", t!("Open Fouine at login"), oui, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_a_la_connexion(tx)),
             None => case("connexion", t!("Open Fouine at login"), false, false, t),
         })
-        .child(aide(t!("Fouine starts with your session and stays in the system tray, without opening a window."), t))
+        .child(aide(if cfg!(target_os = "macos") { t!("Fouine starts with your session and stays in the menu bar, without opening a window.") }
+            else { t!("Fouine starts with your session and stays in the system tray, without opening a window.") }, t))
         .child(case("lancement", t!("Update the index each time Fouine opens"), p.au_lancement, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.au_lancement ^= true, tx)))
         .child(aide(t!("Only while automatic index updates are off: otherwise the index is always up to date."), t))
         .child(trait_(t)).child(systeme::reglage_notifications(s, t))
-        .child(trait_(t)).child(systeme::reglage_raccourci(t));
+        .child(trait_(t)).child(systeme::reglage_raccourci(s, t));
     c
 }
 

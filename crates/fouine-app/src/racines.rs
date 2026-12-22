@@ -85,8 +85,20 @@ impl Etat {
         });
     }
     fn ajoute(&mut self, v: Vec<PathBuf>, tx: &mut Tx) {
+        // Sur un Mac, lire Documents, Bureau ou Téléchargements fait paraître la demande du système, et la lecture
+        // attend la réponse : pas dans le fil de la fenêtre.
+        if cfg!(target_os = "macos") && let Some(h) = self.fen.moi.clone() {
+            std::thread::spawn(move || {
+                let v: Vec<_> = v.iter().map(|p| dossiers::permis(p)).collect();
+                h.update(move |s, tx| s.ajoute_permis(v, tx));
+            });
+            return
+        }
+        self.ajoute_permis(v.iter().map(|p| dossiers::permis(p)).collect(), tx);
+    }
+    fn ajoute_permis(&mut self, v: Vec<Result<PathBuf, String>>, tx: &mut Tx) {
         let mut bons = vec![];
-        for p in v { match dossiers::permis(&p) { Ok(p) => bons.push(p), Err(e) => self.dire(e, tx) } }
+        for p in v { match p { Ok(p) => bons.push(p), Err(e) => self.dire(e, tx) } }
         if bons.is_empty() { return }
         if !self.accueil() { return self.ordonne(Ordre::Ajoute(bons)) }
         for p in bons {
@@ -131,10 +143,19 @@ impl Etat {
     }
 }
 
+/// Le Finder traduit le nom de ces dossiers-là, que le disque garde en anglais.
+fn nom_montre(n: &std::ffi::OsStr) -> String {
+    match n.to_str() {
+        Some("Desktop") if cfg!(target_os = "macos") => t!("Desktop").into(),
+        Some("Downloads") if cfg!(target_os = "macos") => t!("Downloads").into(),
+        _ => n.to_string_lossy().into_owned(),
+    }
+}
+
 pub fn accueil(s: &Etat, t: &Theme, l: f32) -> El {
     let home = fouine_core::paths::home();
     let choix = s.reg.proposes.iter().enumerate().map(|(i, (p, oui))| {
-        let nom = if *p == home { t!("Your whole home folder").into() } else { p.file_name().map_or_else(|| policy::display(p), |n| n.to_string_lossy().into_owned()) };
+        let nom = if *p == home { t!("Your whole home folder").into() } else { p.file_name().map_or_else(|| policy::display(p), nom_montre) };
         row().key(format!("propose-{i}")).role("checkbox").label(format!("{nom}, {}", policy::display(p))).checked(*oui).focusable(true).w_full().px(12.).py(9.).gap(12.).items_center().radius(7.).cursor(Cursor::Pointer)
             .hover(t.encre.alpha(0.05))
             .child(row().size(18., 18.).center().radius(4.).border(1.5, if *oui { t.encre } else { t.doux }).fill(if *oui { t.encre } else { t.papier })
@@ -190,6 +211,7 @@ fn souci(x: Souci) -> &'static str {
     match x {
         Souci::Debranche => t!("Its disk is not plugged in. What was read from it can still be searched."),
         Souci::Introuvable => t!("This folder is gone. What was read from it can still be searched."),
+        Souci::Illisible if cfg!(target_os = "macos") => t!("macOS does not let Fouine read this folder. Allow it in System Settings › Privacy & Security › Files and Folders › Fouine. What was read from it can still be searched."),
         Souci::Illisible => t!("This folder cannot be read. What was read from it can still be searched."),
     }
 }
@@ -227,10 +249,11 @@ fn dossier(s: &Etat, d: &Dossier, t: &Theme) -> El {
             .child(col().grow(1.).min_w(0.).child(nom).child(mot(d.chemin.clone(), theme::PETIT, t.doux).truncate_middle()))
             .child(if en_cours { lien(format!("garde-nom{id}"), t!("Cancel"), t).on_press(|s: &mut Etat| s.reg.renomme = None) }
                    else { lien(format!("renomme{id}"), t!("Rename"), t).on_press(move |s: &mut Etat| s.commence_renommer(id, &ancien)) })
-            .child(lien(format!("montre{id}"), t!("Show"), t).on_press(move |s: &mut Etat, tx: &mut Tx| { if rune::reveal_path(&reel).is_err() { s.dire(t!("The file manager does not open.").into(), tx); } }))
+            .child(lien(format!("montre{id}"), t!("Show"), t).on_press(move |s: &mut Etat, tx: &mut Tx| { if rune::reveal_path(&reel).is_err() { s.dire(if cfg!(target_os = "macos") { t!("The Finder does not open.") } else { t!("The file manager does not open.") }.into(), tx); } }))
             .child(lien(format!("retire{id}"), t!("Remove"), t).on_press(move |s: &mut Etat| s.reg.a_retirer = Some(id))))
         .child(mot(etat.join(", "), theme::PETIT, t.doux));
     if let Some(x) = d.souci { e = e.child(mot(souci(x), theme::PETIT_FORT, t.encre).wrap().w_full()); }
+    if cfg!(target_os = "macos") && d.souci == Some(Souci::Illisible) { e = e.child(row().child(crate::carte::autorise(&format!("autoriser{id}"), t))); }
     e = e.child(case(&format!("epingle{id}"), t!("Read its scanned pages first"), epingle, true, t).on_press(move |s: &mut Etat| s.epingle(id, !epingle)))
         .child(lien(format!("excl{id}"), exclusions, t).self_start().on_press(move |s: &mut Etat| { s.reg.deplie = if s.reg.deplie == Some(id) { None } else { Some(id) }; s.reg.regle.clear(); }));
     if s.reg.a_retirer == Some(id) {

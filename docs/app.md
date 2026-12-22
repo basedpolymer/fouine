@@ -27,7 +27,8 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `racines.rs` | l'accueil, les dossiers, le dépôt d'un dossier, ce qui est sauté |
 | `contenus.rs` | l'onglet Lecture : images, sons, langues, modèles, lecteurs à la fois |
 | `systeme.rs` | liens `fouine://`, une seule instance, zone de notification, recherche rapide, notifications |
-| `service.rs` | la mise à jour automatique : le service `fouined` de systemd |
+| `service.rs` | la mise à jour automatique : le service `fouined` de systemd ou de launchd ; où sont les programmes de Fouine |
+| `touches.rs`, `macos.rs` | les raccourcis écrits comme la machine les écrit ; ce qui n'existe que sur un Mac |
 | `apropos.rs` | l'assistant (MCP), À propos, `--self-test` |
 | `guide.rs` | le guide (`docs/guide.md`, `docs/fr/guide.md`) dans sa fenêtre : F1 |
 
@@ -146,6 +147,31 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   `fouine doctor` dit où il est), Raccourcis d'Apple (`fouine search --json` rend le même service).
 - **Noctalia** : la palette communautaire si c'est elle qui sert, sinon les couleurs que Noctalia
   écrit pour GTK 4, relues à l'ouverture des réglages.
+
+## Sur un Mac
+
+- **Clavier** : Rune envoie ⌘ là où Linux envoie Ctrl (`Key::Command`), le code des gestes ne change donc pas. Le code et
+  `fr.po` écrivent « Ctrl D », « Shift Ctrl F », « Return » ; `touches.rs` les récrit en ⌘D, ⇧⌘F, ↩ une fois, au
+  chargement du catalogue (et `touches::indice` pour `shortcut_hint`). L'aide est ⌘?, F1 réglant la luminosité. Dans un
+  champ, ⌥← va d'un mot à l'autre, comme partout ; ⌘[ et ⌘] reviennent et repartent de n'importe où.
+- **Menus** (`macos::menus`) : chaque ligne rejoue la touche qu'elle montre, `keys_first` laisse la fenêtre devant la
+  prendre d'abord. Édition, Fenêtre et le menu de l'application viennent de Rune, traduits par `set_labels`.
+- **Langue** : celle des Réglages Système (ou celle choisie pour Fouine seule), jamais `LANG` ; `LANGUAGE=fr` force. Les
+  séparateurs des nombres sont ceux que rend `NSLocale`, réglables à part de la langue.
+- **Barre des menus** : une image modèle par famille d'état (`icones/barre-*.png`, tirées par `Packaging/macos/icones.py`),
+  un clic déroule le menu. ⌥⌘F ouvre la recherche rapide de partout (`RegisterEventHotKey`, sans autorisation) ; une
+  case de Général l'éteint.
+- **Ouverture avec la session** : `SMAppService`, par un agent du paquet (`fouine.ouverture.plist`) qui lance
+  `open --args --background` ; l'élément d'ouverture ordinaire ne porte pas d'argument et montrerait la fenêtre.
+- **Dossiers protégés** (TCC) : Documents, Bureau, Téléchargements, disques externes font paraître la demande du système à
+  leur première lecture, donc jamais dans le fil de la fenêtre. Un refus (EPERM, pas EACCES) se dit avec le chemin des
+  Réglages Système et un bouton qui y mène.
+- **Écouter** : AVFoundation. Ce qu'il ne lit pas (ogg, opus, mkv, webm, avi…) s'ouvre dehors d'emblée.
+- **Guide** : `docs/guide-mac.md` et `docs/fr/guide-mac.md` remplacent les parties qui se disent autrement (`guide::mac`).
+- **Paquet** : `Packaging/macos/bundle.sh <programmes> <sortie.app>`. Les programmes de Fouine y sont dans
+  `Contents/Helpers`, jamais à côté de `Contents/MacOS/Fouine` : le disque ignore la casse. Un essai prend
+  `FOUINE_ID=io.github.basedpolymer.fouine.essai`, qui ne déclare pas `fouine://`.
+- Noctalia, les greffons de GStreamer et la commande à lier à une touche ne se montrent pas.
 
 ## Langues
 

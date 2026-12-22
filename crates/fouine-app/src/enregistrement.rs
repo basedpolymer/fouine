@@ -1,5 +1,5 @@
 //! L'enregistrement écouté dans Fouine : une barre au-dessus de la transcription, et l'image d'une vidéo.
-//! Rien ne se charge avant ▶ : GStreamer, que Rune ouvre à la première lecture, ne pèse ni sur le
+//! Rien ne se charge avant ▶ : GStreamer (AVFoundation sur un Mac), que Rune ouvre à la première lecture, ne pèse ni sur le
 //! lancement ni sur l'ouverture d'un document. Ce qu'il ne lit pas ici s'ouvre dehors, et on le dit.
 use crate::etat::Etat;
 use crate::moteur::{Contenu, Dehors, Doc};
@@ -36,12 +36,18 @@ impl Lecteur {
     fn va(&mut self, t: f64) { self.demande = t.max(0.) as u32; self.suit = true; self.player.seek(t.max(0.)); }
 }
 
+/// Ce que macOS ne lit pas : inutile d'attendre qu'il échoue.
+const SOURDS_MAC: [&str; 11] = ["ogg", "oga", "opus", "ogv", "mkv", "mka", "webm", "avi", "wma", "wmv", "flv"];
+
 /// Ce que la lecture ne sait pas faire ici : une erreur, ou un silence trop long.
 fn echoue(etat: &PlayerState, duree: Option<f64>, attente: f64) -> bool {
     matches!(etat, PlayerState::Failed(_)) || duree.is_none() && attente > DELAI
 }
 
 impl Etat {
+    /// Ce format s'écoute dehors : ce système ne le lit pas, ou il vient d'y échouer.
+    fn sourd(&self, ext: &str) -> bool { cfg!(target_os = "macos") && SOURDS_MAC.contains(&ext) || self.lect.sourds.contains(ext) }
+
     /// La seconde écoutée, si c'est ce document.
     pub fn temps_ecoute(&self, doc: i64) -> Option<f64> { self.lect.lecteur.as_ref().filter(|l| l.doc == doc).map(Lecteur::temps) }
 
@@ -49,7 +55,7 @@ impl Etat {
     pub fn ecoute(&mut self, secondes: u32, tx: &mut Tx) {
         let Some(d) = &self.lect.doc else { return };
         let ext = d.ext.to_lowercase();
-        let Some(c) = d.chemin.clone().filter(|_| !self.lect.sourds.contains(&ext)) else { return self.ecoute_dehors(secondes, tx) };
+        let Some(c) = d.chemin.clone().filter(|_| !self.sourd(&ext)) else { return self.ecoute_dehors(secondes, tx) };
         if self.lect.lecteur.as_ref().is_none_or(|l| l.doc != d.id) {
             // Une vidéo naît muette dans Rune.
             let player = if VIDEOS.contains(&ext.as_str()) { let p = Player::file(c); p.set_muted(false); p } else { Player::audio(c) };
@@ -143,10 +149,10 @@ pub fn barre(s: &Etat, d: &Doc, t: &Theme) -> Option<El> {
     } else { rond("jouer", t!("Listen"), mot("▶", theme::PETIT, t.encre), t) }.on_press(|s: &mut Etat, tx: &mut Tx| s.joue_ou_pause(tx));
     let Some(l) = s.lect.lecteur.as_ref().filter(|l| l.doc == d.id) else {
         let quand = moment(s.moment_lu()?);
-        let sourd = s.lect.sourds.contains(&d.ext.to_lowercase());
+        let sourd = s.sourd(&d.ext.to_lowercase());
         let dit = if sourd { t!("Listen from {time}, in its player", time = quand) } else { t!("Listen from {time}", time = quand) };
         return Some(tenue().child(jouer(false)).child(mot(dit, theme::CORPS, t.encre).shrink_by(0.))
-            .children(sourd.then(|| mot(t!("GStreamer does not read this format here: its “{plugins}” plugins may be missing.", plugins = greffons(&d.ext)), theme::PETIT, t.doux).truncate().min_w(0.))))
+            .children(sourd.then(|| mot(if cfg!(target_os = "macos") { t!("macOS does not play this format by itself.").into() } else { t!("GStreamer does not read this format here: its “{plugins}” plugins may be missing.", plugins = greffons(&d.ext)) }, theme::PETIT, t.doux).truncate().min_w(0.))))
     };
     let (temps, duree) = (l.temps(), l.vu.2.map(f64::from));
     let part = duree.map_or(0., |d| (temps / d.max(1.)).clamp(0., 1.)) as f32;

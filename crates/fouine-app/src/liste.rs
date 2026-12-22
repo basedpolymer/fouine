@@ -7,6 +7,7 @@ use crate::planche::Signe;
 use crate::recherche::{Champ, Colonne, DEPLIEES, Rang, Redaction, Sujet, cle_page};
 use crate::resultats::{DEPUIS, Genre, Groupe, Parcours, Portee, SCANS, Tri, VALEURS};
 use crate::theme::{self, Theme};
+use crate::touches;
 use crate::textes::{nombre, texte};
 use crate::surligne::serre;
 use crate::vue::{bouton, defilant, encres, entree, lien, message, mot};
@@ -38,7 +39,7 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
     let champ = row().key("champ").w_full().min_h(42.).pl(12.).pr(6.).py(5.).gap(8.).items_center().flex_wrap().radius(6.).fill(t.papier).border(1., t.encre)
         .child(s.signe().vue(theme::PETIT_CODE, t).key("signe"))
         .children(portee).children(puces)
-        .child(text_input(&r.saisie, theme::SAISIE).single_line().key("q").label(t!("Search")).shortcut_hint("Ctrl+F").grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
+        .child(text_input(&r.saisie, theme::SAISIE).single_line().key("q").label(t!("Search")).shortcut_hint(touches::indice("Ctrl+F")).grow(1.).min_w(120.).color(t.encre).caret(t.encre, t.surligneur.alpha(0.55))
             .placeholder(t!("A word, a phrase in quotes, a file name"), t.doux)
             .help(t!("Quotes for an exact phrase, an asterisk for the start of a word, a hyphen before a word to leave it out."))
             .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee()))
@@ -146,7 +147,7 @@ pub fn gauche(s: &Etat, t: &Theme, l: f32) -> El {
         else if matches!(s.rech.portee, Portee::Document(..)) { t!("Pages {count}", count = nombre(r.pages)) } else { t!("Results {count}", count = nombre(r.groupes.len() as i64)) };
     let corps = if s.rech.colonne == Colonne::Carnet { carnet(s, t) } else { resultats(s, t) };
     col().key("gauche").w(l).h_full().fill(t.panneau).border_sides([0., 1., 0., 0.], t.trait_)
-        .child(row().role("tablist").px(18.).pt(12.).gap(18.).child(onglet("o-res", nom, Colonne::Resultats)).child(onglet("o-car", t!("Notebook {count}", count = nombre(s.rech.passages.len() as i64)), Colonne::Carnet).shortcut_hint("Ctrl+B").help(t!("The passages you kept (Ctrl B)"))))
+        .child(row().role("tablist").px(18.).pt(12.).gap(18.).child(onglet("o-res", nom, Colonne::Resultats)).child(onglet("o-car", t!("Notebook {count}", count = nombre(s.rech.passages.len() as i64)), Colonne::Carnet).shortcut_hint(touches::indice("Ctrl+B")).help(t!("The passages you kept (Ctrl B)"))))
         .child(corps).children((s.rech.colonne == Colonne::Resultats).then(|| ailleurs(s, t)).flatten())
 }
 
@@ -404,7 +405,7 @@ fn suite(s: &Etat, t: &Theme) -> El {
         lien("toutes".into(), nom, t).on_press(move |s: &mut Etat| s.toutes_les_pages(tout))
     });
     row().w_full().pl(10. + marge_numero(s.rech.reponse.groupes.len())).pr(10.).pb(4.).gap(14.)
-        .children(toutes).child(lien("dedans".into(), t!("Search inside"), t).help(t!("Search in this document")).shortcut_hint("Ctrl+Shift+F").on_press(move |s: &mut Etat, tx: &mut Tx| s.dans_document(doc, titre.clone(), tx)))
+        .children(toutes).child(lien("dedans".into(), t!("Search inside"), t).help(t!("Search in this document")).shortcut_hint(touches::indice("Ctrl+Shift+F")).on_press(move |s: &mut Etat, tx: &mut Tx| s.dans_document(doc, titre.clone(), tx)))
 }
 
 impl Etat {
@@ -576,7 +577,7 @@ pub fn recherches(s: &Etat, t: &Theme, boite: El) -> El {
 /// Ce qu'on fait des résultats : exporter, copier les références, chercher dedans.
 pub fn actions(s: &Etat, t: &Theme, boite: El) -> El {
     boite.w(300.).gap(2.).anchored_fit("actions", Side::Bottom, Align::End, 6.).role("menu")
-        .child(entree("exporter", t!("Export…"), Some("Ctrl E"), t).shortcut_hint("Ctrl+E").help(t!("Saves the loaded results as CSV, JSON or Markdown (Ctrl E)"))
+        .child(entree("exporter", t!("Export…"), Some("Ctrl E"), t).shortcut_hint(touches::indice("Ctrl+E")).help(t!("Saves the loaded results as CSV, JSON or Markdown (Ctrl E)"))
             .on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; s.exporte(tx) }))
         .child(entree("references", t!("Copy the references"), None, t).help(t!("One reference and its link for each loaded page"))
             .on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; let r = s.references(); s.copie(r, t!("References copied."), tx); }))

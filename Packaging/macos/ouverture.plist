@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- L'ouverture avec la session (SMAppService). L'élément d'ouverture ordinaire de macOS ne porte pas d'argument :
+     Fouine montrerait sa fenêtre à chaque session, au lieu de rester dans la barre des menus. `open` et non le
+     programme lui-même : l'application est alors lancée comme par le Finder, avec sa tuile et ses droits. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>@ID@.ouverture</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/open</string>
+		<string>-g</string>
+		<string>-b</string>
+		<string>@ID@</string>
+		<string>--args</string>
+		<string>--background</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+</dict>
+</plist>

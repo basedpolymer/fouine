@@ -589,6 +589,10 @@ impl Etat {
             // Après un clic le focus reste sur la ligne : Entrée y avance dans la page, comme le dit la barre
             // du bas, au lieu de rouvrir le même document. Sans mots cherchés, il n'y a pas de passage.
             (Key::Enter, false, s) if !r.reponse.vide && ligne(tx.focused()).is_some_and(|d| l.doc.as_ref().is_some_and(|o| o.id == d)) => { self.saute(if s { -1 } else { 1 }, tx); self.suit_page(tx) }
+            (Key::Command('['), ..) => self.revient(false, tx),
+            (Key::Command(']'), ..) => self.revient(true, tx),
+            // Dans un champ, un Mac va d'un mot à l'autre avec ⌥← : ce qu'on écrit passe d'abord.
+            (Key::Left | Key::Right, ..) if e.mods.alt && cfg!(target_os = "macos") && tx.text_focused() && !(tx.focused() == Some("q") && r.saisie.text.is_empty()) => return false,
             (Key::Left | Key::Right, ..) if e.mods.alt => self.revient(e.key == Key::Right, tx),
             (Key::PageDown, false, _) => self.feuillette(1, tx),
             (Key::PageUp, false, _) => self.feuillette(-1, tx),

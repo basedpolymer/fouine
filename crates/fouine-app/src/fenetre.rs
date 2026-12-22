@@ -125,9 +125,9 @@ impl Etat {
             Key::Escape if self.panneau.take().is_some() => {}
             Key::Escape | Key::Command('w') => if let Some(h) = &self.fen.moi { h.close(); },
             Key::Command('q') => tx.quit(),
-            Key::Function(1) => if let Some((p, _)) = &self.fen.principale { p.update(|s, tx| s.guide(tx)); },
+            Key::Function(1) | Key::Command('?') => if let Some((p, _)) = &self.fen.principale { p.update(|s, tx| s.guide(tx)); },
             Key::Enter if !e.mods.cmd && tx.focused().is_none() => self.saute(if e.mods.shift { -1 } else { 1 }, tx),
-            Key::Command('d' | 'g' | 'G' | 'i' | 'o' | '=' | '+' | '-' | '0') | Key::PageDown | Key::PageUp => return self.touche_recherche(e, tx),
+            Key::Command('d' | 'g' | 'G' | 'i' | 'o' | '=' | '+' | '-' | '0' | '[' | ']') | Key::PageDown | Key::PageUp => return self.touche_recherche(e, tx),
             // Pas de liste à parcourir : les flèches et Espace font défiler.
             Key::Up | Key::Down => tx.scroll_to("defile", 0., (self.lect.haut + if e.key == Key::Up { -PAS } else { PAS }).max(0.)),
             Key::Text(x) if x == " " && tx.focused().is_none() => tx.scroll_page("defile", if e.mods.shift { -1 } else { 1 }),

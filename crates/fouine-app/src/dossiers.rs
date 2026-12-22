@@ -403,6 +403,10 @@ fn lien(s: &Store, url: &str, racines: &[PathBuf]) -> Action {
 
 /// Le chemin réel d'un dossier permis, ou la raison du refus.
 pub fn permis(p: &Path) -> std::result::Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    if crate::macos::refuse(p) {
+        return Err(t!("macOS does not let Fouine read {name}. Allow it in System Settings › Privacy & Security › Files and Folders › Fouine, then add it again.", name = policy::display(p)))
+    }
     policy::check(p).map_err(|_| {
         let nom = policy::display(p);
         if !p.is_dir() { t!("{name} cannot be found.", name = nom) }

@@ -39,7 +39,13 @@ impl Etat {
     }
 
     pub fn copie(&mut self, texte: String, dit: &str, tx: &mut Tx) { tx.copy(texte); self.emporter(dit.into(), tx); }
-    pub fn dire(&mut self, t: String, tx: &mut Tx) { self.dit = Some((t, tx.clock() + 2.5)); self.emporte = false; tx.wake_at(tx.clock() + 2.55); }
+    /// Une phrase longue reste le temps qu'on la lise.
+    pub fn dire(&mut self, t: String, tx: &mut Tx) {
+        let fin = tx.clock() + 2.5f64.max(t.chars().count() as f64 / 18.);
+        self.dit = Some((t, fin));
+        self.emporte = false;
+        tx.wake_at(fin + 0.05);
+    }
     /// Dit avec le signe de la page emportée.
     pub fn emporter(&mut self, t: String, tx: &mut Tx) { self.dire(t, tx); self.emporte = true; }
     /// Vrai si quelque chose a changé à l'écran.

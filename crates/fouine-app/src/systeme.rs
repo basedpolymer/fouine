@@ -10,6 +10,7 @@ use fouine_core::deeplink::{DeepLink, Target};
 use fouine_daemon::protocol::Status;
 use rune::{Cursor, Cx, El, LaunchArgs, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, col, row, text_input};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "macos"))]
 use std::process::Command;
 
 /// L'identifiant de l'application auprès du bureau, celui du paquet.
@@ -17,8 +18,13 @@ pub const ID: &str = "io.github.basedpolymer.fouine";
 
 // Une seule instance
 
-/// L'identifiant de l'instance : un essai, qui a son propre index, ne parle pas à la Fouine de tous les jours.
+/// Anki installé : son application.
+#[cfg(target_os = "macos")]
+pub fn anki() -> Option<PathBuf> {
+    [PathBuf::from("/Applications/Anki.app"), fouine_core::paths::home().join("Applications/Anki.app")].into_iter().find(|p| p.is_dir())
+}
 /// Anki installé : sa commande, ou celle de son paquet Flatpak.
+#[cfg(not(target_os = "macos"))]
 pub fn anki() -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let donnees = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map_or_else(|| fouine_core::paths::home().join(".local/share"), PathBuf::from);
@@ -39,6 +45,7 @@ pub fn ouvre_anki(chemin: &Path, copies: &Path, anki: impl FnOnce() -> Option<Pa
     anki()
 }
 
+/// L'identifiant de l'instance : un essai, qui a son propre index, ne parle pas à la Fouine de tous les jours.
 pub fn identifiant() -> String {
     match std::env::var_os("FOUINE_DB").filter(|v| !v.is_empty()) {
         None => "fouine".into(),
@@ -89,7 +96,15 @@ pub fn branche(app: rune::App<Etat>, d: &Demande, ecran: bool) -> rune::App<Etat
     // Lancé avec la session : rien à l'écran, l'icône suffit. La recherche rapide : sa petite fenêtre seule.
     if d.rapide || d.cachee && zone { app = app.windowless(); }
     let rapide = d.rapide;
-    if let Some(h) = crate::poignee() { h.update(move |s, tx| { s.zone_change(tx); if rapide { s.rapide(tx) } }); }
+    if let Some(h) = crate::poignee() { h.update(move |s, tx| {
+        s.zone_change(tx);
+        #[cfg(target_os = "macos")]
+        s.raccourci_change();
+        if rapide { s.rapide(tx) }
+    }); }
+    #[cfg(target_os = "macos")]
+    { crate::macos::menus(app) }
+    #[cfg(not(target_os = "macos"))]
     app
 }
 
@@ -136,7 +151,9 @@ fn ouvrable(p: &Path, racines: &[PathBuf]) -> bool {
     use std::os::unix::fs::PermissionsExt;
     let Ok(vrai) = p.canonicalize() else { return false };
     let Ok(m) = std::fs::metadata(&vrai) else { return false };
-    let lanceur = vrai.extension().is_some_and(|e| e.eq_ignore_ascii_case("desktop"));
+    // Sur un Mac, ceux qui se lancent d'un double clic sans être exécutables.
+    let lanceurs: &[&str] = if cfg!(target_os = "macos") { &["desktop", "webloc", "inetloc", "fileloc", "terminal", "workflow", "scpt", "scptd", "command", "tool", "pkg", "mpkg", "dmg", "mobileconfig", "shortcut"] } else { &["desktop"] };
+    let lanceur = vrai.extension().is_some_and(|e| lanceurs.iter().any(|l| e.eq_ignore_ascii_case(l)));
     m.is_file() && m.permissions().mode() & 0o111 == 0 && !lanceur
         && racines.iter().any(|r| vrai.starts_with(r.canonicalize().as_ref().unwrap_or(r)))
 }
@@ -176,12 +193,16 @@ impl Etat {
 // La zone de notification et la recherche rapide
 
 /// L'icône, par famille d'état : trois symboles, pas un de plus.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn icone(f: Famille) -> &'static str {
     match f { Famille::Calme => "system-search-symbolic", Famille::Travail => "view-refresh-symbolic", Famille::Attention => "dialog-warning-symbolic" }
 }
 
+#[cfg(target_os = "macos")]
+fn dessinee(f: Famille) -> TrayIcon { crate::macos::icone(f) }
 /// Une loupe dessinée, pour les barres qui ne connaissent pas les icônes du thème.
-fn loupe() -> TrayIcon {
+#[cfg(not(target_os = "macos"))]
+fn dessinee(_: Famille) -> TrayIcon {
     let n = 22u32;
     let mut px = vec![0u8; (n * n * 4) as usize];
     for y in 0..n {
@@ -214,7 +235,9 @@ impl Etat {
         if self.reg.zone.is_some() || !self.reg.bureau { return }
         let Some(h) = crate::poignee() else { return };
         let (_, _, statut) = self.statut();
-        let spec = TraySpec::new(identifiant(), "Fouine", loupe()).icon_name(icone(statut.famille())).tooltip(sante::titre(&statut)).menu(menu(&statut));
+        let spec = TraySpec::new(identifiant(), "Fouine", dessinee(statut.famille())).icon_name(icone(statut.famille())).tooltip(sante::titre(&statut)).menu(menu(&statut))
+            // Un clic dans la barre des menus d'un Mac déroule un menu.
+            .menu_on_primary_click(cfg!(target_os = "macos"));
         let r = Tray::new(spec, move |e| {
             let h = h.clone();
             match e {
@@ -233,6 +256,9 @@ impl Etat {
         let (_, _, statut) = self.statut();
         let vu = (statut.famille(), sante::titre(&statut));
         if vu == z.vu { return }
+        #[cfg(target_os = "macos")]
+        if vu.0 != z.vu.0 { let _ = z.tray.set_icon(dessinee(vu.0)); }
+        #[cfg(not(target_os = "macos"))]
         z.tray.set_icon_name(icone(vu.0));
         z.tray.set_tooltip(vu.1.clone());
         z.tray.set_menu(menu(&statut));
@@ -298,7 +324,12 @@ pub(crate) fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
 
 // L'ouverture avec la session
 
-fn connexion() -> rune::LoginItemOptions { rune::LoginItemOptions::new().app_id(ID).display_name("Fouine").arg("--background") }
+/// Sur un Mac, l'élément d'ouverture ordinaire ne porte pas d'argument : Fouine ouvrirait sa fenêtre à chaque
+/// session. Le paquet contient donc un petit agent qui l'ouvre avec `--background` (`Packaging/macos`).
+fn connexion() -> rune::LoginItemOptions {
+    let o = rune::LoginItemOptions::new().app_id(ID).display_name("Fouine").arg("--background");
+    if cfg!(target_os = "macos") { o.macos_agent_plist("fouine.ouverture.plist") } else { o }
+}
 /// `None` : le système ne sait pas le faire (sandbox, plateforme).
 pub fn a_la_connexion() -> Option<bool> {
     let s = rune::login_item::status_with(&connexion());
@@ -321,22 +352,45 @@ impl Etat {
 pub struct Notifications { pub serveur: Option<bool>, file_vue: Option<i64> }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Avis { Indisponible }
+pub enum Avis { Indisponible, /// macOS n'a pas encore dit oui, ou a dit non.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] Interdit }
 
 /// Comme `NotificationConsent` : la case suit ce que le bureau permet, pas le réglage seul.
 pub fn consentement(voulu: bool, serveur: Option<bool>) -> (bool, Option<Avis>) {
     match (voulu, serveur) {
         (false, _) => (false, None),
         (true, Some(true)) => (true, None),
+        #[cfg(target_os = "macos")]
+        (true, Some(false)) => (false, Some(Avis::Interdit)),
         (true, _) => (false, Some(Avis::Indisponible)),
     }
 }
 
+#[cfg(target_os = "macos")]
+impl Notifications {
+    pub fn relis(&mut self) {}
+    /// Hors d'un paquet, le système ne connaît pas l'application. Sinon : l'a-t-on autorisée ?
+    pub fn serveur() -> Option<bool> { Self::repond(rune_notify::permission) }
+    /// La demande paraît la première fois ; ensuite le système rend ce qu'on lui a répondu.
+    pub fn demande() -> Option<bool> { Self::repond(rune_notify::request_permission) }
+    fn repond(f: impl FnOnce(Box<dyn FnOnce(rune_notify::Permission) + Send>)) -> Option<bool> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        f(Box::new(move |p| { let _ = tx.send(p); }));
+        // La bannière peut rester sans réponse : au bout de deux minutes, c'est non.
+        match rx.recv_timeout(std::time::Duration::from_secs(120)) { Ok(rune_notify::Permission::Unavailable) => None, Ok(p) => Some(p.is_allowed()), Err(_) => Some(false) }
+    }
+}
+/// Une notification du système.
+#[cfg(target_os = "macos")]
+pub fn notifie(titre: String, corps: String) { rune_notify::post(&rune_notify::Notification::new("scans", titre).body(corps)); }
+
+#[cfg(not(target_os = "macos"))]
 fn gdbus(args: &[&str]) -> Option<String> {
     let o = Command::new("gdbus").args(["call", "--session"]).args(args).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Notifications {
     pub fn relis(&mut self) { self.serveur = Self::serveur(); }
     /// Un service de notifications répond-il ? `gdbus` met quelques dizaines de ms : hors du fil de la fenêtre.
@@ -347,6 +401,7 @@ impl Notifications {
 }
 
 /// Une notification du bureau, sans attendre sa réponse.
+#[cfg(not(target_os = "macos"))]
 pub fn notifie(titre: String, corps: String) {
     std::thread::spawn(move || gdbus(&["--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications",
         "--method", "org.freedesktop.Notifications.Notify", "Fouine", "0", "system-search", &titre, &corps, "[]", "{}", "-1"]));
@@ -369,14 +424,51 @@ pub fn reglage_notifications(s: &Etat, t: &Theme) -> El {
     let (coche, avis) = consentement(voulu, s.reg.notifications.serveur);
     let libre = !crate::reglages::impose(s, spec);
     let mut k = case("notifier", t!("Notify when every scanned page is read"), coche, libre, t);
-    if libre { k = k.on_press(move |s: &mut Etat| { s.reg.notifications.relis(); s.regle_base(spec, (!voulu).to_string()) }); }
+    if libre { k = k.on_press(move |s: &mut Etat| {
+        // La case montre ce qui marche : cochée sans autorisation, un clic la redemande au lieu de l'éteindre.
+        let voulu = if cfg!(target_os = "macos") { coche } else { voulu };
+        s.reg.notifications.relis();
+        s.regle_base(spec, (!voulu).to_string());
+        #[cfg(target_os = "macos")]
+        if !voulu && let Some(h) = crate::poignee() {
+            std::thread::spawn(move || { let r = Notifications::demande(); h.update(move |s: &mut Etat, _| s.reg.notifications.serveur = r); });
+        }
+    }); }
     col().w_full().gap(6.).child(titre(t!("Notifications"), t)).child(k)
-        .children(avis.map(|Avis::Indisponible| mot(t!("No notification service answers in this session."), theme::PETIT_FORT, t.encre).wrap().w_full()))
+        .children(avis.map(|a| mot(match a {
+            Avis::Interdit => t!("macOS does not allow Fouine’s notifications: allow them in System Settings › Notifications › Fouine."),
+            Avis::Indisponible if cfg!(target_os = "macos") => t!("Notifications need the Fouine application, opened from the Applications folder."),
+            Avis::Indisponible => t!("No notification service answers in this session."),
+        }, theme::PETIT_FORT, t.encre).wrap().w_full()))
         .child(aide(t!("The message comes from Fouine itself: if Fouine is closed when the last page is read, there is none."), t))
 }
 
+/// Le raccourci global du Swift : ⌥⌘F, que macOS accorde sans autorisation s'il est libre.
+#[cfg(target_os = "macos")]
+const RACCOURCI: &str = "alt+cmd+f";
+#[cfg(target_os = "macos")]
+impl Etat {
+    /// Pose ou rend le raccourci selon la préférence.
+    pub fn raccourci_change(&mut self) {
+        let Some(h) = crate::poignee().filter(|_| self.reg.bureau) else { return };
+        if let Some(Ok(id)) = self.reg.raccourci.take() { let _ = h.unregister_shortcut(id); }
+        if !self.reg.prefs.raccourci { return }
+        let r = RACCOURCI.parse().and_then(|k| h.register_shortcut(k, |s: &mut Etat, tx| s.rapide(tx)));
+        self.reg.raccourci = Some(r.map_err(|e| e.to_string()));
+    }
+}
+#[cfg(target_os = "macos")]
+pub fn reglage_raccourci(s: &Etat, t: &Theme) -> El {
+    let pris = matches!(s.reg.raccourci, Some(Err(_)));
+    col().w_full().gap(6.).child(titre(t!("Keyboard shortcut"), t))
+        .child(case("raccourci", t!("Search from anywhere with ⌥⌘F"), s.reg.prefs.raccourci, true, t).on_press(|s: &mut Etat, tx: &mut Tx| { s.change(|p| p.raccourci ^= true, tx); s.raccourci_change() }))
+        .children(pris.then(|| mot(t!("Another application already uses ⌥⌘F: quit it, then tick this box again."), theme::PETIT_FORT, t.encre).wrap().w_full()))
+        .child(aide(t!("It opens the small search window, whatever the application in front."), t))
+}
+
 /// Le raccourci global : le portail du bureau n'est pas sollicité d'office, il ouvre un dialogue.
-pub fn reglage_raccourci(t: &Theme) -> El {
+#[cfg(not(target_os = "macos"))]
+pub fn reglage_raccourci(_: &Etat, t: &Theme) -> El {
     col().w_full().gap(6.).child(titre(t!("Keyboard shortcut"), t))
         .child(aide(t!("To search from anywhere, bind a key of your desktop to this command:"), t))
         .child(row().px(9.).py(4.).radius(5.).fill(t.bureau).child(mot("fouine-app --quick", theme::PETIT_CODE, t.encre).selectable(true)))
@@ -503,7 +595,7 @@ mod tests {
         assert_eq!(consentement(false, Some(true)), (false, None));
         assert_eq!(consentement(true, Some(true)), (true, None));
         // Pas de serveur, ou on ne sait pas : la case revient, et on dit pourquoi.
-        assert_eq!(consentement(true, Some(false)), (false, Some(Avis::Indisponible)));
+        assert_eq!(consentement(true, Some(false)), (false, Some(if cfg!(target_os = "macos") { Avis::Interdit } else { Avis::Indisponible })));
         assert_eq!(consentement(true, None), (false, Some(Avis::Indisponible)));
     }
 }

@@ -1,0 +1,6 @@
+"NSDesktopFolderUsageDescription" = "Fouine reads the documents you choose on your Desktop, to index them.";
+"NSDocumentsFolderUsageDescription" = "Fouine reads the documents in your Documents folder to index them and make them searchable. It never writes there.";
+"NSDownloadsFolderUsageDescription" = "Fouine reads the documents in your Downloads folder to index them and make them searchable. It never writes there.";
+"NSHumanReadableCopyright" = "© 2026 basedpolymer — source-available";
+"NSNetworkVolumesUsageDescription" = "Fouine reads the documents on the network volume you choose, to index them. It never writes there.";
+"NSRemovableVolumesUsageDescription" = "Fouine reads the documents on the volume you choose, to index them. It never writes there.";

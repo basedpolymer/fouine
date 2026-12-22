@@ -53,7 +53,7 @@ pub fn vue(s: &Etat, t: &Theme, boite: El) -> El {
         .children(ici.then(|| entree("m-ouvrir", t!("Open in its application"), None, t).on_press(|s: &mut Etat, tx: &mut Tx| s.dehors(false, tx))))
         .children(liste.then(|| entree("m-fenetre", t!("Open in another window"), Some(t!("Ctrl Return")), t)
             .on_press(|s: &mut Etat, tx: &mut Tx| if let Some(c) = s.du_menu() { s.ouvre_fenetre(c.doc, c.page, tx) })))
-        .children(ici.then(|| entree("m-dossier", t!("Show in its folder"), None, t).on_press(|s: &mut Etat, tx: &mut Tx| s.dehors(true, tx))))
+        .children(ici.then(|| entree("m-dossier", if cfg!(target_os = "macos") { t!("Show in Finder") } else { t!("Show in its folder") }, None, t).on_press(|s: &mut Etat, tx: &mut Tx| s.dehors(true, tx))))
         .children(ici.then(trait_))
         .children(liste.then(|| entree("m-dedans", t!("Search in this document"), Some(t!("Shift Ctrl F")), t)
             .on_press(|s: &mut Etat, tx: &mut Tx| if let Some(c) = s.du_menu() { s.dans_document(c.doc, c.titre, tx) })))

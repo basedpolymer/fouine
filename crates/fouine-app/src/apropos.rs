@@ -7,7 +7,7 @@ use crate::theme::{self, Theme};
 use crate::vue::{bouton, mot};
 use fouine_core::{SearchQuery, Store, paths};
 use rune::{El, Span, Tx, col, rich, row};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const PAGE_MCP: &str = "https://basedpolymer.eu/fouine/mcp";
 pub const SOURCE: &str = "https://github.com/basedpolymer/fouine";
@@ -15,7 +15,7 @@ pub const SOURCE: &str = "https://github.com/basedpolymer/fouine";
 /// La commande `fouine` rangée à côté de ce programme : son nom seul si le `PATH` y mène (un paquet),
 /// son chemin sinon ; à défaut, celle du `PATH`.
 fn commande() -> String {
-    let Some(voisine) = std::env::current_exe().ok().map(|p| p.with_file_name("fouine")).filter(|p| p.is_file()) else { return "fouine".into() };
+    let Some(voisine) = crate::service::programme("fouine") else { return "fouine".into() };
     let dans_le_path = std::env::var_os("PATH").is_some_and(|v| std::env::split_paths(&v).any(|d| meme_fichier(&d.join("fouine"), &voisine)));
     if dans_le_path { "fouine".into() } else { cite(&voisine.to_string_lossy()) }
 }
@@ -85,12 +85,25 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
     c.child(trait_(t)).child(titre(t!("Third-party components"), t)).children(lignes)
         .child(aide(t!("The command “fouine licenses --full” prints every text."), t))
         .child(trait_(t)).child(titre(t!("Updates"), t))
-        .child(aide(t!("On Linux, Fouine is updated with the rest of your system, by the package that installed it. It never checks anything on the network by itself."), t))
+        .child(aide(if cfg!(target_os = "macos") { t!("A new version is installed by replacing the application. Fouine never checks anything on the network by itself.") } else { t!("On Linux, Fouine is updated with the rest of your system, by the package that installed it. It never checks anything on the network by itself.") }, t))
         .child(trait_(t)).child(titre(t!("Checking the installation"), t))
-        .child(aide(t!("“fouine-app --self-test” checks, from a terminal, that the index opens, that a search answers and that every program Fouine needs is in place."), t))
+        .child(aide(t!("“{command} --self-test” checks, from a terminal, that the index opens, that a search answers and that every program Fouine needs is in place.", command = moi()), t))
+}
+
+/// Ce programme, tel qu'on le tape : un Mac n'en met pas dans le `PATH`.
+fn moi() -> String {
+    if cfg!(target_os = "macos") { std::env::current_exe().map_or_else(|_| "Fouine".into(), |p| cite(&p.to_string_lossy())) } else { "fouine-app".into() }
 }
 
 // L'auto-diagnostic
+
+#[cfg(not(target_os = "macos"))]
+fn services_du_bureau() {
+    let gdbus = |nom: &str| std::process::Command::new("gdbus").args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+        "--method", "org.freedesktop.DBus.NameHasOwner", nom]).output().ok().is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("true"));
+    println!("note  — notification service: {}", if gdbus("org.freedesktop.Notifications") { "answers" } else { "absent" });
+    println!("note  — system tray host: {}", if gdbus("org.kde.StatusNotifierWatcher") { "answers" } else { "absent" });
+}
 
 /// `fouine-app --self-test [requête]` : sans fenêtre, en anglais, pour un rapport d'anomalie.
 /// Rend le nombre d'échecs.
@@ -100,21 +113,20 @@ pub fn diagnostic(requete: &str) -> usize {
         println!("{}  — {quoi}{}", if ok { "ok  " } else { "FAIL" }, if detail.is_empty() { String::new() } else { format!(" ({detail})") });
         if !ok { echecs += 1; }
     };
-    let ici = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
     let base = paths::database();
     println!("fouine-app {} — self-test · database: {}", env!("CARGO_PKG_VERSION"), base.display());
     for (nom, utile) in [("fouine", "the command"), ("fouined", "automatic index updates"), ("fouine-ocr", "reading scanned pages"), ("fouine-speech", "writing down speech")] {
-        let p = voisin(&ici, nom);
-        verifie(p.is_some(), &format!("{nom} next to fouine-app, for {utile}"), p.map(|p| p.display().to_string()).unwrap_or_default());
+        let p = crate::service::programme(nom);
+        verifie(p.is_some(), &format!("{nom}, for {utile}"), p.map(|p| p.display().to_string()).unwrap_or_default());
     }
     let pdfium = fouine_extract::pdfium();
     verifie(pdfium.is_ok(), "PDFium loads, to draw PDF pages", pdfium.err().map(|e| e.to_string()).unwrap_or_default());
     let dir = fouine_engine::models::dir();
     for m in fouine_engine::models::ALL { println!("note  — model {}: {}", m.name, if m.installed(&dir) { "installed" } else { "not installed" }); }
-    let gdbus = |nom: &str| std::process::Command::new("gdbus").args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
-        "--method", "org.freedesktop.DBus.NameHasOwner", nom]).output().ok().is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("true"));
-    println!("note  — notification service: {}", if gdbus("org.freedesktop.Notifications") { "answers" } else { "absent" });
-    println!("note  — system tray host: {}", if gdbus("org.kde.StatusNotifierWatcher") { "answers" } else { "absent" });
+    #[cfg(target_os = "macos")]
+    println!("note  — notifications: {}", if rune_notify::available() { "available" } else { "need the application bundle" });
+    #[cfg(not(target_os = "macos"))]
+    services_du_bureau();
     if !base.exists() { println!("FAIL  — no index at {}", base.display()); return echecs + 1 }
     let store = match Store::open(&base) {
         Ok(s) => s,
@@ -132,11 +144,6 @@ pub fn diagnostic(requete: &str) -> usize {
     }
     println!("{}", if echecs == 0 { "SELF-TEST: everything passes.".to_owned() } else { format!("SELF-TEST: {echecs} failure(s).") });
     echecs
-}
-
-/// Un programme de Fouine : à côté, ou dans `../lib/fouine`.
-fn voisin(ici: &Path, nom: &str) -> Option<PathBuf> {
-    [ici.join(nom), ici.join("../lib/fouine").join(nom)].into_iter().find(|p| p.is_file())
 }
 
 #[cfg(test)]

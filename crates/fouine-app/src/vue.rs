@@ -5,6 +5,7 @@ use crate::{liste, page, reglages};
 use crate::planche::Signe;
 use crate::surligne::Marque;
 use crate::theme::{self, Theme};
+use crate::touches;
 use rune::tok::TextStyle;
 use rune::{Color, PointerButton, Cursor, Cx, El, ScrollSpec, TextHighlight, Transition, Tx, col, el, row, text};
 use rune_kit_core::{ScrollBar, ScrollBarStyle};
@@ -28,7 +29,7 @@ pub fn lien(cle: String, nom: impl Into<String>, t: &Theme) -> El {
 /// Une ligne de menu, et sa touche.
 pub fn entree(cle: &str, nom: &str, touche: Option<&str>, t: &Theme) -> El {
     row().key(cle.to_owned()).role("menuitem").label(nom.to_owned()).focusable(true).press_on_return().w_full().px(8.).py(6.).gap(22.).justify_between().radius(5.).hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer)
-        .child(mot(nom, theme::CORPS, t.encre)).children(touche.map(|k| mot(k, theme::PETIT, t.doux)))
+        .child(mot(nom, theme::CORPS, t.encre)).children(touche.map(|k| mot(touches::touche(k), theme::PETIT, t.doux)))
 }
 pub fn barre(e: El, t: &Theme) -> El {
     let k = rune_kit_core::Kit::neutral(t.sombre);
@@ -94,7 +95,7 @@ pub fn message(t: &Theme, titre: &str, suite: &str, action: Option<El>) -> El {
 }
 
 fn bas(s: &Etat, t: &Theme, l: f32) -> El {
-    let touche = |k: &str, dit: &str| row().gap(6.).items_center().child(row().px(5.).radius(4.).border(1., t.trait_).child(mot(k, theme::PETIT, t.doux))).child(mot(dit, theme::PETIT, t.doux));
+    let touche = |k: &str, dit: &str| row().gap(6.).items_center().child(row().px(5.).radius(4.).border(1., t.trait_).child(mot(touches::touche(k), theme::PETIT, t.doux))).child(mot(dit, theme::PETIT, t.doux));
     let mut r = row().key("bas").w_full().px(16.).py(5.).gap(16.).items_center().fill(t.panneau).border_sides([1., 0., 0., 0.], t.trait_);
     let (index, parle) = crate::carte::ligne(s, t);
     r = r.child(index);
@@ -109,7 +110,7 @@ fn bas(s: &Etat, t: &Theme, l: f32) -> El {
     let compte = if s.rech.reponse.requete.is_some() { format!("{}{}, {:.0} ms", if s.rech.reponse.environ { "≈ " } else { "" }, tn!(s.rech.reponse.pages, "{n} page", "{n} pages"), s.rech.reponse.ms) }
                  else if s.rech.reponse.vide && s.rech.reponse.docs > 0 { tn!(s.rech.reponse.docs, "{n} document", "{n} documents") } else { String::new() };
     r.child(el().key("ressort").grow(1.))
-        .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), t!("Settings"), t).shortcut_hint("Ctrl+,").help(t!("Settings (Ctrl ,); the guide: F1")).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
+        .child(mot(compte, theme::PETIT, t.doux).key("compte")).child(lien("reglages".into(), t!("Settings"), t).shortcut_hint(touches::indice("Ctrl+,")).help(t!("Settings (Ctrl ,); the guide: F1")).on_press(|s: &mut Etat| s.bascule(Panneau::Reglages)))
 }
 
 // Ce qui s'ouvre par-dessus
