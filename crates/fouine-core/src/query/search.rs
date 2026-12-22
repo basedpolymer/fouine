@@ -365,6 +365,19 @@ impl Ranking {
         (out.get(offset..end.min(out.len())).unwrap_or_default().to_vec(), from_other)
     }
 
+    /// L'expression qui découpe l'extrait de chaque page. Il montre les mots des deux langues, mais
+    /// une page que l'autre n'a pas trouvée se passe d'en relire les listes : le quart du temps.
+    fn cuts(&self, rows: &[Row]) -> Vec<(Vec<Row>, String)> {
+        let Some(other) = self.other.as_ref().filter(|o| !o.rows.is_empty()) else { return vec![(rows.to_vec(), self.widest.clone())] };
+        let wanted: HashSet<i64> = rows.iter().map(Row::rowid).collect();
+        let among = |r: &Ranking| r.rows.iter().map(Row::rowid).filter(|id| wanted.contains(id)).collect::<HashSet<_>>();
+        let (typed, translated) = (among(self), among(other));
+        let pick = |a: bool, b: bool| rows.iter().filter(|r| (typed.contains(&r.rowid()), translated.contains(&r.rowid())) == (a, b)).copied().collect();
+        let both = format!("({}) OR ({})", self.widest, other.widest);
+        [(pick(true, false), self.widest.clone()), (pick(false, true), other.widest.clone()), (pick(true, true), both)]
+            .into_iter().filter(|(rows, _): &(Vec<Row>, _)| !rows.is_empty()).collect()
+    }
+
     /// Une tranche des seules lignes de ce classement ; ce qui vient après reste en vrac, pour la
     /// suivante.
     fn own(&mut self, offset: usize, limit: usize) -> Vec<Row> {
@@ -447,14 +460,14 @@ fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery,
     if q.fts.trim().is_empty() { return Ok(SearchResults::default()) }
     let mut ranking = match db.rankings.take(q, typed, resume) { Some(r) => r, None => rank_languages(db, c, q, typed)? };
     let (rows, translated) = ranking.slice(q.offset, q.limit);
-    let (totals, widest) = (ranking.totals, ranking.widest.clone());
+    let (totals, cuts) = (ranking.totals, ranking.cuts(&rows));
     db.rankings.keep(q, typed, resume, ranking);
 
     // Les sommaires se cherchent pendant que les extraits se découpent : mêmes pages, autre lecteur.
     let keys: Vec<(i64, u32)> = rows.iter().map(|r| (r.doc, r.page)).collect();
     let (tables, mut snippets, meta, paths) = std::thread::scope(|s| {
         let tables = s.spawn(|| db.read(|c| tables_of_contents(c, q, &rows)));
-        let rest = (snippets(db, c, q, &rows, &widest), page_meta(c, &keys), rel_paths(c, &keys));
+        let rest = (snippets(db, c, q, &cuts), page_meta(c, &keys), rel_paths(c, &keys));
         Ok::<_, crate::FouineError>((tables.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?, rest.0?, rest.1?, rest.2?))
     })?;
     let mut rows = rows;
@@ -488,8 +501,6 @@ fn rank_languages(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQue
         all.sort_unstable_by_key(Row::rowid);
         all.dedup_by_key(|r| r.rowid());
         ours.totals = Totals::of(&all, q.approximate_threshold);
-        // Un extrait montre les mots des deux langues, d'où que vienne la page.
-        ours.widest = format!("({}) OR ({})", ours.widest, theirs.widest);
     }
     ours.other = Some(Box::new(theirs));
     Ok(ours)
@@ -587,20 +598,40 @@ fn count(c: &Connection, fts: &str, f: &Filter, at: i64) -> Result<Totals> {
 
 /// Un extrait coûte un tiers de milliseconde (la page est relue et découpée en mots) : au-delà
 /// de quelques pages, des lecteurs en parallèle se les partagent.
-fn snippets(db: &Store, c: &Connection, q: &SearchQuery, rows: &[Row], fts: &str) -> Result<HashMap<i64, String>> {
-    let share = rows.len().div_ceil(SNIPPETS_PER_READER).min(SNIPPET_READERS);
-    if share <= 1 { return snippets_of(c, q, rows, fts) }
+fn snippets(db: &Store, c: &Connection, q: &SearchQuery, cuts: &[(Vec<Row>, String)]) -> Result<HashMap<i64, String>> {
+    let count: usize = cuts.iter().map(|(rows, _)| rows.len()).sum();
+    let share = count.div_ceil(SNIPPETS_PER_READER).min(SNIPPET_READERS);
+    if share <= 1 { return cut(c, q, cuts.iter().map(|(rows, fts)| (&rows[..], &fts[..]))) }
     // Par rowid : un préfixe rejoue son expression sur une plage, chaque lecteur a la sienne.
-    let mut sorted = rows.to_vec();
-    sorted.sort_unstable_by_key(Row::rowid);
-    let mut parts = sorted.chunks(sorted.len().div_ceil(share));
-    let first = parts.next().unwrap_or_default();
+    let sorted: Vec<(Vec<Row>, &str)> = cuts.iter().map(|(rows, fts)| {
+        let mut rows = rows.clone();
+        rows.sort_unstable_by_key(Row::rowid);
+        (rows, &fts[..])
+    }).collect();
+    // Chacun sa part de pages, à cheval sur deux expressions s'il le faut.
+    let (size, mut parts, mut room) = (count.div_ceil(share), vec![vec![]], count.div_ceil(share));
+    for (rows, fts) in &sorted {
+        let mut rest = &rows[..];
+        while !rest.is_empty() {
+            if room == 0 { parts.push(vec![]); room = size; }
+            let (now, later) = rest.split_at(rest.len().min(room));
+            parts.last_mut().unwrap().push((now, *fts));
+            (room, rest) = (room - now.len(), later);
+        }
+    }
+    let first = parts.swap_remove(0);
     std::thread::scope(|s| {
-        let others: Vec<_> = parts.map(|part| s.spawn(move || db.read(|c| snippets_of(c, q, part, fts)))).collect();
-        let mut out = snippets_of(c, q, first, fts)?;
+        let others: Vec<_> = parts.into_iter().map(|part| s.spawn(move || db.read(|c| cut(c, q, part.iter().copied())))).collect();
+        let mut out = cut(c, q, first.into_iter())?;
         for h in others { out.extend(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?); }
         Ok(out)
     })
+}
+
+fn cut<'a>(c: &Connection, q: &SearchQuery, parts: impl Iterator<Item = (&'a [Row], &'a str)>) -> Result<HashMap<i64, String>> {
+    let mut out = HashMap::new();
+    for (rows, fts) in parts { out.extend(snippets_of(c, q, rows, fts)?); }
+    Ok(out)
 }
 
 /// Par rowid, FTS5 rejoue l'expression pour chaque page : ruineux pour un préfixe (800 ms

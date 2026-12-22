@@ -114,11 +114,13 @@ so `masse molaire` is never cut into "masse" and "molaire". The first results al
 between the two languages, starting with the one you typed; totals, filters and facets
 count both.
 
-- The terms come from a list of 54,000 French-English pairs built from Wikidata and
+- The terms come from a list of 42,000 French-English pairs built from Wikidata and
   shipped inside Fouine. Nothing is sent anywhere.
 - A word with no known translation is still required, in both languages. A common word,
   or one with several meanings (`four`, `plomb`, `rate`, `solution`), is not translated:
   a gap is better than a wrong answer.
+- A word typed with an accent is French: `adhésion` is not taken for the English
+  "adhesion".
 - Quotes, a `prefix*` and `near:` turn it off for the whole query: they ask for the
   words as typed. An exclusion and a filter apply to both languages, but `-word` is not
   translated.

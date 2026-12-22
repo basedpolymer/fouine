@@ -5,6 +5,7 @@
 //! Des guillemets, un préfixe ou `pres:` disent « ces lettres-là » : la requête ne se traduit pas.
 use super::parser::{self, quote};
 use super::{SearchQuery, Translation, morphology, stem};
+use crate::text;
 use std::borrow::Cow;
 
 const LEXICON: &str = include_str!("../../lexique/fr-en.tsv");
@@ -81,12 +82,23 @@ impl SearchQuery {
     pub(crate) fn typed_half(&self) -> Self { Self { also: None, bilingual: false, ..self.clone() } }
 }
 
-/// Un mot de la requête, et le terme tapé dont il vient (« sous-titre » en donne deux).
-struct Token { word: String, term: usize }
+/// Un mot de la requête, et le terme tapé dont il vient (« sous-titre » en donne deux). `accented` :
+/// comme il est tapé, s'il porte un accent.
+struct Token { word: String, term: usize, accented: Option<String> }
+
+fn tokens_of(term: usize, typed: &str) -> impl Iterator<Item = Token> {
+    let (lower, folded) = (typed.to_lowercase(), stem::words(typed));
+    let raw: Vec<String> = text::words(&lower).map(str::to_owned).collect();
+    let aligned = raw.len() == folded.len();
+    folded.into_iter().enumerate().map(move |(i, word)| {
+        let accented = raw.get(i).filter(|r| aligned && **r != word).cloned();
+        Token { word, term, accented }
+    })
+}
 
 /// Ce qui est tapé, dans l'autre langue ; `None` si le lexique n'en connaît rien.
 pub fn translate(terms: &[String], morphology: bool) -> Option<OtherLanguage> {
-    let tokens: Vec<Token> = terms.iter().enumerate().flat_map(|(term, t)| stem::words(t).into_iter().map(move |word| Token { word, term })).collect();
+    let tokens: Vec<Token> = terms.iter().enumerate().flat_map(|(term, t)| tokens_of(term, t)).collect();
     // Une requête est dans une langue : celle où le lexique reconnaît le plus de mots, puis les
     // termes les plus longs ; à égalité, le français.
     let (from_french, from_english) = (matches(&tokens, false), matches(&tokens, true));
@@ -133,7 +145,7 @@ fn matches(tokens: &[Token], english: bool) -> Vec<Match> {
             .filter(|&to| !stem::is_article(&tokens[to - 1].word) || (to - i > 1 && tokens[to - 1].word.len() == 1))
             .find_map(|to| {
                 let words: Vec<String> = tokens[i..to].iter().map(|t| t.word.clone()).collect();
-                let mut also = lookup(&stem::key_of(&words, english), english);
+                let mut also = lookup(&stem::key_of(&words, english), english, &tokens[i..to]);
                 // « hydrogel » se dit pareil, et « electrolysis » n'est pas du français mal écrit.
                 let typed = words.join(" ");
                 also.retain(|a| { let a = stem::words(a).join(" "); a != typed && !morphology::variants(&a).contains(&typed) });
@@ -145,7 +157,9 @@ fn matches(tokens: &[Token], english: bool) -> Vec<Match> {
     out
 }
 
-fn lookup(key: &str, english: bool) -> Vec<&'static str> {
+/// Un accent tapé est du français, sauf s'il est aussi dans l'anglais : « adhésion » n'est pas
+/// « adhesion », « Poincaré conjecture » se lit.
+fn lookup(key: &str, english: bool, typed: &[Token]) -> Vec<&'static str> {
     let index = if english { BY_ENGLISH } else { BY_FRENCH }.as_chunks::<8>().0;
     let half = |e: &[u8; 8], at: usize| u32::from_le_bytes([e[at], e[at + 1], e[at + 2], e[at + 3]]);
     let wanted = stem::hash(key);
@@ -153,7 +167,8 @@ fn lookup(key: &str, english: bool) -> Vec<&'static str> {
     for e in index[index.partition_point(|e| half(e, 0) < wanted)..].iter().take_while(|e| half(e, 0) == wanted) {
         let Some((fr, en)) = LEXICON[half(e, 4) as usize..].lines().next().and_then(|l| { let mut f = l.split('\t'); Some((f.next()?, f.next()?)) }) else { continue };
         let (from, to) = if english { (en, fr) } else { (fr, en) };
-        if stem::key(from, english) == key && !out.contains(&to) { out.push(to); }
+        let foreign = || english && typed.iter().filter_map(|t| t.accented.as_deref()).any(|a| !text::words(&from.to_lowercase()).any(|w| w == a));
+        if stem::key(from, english) == key && !foreign() && !out.contains(&to) { out.push(to); }
         if out.len() == SYNONYMS { break }
     }
     out

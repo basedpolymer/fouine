@@ -62,10 +62,23 @@ def ajouts():
     for l in (ICI / "ajouts.txt").read_text().splitlines():
         l = l.split("#")[0].strip()
         if l:
-            sens = "f" if " > " in l else ""
-            fr, en = re.split(" [=>] ", l)
+            fr, signe, en = re.split(" ([=><]) ", l)
+            sens = {"=": "", ">": "f", "<": "e"}[signe]
             for e in en.split(" / "):
                 yield fr.strip(), e.strip(), sens
+
+
+def tete(s, anglais):
+    """Le nom que le reste précise : le dernier mot avant « of » en anglais, le premier en français."""
+    m = [m for m in mots(re.split(r" (?:of|in|for) ", s)[0] if anglais else s) if m not in ARTICLES]
+    return m[-1 if anglais else 0] if m else ""
+
+
+def meme_chose(autre, nom, anglais):
+    """« leg muscle » n'est pas « human leg », ni « étant donné » une quantification : un autre nom ne vaut que si
+    sa tête est dans le nom principal. De vrais synonymes tombent avec (les plus courants sont dans `ajouts.txt`)."""
+    t = tete(autre, anglais)
+    return any(t[:5] == m[:5] if len(t) > 4 else t == m for m in mots(nom)) or any(parente(t, m) >= 0.72 for m in mots(nom))
 
 
 def candidates(n):
@@ -74,6 +87,9 @@ def candidates(n):
     # « The left » : la moisson l'écrit avec son article.
     if re.match(r"(the|la|le|les) ", f"{fr} ".lower()) or re.match(r"the ", (en or "").lower()):
         return
+    # « technicien ou technicienne ».
+    if " ou " in fr:
+        return
     if not (valable(fr) and valable(en)) or (fr[0].isupper() and en[0].isupper()) or (en[0].isupper() and " " not in en):
         return
     yield fr, en, ""
@@ -81,9 +97,11 @@ def candidates(n):
         return
     autres = lambda v, nom: [a for a in v if valable(a) and " " in cle(a) and len(mots(a)) <= 4 and not a[0].isupper() and cle(a) != cle(nom)]
     for a in autres(n["aen"], en)[:3]:
-        yield fr, a, "e"
+        if meme_chose(a, en, True):
+            yield fr, a, "e"
     for a in autres(n["afr"], fr)[:4]:
-        yield a, en, "f"
+        if meme_chose(a, fr, False):
+            yield a, en, "f"
 
 
 def parente(fr, en):

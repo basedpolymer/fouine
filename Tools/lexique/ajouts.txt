@@ -1,6 +1,6 @@
 # Ajouts à la main, « français = anglais » : ce que Wikidata n'a pas sous ces noms, ou nomme autrement
 # que les livres. Prioritaires sur la moisson. Plusieurs traductions : séparées par « / ».
-# « > » au lieu de « = » : du français vers l'anglais seulement (« pain » se mange).
+# « > » au lieu de « = » : du français vers l'anglais seulement (« pain » se mange) ; « < » : l'inverse (« strain » est aussi une souche).
 
 # Sigles
 ADN = DNA
@@ -364,3 +364,389 @@ polyélectrolyte = polyelectrolyte
 verre = glass
 lunettes > glasses
 verre optique = optical glass
+
+# polymères : synthèse et structure
+masse molaire en nombre = number-average molar mass / number average molecular weight
+masse molaire en masse = weight-average molar mass / weight average molecular weight
+masse molaire viscosimétrique = viscosity-average molar mass / viscosity average molecular weight
+masse molaire critique = critical molecular weight
+masse entre enchevêtrements = entanglement molecular weight
+indice de polydispersité = polydispersity index / dispersity
+polymolécularité = polydispersity / dispersity
+polymérisation par ouverture de cycle = ring-opening polymerization
+polymérisation cationique = cationic polymerization
+polymérisation vivante = living polymerization
+polymérisation en masse = bulk polymerization
+polymérisation en solution = solution polymerization
+polymérisation en suspension = suspension polymerization
+polymérisation en miniémulsion = miniemulsion polymerization
+polymérisation interfaciale = interfacial polymerization
+polymérisation par coordination = coordination polymerization
+polymérisation à l'état solide = solid-state polymerization
+polymérisation par transfert d'atome = atom transfer radical polymerization
+unité de répétition = repeat unit / repeating unit
+unité monomère = monomer unit
+motif de répétition = repeat unit / repeating unit
+groupement terminal = end group
+bout de chaîne = chain end
+transfert de chaîne = chain transfer
+agent de transfert de chaîne = chain transfer agent
+rapport de réactivité = reactivity ratio
+longueur cinétique de chaîne = kinetic chain length
+rupture de chaîne = chain scission / chain cleavage
+coupure de chaîne = chain scission / chain cleavage
+copolymère greffé = graft copolymer
+copolymère alterné = alternating copolymer
+copolymère dibloc = diblock copolymer
+copolymère tribloc = triblock copolymer
+polymère ramifié = branched polymer
+polymère hyperramifié = hyperbranched polymer
+polymère en étoile = star polymer
+polymère biosourcé = bio-based polymer / biobased polymer
+polymère biodégradable = biodegradable polymer
+polymère conducteur = conductive polymer / conducting polymer
+polymère fondu = polymer melt
+brosse de polymères = polymer brush
+chaîne latérale = side chain
+chaîne principale = main chain
+squelette carboné = carbon backbone
+pelote statistique = random coil
+chaîne gaussienne = Gaussian chain
+longueur de Kuhn = Kuhn length
+rayon hydrodynamique = hydrodynamic radius
+bon solvant = good solvent
+mauvais solvant = poor solvent / bad solvent
+température thêta = theta temperature
+paramètre d'interaction = interaction parameter
+point de gel = gel point
+taux de gonflement = swelling ratio
+taux de réticulation = degree of crosslinking
+agent réticulant = crosslinking agent / crosslinker
+réseau interpénétré = interpenetrating network
+mélange miscible = miscible blend
+température critique inférieure de solubilité = lower critical solution temperature
+température critique supérieure de solubilité = upper critical solution temperature
+
+# polymères : cristallinité
+cristallite = crystallite
+croissance des sphérolites = spherulite growth
+épaisseur des lamelles = lamellar thickness
+germination homogène = homogeneous nucleation
+germination hétérogène = heterogeneous nucleation
+agent nucléant = nucleating agent
+cristallisation isotherme = isothermal crystallization
+cristallisation induite sous contrainte = stress-induced crystallization / strain-induced crystallization
+cristallisation froide = cold crystallization
+température de cristallisation = crystallization temperature
+phase amorphe = amorphous phase
+polymère amorphe = amorphous polymer
+polymère semi-cristallin = semicrystalline polymer / semi-crystalline polymer
+volume libre = free volume
+
+# mécanique et rhéologie
+module élastique = elastic modulus
+module de flexion = flexural modulus
+module de relaxation = relaxation modulus
+module complexe = complex modulus
+module en traction = tensile modulus
+module de compressibilité = bulk modulus
+coefficient de Poisson = Poisson's ratio
+déformation = deformation
+déformation < strain
+déformation plastique = plastic deformation
+déformation élastique = elastic deformation
+déformation à la rupture = strain at break / elongation at break
+déformation rémanente = permanent set
+courbe contrainte-déformation = stress-strain curve
+contrainte au seuil = yield stress
+contrainte résiduelle = residual stress
+rupture fragile = brittle fracture / brittle failure
+rupture ductile = ductile fracture / ductile failure
+transition ductile-fragile = ductile-brittle transition / brittle-ductile transition
+propagation de fissure = crack propagation / crack growth
+fissuration sous contrainte = stress cracking
+striction = necking
+fatigue mécanique = mechanical fatigue
+essai de fatigue = fatigue test
+essai de flexion = flexural test / bending test
+essai de compression = compression test
+essai de choc = impact test
+essai de dureté = hardness test
+résistance à la compression = compressive strength
+résistance à la flexion = flexural strength
+résistance à la déchirure = tear strength
+résistance à la fatigue = fatigue strength
+propriétés mécaniques = mechanical properties
+renforcement au choc = impact modification / rubber toughening
+facteur de perte = loss factor / loss tangent
+angle de perte = loss angle
+viscosité à cisaillement nul = zero-shear viscosity
+viscosité élongationnelle = extensional viscosity / elongational viscosity
+viscosité complexe = complex viscosity
+viscosité dynamique = dynamic viscosity
+viscosité cinématique = kinematic viscosity
+viscosité relative = relative viscosity
+viscosité spécifique = specific viscosity
+rhéofluidifiant = shear thinning
+rhéoépaississant = shear thickening
+fluide à seuil = yield stress fluid
+fluide newtonien = Newtonian fluid
+fluide non newtonien = non-Newtonian fluid
+gonflement en sortie de filière = die swell
+temps de relaxation = relaxation time
+équivalence temps-température = time-temperature superposition
+plateau caoutchoutique = rubbery plateau
+état vitreux = glassy state
+état caoutchoutique = rubbery state
+élasticité caoutchoutique = rubber elasticity
+
+# mise en forme, mélanges, vieillissement, recyclage
+extrusion bivis = twin-screw extrusion
+extrudeuse bivis = twin-screw extruder
+extrudeuse monovis = single-screw extruder
+extrusion réactive = reactive extrusion
+thermoformage = thermoforming
+rotomoulage = rotational molding / rotomolding
+film étiré = stretched film
+filage en voie fondue = melt spinning
+électrofilage = electrospinning
+indice de fluidité = melt flow index / melt flow rate
+température de moulage = mold temperature
+cycle de cuisson = curing cycle / cure cycle
+agent de démoulage = release agent
+compatibilisant = compatibilizer
+nanocomposite = nanocomposite
+fibre courte = short fiber
+fibre longue = long fiber
+taux de fibres = fiber content
+interface fibre-matrice = fiber-matrix interface
+matrice polymère = polymer matrix
+vieillissement thermique = thermal ageing / thermal aging
+vieillissement accéléré = accelerated ageing / accelerated aging
+vieillissement hydrolytique = hydrolytic ageing / hydrolytic degradation
+dégradation hydrolytique = hydrolytic degradation
+dégradation enzymatique = enzymatic degradation
+thermo-oxydation = thermal oxidation / thermo-oxidation
+photo-oxydation = photooxidation / photo-oxidation
+stabilisant thermique = heat stabilizer / thermal stabilizer
+stabilité thermique = thermal stability
+absorbeur UV = UV absorber
+absorption d'eau = water absorption / water uptake
+recyclage chimique = chemical recycling
+recyclage mécanique = mechanical recycling
+recyclage enzymatique = enzymatic recycling
+déchets plastiques = plastic waste
+tri des déchets = waste sorting
+fin de vie = end of life
+analyse du cycle de vie = life cycle assessment / life cycle analysis
+économie circulaire = circular economy
+dépolymérisation = depolymerization
+glycolyse du PET = PET glycolysis
+
+# caractérisation
+analyse enthalpique différentielle = differential scanning calorimetry
+analyse mécanique dynamique en température = dynamic mechanical thermal analysis
+chromatographie par perméation de gel = gel permeation chromatography
+diffusion statique de la lumière = static light scattering
+diffusion dynamique de la lumière = dynamic light scattering
+diffusion multi-angle de la lumière = multi-angle light scattering
+diffusion des rayons X aux petits angles = small-angle X-ray scattering
+diffusion des rayons X aux grands angles = wide-angle X-ray scattering
+diffusion des neutrons aux petits angles = small-angle neutron scattering
+facteur de structure = structure factor
+facteur de forme = form factor
+second coefficient du viriel = second virial coefficient
+incrément d'indice de réfraction = refractive index increment
+indice de rétention = retention index
+temps de rétention = retention time
+volume d'élution = elution volume
+volume de rétention = retention volume
+étalonnage universel = universal calibration
+courbe d'étalonnage = calibration curve
+ligne de base = baseline
+déplacement chimique = chemical shift
+constante de couplage = coupling constant
+RMN du proton = proton NMR
+RMN du carbone 13 = carbon-13 NMR
+RMN du solide = solid-state NMR
+réflexion totale atténuée = attenuated total reflectance / attenuated total reflection
+bande d'absorption = absorption band
+nombre d'onde = wavenumber
+spectroscopie Raman = Raman spectroscopy
+spectroscopie UV-visible = UV-visible spectroscopy / UV-Vis spectroscopy
+spectroscopie de photoélectrons X = X-ray photoelectron spectroscopy
+microscopie optique = optical microscopy
+microscopie électronique = electron microscopy
+microscopie à lumière polarisée = polarized light microscopy
+perte de masse = mass loss / weight loss
+température de dégradation = degradation temperature / decomposition temperature
+
+# matériaux et métallurgie
+recuit = annealing
+trempe = quenching
+température de recuit = annealing temperature
+vitesse de trempe = quench rate
+traitement thermique = heat treatment
+traitement de surface = surface treatment
+taille de grain = grain size
+joint de grains = grain boundary
+durcissement structural = precipitation hardening / age hardening
+écrouissage = work hardening / strain hardening
+laminage à froid = cold rolling
+laminage à chaud = hot rolling
+corrosion sous contrainte = stress corrosion cracking
+corrosion par piqûres = pitting corrosion
+alliage d'aluminium = aluminum alloy / aluminium alloy
+alliage à mémoire de forme = shape memory alloy
+diagramme fer-carbone = iron-carbon diagram
+structure cristalline = crystal structure
+maille cristalline = unit cell
+cubique à faces centrées = face-centered cubic
+cubique centré = body-centered cubic
+plan de glissement = slip plane
+frittage = sintering
+conductivité thermique = thermal conductivity
+conductivité électrique = electrical conductivity
+diffusivité thermique = thermal diffusivity
+dilatation thermique = thermal expansion
+coefficient de dilatation thermique = coefficient of thermal expansion / thermal expansion coefficient
+
+# colloïdes et interfaces
+concentration micellaire critique = critical micelle concentration
+double couche électrique = electric double layer / electrical double layer
+potentiel zêta = zeta potential
+longueur de Debye = Debye length
+répulsion stérique = steric repulsion
+stabilisation stérique = steric stabilization
+taille de particule = particle size
+distribution de taille des particules = particle size distribution
+isotherme d'adsorption = adsorption isotherm
+surface spécifique = specific surface area
+énergie d'adhésion = adhesion energy / work of adhesion
+travail d'adhésion = work of adhesion
+mûrissement d'Ostwald = Ostwald ripening
+huile dans eau = oil-in-water
+eau dans huile = water-in-oil
+goutte pendante = pendant drop
+
+# génie des procédés
+coefficient de transfert de chaleur = heat transfer coefficient
+coefficient de transfert de matière = mass transfer coefficient
+échangeur de chaleur = heat exchanger
+réacteur parfaitement agité = continuous stirred-tank reactor / stirred tank reactor
+réacteur agité continu = continuous stirred-tank reactor
+réacteur piston = plug flow reactor
+réacteur fermé = batch reactor
+réacteur à lit fixe = fixed-bed reactor / packed bed reactor
+lit fluidisé = fluidized bed
+taux de conversion = conversion rate
+perte de charge = pressure drop / head loss
+couche limite = boundary layer
+colonne à distiller = distillation column
+plateau théorique = theoretical plate
+extraction liquide-liquide = liquid-liquid extraction
+équilibre liquide-vapeur = vapor-liquid equilibrium
+mélangeur statique = static mixer
+changement d'échelle = scale-up
+bilan thermique = heat balance / thermal balance
+bilan énergétique = energy balance
+pression de vapeur saturante = saturated vapor pressure / saturation vapor pressure
+plan d'expériences = design of experiments / experimental design
+
+# chimie organique et analytique
+équilibre acide-base = acid-base equilibrium
+réaction acide-base = acid-base reaction
+constante d'acidité = acid dissociation constant / acidity constant
+solution tampon = buffer solution
+dosage acide-base = acid-base titration
+point d'équivalence = equivalence point
+addition nucléophile = nucleophilic addition
+substitution électrophile aromatique = electrophilic aromatic substitution
+réaction d'élimination = elimination reaction
+état de transition = transition state
+groupe protecteur = protecting group
+encombrement stérique = steric hindrance
+double liaison = double bond
+triple liaison = triple bond
+liaison simple = single bond
+liaison ester = ester bond / ester linkage
+chaleur de réaction = heat of reaction
+étape cinétiquement déterminante = rate-determining step
+réactif limitant = limiting reagent / limiting reactant
+chromatographie sur couche mince = thin-layer chromatography
+phase stationnaire = stationary phase
+phase mobile = mobile phase
+limite de détection = limit of detection / detection limit
+limite de quantification = limit of quantification / quantification limit
+étalon interne = internal standard
+
+# nutrition et musculation
+prise de muscle = muscle gain
+prise de masse musculaire = muscle gain / muscle mass gain
+hypertrophie musculaire = muscle hypertrophy
+synthèse protéique = protein synthesis
+synthèse des protéines musculaires = muscle protein synthesis
+surcharge progressive = progressive overload
+volume d'entraînement = training volume
+fréquence d'entraînement = training frequency
+déficit calorique = calorie deficit / caloric deficit
+dépense énergétique = energy expenditure
+métabolisme de base = basal metabolic rate
+composition corporelle = body composition
+charge glycémique = glycemic load
+sensibilité à l'insuline = insulin sensitivity
+résistance à l'insuline = insulin resistance
+acide aminé essentiel = essential amino acid
+complément alimentaire = dietary supplement
+protéine de lactosérum = whey protein
+graisses saturées = saturated fat
+oméga-3 = omega-3
+équilibre acido-basique = acid-base balance
+
+# autres
+loyer = rent
+
+# Des synonymes vrais que la règle de la tête (`construit.py`) écarte
+tremblement de terre = earthquake
+crise cardiaque = heart attack / myocardial infarction
+hypertension artérielle = high blood pressure / hypertension
+insuffisance rénale = kidney failure / renal failure
+gaz carbonique = carbon dioxide
+gaz hilarant = laughing gas / nitrous oxide
+mal de tête = headache
+énergie nucléaire = nuclear energy / nuclear power
+tableau périodique des éléments = periodic table
+acide acétylsalicylique = acetylsalicylic acid / aspirin
+grippe aviaire = avian influenza / bird flu
+relativité générale = general relativity
+petit-déjeuner = breakfast
+ordinateur portable = laptop
+réseaux sociaux = social media / social network
+disque dur = hard drive / hard disk
+nombre de protons = atomic number
+maladie mentale = mental illness / mental disorder
+voiture électrique = electric car / electric vehicle
+séisme = earthquake
+céphalée = headache
+liaison double > double bond
+liaison triple > triple bond
+échangeur thermique > heat exchanger
+nombre atomique = atomic number
+tableau périodique = periodic table
+nombre de Poisson > Poisson's ratio
+pelote aléatoire > random coil
+constante de dissociation acide > acid dissociation constant
+traitement thermique < heat treating
+étape cinétiquement déterminante < rate-limiting step
+nombre d'onde < wave number
+raie d'absorption = absorption line
+hypertension artérielle < arterial hypertension
+insuffisance rénale < renal insufficiency
+énergie nucléaire < atomic energy
+conductivité électrique < electric conductivity
+métabolisme de base < basal metabolism
+médias sociaux > social media
+maille élémentaire = unit cell
+mélange tampon > buffer solution
+influenza aviaire > avian influenza
+énergie d'activation = activation energy

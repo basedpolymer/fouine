@@ -103,6 +103,26 @@ fn le_pourquoi_dit_la_traduction() {
                r#"{"kind":"translated","typed":"transition vitreuse","found":"glass transition","terms_missing":["polyester"]}"#);
 }
 
+#[test]
+fn un_accent_tape_est_du_francais() {
+    assert!(also("adhésion").is_empty(), "{:?}", also("adhésion"));
+    assert_eq!(also("adhesion"), [pair("adhesion", "adhérence")]);
+    assert_eq!(also("Poincaré conjecture"), [pair("Poincaré conjecture", "conjecture de Poincaré")]);
+    assert_eq!(also("adhésion des polymères"), [pair("polymères", "polymer")]);
+}
+
+#[test]
+fn le_vocabulaire_des_polymeres_et_des_materiaux() {
+    for (typed, wanted) in [("module élastique", "elastic modulus"), ("module de perte", "loss modulus"), ("recuit", "annealing"), ("trempe", "quenching"),
+                            ("indice de polydispersité", "polydispersity index"), ("strain", "déformation"), ("rupture fragile", "brittle fracture"), ("loyer", "rent"),
+                            ("prise de muscle", "muscle gain"), ("équilibre acide-base", "acid-base equilibrium"), ("masse molaire en nombre", "number-average molar mass")] {
+        let got = also(typed);
+        assert!(got.len() == 1 && got[0].1.split(" / ").any(|x| x == wanted), "{typed} {got:?}");
+    }
+    // Une « strain » de bactérie n'est pas une déformation : le français ne la cherche pas.
+    assert!(also("déformation").is_empty(), "{:?}", also("déformation"));
+}
+
 /// Soixante termes et ce qu'ils doivent chercher dans l'autre langue.
 const PAIRS: &str = "transition vitreuse=glass transition;azote=nitrogen;polymère=polymer;cristallisation=crystallization;\
 enthalpie de fusion=enthalpy of fusion;masse molaire=molar mass;poids moléculaire=molecular weight;module de Young=Young's modulus;\
