@@ -568,8 +568,9 @@ fn les_notes_d_autres_applications() {
     let mac = cfg!(target_os = "macos");
     assert_eq!((&list["sources"][0]["available"], &list["sources"][2]["present"]), (&mac.into(), &false.into()));
     assert_eq!(b.ok(&["sources"]).contains("not available on this system"), !mac);
-    let notes = if mac { "Apple Notes: not installed on this computer" } else { "Apple Notes: not available on this system" };
-    for (name, says) in [("anki", "Anki: not installed on this computer"), ("notes", notes)] {
+    let (anki, notes) = if mac { ("Anki: not installed on this Mac", "Apple Notes: not installed on this Mac") }
+        else { ("Anki: not installed on this computer", "Apple Notes: not available on this system") };
+    for (name, says) in [("anki", anki), ("notes", notes)] {
         let (code, why) = b.refused(&["sources", "enable", name]);
         assert!(code == 1 && why.contains(says) && why.contains("Setting left unchanged."), "{name}: {code} {why}");
     }
