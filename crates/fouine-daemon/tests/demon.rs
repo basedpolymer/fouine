@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 struct Bench { dir: tempfile::TempDir, child: Child }
 
+/// Tout est sous `/tmp`, ici et dans les essais voisins : le dossier temporaire du Mac est trop long pour une prise.
 /// `XDG_RUNTIME_DIR` et `HOME` valent pour tout le processus : un seul banc, donc un seul essai.
 fn start(dir: &tempfile::TempDir) -> Child {
     let root = dir.path().canonicalize().unwrap();
@@ -19,7 +20,7 @@ fn start(dir: &tempfile::TempDir) -> Child {
 
 impl Bench {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         for d in ["home/Cours", "home/Vrac", "run"] { fs::create_dir_all(dir.path().join(d)).unwrap(); }
         // SAFETY: avant tout fil.
         unsafe { std::env::set_var("XDG_RUNTIME_DIR", dir.path().canonicalize().unwrap().join("run")); }
@@ -48,6 +49,25 @@ impl Bench {
         }
     }
     /// Centièmes de seconde de processeur pris par un fil.
+    #[cfg(target_os = "macos")]
+    fn ticks(&self, thread: &str) -> u64 {
+        const LIST_THREADS: libc::c_int = 6;
+        let (pid, mut ids) = (self.child.id() as libc::c_int, [0u64; 256]);
+        // SAFETY: un tampon à remplir, de la taille annoncée.
+        let ask = |kind, which, out: *mut libc::c_void, size| unsafe { libc::proc_pidinfo(pid, kind, which, out, size as libc::c_int) };
+        let filled = ask(LIST_THREADS, 0, ids.as_mut_ptr().cast(), size_of_val(&ids)) as usize / size_of::<u64>();
+        assert!(filled > 0, "aucun fil lisible");
+        ids[..filled].iter().filter_map(|id| {
+            // SAFETY: que des nombres et des caractères.
+            let mut info: libc::proc_threadinfo = unsafe { std::mem::zeroed() };
+            let size = size_of_val(&info);
+            if ask(libc::PROC_PIDTHREADINFO, *id, (&raw mut info).cast(), size) as usize != size { return None }
+            let name: Vec<u8> = info.pth_name.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+            (name == thread.as_bytes()).then_some((info.pth_user_time + info.pth_system_time) / 10_000_000)
+        }).sum()
+    }
+    /// Centièmes de seconde de processeur pris par un fil.
+    #[cfg(target_os = "linux")]
     fn ticks(&self, thread: &str) -> u64 {
         fs::read_dir(format!("/proc/{}/task", self.child.id())).unwrap().flatten().filter_map(|t| {
             let stat = fs::read_to_string(t.path().join("stat")).ok()?;
@@ -105,6 +125,7 @@ fn de_la_racine_ajoutee_a_l_arret() {
     std::thread::sleep(Duration::from_millis(500));
     let before = b.ticks("passe");
     std::thread::sleep(Duration::from_secs(1));
+    assert!(before > 0, "le fil des passes a travaillé");
     assert!(b.ticks("passe") - before <= 1);
 
     // Deux demandes pareilles n'en font qu'une ; l'arrêt leur donne un bilan.

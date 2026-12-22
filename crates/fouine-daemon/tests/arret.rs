@@ -32,7 +32,7 @@ fn states(db: &Path) -> (usize, usize) {
 
 #[test]
 fn sigterm_en_pleine_passe_puis_reprise() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path().canonicalize().unwrap();
     for d in ["home/Gros", "run"] { fs::create_dir_all(root.join(d)).unwrap(); }
     // SAFETY: avant tout fil.

@@ -6,11 +6,12 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+/// Sous `/tmp`, ici et dans les essais voisins : le dossier temporaire du Mac est trop long pour une prise.
 struct Bench { dir: tempfile::TempDir }
 
 impl Bench {
     fn new() -> Self {
-        let b = Self { dir: tempfile::tempdir().unwrap() };
+        let b = Self { dir: tempfile::tempdir_in("/tmp").unwrap() };
         fs::create_dir(b.home()).unwrap();
         b
     }
@@ -316,7 +317,7 @@ fn fouined() -> PathBuf {
     let built = Command::new(env!("CARGO")).args(["build", "-q", "-p", "fouine-daemon"]).current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
     assert!(built.success());
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/fouined");
+    let p = Path::new(env!("CARGO_BIN_EXE_fouine")).with_file_name("fouined");
     assert!(p.is_file(), "{p:?}");
     p.canonicalize().unwrap()
 }
@@ -361,6 +362,54 @@ fn le_demon_fait_le_travail_des_commandes() {
     assert!(took < std::time::Duration::from_secs(6), "{took:?}");
 }
 
+/// Un faux launchctl, qui note et se souvient de ce qui est chargé : le vrai garderait un agent d'essai.
+#[cfg(target_os = "macos")]
+#[test]
+fn l_agent_s_installe_et_s_enleve() {
+    let b = Bench::new();
+    let bin = b.dir.path().canonicalize().unwrap().join("outils & co");
+    fs::create_dir(&bin).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_fouine"), bin.join("fouine")).unwrap();
+    fs::copy(fouined(), bin.join("fouined")).unwrap();
+    fs::write(bin.join("launchctl"), "#!/bin/sh\necho \"$@\" >> \"$0.log\"\ncase $1 in\n\
+        print) [ -f \"$0.loaded\" ];;\n bootstrap) [ -f \"$0.enabled\" ] || exit 5; touch \"$0.loaded\";;\n\
+        enable) touch \"$0.enabled\";;\n bootout) rm \"$0.loaded\";;\nesac\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(bin.join("launchctl"), fs::Permissions::from_mode(0o755)).unwrap();
+    let ask = |args: &[&str]| {
+        let like = b.command(args);
+        Command::new(bin.join("fouine")).args(args).envs(like.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display())).output().unwrap()
+    };
+    let run = |args: &[&str]| { let o = ask(args); assert!(o.status.success(), "{o:?}"); String::from_utf8(o.stdout).unwrap() };
+    let took = || { let l = fs::read_to_string(bin.join("launchctl.log")).unwrap_or_default(); let _ = fs::remove_file(bin.join("launchctl.log")); l };
+    let agent = b.home().join("Library/LaunchAgents/io.github.basedpolymer.fouined.plist");
+    assert!(run(&["daemon", "install", "--print"]).starts_with("<?xml") && !agent.exists() && took().is_empty());
+    assert_eq!(ask(&["daemon", "uninstall"]).status.code(), Some(64));
+
+    // Désactivé un jour à la main : launchd refuse, on le réactive.
+    run(&["daemon", "install"]);
+    let read = |key: &str| {
+        let o = Command::new("/usr/bin/plutil").args(["-extract", key, "raw", "-o", "-"]).arg(&agent).output().unwrap();
+        assert!(o.status.success(), "{key}: {o:?}");
+        String::from_utf8(o.stdout).unwrap().trim_end().to_owned()
+    };
+    assert_eq!(read("ProgramArguments.0"), bin.join("fouined").to_str().unwrap(), "le voisin de fouine, esperluette comprise");
+    assert_eq!(read("EnvironmentVariables.FOUINE_DB"), b.db().to_str().unwrap());
+    assert_eq!((read("RunAtLoad"), read("KeepAlive.SuccessfulExit"), read("ThrottleInterval")), ("true".into(), "false".into(), "60".into()));
+    assert_eq!(read("AssociatedBundleIdentifiers.0"), "io.github.basedpolymer.fouine");
+    let words = |log: String| log.lines().map(|l| l.split(' ').next().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(words(took()), ["print", "bootstrap", "enable", "bootstrap"]);
+    assert!(run(&["daemon", "status"]).contains("launchctl kickstart gui/"));
+    // Une mise à jour : l'ancien part avant que le nouveau vienne.
+    run(&["daemon", "install"]);
+    assert_eq!(words(took()), ["print", "bootout", "print", "bootstrap"]);
+    run(&["daemon", "uninstall"]);
+    assert_eq!(words(took()), ["print", "bootout", "print"]);
+    assert!(!agent.exists());
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn l_unite_s_installe_et_s_enleve() {
     let b = Bench::new();
@@ -413,6 +462,7 @@ fn l_unite_s_installe_et_s_enleve() {
 /// Un programme qu'on vient d'écrire se lance une fois qu'aucun processus ne le tient plus ouvert en
 /// écriture : un essai voisin qui lance un enfant à ce moment lui prête le descripteur jusqu'à son
 /// exec (« Text file busy », vu sous charge). Lancé sans argument, chacun ici ne fait rien de mal.
+#[cfg(target_os = "linux")]
 fn pret(programme: &Path) {
     for _ in 0..200 {
         match Command::new(programme).stdout(Stdio::null()).stderr(Stdio::null()).status() {
@@ -423,6 +473,29 @@ fn pret(programme: &Path) {
     panic!("{} reste occupé", programme.display());
 }
 
+/// Sur le Mac, `open` choisit l'application ; aucune ne reçoit la page.
+#[cfg(target_os = "macos")]
+#[test]
+fn ouvrir_dans_son_application() {
+    let b = Bench::new();
+    b.put("Cours/a b.pdf", "x");
+    let open = |args: &[&str]| b.ok(&[&["open"], args, &["--print"]].concat()).lines().map(str::to_owned).collect::<Vec<_>>();
+    let path = b.home().join("Cours/a b.pdf").to_str().unwrap().to_owned();
+    let p = path.as_str();
+    assert_eq!(open(&[p]), ["open", p]);
+    assert_eq!(open(&[p, "--folder"]), ["open", "-R", p]);
+    assert_eq!(open(&[&format!("fouine://open?path={}&page=4", p.replace(' ', "%20"))]).last().unwrap(), p);
+    assert_eq!(b.refused(&["open", "/nulle/part"]).0, 64);
+    assert_eq!(b.refused(&["open", "https://exemple.org"]).0, 64);
+    // Une recherche va au paquet qui contient la commande.
+    let bundle = b.dir.path().canonicalize().unwrap().join("Essai.app");
+    fs::create_dir_all(bundle.join("Contents/Helpers")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_fouine"), bundle.join("Contents/Helpers/fouine")).unwrap();
+    let o = Command::new(bundle.join("Contents/Helpers/fouine")).args(["open", "fouine://search?q=azote", "--print"]).output().unwrap();
+    assert_eq!(String::from_utf8(o.stdout).unwrap(), format!("open\n-a\n{}\nfouine://search?q=azote\n", bundle.display()));
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn ouvrir_a_la_bonne_page() {
     let b = Bench::new();
@@ -492,9 +565,12 @@ fn les_notes_d_autres_applications() {
     let list = b.json(&["sources", "list", "--json"]);
     let ids: Vec<_> = list["sources"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["notes", "bear", "anki"]);
-    assert_eq!((&list["sources"][0]["available"], &list["sources"][2]["present"]), (&false.into(), &false.into()));
-    assert!(b.ok(&["sources"]).contains("not available on this system"));
-    for (name, says) in [("anki", "Anki: not installed on this computer"), ("notes", "Apple Notes: not available on this system")] {
+    let mac = cfg!(target_os = "macos");
+    assert_eq!((&list["sources"][0]["available"], &list["sources"][2]["present"]), (&mac.into(), &false.into()));
+    assert_eq!(b.ok(&["sources"]).contains("not available on this system"), !mac);
+    let (anki, notes) = if mac { ("Anki: not installed on this Mac", "Apple Notes: not installed on this Mac") }
+        else { ("Anki: not installed on this computer", "Apple Notes: not available on this system") };
+    for (name, says) in [("anki", anki), ("notes", notes)] {
         let (code, why) = b.refused(&["sources", "enable", name]);
         assert!(code == 1 && why.contains(says) && why.contains("Setting left unchanged."), "{name}: {code} {why}");
     }

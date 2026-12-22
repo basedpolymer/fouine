@@ -1,7 +1,7 @@
 //! `fouine mcp` : le serveur d'un assistant, et la configuration de ses clients. Contrat :
 //! docs/mcp.md. Cette commande n'ouvre pas l'index comme les autres : jamais en écriture,
 //! jamais créé, et c'est `fouine-mcp` qui l'ouvre, tard.
-use crate::{expand, out, say, usage};
+use crate::{expand, out, say, service, usage};
 use clap::{Args, Subcommand, ValueEnum};
 use fouine_core::{Result, paths};
 use fouine_mcp::clients::{self, Client, Outcome, Places};
@@ -56,6 +56,14 @@ enum McpCommand {
              #[arg(long)] json: bool },
 }
 
+#[cfg(target_os = "macos")]
+const INSTALL_ABOUT: &str = "\
+Configures the local MCP clients to use Fouine: Claude Desktop (~/Library/Application Support/Claude/claude_desktop_config.json), \
+Claude Code (claude mcp add), Cursor (~/.cursor/mcp.json), Codex ($CODEX_HOME/config.toml, ~/.codex by default) and Antigravity \
+(~/.gemini/config/mcp_config.json). A client that is not installed is skipped; other servers and settings are kept. The `fouine` \
+found on your PATH is registered when it is this program, so the configuration survives updates. Quit and reopen Claude Desktop \
+afterwards.";
+#[cfg(not(target_os = "macos"))]
 const INSTALL_ABOUT: &str = "\
 Configures the local MCP clients to use Fouine: Claude Code (claude mcp add), Cursor (~/.cursor/mcp.json), Codex \
 ($CODEX_HOME/config.toml, ~/.codex by default), Antigravity (~/.gemini/config/mcp_config.json) and Claude Desktop \
@@ -95,12 +103,6 @@ pub fn mcp(a: McpArgs) -> Result<()> {
     }
 }
 
-/// Le service systemd de `fouined`, là où `fouine daemon install` l'écrit.
-fn service_unit() -> Option<std::path::PathBuf> {
-    let config = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map_or_else(|| paths::home().join(".config"), Into::into);
-    config.is_absolute().then(|| config.join("systemd/user/fouined.service"))
-}
-
 fn serve(a: McpArgs) -> Result<()> {
     // Exigé alors qu'il n'y a pas d'autre transport : en ajouter un ne changera le sens d'aucune
     // invocation existante.
@@ -111,7 +113,7 @@ fn serve(a: McpArgs) -> Result<()> {
     // serveur ne servirait rien. Index illisible : chaque outil dira la phrase, plus tard.
     if let Some(refusal) = fouine_mcp::scope_refusal(&database, &folders) { return usage(refusal) }
     let opts = Options { log: wire::Level::from_env(), folders, links: a.links, page_images: a.page_images.then(fouine_core::paths::this_program),
-                         service_unit: service_unit(), ..Options::new(database) };
+                         service_unit: service::file(), ..Options::new(database) };
     fouine_mcp::run(opts).map_err(|e| fouine_core::FouineError::Database(format!("the assistant server stopped: {e}")))
 }
 

@@ -85,13 +85,17 @@ pub struct Status {
     pub names: Option<NamesState>,
     /// Pages qui attendent une reconnaissance.
     pub ocr_queue: i64,
+    /// Les racines montées que le démon n'a pas le droit de lire, par étiquette : sur le Mac, ses
+    /// autorisations ne sont pas celles du terminal.
+    #[serde(default)]
+    pub unreadable: Vec<String>,
     /// On a demandé de les lire maintenant ([`Request::ReadScans`]).
     #[serde(default)]
     pub reading_now: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Watch { pub folders: usize, /// Faux : le noyau refuse d'en surveiller plus, des passes régulières compensent.
+pub struct Watch { pub folders: usize, /// Faux : le système refuse d'en surveiller plus, des passes régulières compensent.
     pub complete: bool }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -136,6 +140,9 @@ impl Documents {
     }
 }
 
+/// `sun_path`, zéro final compris.
+const LONGEST_SOCKET: usize = if cfg!(target_os = "macos") { 104 } else { 108 };
+
 /// La prise, réservée à l'utilisateur. Chaque base a la sienne : une copie ouverte par `FOUINE_DB`
 /// ne parle jamais au démon de l'index réel.
 pub fn socket_path(database: &Path) -> Result<PathBuf> {
@@ -143,7 +150,12 @@ pub fn socket_path(database: &Path) -> Result<PathBuf> {
         .ok_or_else(|| FouineError::Usage("XDG_RUNTIME_DIR is not set: there is no private place for the socket of fouined".into()))?;
     let usual = paths::data_dir().join("fouine.db");
     let name = if database == usual { "fouined.sock".into() } else { format!("fouined-{:016x}.sock", fnv(database)) };
-    Ok(dir.join(name))
+    let path = dir.join(name);
+    if path.as_os_str().len() >= LONGEST_SOCKET {
+        return Err(FouineError::Usage(format!("the socket of fouined would be {}: the system refuses a path of {LONGEST_SOCKET} bytes or more; \
+                                               set XDG_RUNTIME_DIR to a shorter private folder", path.display())))
+    }
+    Ok(path)
 }
 
 /// Le même nombre dans tous les programmes, quelle que soit leur version (FNV-1a).

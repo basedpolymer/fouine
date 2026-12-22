@@ -6,7 +6,7 @@ use fouine_core::{FouineError, Result};
 use fouine_names::{Names, Report, path_for};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,7 +38,7 @@ pub fn walk_main(file: &Path) -> ! {
 /// fois écrit en entier.
 fn walk_apart(d: &Daemon, file: &Path) -> Result<(Names, Report)> {
     let fail = |m: String| FouineError::Database(format!("names walk: {m}"));
-    let mut child = Command::new(&d.program).arg(WALK_ARG).arg(file).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+    let mut child = fouine_extract::process::command(&d.program).arg(WALK_ARG).arg(file).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|e| fail(e.to_string()))?;
     let status = loop {
         if d.is_quitting() {
@@ -68,7 +68,12 @@ const TICK: Duration = Duration::from_secs(60);
 
 /// Leurs dates changent quand un logiciel s'installe ou s'en va : quatre `stat` par minute au lieu
 /// de 85 000 dossiers du système surveillés.
+#[cfg(not(target_os = "macos"))]
 const SYSTEM: [&str; 4] = ["/usr/bin", "/usr/lib", "/usr/share", "/opt"];
+/// Une application posée dans son dossier, une formule d'Homebrew (Intel, puis puce Apple). Le système
+/// lui-même est scellé.
+#[cfg(target_os = "macos")]
+const SYSTEM: [&str; 4] = ["/Applications", "/usr/local/bin", "/usr/local/Cellar", "/opt/homebrew/Cellar"];
 fn system() -> [i64; 4] { SYSTEM.map(|p| std::fs::metadata(p).map_or(0, |m| m.mtime())) }
 
 pub(crate) fn run(d: &Arc<Daemon>) {
