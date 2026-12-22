@@ -17,11 +17,11 @@ const FIELD_SEPARATOR: char = '\u{1F}';
 /// Le dossier `Anki2` : `ANKI_BASE` s'il est posé, sinon celui d'Anki installé normalement ou
 /// par Flatpak. S'il y en a plusieurs, celui dont une collection a bougé le plus récemment.
 pub fn default_store(home: &Path) -> Option<PathBuf> {
-    let candidates: Vec<PathBuf> = if cfg!(target_os = "macos") { vec![home.join("Library/Application Support/Anki2")] } else {
+    let usual = if cfg!(target_os = "macos") { vec![home.join("Library/Application Support/Anki2")] } else {
         let data = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map_or_else(|| home.join(".local/share"), PathBuf::from);
-        std::env::var_os("ANKI_BASE").filter(|v| !v.is_empty()).map(PathBuf::from).into_iter()
-            .chain([data.join("Anki2"), home.join(".var/app/net.ankiweb.Anki/data/Anki2")]).collect()
+        vec![data.join("Anki2"), home.join(".var/app/net.ankiweb.Anki/data/Anki2")]
     };
+    let candidates: Vec<PathBuf> = std::env::var_os("ANKI_BASE").filter(|v| !v.is_empty()).map(PathBuf::from).into_iter().chain(usual).collect();
     let newest = |store: &PathBuf| profiles(store).iter().filter_map(|(_, c)| c.metadata().and_then(|m| m.modified()).ok()).max();
     candidates.iter().filter_map(|c| Some((newest(c)?, c))).max_by_key(|(t, _)| *t).map(|(_, c)| c.clone())
         .or_else(|| candidates.into_iter().next())

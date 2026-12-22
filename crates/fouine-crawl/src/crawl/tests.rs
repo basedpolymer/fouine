@@ -236,8 +236,8 @@ fn un_nom_decompose_devient_nfc() {
 
 #[test]
 fn illisible_n_est_pas_disparu() {
-    if rustix_is_root() { return }
     let b = Bench::new();
+    if b.dir.path().metadata().unwrap().uid() == 0 { return }
     b.put("D/ferme/a.txt");
     b.put("D/b.txt");
     let root = b.root("D");
@@ -255,7 +255,58 @@ fn illisible_n_est_pas_disparu() {
     assert!(matches!(b.crawl_all().remove(0).result, Err(FouineError::RootUnreadable { reason, .. }) if reason.contains("not found")));
     assert_eq!(b.docs(root).len(), 2);
 }
-fn rustix_is_root() -> bool { fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0) }
+
+/// Un fichier que macOS laisse voir sans le laisser lire : sauté, jamais retiré, relu dès qu'il s'ouvre.
+#[cfg(target_os = "macos")]
+#[test]
+fn un_refus_de_macos_se_leve() {
+    let b = Bench::new();
+    b.put("D/a.txt");
+    let shut = b.put("D/b.txt");
+    let root = b.root("D");
+    b.crawl();
+    let id = b.docs(root).iter().find(|d| d.record.rel_path.ends_with("b.txt")).unwrap().id;
+    b.store.set_doc_state(id, DocState::Skipped, Some(NOT_ALLOWED)).unwrap();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 2, ..Default::default() }, "toujours refusé : rien ne se relit");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(b.crawl().updated, 1);
+    assert_eq!(b.store.doc_row(id).unwrap().unwrap().record.state, DocState::Discovered);
+}
+
+/// La racine s'écrit autrement en base que sur le disque (accents en deux signes, casse changée depuis) : le
+/// parcours, les racines emboîtées et « pourquoi » s'y retrouvent.
+#[cfg(target_os = "macos")]
+#[test]
+fn une_racine_ecrite_autrement() {
+    let b = Bench::new();
+    b.put("E\u{301}tudes/Cours/a.txt");
+    b.put("E\u{301}tudes/b.txt");
+    let (outer, inner) = (b.root("études"), b.root("Études/cours"));
+    assert_eq!(b.store.roots().unwrap().iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Études", "Cours"]);
+    let all = b.crawl_all();
+    assert_eq!(all.iter().map(|r| r.result.as_ref().unwrap().added).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!((b.names(outer).len(), b.names(inner)), (2, vec!["Études/Cours/a.txt".to_owned()]));
+    fs::rename(b.home().join("Études"), b.home().join("ETUDES")).unwrap();
+    fs::rename(b.home().join("ETUDES"), b.home().join("éTUDES")).unwrap();
+    assert!(b.crawl_all().iter().all(|r| { let s = r.result.as_ref().unwrap(); s.added + s.removed + s.moved == 0 }));
+    match crate::why(&b.crawler(), &b.home().join("ÉTUDES/COURS/A.TXT")).unwrap() {
+        crate::Verdict::Kept { rel_path, .. } => assert!(rel_path.ends_with("Études/Cours/a.txt"), "{rel_path}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Renommé en ne changeant que la casse : le même document, sous son nouveau nom.
+#[test]
+fn une_casse_changee_est_un_renommage() {
+    let b = Bench::new();
+    let a = b.put("D/Cours.txt");
+    let root = b.root("D");
+    b.crawl();
+    fs::rename(a, b.home().join("D/COURS.txt")).unwrap();
+    assert_eq!(b.crawl(), CrawlSummary { seen: 1, moved: 1, ..Default::default() });
+    assert_eq!(b.names(root), ["D/COURS.txt"]);
+}
 
 #[test]
 fn les_liens_ne_se_suivent_pas() {
@@ -350,7 +401,8 @@ fn les_nuages_montes_se_reconnaissent() {
     assert_eq!(cloud_mount("fuse.rclone", &at("/home/a/Drive")).as_deref(), Some("rclone"));
     assert_eq!(cloud_mount("fuse.onedriver", &at("/home/a/OneDrive")).as_deref(), Some("onedriver"));
     assert_eq!(cloud_mount("fuse.gvfsd-fuse", &at("google-drive:host=gmail.com,user=a")).as_deref(), Some("google-drive"));
-    for (fstype, mount) in [("fuse.gvfsd-fuse", "smb-share:server=nas,share=docs"), ("fuse.sshfs", "/mnt/serveur"), ("nfs4", "/mnt/nas"),
+    assert_eq!(cloud_mount("macfuse", &at("/Volumes/Google Drive")).as_deref(), Some("google drive"));
+    for (fstype, mount) in [("macfuse", "/Volumes/serveur"), ("smbfs", "/Volumes/Dropbox"), ("fuse.gvfsd-fuse", "smb-share:server=nas,share=docs"), ("fuse.sshfs", "/mnt/serveur"), ("nfs4", "/mnt/nas"),
                             ("cifs", "/mnt/nas"), ("btrfs", "/home"), ("fuseblk", "/run/media/a/USB")] {
         assert_eq!(cloud_mount(fstype, &at(mount)), None, "{fstype}");
     }
@@ -530,8 +582,8 @@ fn un_document_lu_puis_evince_reste_lu() {
 /// La sonde LIT un octet : elle n'ouvre donc pas un fichier creux, qui se téléchargerait.
 #[test]
 fn la_sonde_n_ouvre_pas_un_fichier_creux() {
-    if rustix_is_root() { return }
     let b = Bench::new();
+    if b.dir.path().metadata().unwrap().uid() == 0 { return }
     let root = b.root("D");
     let hollow = b.home().join("D/nuage.pdf");
     fs::File::create(&hollow).unwrap().set_len(1 << 20).unwrap();

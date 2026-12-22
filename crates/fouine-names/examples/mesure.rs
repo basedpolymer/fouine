@@ -7,6 +7,9 @@
 use fouine_names::{Names, Plan};
 use std::time::Instant;
 
+#[cfg(target_os = "macos")]
+fn peak() -> String { format!("{} Mo", fouine_core::macos::peak_footprint(std::process::id()).unwrap_or(0) >> 20) }
+#[cfg(not(target_os = "macos"))]
 fn peak() -> String {
     std::fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap_or("?").trim().into()
 }

@@ -19,11 +19,19 @@ fn bench_waiting(latency: Duration) -> Bench {
     let w = Watcher::start(store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&root), &names, latency,
                            move |b| { let _ = send.send(b); }).unwrap();
     assert!(w.is_complete());
-    assert_eq!(w.dirs(), 2, "les dépendances ne coûtent pas de surveillance");
-    Bench { dir, store, root, batches, _watcher: w }
+    // Le Mac suit tout l'arbre d'une seule demande, et `N` peut l'être déjà.
+    if cfg!(target_os = "macos") { assert!(w.dirs() >= 1) } else { assert_eq!(w.dirs(), 2, "les dépendances ne coûtent pas de surveillance") }
+    let b = Bench { dir, store, root, batches, _watcher: w };
+    // FSEvents raconte encore la naissance des dossiers de l'essai.
+    if cfg!(target_os = "macos") { while b.batches.recv_timeout(latency * 2 + Duration::from_millis(400)).is_ok() {} }
+    b
 }
 
 impl Bench {
+    fn crawl(&self) {
+        let exts = BTreeSet::from(["txt"]);
+        Crawler::new(&self.store, &exts).crawl(std::slice::from_ref(&self.root), &|| false).unwrap();
+    }
     fn d(&self, rel: &str) -> PathBuf { self.dir.path().join("D").join(rel) }
     fn heard(&self) -> bool {
         let got = self.batches.recv_timeout(Duration::from_secs(10)).is_ok_and(|b| b.roots.contains(&self.root.id));
@@ -115,7 +123,8 @@ fn un_dossier_neuf_puis_renomme_reste_surveille() {
     assert!(b.heard());
     fs::write(b.d("neuf/c.txt"), "x").unwrap();
     assert!(b.heard());
-    // Sorti de la racine : sa surveillance ne doit plus rien dire.
+    // Sorti de la racine : sa surveillance ne doit plus rien dire. Le Mac ne le reconnaît qu'à ses documents.
+    b.crawl();
     fs::rename(b.d("vieux"), b.dir.path().join("dehors")).unwrap();
     assert!(b.heard());
     fs::write(b.dir.path().join("dehors/profond/z.txt"), "x").unwrap();
@@ -146,10 +155,12 @@ fn hors_racine_seuls_les_noms_parlent() {
     let w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&b.root), std::slice::from_ref(&home),
                            Duration::from_millis(40), move |b| { let _ = send.send(b); }).unwrap();
     // La racine est surveillée au retour ; le reste du dossier personnel, peu après.
-    assert!(w.dirs() >= 2);
+    let all = if cfg!(target_os = "macos") { 2 } else { 5 };
+    assert!(w.dirs() >= all.min(2) - usize::from(cfg!(target_os = "macos")));
     let end = std::time::Instant::now() + Duration::from_secs(10);
     // `D` et `D/sous`, puis le dossier personnel, `N` et `ailleurs` : un dossier pas encore surveillé n'entend rien.
-    while w.dirs() < 5 { assert!(std::time::Instant::now() < end); std::thread::sleep(Duration::from_millis(5)); }
+    while w.dirs() < all { assert!(std::time::Instant::now() < end); std::thread::sleep(Duration::from_millis(5)); }
+    if cfg!(target_os = "macos") { while batches.recv_timeout(Duration::from_millis(500)).is_ok() {} }
     let next = || batches.recv_timeout(Duration::from_secs(10)).unwrap();
     for f in ["ailleurs/film.mkv", "ailleurs/.cache.txt", "ailleurs/.ssh/cle.txt"] { fs::write(home.join(f), "x").unwrap(); }
     assert_eq!(next(), Batch { paths: [home.join("ailleurs/film.mkv")].into(), ..Default::default() });
@@ -185,15 +196,89 @@ fn des_evenements_perdus_font_tout_revoir() {
 #[test]
 fn cinquante_departs_et_arrets() {
     let b = bench();
-    let started = Instant::now();
+    let open = || fs::read_dir("/dev/fd").unwrap().count();
+    let (started, before) = (Instant::now(), open());
     for n in 0..50 {
         let w = Watcher::start(b.store.clone(), BTreeSet::from(["txt"]), std::slice::from_ref(&b.root), &[], Duration::from_millis(5), |_| {}).unwrap();
         fs::write(b.d(&format!("sous/{n}.txt")), "x").unwrap();
         drop(w);
     }
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
-    let fds = fs::read_dir("/proc/self/fd").unwrap().count();
-    assert!(fds < 200, "{fds} descripteurs ouverts");
+    // Les essais voisins ouvrent aussi les leurs.
+    let end = Instant::now() + Duration::from_secs(10);
+    while open() > before + 40 { assert!(Instant::now() < end, "{before} descripteurs ouverts, puis {}", open()); std::thread::sleep(Duration::from_millis(50)); }
+}
+
+/// FSEvents parle de tout ce qu'une racine contient : ce que le parcours ne visite pas se tait quand même,
+/// une fois écrit comme pendant une compilation.
+#[cfg(target_os = "macos")]
+#[test]
+fn ce_que_le_parcours_ne_visite_pas_se_tait() {
+    let b = bench();
+    for d in ["projet/target/debug", "app/Cache/x", "Photos.photoslibrary/o", ".cache/y", "profil"] { fs::create_dir_all(b.d(d)).unwrap(); }
+    for f in ["projet/Cargo.toml", "profil/key4.db", "profil/logins.json"] { fs::write(b.d(f), "x").unwrap(); }
+    while b.batches.recv_timeout(Duration::from_millis(500)).is_ok() {}
+    for f in ["projet/target/debug/a.txt", "app/Cache/x/a.txt", "Photos.photoslibrary/o/a.txt", ".cache/y/a.txt", "profil/a.txt"] {
+        fs::write(b.d(f), "x").unwrap();
+        assert!(b.silent(), "{f}");
+    }
+    fs::write(b.d("projet/lisezmoi.txt"), "x").unwrap();
+    assert!(b.heard());
+}
+
+/// Une copie du Finder est un clonage : rien ne s'écrit, elle part vite quand même.
+#[cfg(target_os = "macos")]
+#[test]
+fn une_copie_par_clonage_part_vite() {
+    let b = bench_waiting(CALME);
+    fs::write(b.dir.path().join("modele.txt"), "x").unwrap();
+    assert!(std::process::Command::new("/bin/cp").arg("-c").arg(b.dir.path().join("modele.txt")).arg(b.d("sous/clone.txt")).status().unwrap().success());
+    let (batch, took) = b.next();
+    assert!(took < CALME && batch.quick.is_some(), "{took:?} {batch:?}");
+}
+
+/// Un dossier de documents parti à la corbeille : le Mac n'en dit que l'ancien nom.
+#[cfg(target_os = "macos")]
+#[test]
+fn un_dossier_de_documents_s_en_va() {
+    let b = bench();
+    fs::write(b.d("sous/a.txt"), "x").unwrap();
+    assert!(b.heard());
+    b.crawl();
+    fs::rename(b.d("sous"), b.dir.path().join("corbeille")).unwrap();
+    assert!(b.heard());
+}
+
+/// La racine s'en va, puis revient au même endroit : elle est entendue de nouveau.
+#[cfg(target_os = "macos")]
+#[test]
+fn une_racine_revenue_reparle() {
+    let b = bench();
+    let (here, away) = (b.dir.path().join("D"), b.dir.path().join("parti"));
+    fs::rename(&here, &away).unwrap();
+    assert!(b.heard());
+    fs::rename(&away, &here).unwrap();
+    while b.batches.recv_timeout(Duration::from_millis(1500)).is_ok() {}
+    fs::write(b.d("sous/a.txt"), "x").unwrap();
+    assert!(b.heard());
+}
+
+/// Un regroupement de FSEvents (une archive qu'on ouvre) ne touche que les racines de son dossier.
+#[cfg(target_os = "macos")]
+#[test]
+fn un_regroupement_ne_fait_pas_tout_revoir() {
+    let b = bench();
+    let rescan = |p: PathBuf, info: &str| Message::Event(Ok(Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan).set_info(info).add_path(p)));
+    let send = |m| b._watcher.send.send(m).unwrap();
+    let root = b.d("").canonicalize().unwrap();
+    send(rescan(root.join("node_modules/m"), "rescan"));
+    assert!(b.silent());
+    send(rescan(root.join("sous"), "rescan"));
+    let got = b.next().0;
+    assert!(got.roots.contains(&b.root.id) && !got.overflow && got.quick.is_none(), "{got:?}");
+    send(rescan(root.join("node_modules"), "rescan: kernel dropped"));
+    let got = b.next().0;
+    assert!(got.roots.contains(&b.root.id) && got.overflow, "{got:?}");
 }
 
 /// Sans aucune racine ni dossier de noms, la surveillance démarre et ne dit rien.

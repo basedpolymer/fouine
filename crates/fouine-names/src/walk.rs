@@ -1,8 +1,11 @@
 //! Le parcours de toute la machine : les disques, pas les pseudo-systèmes ni le réseau ; ni deux
 //! fois le même dossier, ni les instantanés ; et jamais un secret.
+//!
+//! Sur le Mac, ouvrir certains dossiers fait paraître une demande d'autorisation, ou lit les données d'une
+//! autre application. Un parcours que personne n'a demandé n'en ouvre aucun (voir [`Plan::on_a_mac`]).
 use crate::index::{Builder, Index, NO_PARENT, flags};
 use crate::{Class, key};
-use fouine_core::{paths, volumes::{self, Mount}};
+use fouine_core::{local::{self, LocalOnly}, paths, volumes::{self, Mount}};
 use fouine_crawl::{Rule, exclusions, exclusions::Markers, spread};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -26,12 +29,62 @@ pub struct Plan {
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Report { pub entries: usize, pub dirs: usize, pub unreadable: usize, pub secrets: usize, pub snapshots: usize }
 
+/// Le système du Mac et ses outils : rien que l'utilisateur ait nommé. Les applications livrées avec, à part.
+const MAC_SYSTEM: &[&str] = &["/System", "/Library", "/private", "/usr", "/opt", "/bin", "/sbin", "/dev", "/cores", "/Volumes", "/Network"];
+const MAC_APPLICATIONS: &str = "/System/Applications";
+/// Dans le dossier personnel, ce que macOS garde derrière une demande d'autorisation.
+const MAC_ASKED: &[&str] = &["Desktop", "Documents", "Downloads", "Music", "Movies/TV", ".Trash"];
+
 const DISKS: &[&str] = &["btrfs", "ext2", "ext3", "ext4", "xfs", "f2fs", "bcachefs", "zfs", "jfs", "nilfs2", "vfat", "exfat", "msdos",
     "ntfs", "ntfs3", "fuseblk", "hfsplus", "hfs", "apfs", "udf", "iso9660", "reiserfs"];
 
 impl Plan {
+    #[cfg(not(target_os = "macos"))]
     pub fn now() -> Self { Self::from_mounts(&volumes::mounts(), paths::home()) }
 
+    #[cfg(target_os = "macos")]
+    pub fn now() -> Self {
+        use fouine_core::{Store, macos};
+        let home = volumes::real(&paths::home()).unwrap_or_else(|_| paths::home());
+        // Les dossiers donnés à Fouine : l'autorisation a été demandée en les ajoutant.
+        let given: Vec<PathBuf> = Store::open_read_only(&paths::database()).and_then(|s| s.roots()).unwrap_or_default().into_iter()
+            .filter(|r| r.enabled).filter_map(|r| volumes::absolute(&r.vol_uuid, &r.rel_path).ok())
+            .filter_map(|p| volumes::real(&p).ok()).collect();
+        // Seul l'accès complet au disque laisse ouvrir ce fichier ; le refus, lui, ne fait rien paraître.
+        let full = File::open(home.join("Library/Application Support/com.apple.TCC/TCC.db")).is_ok();
+        let disks: Vec<PathBuf> = macos::mounts().into_iter().filter(|m| m.local && !m.hidden && DISKS.contains(&m.fstype.as_str()))
+            .map(|m| m.mount).collect();
+        Self::on_a_mac(&home, &disks, &volumes::mounts(), &given, full)
+    }
+
+    /// Ce que macOS garde derrière une demande (Bureau, Documents, Téléchargements, Musique, disques branchés)
+    /// ne s'ouvre que si l'utilisateur l'a donné à Fouine comme dossier, ou si elle a l'accès complet au disque.
+    /// `~/Library` et les partages de réseau, jamais ; une photothèque ou une application se nomme sans s'ouvrir.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn on_a_mac(home: &Path, disks: &[PathBuf], mounts: &[Mount], given: &[PathBuf], full: bool) -> Self {
+        let opened = |p: &Path| full || given.iter().any(|g| p.starts_with(g));
+        let mut closed: HashSet<PathBuf> = MAC_SYSTEM.iter().map(PathBuf::from).collect();
+        closed.extend(mounts.iter().map(|m| m.mount.clone()).filter(|m| m != Path::new("/")));
+        closed.insert(home.join("Library"));
+        closed.extend(MAC_ASKED.iter().map(|n| home.join(n)).filter(|p| !opened(p)));
+        let mut starts = vec![PathBuf::from("/"), MAC_APPLICATIONS.into(), home.to_path_buf()];
+        if full { starts.extend(disks.iter().filter(|d| *d != Path::new("/")).cloned()); }
+        // Un dossier donné à l'intérieur d'un dossier fermé ; sur un partage de réseau, il se tait.
+        let holds = |p: &Path| mounts.iter().map(|m| &m.mount).filter(|m| p.starts_with(m)).max_by_key(|m| m.as_os_str().len());
+        starts.extend(given.iter().filter(|g| holds(g).is_none_or(|m| disks.contains(m)) && !g.starts_with(home.join("Library"))).cloned());
+        starts.sort();
+        starts.dedup();
+        // Trié : ce qui contient vient avant ce qu'il contient, et le visite, sauf derrière un dossier fermé.
+        let mut kept: Vec<PathBuf> = vec![];
+        for s in starts {
+            let around = kept.iter().filter(|k| s.starts_with(k)).max_by_key(|k| k.as_os_str().len());
+            let visited = around.is_some_and(|k| !s.ancestors().take_while(|a| a != k).any(|a| closed.contains(a)));
+            if !visited && !exclusions::is_secret_path(&s, true) { closed.remove(&s); kept.push(s); }
+        }
+        Self { mounts: HashSet::new(), starts: kept, closed, home: home.to_path_buf() }
+    }
+
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn from_mounts(all: &[Mount], home: PathBuf) -> Self {
         // Un montage en recouvre un autre au même endroit : le dernier gagne.
         let top: Vec<&Mount> = all.iter().enumerate()
@@ -61,14 +114,16 @@ impl Plan {
 
     /// À l'utilisateur : son dossier, et les disques branchés.
     fn class(&self, path: &Path) -> Class {
-        let external = ["/run/media", "/media", "/mnt"].iter().any(|p| path.starts_with(p) && path != Path::new(p));
+        let external = ["/run/media", "/media", "/mnt", "/Volumes"].iter().any(|p| path.starts_with(p) && path != Path::new(p));
         if external || path.starts_with(&self.home) { Class::User }
         else if ["/tmp", "/var/tmp", "/var/cache", "/nix/store"].iter().any(|p| path.starts_with(p)) { Class::Cache }
         else { Class::System }
     }
 
     pub fn user_places(&self) -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = self.mounts.iter().filter(|m| self.class(m) == Class::User).cloned().collect();
+        let mut out: Vec<PathBuf> = self.mounts.iter().chain(if cfg!(target_os = "macos") { &self.starts[..] } else { &[] }).filter(|m| self.class(m) == Class::User)
+            // Sur le Mac, une seule surveillance suit tout le dossier personnel.
+            .filter(|m| !cfg!(target_os = "macos") || !m.starts_with(&self.home)).cloned().collect();
         if !out.iter().any(|m| self.home.starts_with(m)) { out.push(self.home.clone()); }
         out.sort();
         out
@@ -119,7 +174,7 @@ impl Plan {
                 let layers = matches!(lower.as_str(), "overlay" | "overlay2" | "vfs") && matches!(parent.as_str(), "storage" | "docker");
                 let mounted = self.mounts.contains(&path);
                 if !mounted && is_snapshot(&path, &lower, &m, job.dev) { part.report.snapshots += 1; }
-                else if !layers && !self.closed.contains(&path) {
+                else if !layers && !self.closed.contains(&path) && !is_sealed(&lower) {
                     child = next.fetch_add(1, Ordering::Relaxed);
                     let class = if class == Class::System { self.class(&path) } else { class };
                     children.push(Job { id: child, path, class, dev: m.dev() });
@@ -136,6 +191,7 @@ impl Plan {
     /// Un petit index de quelques chemins apparus depuis le dernier parcours. Un dossier y entre avec
     /// son contenu, sous les mêmes règles.
     pub fn patch(&self, fresh: &BTreeSet<PathBuf>) -> Index {
+        let _local = LocalOnly::thread();
         let (mut b, mut known, mut starts, mut jobs) = (Builder::default(), HashMap::new(), vec![], vec![]);
         let mut inside: Option<&Path> = None;
         for p in fresh {
@@ -143,7 +199,7 @@ impl Plan {
             if inside.is_some_and(|d| p.starts_with(d)) { continue }
             let Some((id, class)) = self.add(&mut b, &mut known, p) else { continue };
             let Ok(m) = p.symlink_metadata() else { continue };
-            if !m.is_dir() || self.closed.contains(p) { continue }
+            if !m.is_dir() || self.closed.contains(p) || p.file_name().is_some_and(|n| is_sealed(&n.to_string_lossy().to_lowercase())) { continue }
             starts.push((jobs.len() as u32, id, p.components().count() as u32));
             jobs.push(Job { id: jobs.len() as u32, path: p.clone(), class, dev: m.dev() });
             inside = Some(p);
@@ -152,6 +208,11 @@ impl Plan {
         let parts = spread(jobs, 1, |part: &mut Part, job| self.list(part, job, &next));
         assemble(&mut b, &parts, next.into_inner(), starts);
         b.finish(0)
+    }
+
+    /// Ce chemin est-il un dossier fermé, ou dessous, sans départ entre les deux ?
+    pub(crate) fn is_closed(&self, path: &Path) -> bool {
+        path.ancestors().find_map(|a| if self.closed.contains(a) { Some(true) } else { self.starts.iter().any(|s| s == a).then_some(false) }).unwrap_or(false)
     }
 
     /// Ce chemin et ceux qui le contiennent. `None` : absent, ou secret.
@@ -165,11 +226,19 @@ impl Plan {
 
     fn locate(&self, b: &mut Builder, known: &mut HashMap<PathBuf, Option<Place>>, path: &Path) -> Option<Place> {
         let m = path.symlink_metadata().ok()?;
+        // Un départ derrière un dossier fermé : rien ne se lit au-dessus de lui.
+        if self.starts.iter().any(|s| s == path) && self.is_closed(path.parent().unwrap_or(path)) {
+            let class = self.class(path);
+            let fold = || path.file_name().map(|n| key(&n.to_string_lossy())).unwrap_or_default();
+            return Some(Place { id: b.push(NO_PARENT, path.as_os_str().as_bytes(), fold, stamp(&m), flags(true, class, 0)), class, markers: None })
+        }
         let name = path.file_name().unwrap_or(path.as_os_str());
         let lower = name.to_string_lossy().to_lowercase();
         let (parent, class) = match path.parent() {
             None => (NO_PARENT, self.class(path)),
             Some(up) => {
+                // Un dossier fermé, ou présenté comme un fichier, ne se lit pas non plus pour un nom neuf.
+                if self.closed.contains(up) || up.file_name().is_some_and(|n| is_sealed(&n.to_string_lossy().to_lowercase())) { return None }
                 self.add(b, known, up)?;
                 let place = known.get_mut(up)?.as_mut()?;
                 // Un profil de navigateur ne se trahit que par ce qui l'entoure.
@@ -193,6 +262,10 @@ impl Plan {
 /// Un dossier déjà entré dans un petit index.
 struct Place { id: u32, class: Class, markers: Option<Markers> }
 
+/// Un dossier que le Mac présente comme un fichier : des milliers de fichiers dans une application, et une
+/// demande d'autorisation dans une photothèque.
+fn is_sealed(lower: &str) -> bool { cfg!(target_os = "macos") && exclusions::is_package(exclusions::ext(lower)) }
+
 fn markers(dir: &Path) -> Markers {
     let mut out = Markers::default();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() { out.see(&e.file_name().to_string_lossy().to_lowercase()); }
@@ -215,6 +288,8 @@ fn classify(lower: &str, is_dir: bool, parent: &str, markers: Markers, here: Cla
 pub(crate) fn is_key(path: &Path, lower: &str, is_dir: bool) -> bool {
     use std::io::Read;
     if is_dir || !lower.ends_with(".key") { return false }
+    // Resté dans un nuage : l'ouvrir pour savoir le ferait venir.
+    if path.symlink_metadata().is_ok_and(|m| local::is_dataless(&m)) { return true }
     let mut start = [0; 4];
     File::open(path).and_then(|mut f| f.read_exact(&mut start)).map_or(true, |()| start != *b"PK\x03\x04")
 }
@@ -258,7 +333,7 @@ struct Part { raw: Vec<u8>, entries: Vec<Entry>, /// Numéro, première entrée,
 /// La racine d'un sous-volume btrfs porte l'inode 256 ; celui d'un instantané a un parent.
 fn is_snapshot(path: &Path, lower: &str, m: &std::fs::Metadata, around: u64) -> bool {
     if matches!(lower, ".snapshots" | "timeshift-btrfs" | ".btrfs" | ".zfs" | ".beeshome") { return true }
-    m.ino() == 256 && m.dev() != around && around != 0 && subvolume_has_parent(path)
+    cfg!(target_os = "linux") && m.ino() == 256 && m.dev() != around && around != 0 && subvolume_has_parent(path)
 }
 
 #[repr(C)]
@@ -278,6 +353,36 @@ const _: () = assert!(size_of::<SubvolumeInfo>() == 504);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sur_un_mac_rien_qui_demande() {
+        let mount = |p: &str, fstype: &str| Mount { source: p.into(), root: "/".into(), mount: p.into(), fstype: fstype.into() };
+        let mounts = [mount("/", "apfs"), mount("/dev", "devfs"), mount("/Volumes/USB", "exfat"), mount("/Volumes/nas", "smbfs")];
+        let (home, disks) = (Path::new("/Users/a"), [PathBuf::from("/"), "/Volumes/USB".into()]);
+        let plan = |given: &[&str], full| Plan::on_a_mac(home, &disks, &mounts, &given.iter().map(PathBuf::from).collect::<Vec<_>>(), full);
+        let starts = |p: &Plan| p.starts.iter().map(|s| s.to_str().unwrap().to_owned()).collect::<Vec<_>>();
+
+        let alone = plan(&[], false);
+        assert_eq!(starts(&alone), ["/", "/System/Applications"]);
+        for p in ["Documents/a.txt", "Desktop/x", "Downloads/x", "Music/x", "Library/Mail", "Movies/TV/x"] { assert!(alone.is_closed(&home.join(p)), "{p}"); }
+        for p in ["Livres/a.pdf", "Movies/a.mov", "Pictures/a.jpg"] { assert!(!alone.is_closed(&home.join(p)), "{p}"); }
+        assert!(alone.is_closed(Path::new("/Volumes/USB/a")) && alone.is_closed(Path::new("/usr/bin/ls")) && !alone.is_closed(Path::new("/Applications/a.app")));
+
+        // Un dossier donné s'ouvre, seul ; un partage de réseau et `~/Library` jamais.
+        let some = plan(&["/Users/a/Documents/Cours", "/Users/a/Music", "/Volumes/USB/Livres", "/Volumes/nas/docs", "/Users/a/Library/x"], false);
+        assert_eq!(starts(&some), ["/", "/System/Applications", "/Users/a/Documents/Cours", "/Volumes/USB/Livres"]);
+        assert!(!some.is_closed(&home.join("Documents/Cours/a.pdf")) && some.is_closed(&home.join("Documents/a.pdf")) && !some.is_closed(&home.join("Music/x")));
+
+        // Le dossier personnel donné : ce qu'il contient l'est aussi. L'accès complet : les disques avec.
+        assert!(!plan(&["/Users/a"], false).is_closed(&home.join("Documents/a.pdf")));
+        let full = plan(&[], true);
+        assert_eq!(starts(&full), ["/", "/System/Applications", "/Volumes/USB"]);
+        assert!(!full.is_closed(&home.join("Documents/a")) && full.is_closed(&home.join("Library/Mail")) && full.is_closed(Path::new("/Volumes/nas/x")));
+
+        // Un dossier personnel d'essai, rangé sous un dossier du système.
+        let away = Plan::on_a_mac(Path::new("/private/var/h"), &disks, &mounts, &[], false);
+        assert_eq!(starts(&away), ["/", "/System/Applications", "/private/var/h"]);
+    }
 
     #[test]
     fn montages_suivis_et_fermes() {

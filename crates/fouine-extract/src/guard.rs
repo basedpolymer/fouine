@@ -39,13 +39,18 @@ pub fn in_memory(data: &[u8]) -> Result<(fs::File, PathBuf)> {
 }
 
 /// Ailleurs, un fichier anonyme n'a pas de chemin qu'un outil externe puisse ouvrir : un fichier privé
-/// du dossier temporaire, retiré dès qu'on le lâche.
+/// du dossier temporaire, retiré dès qu'on le lâche. Un lecteur tué ne lâche rien : [`sweep`] passe après lui.
 #[cfg(not(target_os = "linux"))]
 pub fn in_memory(data: &[u8]) -> Result<(Kept, PathBuf)> {
     use std::{os::unix::fs::OpenOptionsExt, sync::atomic::{AtomicU32, Ordering}};
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!("fouine-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let mut file = fs::File::options().write(true).create_new(true).mode(0o600).open(&path).map_err(io_error)?;
+    let new = || {
+        let path = std::env::temp_dir().join(format!("{}{}", kept_prefix(std::process::id()), NEXT.fetch_add(1, Ordering::Relaxed)));
+        fs::File::options().write(true).create_new(true).mode(0o600).open(&path).map(|f| (f, path))
+    };
+    // Un nom déjà pris : le reste d'un processus de même numéro, d'avant une panne de courant.
+    let (mut file, path) = (0..64).map(|_| new()).find(|r| !r.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists))
+        .unwrap_or_else(new).map_err(io_error)?;
     let kept = Kept(path.clone());
     file.write_all(data).map_err(io_error)?;
     Ok((kept, path))
@@ -55,6 +60,20 @@ pub fn in_memory(data: &[u8]) -> Result<(Kept, PathBuf)> {
 pub struct Kept(PathBuf);
 #[cfg(not(target_os = "linux"))]
 impl Drop for Kept { fn drop(&mut self) { let _ = fs::remove_file(&self.0); } }
+
+#[cfg(not(target_os = "linux"))]
+fn kept_prefix(pid: u32) -> String { format!("fouine-{pid}-") }
+
+/// Efface ce qu'un processus tué a laissé de [`in_memory`] : une pièce jointe, une image d'archive.
+pub fn sweep(pid: u32) {
+    #[cfg(not(target_os = "linux"))]
+    for e in fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        let kept = e.file_name().to_str().and_then(|n| n.strip_prefix(&kept_prefix(pid))).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+        if kept { let _ = fs::remove_file(e.path()); }
+    }
+    #[cfg(target_os = "linux")]
+    let _ = pid;
+}
 
 /// Les clients de téléchargement réservent la place d'avance : un fichier inachevé commence par des zéros.
 pub fn starts_empty(path: &Path) -> bool { read_up_to(path, 4096).is_ok_and(|(head, _)| head.len() == 4096 && head.iter().all(|b| *b == 0)) }

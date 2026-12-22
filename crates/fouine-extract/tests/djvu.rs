@@ -63,7 +63,7 @@ fn avec_ddjvu_les_pages_nues_partent_aux_scans_et_se_dessinent() {
     let d = tempfile::tempdir().unwrap();
     let said = d.path().join("arguments");
     // Une image de 4 × 2 pixels gris moyen.
-    let fake = script(d.path(), "ddjvu", &format!("echo \"$@\" > {}\nprintf 'P6\\n4 2\\n255\\n'\nhead -c 24 /dev/zero | tr '\\000' '\\200'", said.display()));
+    let fake = script(d.path(), "ddjvu", &format!("echo \"$@\" > {}\nprintf 'P6\\n4 2\\n255\\n'\nhead -c 24 /dev/zero | LC_ALL=C tr '\\000' '\\200'", said.display()));
     let path = d.path().join("-livre.djvu");
     std::fs::write(&path, djvu(&["La page tapée", "", ""])).unwrap();
     let r = with_ddjvu(Some(&fake), || extract(&path, "djvu", &ExtractOptions::default())).unwrap();
