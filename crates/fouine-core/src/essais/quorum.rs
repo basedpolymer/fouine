@@ -139,3 +139,23 @@ fn why_never_claims_exact_on_a_quorum_hit() {
     let exact = explain::explain(&words, extract, 0, Evidence::Snippet).unwrap();
     assert_eq!(exact.json(false)["kind"], "exact");
 }
+
+/// Un sommaire descend à la fin de la première tranche et y reste : la fenêtre du quorum grandit
+/// d'une tranche à l'autre, il ne doit ni revenir dans la suivante ni en chasser une page.
+#[test]
+fn les_tranches_du_quorum_ne_repetent_ni_ne_perdent_de_page() {
+    let db = testing::db();
+    let toc = (1..=20).map(|i| format!("chaleur degagee chapitre {i} ............ {}", i * 7)).collect::<Vec<_>>().join("\n");
+    assert!(crate::query::toc::is_table_of_contents(&toc));
+    let mut pages = vec![toc.clone(), toc];
+    pages.extend((0..30).map(|i| format!("chaleur degagee {}", "essai mesure ".repeat(i + 3))));
+    db.doc("cours.pdf", &pages.iter().map(String::as_str).collect::<Vec<_>>());
+    let at = |offset, limit| db.search(&SearchQuery { offset, limit, ..q("chaleur degagee reaction") }).unwrap();
+    let first = at(0, 10);
+    assert!(first.quorum && first.total_pages == 32, "{} {}", first.quorum, first.total_pages);
+    let mut seen: Vec<u32> = (0..4).flat_map(|n| at(n * 10, 10).hits).map(|h| h.page).collect();
+    assert_eq!(seen.len(), 32);
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), 32);
+}

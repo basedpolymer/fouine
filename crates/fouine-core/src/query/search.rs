@@ -658,14 +658,23 @@ fn quorum_pass(db: &Store, c: &Connection, q: &SearchQuery, strict: &SearchResul
     let trigger = schema::QUORUM_TRIGGER as usize;
     let head = if q.offset == 0 && q.limit >= trigger { strict.hits.clone() }
                else { search_once(db, c, &SearchQuery { offset: 0, limit: trigger, ..q.clone() }, q, resume)?.hits };
-    let wide = SearchQuery { fts, also, offset: 0, limit: q.offset + q.limit + head.len(), ..q.clone() };
+    // Sans reculer les sommaires : cette fenêtre grandit d'une tranche à l'autre, l'ordre changerait.
+    let wide = SearchQuery { fts, also, offset: 0, limit: q.offset + q.limit + head.len(), demote_table_of_contents: false, ..q.clone() };
     let relaxed = search_once(db, c, &wide, q, resume)?;
     // À total égal, rien n'a été relâché : ne pas l'annoncer.
     if relaxed.total_pages <= strict.total_pages { return Ok(None) }
     let known: HashSet<(i64, u32)> = head.iter().map(|h| (h.doc_id, h.page)).collect();
     let tail = relaxed.hits.into_iter().filter(|h| !known.contains(&(h.doc_id, h.page)));
-    let hits = head.into_iter().chain(tail).skip(q.offset).take(q.limit).collect();
-    let widened = Some(Box::new(SearchQuery { offset: q.offset, limit: q.limit, ..wide }));
+    let first = head.len().saturating_sub(q.offset).min(q.limit);
+    let mut hits: Vec<Hit> = head.into_iter().chain(tail).skip(q.offset).take(q.limit).collect();
+    // Ils descendent à la fin de la première tranche, comme sans quorum.
+    let tail = &mut hits[first..];
+    let rows: Vec<Row> = tail.iter().map(|h| Row { doc: h.doc_id, page: h.page, fz: h.fuzzy_distance, r: h.score }).collect();
+    let tables = tables_of_contents(c, q, &rows)?;
+    for h in &mut *tail { h.table_of_contents = tables.contains(&schema::rowid(h.doc_id, h.page)); }
+    let depth = tail.len().min(schema::TOC_PROBE_DEPTH);
+    tail[..depth].sort_by_key(|h| h.table_of_contents);
+    let widened = Some(Box::new(SearchQuery { offset: q.offset, limit: q.limit, demote_table_of_contents: q.demote_table_of_contents, ..wide }));
     Ok(Some(SearchResults { hits, quorum: true, widened, total_pages: relaxed.total_pages, total_docs: relaxed.total_docs,
                             totals_approximate: relaxed.totals_approximate, ..Default::default() }))
 }
