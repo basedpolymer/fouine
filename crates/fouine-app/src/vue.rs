@@ -10,9 +10,10 @@ use rune::{Color, PointerButton, Cursor, Cx, El, ScrollSpec, TextHighlight, Tran
 use rune_kit_core::{ScrollBar, ScrollBarStyle};
 
 pub fn mot(s: impl Into<String>, f: TextStyle, c: Color) -> El { text(s.into()).font(f).color(c) }
-/// Chaque mot trouvé dans la couleur de son terme.
+/// Chaque mot trouvé dans la couleur de son terme. `sur` : l'encre posée dessus ; aucune sur une page dessinée,
+/// dont l'encre est noire et le papier blanc.
 pub fn encres(m: &[Marque], t: &Theme, sur: Option<Color>) -> Vec<TextHighlight> {
-    m.iter().map(|(r, terme)| { let mut h = TextHighlight::new(r.clone(), t.surligneur_de(*terme)).radius(3.); h.fg = sur; h }).collect()
+    m.iter().map(|(r, terme)| { let c = if sur.is_some() { t.surligneur_de(*terme) } else { t.surligneur_papier(*terme) }; let mut h = TextHighlight::new(r.clone(), c).radius(3.); h.fg = sur; h }).collect()
 }
 /// Entrée presse un bouton comme Espace, à la façon de GTK : Rune suit le Mac, où Espace est seul à le faire.
 pub fn bouton(cle: &str, nom: &str, t: &Theme) -> El {

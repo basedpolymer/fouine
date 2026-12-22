@@ -374,7 +374,8 @@ pub const PAGES_DOC: usize = 1_000;
 /// Toutes les pages d'un document qui répondent à la requête faite, dans l'ordre où on les lit.
 pub fn pages(s: &Store, faite: &SearchQuery, termes: &Termes, doc: i64) -> fouine_core::Result<Vec<Touche>> {
     let Some(row) = s.doc_row(doc)? else { return Ok(vec![]) };
-    let q = SearchQuery { in_doc_ids: vec![doc], limit: PAGES_DOC, offset: 0, ..faite.clone() };
+    // `faite` dit déjà si un mot peut manquer : un seul document répond peu, et le quorum s'y rouvrirait.
+    let q = SearchQuery { in_doc_ids: vec![doc], limit: PAGES_DOC, offset: 0, quorum: false, ..faite.clone() };
     let infos = HashMap::from([(doc, info(row, &Mounts::now(), &[]))]);
     let mut v = touches(s, &s.search(&q)?.hits, &infos, termes)?;
     v.sort_by_key(|h| h.page);
@@ -587,6 +588,23 @@ mod tests {
         assert_eq!(ou(&infos, &[1, 5]), ["rapport", "Polymères"]);
         let racines = [("V".to_owned(), "home/a/Cours".to_owned()), ("V".to_owned(), String::new())];
         assert_eq!((dedans(&racines, "V", "home/a/Cours/M1/TP/x.tex"), dedans(&racines, "V", "home/a/Cours/x.tex"), dedans(&racines, "W", "a/x.tex")), ("M1/TP", "", ""));
+    }
+
+    /// La liste déplie les pages que l'en-tête compte. Limité à un document, le moteur trouvait trop peu et
+    /// se contentait de deux mots sur trois.
+    #[test]
+    fn les_pages_depliees_sont_celles_que_la_page_compte() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = &Store::open(&dir.path().join("fouine.db")).unwrap();
+        let r = DocRecord { vol_uuid: "ESSAI".into(), rel_path: "home/essai/a.txt".into(), ext: "txt".into(), top_folder: "Essai".into(), size: 10,
+                            mtime: 1e6, n_pages: 2, state: DocState::Extracted, ocr_state: OcrState::NotNeeded, lang: None, err: None, inode: 0, doc_date: None };
+        let id = s.upsert_doc(&r).unwrap();
+        s.replace_pages(id, &[PageText { page: 1, text: "un module élastique de polymère".into(), source: PageSource::Native },
+                              PageText { page: 2, text: "un module élastique".into(), source: PageSource::Native }]).unwrap();
+        let faite = fouine_core::query("module élastique polymère").unwrap();
+        assert!(faite.quorum && s.search(&faite).unwrap().quorum, "sans quoi l'essai ne prouve rien");
+        let p: Vec<u32> = pages(s, &faite, &Termes::default(), id).unwrap().iter().map(|h| h.page).collect();
+        assert_eq!((&p, s.matched_pages(&faite, id).unwrap()), (&vec![1], vec![1]));
     }
 
     #[test]

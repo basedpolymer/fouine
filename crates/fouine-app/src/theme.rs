@@ -48,12 +48,23 @@ impl Theme {
     /// La couleur d'un terme, par son rang dans la requête. Le premier garde celle du surligneur ; la teinte
     /// qui en est la plus proche (l'or, sauf si l'accent de Noctalia le remplace) ne sert pas aux autres.
     pub fn surligneur_de(&self, terme: usize) -> Color {
-        let loin = |c: Color| { let (a, b) = (c.to_oklab(), self.surligneur.to_oklab()); (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() };
-        let mut autres = SURLIGNEURS[self.sombre as usize].map(hex).to_vec();
-        let proche = (0..autres.len()).min_by(|a, b| loin(autres[*a]).total_cmp(&loin(autres[*b]))).unwrap_or(0);
-        autres[proche..].rotate_left(1);
-        autres.pop();
-        match terme % (autres.len() + 1) { 0 => self.surligneur, n => autres[n - 1] }
+        match self.rang_de(terme) { None => self.surligneur, Some(n) => hex(SURLIGNEURS[self.sombre as usize][n]) }
+    }
+    /// La même, sur le papier blanc d'une page dessinée : l'encre y est noire, un surligneur du thème sombre la
+    /// noierait. Ce sont donc les teintes claires, et un accent foncé s'éclaircit.
+    pub fn surligneur_papier(&self, terme: usize) -> Color {
+        match self.rang_de(terme) {
+            Some(n) => hex(SURLIGNEURS[0][n]),
+            None if self.surligneur == hex(SURLIGNEURS[1][0]) => hex(SURLIGNEURS[0][0]),
+            None => (0..10).map(|i| self.surligneur.mix(Color::WHITE, i as f32 / 10.)).find(|c| c.luminance() >= 0.4).unwrap_or(Color::WHITE),
+        }
+    }
+    /// Le rang d'un terme parmi les surligneurs ; `None` : celui du thème.
+    fn rang_de(&self, terme: usize) -> Option<usize> {
+        let palette = SURLIGNEURS[self.sombre as usize];
+        let loin = |c: u32| { let (a, b) = (hex(c).to_oklab(), self.surligneur.to_oklab()); (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() };
+        let proche = (0..palette.len()).min_by(|a, b| loin(palette[*a]).total_cmp(&loin(palette[*b]))).unwrap_or(0);
+        match terme % palette.len() { 0 => None, n => (0..palette.len()).filter(|i| *i != proche).nth(n - 1) }
     }
     /// L'or d'office, quelles que soient les couleurs ; `accent` fait suivre au surligneur et à
     /// l'accent ceux de Noctalia, s'il est là.
@@ -168,6 +179,16 @@ mod tests {
                 let d = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
                 assert!(d > 0.08, "{d}");
             } }
+            // Le noir se lit sur chacun, posé sur une page blanche (9 pour 1), et ils restent distincts.
+            let f: Vec<Color> = (0..5).map(|n| t.surligneur_papier(n)).collect();
+            for (i, a) in f.iter().enumerate() {
+                assert!(a.luminance() >= 0.4, "{}", a.hex());
+                for b in &f[i + 1..] {
+                    let (a, b) = (a.to_oklab(), b.to_oklab());
+                    let d = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+                    assert!(d > 0.08, "{d}");
+                }
+            }
         }
         assert_eq!((clair().surligneur_de(1), accent.surligneur_de(1)), (hex(0x81bdda), hex(0xdabf97)), "le bleu de l'accent ne revient pas");
     }
