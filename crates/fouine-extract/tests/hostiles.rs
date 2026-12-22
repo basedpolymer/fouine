@@ -130,7 +130,7 @@ fn aucun_document_n_ouvre_de_connexion() {
     assert!(b.read(&b.put("cr.md", md.as_bytes())).is_ok());
 
     // Deux conteneurs qui n'en sont pas : une liste de lecture HLS et un script ffconcat.
-    if fouine_extract::MEDIA_EXTENSIONS.contains(&"mkv") && Path::new("/usr/bin/ffprobe").exists() {
+    if fouine_extract::MEDIA_EXTENSIONS.contains(&"mkv") && fouine_core::tool::is_installed("ffprobe") {
         let hls = format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{}\n#EXT-X-ENDLIST\n", u("seg.ts"));
         let _ = b.read(&b.put("film.mkv", hls.as_bytes()));
         let concat = format!("ffconcat version 1.0\nfile {}\n", u("a.mp4"));

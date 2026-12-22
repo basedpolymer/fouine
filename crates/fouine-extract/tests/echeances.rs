@@ -15,6 +15,13 @@ fn pool(program: &Path, limit: Option<u64>) -> WorkerPool {
     match limit { Some(ms) => p.with_timeout(Duration::from_millis(ms)), None => p }
 }
 
+#[cfg(not(target_os = "linux"))]
+fn alive(pid: i32) -> bool {
+    let o = std::process::Command::new("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+    let state = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+    !state.is_empty() && !state.starts_with('Z')
+}
+#[cfg(target_os = "linux")]
 fn alive(pid: i32) -> bool { Path::new(&format!("/proc/{pid}")).exists() && !std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default().contains(") Z ") }
 
 #[test]
@@ -37,13 +44,14 @@ fn l_echeance_tombe_et_tue_le_lecteur_avec_ses_outils() {
     let d = tempfile::tempdir().unwrap();
     let doc = d.path().join("a.txt");
     std::fs::write(&doc, "bonjour").unwrap();
+    // Deux secondes : la première fois qu'il lance un programme neuf, le Mac l'examine.
     // Le lecteur lance un outil qui ne revient pas (`BoundedTool` du Swift) et attend.
     let pids = d.path().join("pids");
     let slow = script(d.path(), "lent", &format!("echo $$ > {0}; sleep 100 & echo $! >> {0}; wait", pids.display()));
     let started = Instant::now();
-    let got = pool(&slow, Some(300)).extract(&doc, "txt", &|| false);
+    let got = pool(&slow, Some(2_000)).extract(&doc, "txt", &|| false);
     // La limite posée, pas le temps écoulé : la charge de la machine n'y change rien.
-    assert_eq!(got, Err(FouineError::Extraction("deadline exceeded (0.3 s): reading a.txt".into())));
+    assert_eq!(got, Err(FouineError::Extraction("deadline exceeded (2 s): reading a.txt".into())));
     assert!(started.elapsed() < Duration::from_secs(30));
     let pids: Vec<i32> = std::fs::read_to_string(&pids).unwrap().lines().map(|l| l.parse().unwrap()).collect();
     assert_eq!(pids.len(), 2);
@@ -75,4 +83,36 @@ fn un_pdf_qui_deborde_son_budget_echoue() {
     // Le même PDF, avec le budget ordinaire.
     let fine = pool(&reader(), None).extract(&doc, "pdf", &|| false).unwrap();
     assert_eq!((fine.page_count, fine.pages.len()), (40, 40));
+}
+
+/// Le plafond de mémoire d'un lecteur, que macOS n'applique pas de lui-même : celui qui le passe s'arrête, un
+/// outil trop gourmand aussi, et un lecteur sobre continue de servir.
+#[cfg(target_os = "macos")]
+#[test]
+fn un_lecteur_trop_gourmand_s_arrete() {
+    use fouine_extract::process::{Failure, Process};
+    let ask = |p: &mut Process, what: &str| p.ask::<usize>(&what, &[], Duration::from_secs(60), &|| false).map(|a| a.0);
+    let mut p = Process::start(&reader(), ["__gourmand"]).unwrap();
+    for _ in 0..5 { assert_eq!(ask(&mut p, "sobre").unwrap(), 64 << 20); }
+    let kept = ask(&mut p, "rendu").unwrap();
+    assert!(kept < 16, "{kept} Mo gardés après libération : un PDF serait rouvert sans fin");
+    assert_eq!(ask(&mut p, "outil").unwrap(), 1, "l'outil est tué, le lecteur répond");
+    let started = Instant::now();
+    match ask(&mut p, "glouton") { Err(Failure::Died(why)) => assert_eq!(why, "out of memory"), other => panic!("{other:?}") }
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+/// Une pièce jointe passe par un fichier privé : tué en pleine lecture, le lecteur ne le laisse pas derrière lui.
+#[cfg(target_os = "macos")]
+#[test]
+fn un_lecteur_tue_ne_laisse_rien() {
+    let d = tempfile::tempdir().unwrap();
+    let doc = d.path().join("a.txt");
+    std::fs::write(&doc, "bonjour").unwrap();
+    let left = |pid: &str| std::fs::read_dir(std::env::temp_dir()).unwrap().flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("fouine-{pid}-"))).count();
+    let slow = script(d.path(), "lent", &format!("echo $$ > {}/pid; echo secret > \"$TMPDIR/fouine-$$-0\"; echo secret > \"$TMPDIR/fouine-$$-1\"; sleep 60", d.path().display()));
+    assert!(pool(&slow, Some(2_000)).extract(&doc, "txt", &|| false).is_err());
+    let pid = std::fs::read_to_string(d.path().join("pid")).unwrap();
+    assert_eq!(left(pid.trim()), 0);
 }
