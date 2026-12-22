@@ -1,16 +1,20 @@
 //! Lire une image : `fouine-ocr`, et ce qu'on garde de sa réponse.
 use crate::{Answered, link::{Link, program}, models};
-use fouine_core::{OcrEngineId, OcrLine, OcrPage, Result};
+use fouine_core::{FouineError, OcrEngineId, OcrLine, OcrPage, Result};
 use fouine_extract::{Line, Raster, column_order, fold_typography, rejoin};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// Les octets joints sont les pixels, rouge vert bleu.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct PageRequest { pub width: u32, pub height: u32 }
+pub struct PageRequest { pub width: u32, pub height: u32, /// Codes BCP 47, par préférence : Vision en a besoin, PP-OCRv6 les lit toutes.
+    #[serde(default)] pub languages: Vec<String> }
 
 /// Change quand ce que lit le moteur change : modèle, réglages de détection (côté 1 600).
-const REVISION: &str = "ppocrv6-small-2";
+#[cfg(not(target_os = "macos"))]
+const ENGINE: (OcrEngineId, &str) = (OcrEngineId::PaddleOcr, "ppocrv6-small-2");
+#[cfg(target_os = "macos")]
+const ENGINE: (OcrEngineId, &str) = (OcrEngineId::Vision, "vision-rev3");
 /// En dessous, une ligne reste dans `ocr_layout` mais n'entre pas dans l'index.
 pub const MIN_CONFIDENCE: f64 = 0.30;
 const PAGE: Duration = Duration::from_secs(120);
@@ -27,6 +31,12 @@ static STAND_IN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 pub fn ocr_stand_in(command: Vec<String>) { let _ = STAND_IN.set(command); }
 
 impl Ocr {
+    /// Ce qu'il faut installer pour lire les scans, si cette machine ne le peut pas encore. macOS a son
+    /// lecteur. Ne lit que la taille des fichiers.
+    pub fn missing() -> Option<FouineError> {
+        (!cfg!(target_os = "macos") && !models::OCR.installed(&models::dir())).then(|| models::OCR.missing())
+    }
+
     /// `threads` : sur le processeur seulement. Échoue, sans rien lancer, si le modèle manque.
     pub fn new(threads: usize) -> Result<Self> {
         // `FOUINE_OCR_TIMEOUT` (secondes) ; une valeur nulle ou illisible ne désarme pas la garde.
@@ -35,20 +45,25 @@ impl Ocr {
         if let Some([program, args @ ..]) = STAND_IN.get().map(Vec::as_slice) {
             return Ok(Self { link: Link::new(program.into(), None, args.to_vec()), limit })
         }
+        let program = program("fouine-ocr")?;
+        // Vision choisit seul entre la carte et le processeur, et n'a pas de fichier à lui montrer.
+        if cfg!(target_os = "macos") { return Ok(Self { link: Link::new(program, None, vec!["vision".into()]), limit }) }
         let dir = models::dir();
         models::OCR.verify(&dir)?;
         let args = |device: &str| vec![device.to_owned(), threads.max(1).to_string(), dir.to_string_lossy().into_owned()];
-        Ok(Self { link: Link::new(program("fouine-ocr")?, Some(args("gpu")), args("cpu")), limit })
+        Ok(Self { link: Link::new(program, Some(args("gpu")), args("cpu")), limit })
     }
 
-    pub fn read(&mut self, image: &Raster, stop: &(dyn Fn() -> bool + Sync)) -> Answered<OcrPage> {
-        let lines = self.link.ask(&PageRequest { width: image.width, height: image.height }, &image.pixels, self.limit, stop)?;
+    /// `languages` : le réglage `ocr.languages`.
+    pub fn read(&mut self, image: &Raster, languages: &[String], stop: &(dyn Fn() -> bool + Sync)) -> Answered<OcrPage> {
+        let request = PageRequest { width: image.width, height: image.height, languages: languages.to_vec() };
+        let lines = self.link.ask(&request, &image.pixels, self.limit, stop)?;
         Ok(lines.map(assemble))
     }
 
     /// Charge le modèle maintenant plutôt qu'à la première page.
     pub fn load(&mut self, stop: &(dyn Fn() -> bool + Sync)) -> Result<()> { self.link.load(stop) }
-    /// Sur quoi l'on lit : « graphics card » ou « processor (4 threads) ».
+    /// Sur quoi l'on lit : « graphics card », « processor (4 threads) », ou le nom du lecteur de macOS.
     pub fn device(&self) -> Option<&str> { self.link.name() }
     pub fn pid(&self) -> Option<u32> { self.link.pid() }
     pub fn notices(&mut self) -> Vec<String> { self.link.notices() }
@@ -77,7 +92,7 @@ pub fn assemble(lines: Vec<OcrLine>) -> OcrPage {
     let mut text = rejoin(&text);
     fold_typography(&mut text);
     let mean_confidence = kept.iter().map(|l| l.confidence).sum::<f64>() / kept.len().max(1) as f64;
-    OcrPage { text, mean_confidence, engine: OcrEngineId::PaddleOcr, engine_rev: REVISION.into(), lines }
+    OcrPage { text, mean_confidence, engine: ENGINE.0, engine_rev: ENGINE.1.into(), lines }
 }
 
 #[cfg(test)]

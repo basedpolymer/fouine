@@ -1,6 +1,6 @@
 [package]
 name = "fouine-ocr"
-description = "Le processus de reconnaissance des scans (PP-OCRv6, WebGPU ou processeur)"
+description = "Le processus de reconnaissance des scans (PP-OCRv6 ; Vision sous macOS)"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -13,9 +13,18 @@ workspace = true
 fouine-core.workspace = true
 fouine-engine.workspace = true
 fouine-extract.workspace = true
+serde.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 oar-ocr = { version = "0.11.2", features = ["webgpu"] }
 image = { version = "0.25.10", default-features = false }
-serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGImage"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSRange", "NSString"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNTypes"] }
 
 [dev-dependencies]
 tempfile.workspace = true
