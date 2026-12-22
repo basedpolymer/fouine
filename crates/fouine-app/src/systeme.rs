@@ -275,8 +275,13 @@ impl Etat {
         let Some(h) = crate::poignee() else { return };
         // Une recherche neuve : le champ est celui de la grande fenêtre, qui la reprendra.
         self.remplace("");
-        let spec = rune::SharedWindowSpec::new("rapide", "Fouine", TAILLE_RAPIDE, vue_rapide);
+        let spec = rune::SharedWindowSpec::new("rapide", "Fouine", TAILLE_RAPIDE, vue_rapide).chrome(crate::vue::TITREE)
+            .on_key_capture(|s: &mut Etat, e, _| { let ferme = e.key == rune::Key::Escape || e.is_command('w'); if ferme { s.ferme_rapide() } ferme });
+        if let Some(w) = self.reg.fenetre_rapide.take() { w.close(); }
         self.reg.fenetre_rapide = Some(h.open_shared_window(spec));
+        // Le raccourci arrive pendant qu'une autre application est devant : sans cela, elle garde le clavier.
+        #[cfg(target_os = "macos")]
+        crate::macos::devant();
     }
     fn ferme_rapide(&mut self) { if let Some(w) = self.reg.fenetre_rapide.take() { w.close(); } }
     /// Entrée dans la petite fenêtre : la grande prend le relais, sur tous les résultats.
@@ -291,7 +296,7 @@ impl Etat {
 
 /// Les lignes de la petite fenêtre : jamais plus, elle ne descend pas sous l'écran.
 const RAPIDES: usize = 8;
-pub(crate) const TAILLE_RAPIDE: (f32, f32) = (560., 520.);
+pub(crate) const TAILLE_RAPIDE: (f32, f32) = (560., 556.);
 
 pub(crate) fn vue_rapide(s: &Etat, cx: &mut Cx<Etat>) -> El {
     let t = Theme::de(s.reg.apparence, cx.system_dark(), s.reg.noctalia.as_ref(), s.reg.prefs.accent);

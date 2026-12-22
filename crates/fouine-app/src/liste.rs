@@ -25,7 +25,8 @@ fn dans_champ(cle: &str, nom: &str, t: &Theme) -> El {
     row().key(cle).role("button").focusable(true).h(30.).px(9.).center().radius(5.).hover(t.encre.alpha(0.07)).cursor(Cursor::Pointer).child(mot(nom, theme::CORPS, t.doux))
 }
 
-pub fn haut(s: &Etat, t: &Theme) -> El {
+/// `feux` : la place des boutons de la fenêtre, posés sur cette bande par un Mac ; zéro ailleurs et en plein écran.
+pub fn haut(s: &Etat, t: &Theme, feux: f32) -> El {
     let r = &s.rech;
     let portee = r.portee.etiquette().map(|nom| puce("puce-portee".into(), nom, t).on_press(|s: &mut Etat, tx: &mut Tx| { s.sans_portee(); s.focus_recherche(tx); }));
     let rangee = dossiers(s, t);
@@ -45,7 +46,8 @@ pub fn haut(s: &Etat, t: &Theme) -> El {
             .on_edit(|s: &mut Etat| &mut s.rech.saisie).on_input_change(|s: &mut Etat, _| s.saisie_changee()))
         .child(dans_champ("recherches", t!("Searches"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Recherches)))
         .child(dans_champ("filtrer", t!("Filter"), t).on_press(|s: &mut Etat| s.bascule(Panneau::Filtres)));
-    let mut c = col().key("haut").w_full().px(12.).py(10.).gap(6.).fill(t.panneau).border_sides([0., 0., 1., 0.], t.trait_).child(champ);
+    let mut c = col().key("haut").w_full().pr(12.).pl(if feux > 0. { feux + 10. } else { 12. }).py(10.).gap(6.).fill(t.panneau).border_sides([0., 0., 1., 0.], t.trait_).child(champ);
+    if cfg!(target_os = "macos") { c = c.window_drag(); }
     let autre = autre_langue(s, t);
     // Une seule rangée pour les deux : ce qui a aussi été cherché ne fait pas descendre la liste.
     if rangee.is_some() || autre.is_some() {

@@ -81,6 +81,9 @@ fn main() {
         ..AppSpec::new("Fouine", (1400., 900.), || unreachable!("App::init builds the state"), vue::vue)
     };
     let app = App::new(spec);
+    // Sur un Mac, le champ de recherche est dans la barre de titre.
+    #[cfg(target_os = "macos")]
+    let app = app.titlebar(rune::Titlebar::new(vue::BARRE));
     let h = app.handle();
     POIGNEE.with(|p| *p.borrow_mut() = Some(h.clone()));
     // L'état, et la première recherche, partent avant la boucle de Rune : l'index s'ouvre et

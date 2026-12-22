@@ -42,12 +42,12 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
     s.lect.echelle.set(cx.env().scale);
     let (l, _) = cx.window_size();
     // Un index qui ne s'ouvre pas passe avant l'accueil : ses dossiers ne se lisent pas.
-    if let Some(e) = s.panne() { return dit(s, &t, crate::ouverture::vue(s, &t, l, e)) }
+    if let Some(e) = s.panne() { return dit(s, &t, crate::ouverture::vue(s, &t, l, e)).child(poignee_de_fenetre()) }
     let large = (l * 0.23).clamp(250., 400.);
     let fond = || col().w_full().h_full().fill(t.bureau).transition(Transition::none());
-    if s.accueil() { return dit(s, &t, fond().child(crate::racines::accueil(s, &t, l))) }
+    if s.accueil() { return dit(s, &t, fond().child(crate::racines::accueil(s, &t, l)).child(poignee_de_fenetre())) }
     let mut racine = fond()
-        .child(liste::haut(s, &t))
+        .child(liste::haut(s, &t, cx.titlebar_inset()))
         .child(row().key("corps").w_full().grow(1.).min_h(0.).child(liste::gauche(s, &t, large)).child(page::droite(s, &t, l)))
         .child(bas(s, &t, l))
         // Les boutons de côté de la souris, comme Alt ← et Alt →.
@@ -62,6 +62,16 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
     }
     dit(s, &t, racine)
 }
+
+/// La hauteur du champ et de ses marges : la barre de titre d'un Mac, avec ses boutons au milieu.
+pub const BARRE: f32 = 62.;
+/// Sans champ, le haut de la fenêtre la déplace.
+fn poignee_de_fenetre() -> El {
+    let e = el().key("poignee").role("presentation").absolute(0., 0.).w_full();
+    if cfg!(target_os = "macos") { e.h(36.).window_drag() } else { e.h(0.) }
+}
+/// Les autres fenêtres gardent la barre de titre du système : Rune, d'office, poserait leur contenu dessous.
+pub const TITREE: rune::Chrome = rune::Chrome { full_size_content: false, ..rune::Chrome::DEFAULT };
 
 /// Sous ce qui s'ouvre par-dessus : un clic ferme. Un lecteur d'écran a Échap et le bouton Fermer.
 pub fn voile(p: Panneau) -> El {

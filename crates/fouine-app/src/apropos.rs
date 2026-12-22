@@ -50,12 +50,13 @@ pub fn assistant(_s: &Etat, t: &Theme) -> El {
         .child(aide(t!("It cannot see your pages, unless you add `--page-images` to the command: the picture of a page it asks for then goes to its provider too."), t))
 }
 
-/// Ce que contient Fouine et qu'il faut nommer.
+/// Ce que contient Fouine et qu'il faut nommer. Un Mac lit les scans avec ce qu'il a.
 const COMPOSANTS: &[(&str, &str)] = &[
     ("Rune", "MIT"), ("SQLite", "public domain"), ("PDFium", "BSD-3-Clause / Apache-2.0"),
     ("New Computer Modern", "GUST Font License"),
-    ("ONNX Runtime, Dawn", "MIT / BSD-3-Clause"), ("oar-ocr", "Apache-2.0"), ("transcribe.cpp, ggml", "MIT"),
-    ("PP-OCRv6, Cohere Transcribe 2", "Apache-2.0"),
+    #[cfg(not(target_os = "macos"))] ("ONNX Runtime, Dawn", "MIT / BSD-3-Clause"),
+    #[cfg(not(target_os = "macos"))] ("oar-ocr, PP-OCRv6", "Apache-2.0"),
+    ("transcribe.cpp, ggml", "MIT"), ("Cohere Transcribe 2", "Apache-2.0"),
 ];
 
 /// Le pseudonyme : ce que Fouine livre ne porte pas de nom réel.

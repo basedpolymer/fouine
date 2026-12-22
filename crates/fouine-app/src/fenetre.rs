@@ -49,7 +49,7 @@ impl Etat {
             fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((480., 420.)),
             poll: Some(|s: &mut Etat, t, tx| s.horloge(t) | s.suit_lecteur(t, tx)),
             ..AppSpec::new("Fouine", TAILLE, || unreachable!("App::init builds the state"), vue_seconde)
-        });
+        }).chrome(vue::TITREE);
         let h = app.handle();
         let s = self.compagne(&h, moi, doc, page, groupe);
         self.fen.autres.push((doc, h));

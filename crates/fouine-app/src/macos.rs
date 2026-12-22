@@ -30,6 +30,13 @@ pub fn refuse(p: &Path) -> bool {
     }
 }
 
+/// Fouine prend le clavier.
+pub fn devant() {
+    if !rune_objc::foundation::NSThread::is_main_thread() { return }
+    // SAFETY: le fil principal, vérifié.
+    unsafe { rune_objc::app_kit::NSApplication::shared_application() }.activate_ignoring_other_apps(true);
+}
+
 /// Confidentialité et sécurité › Fichiers et dossiers.
 pub const VOLET_DOSSIERS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
 pub fn ouvre_volet(url: &str) { let _ = std::process::Command::new("/usr/bin/open").arg(url).status(); }
@@ -94,7 +101,7 @@ pub fn menus(app: App<Etat>) -> App<Etat> {
         rejoue("Go", t!("Back"), "cmd+bracketleft", c('[')),
         rejoue("Go", t!("Forward"), "cmd+bracketright", c(']')),
         rejoue("Help", t!("Fouine Guide"), "cmd+shift+slash", c('?')),
-    ].into_iter().fold(app, App::menu_item)
+    ].into_iter().fold(app.standard_menus(), App::menu_item)
 }
 
 impl Etat {

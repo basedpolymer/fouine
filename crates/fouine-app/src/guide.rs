@@ -34,7 +34,7 @@ impl Etat {
     pub fn guide(&mut self, _tx: &mut Tx) {
         let Some(h) = crate::poignee() else { return };
         if let Some(w) = self.reg.fenetre_guide.take() { w.close(); }
-        let spec = rune::SharedWindowSpec::new("guide", t!("Fouine Guide"), (640., 820.), vue);
+        let spec = rune::SharedWindowSpec::new("guide", t!("Fouine Guide"), (640., 820.), vue).chrome(crate::vue::TITREE);
         self.reg.fenetre_guide = Some(h.open_shared_window(spec));
     }
 }
