@@ -1,5 +1,5 @@
 //! ppt (97 à 2003) : un arbre d'enregistrements. Une diapositive, une page, ses notes comprises.
-use crate::{ExtractOptions, decode, ole::{Ole, u16_at, u32_at, utf16}, paginate::Pager};
+use crate::{ExtractOptions, decode, ole::{Ole, u16_at, u32_at, utf16}, paginate::Pager, symbols};
 use encoding_rs::WINDOWS_1252;
 use fouine_core::{Extraction, FouineError, Result};
 use std::path::Path;
@@ -79,7 +79,7 @@ fn texts(r: Record, depth: usize, title: &mut bool, out: &mut Slide) {
             return;
         }
     };
-    let text = text.replace(['\r', '\u{B}'], "\n");
+    let text = symbols::plain(text.replace(['\r', '\u{B}'], "\n"));
     let text = text.trim();
     // `___PPT10` : une étiquette interne, pas du texte.
     if text.is_empty() || text.starts_with("___PPT") { return; }
