@@ -50,40 +50,50 @@ fn ecriture_suppression_et_silence() {
     assert!(b.heard());
 }
 
+/// Assez pour distinguer un départ immédiat (`QUICK`) d'un départ après le calme, machine chargée comprise.
+const CALME: Duration = Duration::from_millis(800);
+impl Bench {
+    fn next(&self) -> (Batch, Duration) { let t = Instant::now(); (self.batches.recv_timeout(Duration::from_secs(10)).unwrap(), t.elapsed()) }
+}
+
 /// Un fichier seul, écrit puis fermé, part sans attendre le calme, avec son dossier. Juste après,
 /// ou dans une rafale, on attend le calme.
 #[test]
 fn un_fichier_seul_part_vite() {
-    let b = bench_waiting(Duration::from_secs(2));
-    let next = || { let t = Instant::now(); (b.batches.recv_timeout(Duration::from_secs(10)).unwrap(), t.elapsed()) };
+    let b = bench_waiting(CALME);
     let sous = b.d("sous").canonicalize().unwrap();
     fs::write(b.d("sous/a.txt"), "x").unwrap();
-    let (batch, took) = next();
-    assert!(took < Duration::from_secs(1), "{took:?}");
-    assert_eq!(batch.quick, Some((b.root.id, sous.clone())));
+    let (batch, took) = b.next();
+    assert!(took < CALME, "{took:?}");
+    assert_eq!(batch.quick, Some((b.root.id, sous)));
     fs::write(b.d("sous/b.txt"), "x").unwrap();
-    let (batch, took) = next();
-    assert!(took >= Duration::from_secs(2) && batch.quick.is_none(), "deux de suite : {took:?}");
-    std::thread::sleep(Duration::from_secs(2));
+    let (batch, took) = b.next();
+    assert!(took >= CALME && batch.quick.is_none(), "deux de suite : {took:?}");
+    std::thread::sleep(CALME);
     for n in 0..3 { fs::write(b.d(&format!("sous/r{n}.txt")), "x").unwrap(); }
     fs::write(b.d("d.txt"), "x").unwrap();
-    let (batch, took) = next();
-    assert!(took >= Duration::from_secs(2) && batch.quick.is_none() && batch.roots.contains(&b.root.id), "une rafale : {took:?}");
-    // Un enregistrement atomique : écrit à côté, puis renommé par-dessus.
-    std::thread::sleep(Duration::from_secs(2));
+    let (batch, took) = b.next();
+    assert!(took >= CALME && batch.quick.is_none() && batch.roots.contains(&b.root.id), "une rafale : {took:?}");
+}
+
+/// Un enregistrement atomique (écrit à côté, puis renommé par-dessus) part vite aussi, et le reste de la
+/// machine, qui ne se tait jamais, ne retient pas un fichier seul.
+#[test]
+fn un_enregistrement_part_vite_meme_dans_le_bruit() {
+    let b = bench_waiting(CALME);
+    let sous = b.d("sous").canonicalize().unwrap();
     fs::write(b.d("sous/.a.txt.tmp"), "y").unwrap();
     fs::rename(b.d("sous/.a.txt.tmp"), b.d("sous/a.txt")).unwrap();
-    let (batch, took) = next();
-    assert!(took < Duration::from_secs(1), "{took:?}");
+    let (batch, took) = b.next();
+    assert!(took < CALME, "{took:?}");
     assert_eq!(batch.quick, Some((b.root.id, sous.clone())));
-    // Ailleurs sur la machine, ça ne se tait jamais : le fichier seul part quand même.
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(CALME);
     let quiet = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let noise = { let (n, q) = (b.dir.path().join("N/bruit.log"), quiet.clone());
                   std::thread::spawn(move || while !q.load(Ordering::Relaxed) { fs::write(&n, "x").unwrap(); std::thread::sleep(Duration::from_millis(20)) }) };
     std::thread::sleep(Duration::from_millis(100));
     fs::write(b.d("sous/c.txt"), "x").unwrap();
-    let got = b.batches.recv_timeout(Duration::from_secs(1));
+    let got = b.batches.recv_timeout(CALME * 2);
     quiet.store(true, Ordering::Relaxed);
     noise.join().unwrap();
     assert_eq!(got.expect("le lot rapide attend le silence de toute la machine").quick, Some((b.root.id, sous)));
@@ -138,7 +148,8 @@ fn hors_racine_seuls_les_noms_parlent() {
     // La racine est surveillée au retour ; le reste du dossier personnel, peu après.
     assert!(w.dirs() >= 2);
     let end = std::time::Instant::now() + Duration::from_secs(10);
-    while w.dirs() < 4 { assert!(std::time::Instant::now() < end); std::thread::sleep(Duration::from_millis(5)); }
+    // `D` et `D/sous`, puis le dossier personnel, `N` et `ailleurs` : un dossier pas encore surveillé n'entend rien.
+    while w.dirs() < 5 { assert!(std::time::Instant::now() < end); std::thread::sleep(Duration::from_millis(5)); }
     let next = || batches.recv_timeout(Duration::from_secs(10)).unwrap();
     for f in ["ailleurs/film.mkv", "ailleurs/.cache.txt", "ailleurs/.ssh/cle.txt"] { fs::write(home.join(f), "x").unwrap(); }
     assert_eq!(next(), Batch { paths: [home.join("ailleurs/film.mkv")].into(), ..Default::default() });

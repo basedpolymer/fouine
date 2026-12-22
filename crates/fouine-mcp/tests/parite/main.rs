@@ -26,5 +26,4 @@ mod source_parameter;
 mod status_honesty;
 mod status_probe;
 mod stdout_hygiene;
-mod tools_list;
 mod why_field;

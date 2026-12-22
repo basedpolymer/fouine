@@ -17,6 +17,7 @@ fn le_catalogue_n_a_que_des_outils_qui_lisent() {
     for t in tools.as_array().unwrap() {
         let a = &t["annotations"];
         assert!(a["readOnlyHint"] == true && a["destructiveHint"] == false && a["idempotentHint"] == true && a["openWorldHint"] == false, "{t}");
+        assert_eq!(a["title"], t["title"], "le titre annoté est celui de l'outil");
         assert!(t["inputSchema"].get("$schema").is_none() && t["outputSchema"]["$schema"].is_string());
     }
     let search = tools[0]["description"].as_str().unwrap();

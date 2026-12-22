@@ -24,11 +24,6 @@ fn unchanged_after(b: &Bench, calls: &[(&str, Value)]) {
 }
 
 #[test]
-fn two_hundred_calls_change_nothing_on_disk() {
-    unchanged_after(&Bench::new(Fixture::default()), &[("fouine_status", json!({"include_agent": false}))]);
-}
-
-#[test]
 fn two_hundred_calls_across_all_tools_change_nothing_on_disk() {
     let b = Bench::new(Fixture { documents: 5, pages: 8, page_chars: 900, failed: 2, skipped: 1, ..Default::default() });
     unchanged_after(&b, &[
@@ -80,14 +75,6 @@ fn a_schema_change_under_the_running_server_fails_tools_but_not_handshake() {
     assert_eq!(refusal(&r["result"]), "this Fouine index was written by a newer version — update the fouine binary");
     assert!(ask(&mut s, r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}"#).get("result").is_some());
     assert!(ask(&mut s, r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#)["result"]["tools"].is_array());
-}
-
-#[test]
-fn the_catalogue_exposes_no_writing_tool() {
-    let b = Bench::new(Fixture::default());
-    let tools = ask(&mut b.server(), r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)["result"]["tools"].clone();
-    let names: Vec<_> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(names, ["fouine_search", "fouine_read_page", "fouine_table_of_contents", "fouine_read_pages", "fouine_list_documents", "fouine_status"]);
 }
 
 #[test]

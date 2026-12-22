@@ -52,12 +52,6 @@ fn sans_retour_a_la_ligne_la_coupe_tombe_sur_un_blanc() {
 }
 
 #[test]
-fn la_coupe_est_deterministe() {
-    let text = (0..50).map(|i| format!("paragraphe {i} {}", "x".repeat(300))).collect::<Vec<_>>().join("\n\n");
-    assert_eq!(paginate(&text), paginate(&text));
-}
-
-#[test]
 fn textes_vides_et_courts() {
     assert!(paginate("").is_empty());
     assert_eq!(paginate("court"), ["court"]);

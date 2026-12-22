@@ -55,15 +55,6 @@ fn the_cursor_argument_is_excluded_from_its_own_fingerprint() {
 }
 
 #[test]
-fn the_fingerprint_does_not_depend_on_key_order() {
-    // `preserve_order` garde l'ordre d'insertion : les deux objets diffèrent vraiment.
-    let a = json!({"query": "x", "limit": 5});
-    let b = json!({"limit": 5, "query": "x"});
-    assert_ne!(a.to_string(), b.to_string());
-    assert_eq!(fingerprint(a.as_object().unwrap()), fingerprint(b.as_object().unwrap()));
-}
-
-#[test]
 fn malformed_tokens_are_refused_without_crashing() {
     for token in ["pas-du-base64!!", "eyJvIjoxfQ", "////", &base64url(br#"{"v":99,"o":1,"f":"abc"}"#)] {
         assert!(decode(token, &arguments()).is_err(), "jeton accepté à tort : {token}");

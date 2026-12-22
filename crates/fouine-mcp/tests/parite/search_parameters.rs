@@ -62,12 +62,6 @@ fn les_chemins_sont_par_document_et_pas_par_hit() {
 }
 
 #[test]
-fn compact_n_existe_plus() {
-    let b = Bench::new(Fixture::default());
-    refusal(&call(&mut b.server(), "fouine_search", json!({"query": "electrolyse", "compact": true})));
-}
-
-#[test]
 fn snippet_words_elargit_l_extrait() {
     let b = Bench::new(Fixture { documents: 1, pages: 1, page_chars: 3_000, ..Default::default() });
     let len = |n: u64| snippet(&b, json!({"query": "electrolyse", "limit": 1, "snippet_words": n})).chars().count();

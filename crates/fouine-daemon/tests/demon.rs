@@ -102,9 +102,9 @@ fn de_la_racine_ajoutee_a_l_arret() {
 
     // Au repos, le fil des passes dort.
     b.client().follow(|s| (s.phase == Phase::Idle).then_some(())).unwrap();
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(500));
     let before = b.ticks("passe");
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_secs(1));
     assert!(b.ticks("passe") - before <= 1);
 
     // Deux demandes pareilles n'en font qu'une ; l'arrêt leur donne un bilan.

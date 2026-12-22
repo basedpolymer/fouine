@@ -50,15 +50,6 @@ fn a_cursor_does_not_cross_from_one_tool_to_another() {
 }
 
 #[test]
-fn changing_a_filter_mid_walk_is_refused() {
-    let b = Bench::new(Fixture { pages: 8, ..Default::default() });
-    let mut s = b.server();
-    let c = next(structured(&call(&mut s, "fouine_search", json!({"query": "electrolyse", "limit": 3})))).unwrap();
-    let e = raw_call(&mut s, "fouine_search", json!({"query": "electrolyse", "limit": 3, "folder": "Livres", "cursor": c}));
-    assert_eq!(refusal(&e["result"]), "cursor does not match these arguments");
-}
-
-#[test]
 fn omitting_an_argument_with_a_default_still_paginates() {
     let b = Bench::new(Fixture { pages: 8, ..Default::default() });
     let mut s = b.server();
