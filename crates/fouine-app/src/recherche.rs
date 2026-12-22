@@ -238,8 +238,10 @@ impl Etat {
                 tx.scroll_to_instant("liste", 0., 0.);
                 // Rien trouvé : la page d'une recherche passée, surlignée de ses mots, tromperait.
                 let r = &self.rech.reponse;
-                if r.erreur.is_none() && !r.vide && r.groupes.is_empty() { self.ferme_doc(); }
-                let garde = self.rech.reponse.erreur.is_some() || self.rech.reponse.vide && self.lect.doc.is_some();
+                // Un lien suivi avant que cette réponse n'arrive : ce qu'il montre reste.
+                let lien = self.lect.lien == Some(self.rech.generation);
+                if r.erreur.is_none() && !r.vide && r.groupes.is_empty() && !lien { self.ferme_doc(); }
+                let garde = lien || self.rech.reponse.erreur.is_some() || self.rech.reponse.vide && self.lect.doc.is_some();
                 // Le champ vidé : la page reste, sans les mots d'une recherche qui n'est plus.
                 if self.rech.reponse.vide { self.sans_mots(); }
                 match self.rech.reprise.take() {

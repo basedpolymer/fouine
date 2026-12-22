@@ -89,6 +89,8 @@ pub struct Lecture {
     pub retour: Vec<Lieu>, pub avance: Vec<Lieu>,
     /// Ce lieu a été choisi ou lu : une page que la frappe ou les flèches n'ont fait que montrer ne se retient pas.
     lu: bool,
+    /// La recherche en cours quand un lien `fouine://` a mené ici : sa réponse ne prend pas la place.
+    pub lien: Option<u64>,
     /// Le lieu où l'on revient, tant que son document n'est pas là.
     cible: Option<Lieu>,
     /// La dernière page lue de chaque document, et quand l'écrire.
@@ -124,7 +126,7 @@ impl Default for Lecture {
     fn default() -> Self {
         Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], moment: None, page: 1, zoom: 1., haut: 0., zone: [800., 700.],
                echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None, reserve: vec![],
-               retour: vec![], avance: vec![], lu: false, cible: None, pages: Pages::lues(), a_ecrire: None }
+               retour: vec![], avance: vec![], lu: false, lien: None, cible: None, pages: Pages::lues(), a_ecrire: None }
     }
 }
 

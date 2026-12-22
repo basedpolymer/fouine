@@ -222,6 +222,27 @@ fn le_lien_de_la_page_mene_a_la_page() {
     });
 }
 
+/// Un lien suivi au lancement, ou qui porte une recherche : la réponse qui arrive après lui n'ouvre pas
+/// son premier document à la place.
+#[test]
+fn la_reponse_n_ecrase_pas_ce_que_montre_un_lien() {
+    use crate::systeme::Action;
+    let d = tempfile::tempdir().unwrap();
+    for vide in [true, false] {
+        let mut rt = monte(etat(d.path()), crate::vue::vue, (944., 1025.));
+        rt.update(|s, tx| {
+            let g = s.rech.generation;
+            s.suit_lien(Action::Page { doc: 9, page: 2, manquante: None, temps: None }, tx);
+            s.recoit(Nouvelle::Tranche(Tranche { vide, ..tranche(g) }), tx);
+            assert_eq!(s.choisi(), Some(9));
+            // Une recherche tapée ensuite reprend la main.
+            s.remplace("autre");
+            s.recoit(Nouvelle::Tranche(tranche(s.rech.generation)), tx);
+            assert_eq!(s.choisi(), Some(1));
+        });
+    }
+}
+
 /// Le Swift : AboutCredits. À propos dit la licence telle qu'elle est (pas une licence libre), où
 /// restent les documents, et mène à la licence, aux composants tiers et au code source public.
 #[test]

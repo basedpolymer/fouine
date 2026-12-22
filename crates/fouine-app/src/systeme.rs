@@ -155,9 +155,10 @@ impl Etat {
         match a {
             // Le lien dit toute la recherche : un filtre resté posé cacherait ce qu'elle trouve.
             Action::Cherche(q) => { (self.rech.filtres, self.rech.portee) = (vec![], crate::resultats::Portee::Tout); self.remplace(&q) }
-            Action::Document(d) => { self.quitte(true); self.ouvre(d, None) }
+            Action::Document(d) => { self.quitte(true); self.lect.lien = Some(self.rech.generation); self.ouvre(d, None) }
             Action::Page { doc, page, manquante, temps } => {
                 self.quitte(true);
+                self.lect.lien = Some(self.rech.generation);
                 self.ouvre(doc, Some(page));
                 self.lect.moment = temps.map(|t| (doc, page, t));
                 if let Some(p) = manquante { self.dire(t!("This document has no page {page}: here is its first page.", page = p), tx); }
