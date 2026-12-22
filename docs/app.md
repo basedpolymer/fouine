@@ -40,8 +40,8 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   paragraphe où est le mot trouvé (mpv, VLC, Celluloid) ; chaque paragraphe transcrit commence par son
   moment, qu'un clic fait écouter ici.
 - **Écouter** (`enregistrement.rs`) : le `Player` de Rune, donc GStreamer, créé au premier ▶ seulement.
-  Il lui faut `gst-plugins-good` (mp3, m4a, mp4, mkv) et `gst-plugins-base` (ogg, opus) ; sans eux il
-  échoue, ou se tait sans erreur (mp3) : après 8 s l'enregistrement s'ouvre dehors, et ce format y va
+  Il lui faut `gst-plugins-good` (mp3, m4a, mp4, mkv, avec `gst-libav`) et `gst-plugins-base` (ogg, opus),
+  que le paquet installe ; sans eux (l'archive `dist.sh` sur une autre distribution) il échoue, ou se tait sans erreur (mp3) : après 8 s l'enregistrement s'ouvre dehors, et ce format y va
   d'office jusqu'à la fermeture de Fouine.
   Le paragraphe entendu est marqué et la page le suit ; défiler soi-même arrête le suivi. Un autre
   document, ou la fenêtre fermée ou cachée, arrête le son.

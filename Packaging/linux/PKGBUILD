@@ -11,12 +11,9 @@ arch=(x86_64)
 url='https://github.com/basedpolymer/fouine'
 license=('LicenseRef-Fouine-Source-Available')
 # Les programmes ne lient que la bibliothèque C ; la carte graphique et le son se chargent à l'exécution.
-depends=(gcc-libs glibc vulkan-icd-loader)
-optdepends=('ffmpeg: read audio and video files, and write down their speech'
-            'gst-plugins-good: play your recordings and videos inside Fouine'
-            'gst-plugins-base: play Ogg and Opus recordings inside Fouine'
-            'gst-libav: play m4a and mp4 inside Fouine, with gst-plugins-good'
-            'djvulibre: show the pages of a DjVu book, and read those that have no text layer'
+# ffmpeg lit les enregistrements et en écrit les paroles ; les gst-* les font entendre dans la fenêtre.
+depends=(gcc-libs glibc vulkan-icd-loader ffmpeg gst-libav gst-plugins-base gst-plugins-good)
+optdepends=('djvulibre: show the pages of a DjVu book, and read those that have no text layer'
             'xdg-utils: open a document at its page in your reader (fouine open)'
             'power-profiles-daemon: pause text recognition in power saver mode'
             'systemd: start fouined with your session')
