@@ -366,7 +366,7 @@ fouine extract --jobs 4 --budget-minutes 30
 `crawl` then `extract`. With `--with-ocr`, the recognition pass follows.
 
 ```sh
-systemd-inhibit --what=sleep fouine index --with-ocr
+systemd-inhibit --what=sleep fouine index --with-ocr   # on a Mac: caffeinate -i fouine index --with-ocr
 ```
 
 ### `fouine ocr [--jobs N] [--budget-minutes M] [--prio-folder <folder>] [--only <doc>]`
@@ -1134,6 +1134,11 @@ it. When the package already installed that unit for the same program, `install`
 `--print` only shows the file. `stop` ends the pass under way, not the service. Its log is
 `~/.local/state/fouine/fouine.log`.
 
+On a Mac, the service is a launchd agent, `~/Library/LaunchAgents/io.github.basedpolymer.fouined.plist`, started
+at once and with your session, and again if it crashes; the file also carries `HOME` and
+`XDG_RUNTIME_DIR` when set. The log is `~/Library/Logs/io.github.basedpolymer.fouine/fouine.log`. To start it by
+hand: `launchctl kickstart gui/$(id -u)/io.github.basedpolymer.fouined` (`-k` restarts it).
+
 `status --json` is `{"running": …, "installed": …, "state": {…}}`; `state`, present when it runs,
 is described in `demon.md`. `status`, `fouine status` and `doctor` give it half a second to answer:
 past that, `"answering": false`, and `fouine status` shows what it last wrote in the index.
@@ -1274,13 +1279,17 @@ Run it first when in doubt. It returns:
 - the background service `fouined` ([`demon.md`](demon.md)): `running` with
   what it does, `installed, not running`, or `not installed`, with the command
   to type, and the last line it wrote in the journal (`journalctl --user -u
-  fouined`). When it is not running and its last report in the index is more
+  fouined`; its log file on a Mac). When it runs but may not read a folder,
+  `doctor` names it: on a Mac, the permissions of `fouined` are not those of
+  your terminal. In JSON: `background_agent.unreadable_roots`. When it is not running and its last report in the index is more
   than an hour old, the line says for how long it has been silent: `— has not
   run since 2026-09-05T23:13:07+02:00 (3 d 10 h)`. In JSON: `background_agent`,
   with `registered`, `status` (`running`, `not_running`, `not_registered`),
   `guidance`, `last_run` and `idle_seconds` when silent, and `log_last_line`
   (always present, `null` with no journal). None of this sets `ok` to `false`:
   a computer where the service is off is not broken;
+- on a Mac, whether this terminal has Full Disk Access (`full_disk_access` in
+  JSON: `true`, `false`, or `null` when unknown). Asking shows no prompt;
 - for each folder: mounted or not, and the effective read of a file. It
   opens a file rather than doing a `stat`.
 
@@ -1559,8 +1568,9 @@ then survives updates), and the path of the program itself otherwise.
   `mcp_servers` written as an inline table is refused with a message, since TOML
   cannot extend it.
 - Antigravity: configures `~/.gemini/config/mcp_config.json`.
-- Claude Desktop has no official Linux version: it is looked for in
-  `~/.config/Claude`, and usually skipped. When it is there, its
+- Claude Desktop: `~/Library/Application Support/Claude` on a Mac. It has no
+  official Linux version: it is looked for in `~/.config/Claude`, and usually
+  skipped. When it is there, its
   `claude_desktop_config.json` gets the entry with `--links`, after a backup as
   `.fouine-bak`.
 
