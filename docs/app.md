@@ -39,7 +39,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Clavier** : Ctrl F (ou L, K) le champ ; ↑ ↓ un document ; Entrée le passage suivant ; Alt ← et Alt → (ou les
   boutons de côté de la souris) le lieu d'avant et d'après ; Ctrl G, Maj
   Ctrl G le mot suivant ou précédent dans la page ; Ctrl D garder ; Ctrl B le carnet ; Ctrl I citer ;
-  Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
+  Maj Ctrl C copier le nom, la page et le lien `fouine://` ; Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
   documents est un seul arrêt de Tab (le document choisi) ; les flèches y emportent le focus. Chaque
   bouton dit sa touche au survol et au lecteur d'écran (`shortcut_hint`).
 - **Dossiers sous le champ** : `Reponse::dossiers`, tous les dossiers lus dans l'ordre où ils ont été

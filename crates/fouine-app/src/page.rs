@@ -414,9 +414,11 @@ pub fn citer(s: &Etat, t: &Theme, boite: El) -> El {
     boite.w(470.).gap(10.).anchored_fit("citer", Side::Bottom, Align::End, 6.)
         .child(mot(c, theme::CITATION, t.encre).wrap().w_full().selectable(true))
         .child(col().w_full().padding(10.).radius(6.).fill(t.bureau).child(mot(bib.trim_end(), theme::PETIT_CODE, t.encre).wrap().w_full().selectable(true)))
-        .child(row().gap(8.)
+        .child(row().w_full().gap(8.).flex_wrap()
             .child(bouton("cop-ref", t!("Copy the reference"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let c = s.citation().unwrap_or_default(); s.panneau = None; s.copie(c, t!("Reference copied."), tx); }))
-            .child(bouton("cop-bib", t!("Copy the BibTeX"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let b = s.bibtex(); s.panneau = None; s.copie(b, t!("BibTeX copied."), tx); })))
+            .child(bouton("cop-bib", t!("Copy the BibTeX"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let b = s.bibtex(); s.panneau = None; s.copie(b, t!("BibTeX copied."), tx); }))
+            .child(bouton("cop-lien", t!("Copy the link"), t).help(t!("A link that opens Fouine at this page. Shift Ctrl C copies the name and the page with it"))
+                .on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; s.copie_lien(tx); })))
 }
 
 #[cfg(test)]

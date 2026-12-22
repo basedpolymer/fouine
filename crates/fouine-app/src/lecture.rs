@@ -5,6 +5,8 @@ use crate::dessin::{Rendu, Texte, calque};
 use crate::occurrences::{Occurrence, ordre_de_lecture, pas};
 use crate::surligne::{Formes, Marque};
 use crate::memoire::Pages;
+use crate::export::lien_seul;
+use fouine_core::deeplink::DeepLink;
 use fouine_core::{OcrLine, cite};
 use rune::{Pixels, PositionedText, Tx};
 use std::cell::Cell;
@@ -425,6 +427,22 @@ impl Etat {
         if d.n > 1 { v.push(d.lieu(self.lect.page)); }
         Some(v.join(", ") + ".")
     }
+    /// Le lien `fouine://` de cette page ; d'un enregistrement, au moment qu'on lit.
+    pub fn lien_lu(&self) -> Option<String> {
+        let d = self.lect.doc.as_ref()?;
+        let mut l = DeepLink::open(d.chemin.as_deref(), d.id, Some(self.lect.page));
+        if let DeepLink::Open { time, .. } = &mut l { *time = self.moment_lu(); }
+        Some(lien_seul(&l.to_string()))
+    }
+    pub fn copie_lien(&mut self, tx: &mut Tx) { if let Some(l) = self.lien_lu() { self.copie(l, t!("Link copied."), tx); } }
+    /// Le nom, la page et le lien : de quoi retrouver la page depuis ses notes.
+    pub fn reference_lue(&self) -> Option<String> {
+        let (d, l) = (self.lect.doc.as_ref()?, self.lien_lu()?);
+        let nom = d.cle.rsplit(['/', ':']).next().unwrap_or(&d.titre);
+        let lieu = match self.moment_lu() { Some(s) => t!("at {time}", time = crate::transcription::moment(s)), None => d.lieu(self.lect.page) };
+        Some(crate::resultats::reference(nom, &lieu, &l))
+    }
+    pub fn copie_reference(&mut self, tx: &mut Tx) { if let Some(r) = self.reference_lue() { self.copie(r, t!("Reference and link copied."), tx); } }
     pub fn bibtex(&self) -> String { self.lect.doc.as_ref().map(|d| cite::bibtex(std::slice::from_ref(&d.reference))).unwrap_or_default() }
 
     /// Un enregistrement s'ouvre au moment de ce qu'on lit : le paragraphe du mot trouvé.

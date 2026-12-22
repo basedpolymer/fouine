@@ -1998,3 +1998,17 @@ msgstr "Chercher aussi dans l’autre langue"
 
 msgid "“transition vitreuse” also finds “glass transition”, and the other way round. Only French and English, and only the terms Fouine knows."
 msgstr "« transition vitreuse » trouve aussi « glass transition », et l’inverse. Seulement le français et l’anglais, et les termes que Fouine connaît."
+
+# page.rs, lecture.rs : le lien vers la page
+
+msgid "Copy the link"
+msgstr "Copier le lien"
+
+msgid "A link that opens Fouine at this page. Shift Ctrl C copies the name and the page with it"
+msgstr "Un lien qui ouvre Fouine à cette page. Maj Ctrl C copie aussi le nom et la page"
+
+msgid "Link copied."
+msgstr "Lien copié."
+
+msgid "Reference and link copied."
+msgstr "Référence et lien copiés."

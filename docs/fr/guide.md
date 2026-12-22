@@ -25,6 +25,7 @@ passage ; la page elle-même s’ouvre à droite, les mots surlignés.
 | Ctrl D | garder la phrase choisie, ou le passage, dans le carnet |
 | Ctrl B | montrer le carnet |
 | Ctrl I | la référence de la page, pour citer |
+| Maj Ctrl C | copier le nom, la page et un lien qui ouvre Fouine à cette page |
 | Ctrl O | ouvrir le document à cette page dans son application |
 | Ctrl E | exporter les résultats |
 | Ctrl F | revenir au champ de recherche |

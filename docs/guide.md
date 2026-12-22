@@ -25,6 +25,7 @@ each passage is; the page itself opens on the right, with the words highlighted.
 | Ctrl D | keep the selected sentence, or the passage, in the notebook |
 | Ctrl B | show the notebook |
 | Ctrl I | the reference of the page, to cite |
+| Shift Ctrl C | copy the name, the page and a link that opens Fouine at this page |
 | Ctrl O | open the document at this page in its application |
 | Ctrl E | export the results |
 | Ctrl F | back to the search field |

@@ -160,6 +160,30 @@ fn le_champ_vide_la_page_ne_surligne_plus_rien() {
     });
 }
 
+/// Le Swift : HitReference. Le lien d'une page, relu par ce qui les ouvre, dit cette page ; d'un
+/// enregistrement, il dit aussi le moment du mot trouvé.
+#[test]
+fn le_lien_de_la_page_mene_a_la_page() {
+    use fouine_core::deeplink::{DeepLink, Target};
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    rt.update(|s, _| {
+        s.lect.page = 7;
+        s.lect.doc.as_mut().unwrap().chemin = Some("/tmp/Cours (2)/a b.md".into());
+        let l = s.lien_lu().unwrap();
+        assert!(!l.contains(['(', ')', ' ']), "{l}");
+        let lu = |l: &str| match DeepLink::parse(l) { Some(DeepLink::Open { target: Target::Path(p), page, time, .. }) => (p, page, time), x => panic!("{x:?}") };
+        assert_eq!(lu(&l), ("/tmp/Cours (2)/a b.md".into(), Some(7), None));
+        assert_eq!(s.reference_lue().unwrap(), format!("a.md, {}\n{l}", s.lect.doc.as_ref().unwrap().lieu(7)));
+        let doc = s.lect.doc.as_mut().unwrap();
+        doc.duree = true;
+        doc.formes = crate::surligne::Formes::new(["fluage"], Default::default());
+        doc.contenu = Contenu::Texte { pages: vec![(7, "[01:10:00] Bonjour. [01:10:41] Le fluage.".into())], mise: Mise::Transcription };
+        assert_eq!(lu(&s.lien_lu().unwrap()).2, Some(4241));
+        assert!(s.reference_lue().unwrap().contains(&crate::transcription::moment(4241)));
+    });
+}
+
 /// Le Swift : AboutCredits. À propos dit la licence telle qu'elle est (pas une licence libre), où
 /// restent les documents, et mène à la licence, aux composants tiers et au code source public.
 #[test]
