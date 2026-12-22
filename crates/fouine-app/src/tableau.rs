@@ -177,7 +177,7 @@ impl Feuille {
         }
         // Une marge par suite de rangées d'une ligne : elle reste en vue quand le tableau va de côté.
         let numeros = |de: usize, n: usize| el().w(marge).h_full().fill(t.papier).sticky_left(0.).child(
-            mot((de..de + n).map(|n| n.to_string()).collect::<Vec<_>>().join("\n"), TextStyle { weight: 400., line_height: HAUT * zoom, ..gras }, t.doux.alpha(0.75)).w(marge).pr(BLANC * zoom).align(Align::End));
+            mot((de..de + n).map(|n| n.to_string()).collect::<Vec<_>>().join("\n"), TextStyle { weight: 400., line_height: HAUT * zoom, ..gras }, t.doux.alpha(0.75)).w(marge).pr(BLANC * zoom).wrap().align(Align::End));
         let premier = self.avant[rang] + 1;
         let mut suite: Vec<El> = vec![];
         let ferme = |f: El, suite: &mut Vec<El>, fin: usize| {
