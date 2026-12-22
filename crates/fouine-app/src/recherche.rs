@@ -4,9 +4,10 @@ use crate::export::{self, Format};
 use crate::memoire::{Memoire, Session};
 use crate::moteur::{Ailleurs, Carnet, Contenu, Dehors, Doc, Moteur, Nouvelle, Ouvre, mots_tapes};
 use crate::resultats::{Demande, Filtre, Genre, Groupe, PLAFOND_TRI, PREMIERE, Parcours, Portee, Reponse, TRANCHE, Tranche, Tri, reference};
-use fouine_core::{FuzzyMode, Passage};
+use fouine_core::{FuzzyMode, Passage, SearchQuery};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Colonne { Resultats, Carnet }
@@ -41,7 +42,7 @@ pub struct Recherche {
     /// Les mots de l'index qui commencent comme le dernier mot tapé.
     pub suggestions: Vec<String>,
     /// La page qu'on lisait au dernier lancement, à rouvrir quand ses résultats arrivent.
-    reprise: Option<(i64, u32)>,
+    pub(crate) reprise: Option<(i64, u32)>,
     /// La requête validée : seule elle est retenue pour le lancement suivant.
     validee: Option<String>,
     /// L'écran d'un index qui ne s'ouvre pas.
@@ -55,16 +56,25 @@ pub struct Recherche {
 }
 
 impl Recherche {
-    pub fn new(moteur: &Moteur, depart: &str) -> Self {
-        let memoire = Memoire::lue();
-        let mut r = Self {
+    fn nue(memoire: Memoire, depart: &str) -> Self {
+        Self {
             saisie: TextEdit::new(depart), tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats,
             copies: HashSet::new(), passages: vec![], sujet: Sujet::Tous, redige: None, ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
             portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false, vise: None,
             deux_langues: crate::reglages::Preferences::lues().deux_langues, sans_autre: None,
-        };
+        }
+    }
+    /// Celle d'une seconde fenêtre : les mots d'une recherche déjà faite. Rien ne se cherche ni ne se retient.
+    pub fn a_cote(tape: &str, requete: Option<Arc<SearchQuery>>, groupe: Option<Groupe>) -> Self {
+        let mut r = Self::nue(Memoire::default(), tape);
+        r.reponse.requete = requete;
+        r.reponse.groupes.extend(groupe);
+        r
+    }
+    pub fn new(moteur: &Moteur, depart: &str) -> Self {
+        let mut r = Self::nue(Memoire::lue(), depart);
         // Reprendre où on en était : la dernière recherche validée, ses filtres, sa page.
         if depart.trim().is_empty() && let Some(s) = r.memoire.session.clone().filter(|s| !s.texte.trim().is_empty()) {
             r.saisie = TextEdit::new(&s.texte);
@@ -244,7 +254,7 @@ impl Etat {
                 let garde = lien || self.rech.reponse.erreur.is_some() || self.rech.reponse.vide && self.lect.doc.is_some();
                 // Le champ vidé : la page reste, sans les mots d'une recherche qui n'est plus.
                 if self.rech.reponse.vide { self.sans_mots(); }
-                match self.rech.reprise.take() {
+                match self.rech.reprise.take().filter(|_| !lien) {
                     Some((doc, page)) if self.rech.reponse.groupes.iter().any(|g| g.doc == doc) => self.ouvre(doc, Some(page)),
                     _ => if !garde && let Some(g) = self.rech.reponse.groupes.first() { let id = g.doc; self.montre(id); },
                 }

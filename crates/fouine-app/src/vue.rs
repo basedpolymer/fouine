@@ -49,16 +49,18 @@ pub fn vue(s: &Etat, cx: &mut Cx<Etat>) -> El {
         })
         .on_drop_files(|s: &mut Etat, p: &[std::path::PathBuf], tx: &mut Tx| s.depose(p, tx));
     if let Some(p) = s.panneau {
-        let voile = if p == Panneau::Reglages { Color::BLACK.alpha(0.35) } else { Color::BLACK.alpha(0.) };
-        // Le voile se clique pour fermer ; un lecteur d'écran a Échap et le bouton Fermer.
-        racine = racine.child(el().key("dehors").role("presentation").absolute(0., 0.).w_full().h_full().fill(voile).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx)))
-            .child(panneau(s, p, &t, cx.window_size()));
+        racine = racine.child(voile(p)).child(panneau(s, p, &t, cx.window_size()));
     }
     dit(s, &t, racine)
 }
 
+/// Sous ce qui s'ouvre par-dessus : un clic ferme. Un lecteur d'écran a Échap et le bouton Fermer.
+pub fn voile(p: Panneau) -> El {
+    el().key("dehors").role("presentation").absolute(0., 0.).w_full().h_full().fill(Color::BLACK.alpha(if p == Panneau::Reglages { 0.35 } else { 0. })).on_press(|s: &mut Etat, tx: &mut Tx| s.ferme_reglages(tx))
+}
+
 /// Ce que Fouine répond à un geste, en bas, quelques secondes.
-fn dit(s: &Etat, t: &Theme, mut racine: El) -> El {
+pub fn dit(s: &Etat, t: &Theme, mut racine: El) -> El {
     if let Some((dit, _)) = &s.dit {
         // Sur l'encre, l'accent est celui de l'autre mode.
         let accent = if t.sombre { t.accent.mix(Color::BLACK, 0.45) } else { t.accent.mix(Color::WHITE, 0.45) };
@@ -103,7 +105,7 @@ fn bas(s: &Etat, t: &Theme, l: f32) -> El {
 
 // Ce qui s'ouvre par-dessus
 
-fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
+pub fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
     let boite = |e: El| e.key("panneau").radius(9.).padding(14.).fill(t.papier).border(1., t.trait_).shadow(8., 28., Color::BLACK.alpha(if t.sombre { 0.5 } else { 0.18 }));
     match p {
         Panneau::Filtres => liste::filtres(s, t, boite(col())),
