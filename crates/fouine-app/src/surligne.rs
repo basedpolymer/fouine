@@ -47,8 +47,14 @@ impl Formes {
 /// Un extrait du moteur, ses marques sorties du texte. Il commence près du premier mot trouvé.
 pub fn extrait(brut: &str, ouvre: char, ferme: char) -> (String, Vec<Range<usize>>) {
     let (mut s, mut marques, mut debut) = (String::new(), Vec::new(), 0);
-    let mut blanc = false;
-    for c in brut.chars() {
+    let (mut blanc, mut reste) = (false, brut.chars());
+    while let Some(c) = reste.next() {
+        // La valeur que le format d'une cellule cache ne se montre que si c'est elle qu'on a trouvée.
+        if c == fouine_extract::HIDDEN {
+            let suite = reste.as_str();
+            let fin = suite.find(')').map_or(suite.len(), |i| i + 1);
+            if !suite[..fin].contains(ouvre) { reste = suite[fin..].chars(); continue }
+        }
         if c == ouvre { debut = s.len(); }
         else if c == ferme { if s.len() > debut { marques.push(debut..s.len()); } }
         else if c.is_whitespace() { if !blanc { s.push(' '); } }
@@ -80,5 +86,8 @@ mod tests {
         let (s, m) = extrait("Dès que le libre parcours moyen devient plus court que l’épaisseur,\n la «diffusion» et la «diffusion» domine", '«', '»');
         assert!(s.starts_with("… ") && m[0].start < 40);
         assert!(m.iter().all(|r| &s[r.clone()] == "diffusion"));
+        // Une cellule de tableur : la valeur cachée ne se dit que trouvée, coupée ou non.
+        assert_eq!(extrait("«taux»\t26%\u{205F}(0,2614)\t5,5\u{205F}(5,5", '«', '»').0, "taux 26% 5,5");
+        assert_eq!(extrait("taux\t26%\u{205F}(«0,2614»)", '«', '»').0, "taux 26% (0,2614)");
     }
 }

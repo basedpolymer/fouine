@@ -29,6 +29,7 @@ mod sante;
 mod service;
 mod systeme;
 mod surligne;
+mod tableau;
 mod theme;
 mod transcription;
 mod vue;

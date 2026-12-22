@@ -132,10 +132,12 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
             .virtual_rows(tailles.len(), 1000., |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_dessin(s, i, &th))
             .virtual_row_heights(|s: &Etat, i| s.taille(i)[1] + ECART).virtual_row_heights_version((s.largeur().to_bits(), d.id)),
         Contenu::Texte { pages, .. } => col().key(format!("doc{}", d.id)).w_full().growth(GrowthSpec::default())
-            .virtual_rows(pages.len(), 900., |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_texte(s, i, &th)),
+            .virtual_rows(pages.len(), d.tableau(0).map_or(900., |f| f.haute(s.lect.zoom)), |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_texte(s, i, &th)),
     };
     let poignee = crate::poignee();
-    let defile = col().key("defile").scroll(ScrollSpec { stick_bottom: false }).w_full().grow(1.).min_h(0.)
+    let defile = col().key("defile").scroll(ScrollSpec { stick_bottom: false });
+    // Un tableau large défile aussi de côté.
+    let defile = if d.tableaux.is_empty() { defile } else { defile.scroll_xy() }.w_full().grow(1.).min_h(0.)
         .on_layout_tx(|s: &mut Etat, r, tx| s.redimensionne([r[2], r[3]], tx))
         .on_scroll_offset(move |p| if let Some(h) = &poignee { let y = p.offset[1]; h.update_if(move |s, tx| { tx.instant(); s.defile(y, tx) }); })
         .child(rangs);
@@ -177,7 +179,11 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     let langage = code.then(|| Langage::de(&d.ext)).flatten();
     let police = if code { theme::CODE } else { theme::LECTURE };
     let police = TextStyle { size: police.size * s.lect.zoom, line_height: police.line_height * s.lect.zoom, ..police };
-    let mut f = papier(l, t).key(format!("f{i}")).px(marge).pt(marge * 0.75).pb(26.).gap(if code { 0. } else { 12. });
+    let tableau = d.tableau(i);
+    let mut f = match tableau {
+        Some(x) => papier(x.large(s.lect.zoom).max(l), t).px(crate::tableau::MARGE).pt(16.).pb(20.),
+        None => papier(l, t).px(marge).pt(marge * 0.75).pb(26.).gap(if code { 0. } else { 12. }),
+    }.key(format!("f{i}"));
     // Chaque mot touché porte une clé : c'est là que mènent un saut vers cette page et Ctrl G.
     let (mut k, ici) = (0, s.occurrences_page(n).1);
     let mut surligne = |b: &str| {
@@ -190,7 +196,9 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
         m
     };
     let lisible = |e: El, j: usize| e.key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32));
-    if *mise == Mise::Transcription {
+    if let Some(x) = tableau {
+        f = f.child(x.page(i, texte, &d.formes, t, s.lect.zoom, surligne));
+    } else if *mise == Mise::Transcription {
         // Chaque paragraphe s'ouvre sur son moment : un clic y ouvre le lecteur.
         f = f.children(crate::transcription::blocs(texte).into_iter().enumerate().map(|(j, (sec, b))| {
             let m = surligne(&b);
@@ -228,9 +236,17 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     } else {
         f = f.children(blocs(texte, *mise).into_iter().enumerate().map(|(j, b)| { let m = surligne(&b); lisible(mot(b, police, t.encre), j).text_highlights(m) }));
     }
-    if d.n > 1 { f = f.child(mot(d.lieu(n), theme::PETIT, t.doux).self_center().pt(16.)); }
+    if d.n > 1 {
+        let lieu = mot(d.lieu(n), theme::PETIT, t.doux).pt(16.);
+        f = f.child(if tableau.is_some() { lieu.self_start().sticky_left(crate::tableau::MARGE) } else { lieu.self_center() });
+    }
     let ligne = IntersectionSpec::new().root("defile").root_margin([-s.lect.zone[1] * 0.3, 0., -s.lect.zone[1] * 0.69, 0.]);
-    row().w_full().pb(ECART).justify_center().child(f.on_intersection(ligne, move |s: &mut Etat, e, tx| if e.is_intersecting { s.lit(n, tx) }))
+    // Plus large que la fenêtre, un tableau part du bord : au centre, son début serait hors de vue.
+    let place = match tableau {
+        Some(x) => row().pl(((s.lect.zone[0] - x.large(s.lect.zoom).max(l)) / 2.).max(0.)),
+        None => row().w_full().justify_center(),
+    };
+    place.pb(ECART).child(f.on_intersection(ligne, move |s: &mut Etat, e, tx| if e.is_intersecting { s.lit(n, tx) }))
 }
 
 /// Un bloc Markdown, dans les caractères du livre ; le code en chasse fixe. `pose` donne à chaque
@@ -286,7 +302,8 @@ pub(crate) fn bloc_md(b: markdown::Bloc, police: TextStyle, t: &Theme, zoom: f32
 fn blocs(texte: &str, mise: Mise) -> Vec<String> {
     match mise {
         Mise::Code | Mise::Markdown | Mise::Transcription => return vec![texte.trim_end().to_owned()],
-        Mise::Paragraphes => return texte.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
+        // D'un classeur, il ne vient ici que le texte de ses images.
+        Mise::Paragraphes | Mise::Tableau => return texte.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
         Mise::Coupee => {}
     }
     let mut out: Vec<String> = vec![];

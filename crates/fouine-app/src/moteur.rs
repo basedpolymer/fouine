@@ -20,7 +20,8 @@ pub enum Contenu { Attente, Dessin { tailles: Vec<(f32, f32)> }, Texte { pages: 
 pub enum Mise { Code, /// Une ligne, un paragraphe.
     Paragraphes, /// Du Markdown, mis en forme.
     Markdown, /// Une parole mise par écrit : des paragraphes qui s'ouvrent sur leur moment.
-    Transcription, /// Lignes coupées à la largeur d'une page.
+    Transcription, /// Une feuille de calcul.
+    Tableau, /// Lignes coupées à la largeur d'une page.
     Coupee }
 pub struct Doc {
     pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub n: u32,
@@ -29,7 +30,7 @@ pub struct Doc {
     pub cle: String,
     /// Ouvert sans dire où : ni page demandée, ni page trouvée.
     pub sans_page: bool,
-    pub reference: Reference, pub contenu: Contenu, pub duree: bool,
+    pub reference: Reference, pub contenu: Contenu, pub duree: bool, pub tableaux: Vec<crate::tableau::Feuille>,
     /// La première page transcrite : celle des balises, s'il y en a une, la précède.
     pub premiere: u32,
     /// Pourquoi cette page est dans la liste : ailleurs dans le document, la phrase ne vaut plus.
@@ -325,16 +326,23 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let n = (d.n_pages.max(1)) as u32;
     let cles: Vec<(i64, u32)> = (1..=n).map(|p| (o.doc, p)).collect();
     // Les balises d'un enregistrement viennent avant la parole : la première page n'en dit rien.
-    let ecoutees: Vec<u32> = s.page_meta(&cles)?.into_iter().filter(|m| m.1.source == fouine_core::PageSource::Transcript).map(|m| (m.0 % fouine_core::schema::PAGES_PER_DOC) as u32).collect();
+    let sources = s.page_meta(&cles)?;
+    let ecoutees: Vec<u32> = sources.iter().filter(|m| m.1.source == fouine_core::PageSource::Transcript).map(|m| (m.0 % fouine_core::schema::PAGES_PER_DOC) as u32).collect();
     let duree = Place::of(1, &d.ext, None).phrase().is_none() && !ecoutees.is_empty();
     let premiere = ecoutees.iter().copied().min().unwrap_or(1);
     let contenu = if dessine { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
         Contenu::Texte { pages, mise: mise(&d.ext, duree) }
     };
+    let chapitres = s.chapters(o.doc)?;
+    let tableaux = match &contenu {
+        // Le texte lu dans une image du classeur n'a pas de colonnes.
+        Contenu::Texte { pages, mise: Mise::Tableau } => { let base = o.doc * fouine_core::schema::PAGES_PER_DOC; crate::tableau::Feuille::toutes(pages, &chapitres, |p| sources.get(&(base + i64::from(p))).is_some_and(|m| m.source == fouine_core::PageSource::Ocr)) }
+        _ => vec![],
+    };
     Ok((Doc {
         cle: format!("{}:{}", d.vol_uuid, d.rel_path), sans_page: o.page.is_none() && touches.is_empty(),
-        id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
+        id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres, tableaux, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page, &d.rel_path)?.map(|p| (page, p)),
         illisible: crate::resultats::etat(d.state, d.err.as_deref()), densite: HashMap::new(),
@@ -363,19 +371,20 @@ fn pourquoi(s: &Store, o: &Ouvre, page: u32, chemin: &str) -> fouine_core::Resul
     Ok(explain::explain_in(q, &mots, &texte, o.distance, explain::Evidence::WholePage, None).map(|e| crate::aide::pourquoi(&e.with_name(chemin))))
 }
 
-const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",
-    "json", "toml", "yaml", "yml", "xml", "css", "scss", "sql", "ini", "conf", "csv", "tsv"];
+const CODE: [&str; 32] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",
+    "json", "toml", "yaml", "yml", "xml", "css", "scss", "sql", "ini", "conf"];
 /// Comment se met en page un document qui n'est pas dessiné (le Swift : `PreviewRouting`).
 fn mise(ext: &str, duree: bool) -> Mise {
     let e = ext.to_lowercase();
     let e = e.as_str();
-    if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown }
+    if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown } else if TABLEAUX.contains(&e) { Mise::Tableau }
     else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code }
     else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee }
 }
 pub fn markdown(ext: &str) -> bool { MARKDOWN.contains(&ext.to_lowercase().as_str()) }
 const MARKDOWN: [&str; 4] = ["md", "markdown", "mkd", "mdx"];
-const PARAGRAPHES: [&str; 14] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "xlsx", "xls", "ods", "ipynb"];
+const PARAGRAPHES: [&str; 11] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "ipynb"];
+const TABLEAUX: [&str; 5] = ["xlsx", "xls", "ods", "csv", "tsv"];
 
 /// Les mots tapés, pour surligner même ce que le moteur n'a pas marqué (titre, faute tolérée).
 pub fn mots_tapes(texte: &str) -> Vec<String> { explain::words_of(texte).into_iter().map(|w| w.text).collect() }
@@ -389,6 +398,7 @@ mod tests {
         // Les fichiers techniques en chasse fixe, colorés s'ils ont un langage.
         for e in ["swift", "py", "yaml", "tex", "json", "sh", "RS"] { assert!(matches!(mise(e, false), Mise::Code), "{e}"); }
         for e in ["md", "MD", "markdown"] { assert!(matches!(mise(e, false), Mise::Markdown), "{e}"); }
+        for e in ["xlsx", "CSV", "ods"] { assert!(matches!(mise(e, false), Mise::Tableau), "{e}"); }
         for e in ["epub", "docx", "html"] { assert!(matches!(mise(e, false), Mise::Paragraphes), "{e}"); }
         assert!(matches!(mise("txt", false), Mise::Coupee));
         // Une parole mise par écrit, quelle que soit l'extension.

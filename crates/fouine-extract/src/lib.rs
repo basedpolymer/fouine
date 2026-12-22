@@ -46,6 +46,7 @@ pub use plain::copied;
 pub use media::{EXTENSIONS as MEDIA_EXTENSIONS, Media, WINDOW, timestamp, windows};
 pub use paginate::{fold_typography, rejoin};
 pub use render::{Raster, render};
+pub use sheet::{BREAK, HIDDEN, SKIPPED};
 pub use viewer::Viewer;
 pub use worker::{WORKER_ARG, WorkerPool, worker_main};
 
