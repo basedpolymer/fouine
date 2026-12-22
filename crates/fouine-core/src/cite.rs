@@ -115,8 +115,10 @@ pub fn markdown(passages: &[Passage]) -> String {
     out
 }
 
-/// « p. 12 » tel qu'on le cite, ou le moment d'un enregistrement.
+/// « p. 12 » tel qu'on le cite, ou le moment d'un enregistrement. Une étiquette « Page 12 » dit déjà
+/// le mot : « p. 12 » aussi.
 pub fn locator(page: u32, label: Option<&str>, time: Option<u32>) -> String {
+    let label = label.map(|l| match l.get(..5) { Some(p) if p.eq_ignore_ascii_case("page ") && !l[5..].trim().is_empty() => l[5..].trim(), _ => l });
     time.map_or_else(|| format!("p. {}", label.map_or_else(|| page.to_string(), str::to_owned)), place::clock)
 }
 
@@ -130,6 +132,13 @@ fn placeholder(title: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn une_etiquette_ne_repete_pas_page() {
+        for (l, dit) in [("xii", "p. xii"), ("Page 12", "p. 12"), ("PAGE iv", "p. iv"), ("Page ", "p. Page "), ("Été 3", "p. Été 3")] {
+            assert_eq!(locator(1, Some(l), None), dit);
+        }
+        assert_eq!((locator(3, None, None), locator(3, None, Some(61))), ("p. 3".into(), place::clock(61)));
+    }
     #[test]
     fn un_titre_pose_par_le_logiciel_cede_au_nom_du_fichier() {
         let r = |t: &str| Reference { title: Some(t.into()), file_name: "herbier.pdf".into(), ..Default::default() };
