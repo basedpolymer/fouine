@@ -91,7 +91,8 @@ pub(crate) fn evaluate(policy: &Policy, p: &Probe) -> Verdict {
         }
         // L'état, lui, reste dans la signature : passer de « serious » à « critical » change la nature.
         if let Some(h) = p.heat.as_ref().filter(|h| h.state >= Thermal::Serious) {
-            block(format!("thermal state {} ({h})", h.state.name()), &format!("thermal state {}", h.state.name()));
+            let state = format!("thermal state {}", h.state.name());
+            block(if h.celsius.is_some() { format!("{state} ({h})") } else { state.clone() }, &state);
         }
     }
     if let Some(who) = &p.lock { block(format!("fouine.lock is held by another process: {who}"), "fouine.lock is held by another process"); }
@@ -128,7 +129,7 @@ mod tests {
 
     #[test]
     fn dans_l_ordre_et_sans_les_nombres_qui_bougent() {
-        let hot = Heat { state: Thermal::Serious, sensor: "k10temp Tctl".into(), celsius: 96.0 };
+        let hot = Heat { state: Thermal::Serious, sensor: "k10temp Tctl".into(), celsius: Some(96.0) };
         let p = Probe { on_ac: false, power_saver: Some(true), speed: Some(33), heat: Some(hot), in_use: Some(true), load: Some(1.5),
                         lock: Some("the database is being written by the fouine command (pid 12) since 10:32".into()),
                         unreadable: vec!["Livres".into(), "Cours".into()] };
@@ -235,7 +236,7 @@ mod tests {
         let at = |speed| evaluate(&STRICT, &Probe { speed: Some(speed), ..calm() });
         assert!(at(70).ok());
         assert_eq!(at(69).blockers, ["CPU speed limit 69% (< 70%)"]);
-        let hot = |state| evaluate(&STRICT, &Probe { heat: Some(Heat { state, sensor: "x".into(), celsius: 50.0 }), ..calm() }).ok();
+        let hot = |state| evaluate(&STRICT, &Probe { heat: Some(Heat { state, sensor: "x".into(), celsius: None }), ..calm() }).ok();
         assert_eq!([Thermal::Nominal, Thermal::Fair, Thermal::Serious, Thermal::Critical].map(hot), [true, true, false, false]);
     }
 }
