@@ -32,7 +32,7 @@ pub fn fit<T>(chars: usize, count: usize, mut render: impl FnMut(Option<usize>, 
 /// Le base64 du protocole, avec son remplissage.
 pub fn base64(bytes: &[u8]) -> String {
     let mut out = cursor::base64url(bytes).replace('-', "+").replace('_', "/");
-    while out.len() % 4 != 0 { out.push('='); }
+    while !out.len().is_multiple_of(4) { out.push('='); }
     out
 }
 
