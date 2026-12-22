@@ -86,7 +86,7 @@ fn un_document_qui_echoue_n_arrete_rien() {
     let s = b.run(&options());
     assert_eq!((s.counters.done, s.counters.extracted), (3, 1), "{:?}", b.docs());
     // Sur le Mac, un réglage le retient : sauté, il se relira de lui-même une fois permis.
-    let refused = if cfg!(target_os = "macos") { "macOS does not let Fouine read this file" } else { "extraction: cannot read" };
+    let refused = if cfg!(target_os = "macos") { "read denied (privacy settings" } else { "extraction: cannot read" };
     assert!(b.doc("b.txt").record.err.is_some_and(|e| e.starts_with(refused)));
     assert!(b.doc("c.pdf").record.err.is_some_and(|e| e.starts_with("extraction: ")), "la phrase du Swift");
     // Réparé, il se relit à la demande.

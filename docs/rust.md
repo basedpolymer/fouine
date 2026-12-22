@@ -24,6 +24,7 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - **Jamais lus, sans réglage à trouver** : dossiers et fichiers cachés (sauf racine désignée
   exprès), caches, corbeilles, dépendances de projets, secrets (clés, trousseaux, `.env`, profils de
   navigateurs). Un secret reste exclu même sous une racine désignée exprès.
+- **Sur un Mac, la même chose** : voir « Sur macOS » plus bas.
 - **Aucun accès réseau** pendant la lecture d'un document. Aucune écriture chez l'utilisateur.
 - Le verrou d'écriture ne bloque jamais une lecture ; une lecture ne crée jamais d'index.
 - Licences : pas de GPL ni d'AGPL liée au binaire (`mupdf`, caisse `pdfium`). PDFium passe par
@@ -119,7 +120,7 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
     `FOUINE_RENDER_TIMEOUT` et `FOUINE_READ_TIMEOUT` la forcent ;
   - un outil qui ignore SIGTERM est tué par SIGKILL d'emblée, sans délai de grâce.
 - Notes d'autres applications : copiées dans `sources/`, à côté de l'index. Anki se lit partout
-  (`ANKI_BASE`, `~/.local/share/Anki2`, Flatpak) ; Apple Notes et Bear seulement sous macOS, leur code
+  (`ANKI_BASE`, `~/.local/share/Anki2`, Flatpak ; sur le Mac `~/Library/Application Support/Anki2`) ; Apple Notes et Bear seulement sous macOS, leur code
   se compile et s'essaie partout.
 - `Pods`, `Carthage`, `build`, `target`… ne sont écartés qu'à côté d'un projet (`package.json`, `Cargo.toml`…) :
   le Swift écartait `Pods` et `Carthage` partout, un cours sur Carthage compris.
@@ -153,6 +154,44 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 - Transcription (décision 6) : jamais la musique, c'est-à-dire le dossier Musique (`XDG_MUSIC_DIR`) et
   les pistes qui disent leur album ou leur artiste, sauf genre podcast, livre audio ou parole, et `.m4b`.
   Ni un son de moins de 3 s, bruit de jeu, effet ou bip : « no speech » dit à la lecture, le Swift écoutait d'abord.
+
+## Sur macOS
+
+Le système est appelé depuis deux fichiers du cœur, `macos.rs` et `local.rs` ; le reste ne connaît que leurs fonctions.
+
+- **Volumes** (`volumes.rs`) : « / » (scellé) et `/System/Volumes/Data` n'en font qu'un, monté sur « / » avec
+  l'UUID du second : `/Users/a/Livres` s'écrit `Users/a/Livres`, avec l'UUID que le Swift rangeait déjà. L'UUID vient de
+  `getattrlist` (le même que `diskutil info`, exFAT et FAT compris) ; un partage de réseau se reconnaît à
+  `smbfs://serveur/partage`, sans le nom de qui s'y connecte, pour ne jamais attendre un serveur muet.
+- **Noms** : le disque ouvre « études » pour « Études », et des accents en deux signes pour des accents en un.
+  L'index garde le nom du disque en NFC ; un chemin comparé à ceux du parcours ou de FSEvents passe par `volumes::real`.
+- **Surveillance** : FSEvents suit chaque racine, et le dossier personnel pour les noms, d'une seule demande, sans
+  rien lister. Il parle donc aussi de `~/Library`, de `target/`, de `node_modules/` : ce que le parcours ne visiterait pas
+  s'écarte après coup (`Walked`). Le noyau ne dit un contenu changé qu'à la fermeture du fichier : cela vaut l'« écrit
+  puis fermé » d'inotify, et un fichier seul part après 0,15 s. Un regroupement (`MustScanSubDirs`) ne fait revoir que les
+  racines qu'il touche, une vraie perte (`dropped`) fait tout revoir. Pas de curseur gardé d'un lancement à l'autre
+  (le Swift en avait un) : au démarrage, tout se reparcourt.
+- **Fichiers restés dans un nuage** (iCloud, Dropbox, OneDrive…) : `SF_DATALESS` les désigne. Jamais ouverts, notés « not
+  downloaded », relus une fois là ; un dossier dans le même état ne se liste pas, et ses documents restent dans
+  l'index. `setiopolicy_np` l'interdit en plus au noyau, pour les fils du parcours et tout le lecteur, outils compris : un
+  oubli échoue au lieu de télécharger.
+- **Refus de macOS** (TCC) : une racine illisible garde ses documents. Un fichier refusé est sauté, pas en échec
+  (`NOT_ALLOWED`), et se relit dès qu'il s'ouvre : rien d'autre ne dirait que le réglage a changé.
+- **Noms de tout le disque** : un parcours que personne n'a demandé ne fait paraître aucune demande d'autorisation.
+  - Ouverts : le dossier personnel, `/Applications`, `/System/Applications`, `/Users/Shared`.
+  - Seulement s'ils ont été ajoutés comme dossiers, ou si Fouine a l'accès complet au disque : Bureau, Documents,
+    Téléchargements, Musique, `~/Movies/TV`, corbeille, disques branchés. Leur nom se trouve, pas leur contenu.
+  - Jamais : `~/Library` (données des autres applications, nuages), le système (`/System`, `/Library`, `/usr`, `/opt`,
+    `/private`), les partages de réseau, et l'intérieur d'un paquet (`.app`, `.photoslibrary`).
+  - Mesuré sur un i5 à 4 cœurs, machine chargée : 339 000 entrées en 16 s sur un fil, 5 s sur quatre, 44 Mo au plus haut,
+    17 Mo sur le disque, 1 à 5 ms par recherche.
+- **Mémoire d'un lecteur** : macOS accepte `RLIMIT_DATA` sans l'appliquer. Un fil relève l'empreinte (`phys_footprint`)
+  toutes les 20 ms pendant une demande et arrête le lecteur au plafond (« out of memory ») ; un outil a le même.
+- **Pièces jointes et images d'archives** : pas de `memfd`, donc un fichier privé (0600) du dossier temporaire, effacé dès
+  qu'il a servi, par le parent si le lecteur est tué.
+- **Ouvrir à la page** : Chrome et ses cousins, Firefox (`#page=`), Skim (`skim://`) ; à l'instant : IINA, VLC, mpv.
+  Aperçu et Safari ne savent pas : le document s'ouvre à son début. Pas d'événements Apple, qui demandent un droit.
+- PDFium : `FOUINE_PDFIUM`, `../Frameworks`, `../lib/fouine`, puis à côté du programme.
 
 ## Scans et enregistrements
 
