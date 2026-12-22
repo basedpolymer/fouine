@@ -43,7 +43,7 @@ pub struct Doc {
     pub anki: Option<PathBuf>,
     /// Combien de fois la recherche paraît dans chaque page touchée : la carte du livre en montre
     /// la densité. Compté après l'ouverture, pour ne pas la retarder.
-    pub densite: HashMap<u32, u32>,
+    pub densite: Densite,
 }
 impl Doc {
     pub fn lieu(&self, page: u32) -> String {
@@ -98,7 +98,7 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     /// Ce que répond `fouine doctor`.
     Diagnostic(String),
     /// Les occurrences par page touchée d'un document ouvert.
-    Densite { doc: i64, comptes: HashMap<u32, u32> },
+    Densite { doc: i64, comptes: Densite },
     /// Toutes les pages d'un document qui répondent à cette requête, pour les déplier dans la liste.
     Pages { doc: i64, faite: Arc<SearchQuery>, pages: Vec<Touche> } }
 
@@ -359,13 +359,18 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     }, page))
 }
 
+/// Combien de fois chaque terme est sur une page : (terme, compte), dans l'ordre tapé.
+pub type Parts = Vec<(usize, u32)>;
+pub type Densite = HashMap<u32, Parts>;
 /// Les mots surlignés de chaque page touchée, comptés comme la page les montre. Une page touchée
 /// où aucune forme n'est retrouvée (un titre, une faute tolérée) compte pour un.
-fn densite(s: &Store, doc: i64, touches: &[u32], formes: &Formes) -> fouine_core::Result<HashMap<u32, u32>> {
-    let mut comptes: HashMap<u32, u32> = touches.iter().map(|p| (*p, 1)).collect();
+fn densite(s: &Store, doc: i64, touches: &[u32], formes: &Formes) -> fouine_core::Result<Densite> {
+    let mut comptes: Densite = touches.iter().map(|p| (*p, vec![(0, 1)])).collect();
     let Some(derniere) = touches.last() else { return Ok(comptes) };
     for (p, texte) in s.page_texts(doc, touches[0], (derniere - touches[0] + 1) as usize)? {
-        if let Some(c) = comptes.get_mut(&p) { *c = (formes.dans(&texte).len() as u32).max(1); }
+        let Some(c) = comptes.get_mut(&p) else { continue };
+        let termes: Vec<usize> = formes.marques(&texte).into_iter().map(|m| m.1).collect();
+        if !termes.is_empty() { *c = crate::occurrences::comptes(&termes, None).into_iter().map(|(t, n, _)| (t, n as u32)).collect(); }
     }
     Ok(comptes)
 }

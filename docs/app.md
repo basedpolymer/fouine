@@ -15,7 +15,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `ouverture.rs`, `illisibles.rs` | l'index qui ne s'ouvre pas ; pourquoi un document n'a pas pu être lu |
 | `etat.rs` | ce que l'application sait, et les gestes |
 | `vue.rs`, `reglages.rs` | l'écran ; l'accueil et les réglages |
-| `surligne.rs` | retrouver sur la page les mots que le moteur a marqués |
+| `surligne.rs` | retrouver sur la page les mots que le moteur a marqués, et le terme tapé dont chacun vient (sa couleur) |
 | `theme.rs`, `planche.rs` | couleurs et caractères, couleurs de Noctalia ; l'identité « Planche » : dessins en caractères, signe selon l'état, jauge, filets |
 | `textes.rs` | les textes de l'interface, traduits selon la langue du système |
 | `sante.rs`, `carte.rs` | l'état de l'index (marche, pause, pannes) en données, puis à l'écran : ligne du bas, onglet Index |
@@ -40,7 +40,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Clavier** : Ctrl F (ou L, K) le champ ; Maj Ctrl F dans le seul document ouvert ; ↑ ↓ un document ; Entrée le passage suivant ; Alt ← et Alt → (ou les
   boutons de côté de la souris) le lieu d'avant et d'après ; Ctrl G, Maj
   Ctrl G le mot suivant ou précédent dans la page ; Ctrl D garder ; Ctrl B le carnet ; Ctrl I citer ;
-  Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
+  Maj Ctrl C copier le nom, la page et le lien `fouine://` ; Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
   documents est un seul arrêt de Tab (le document choisi) ; les flèches y emportent le focus. Chaque
   bouton dit sa touche au survol et au lecteur d'écran (`shortcut_hint`).
 - **Pages dépliées** : le document choisi (clic, flèches, Entrée ; pas la frappe) montre sous lui les pages
@@ -76,6 +76,10 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Un programme, trois rôles** : `fouine-app __read` lit un document, `fouine-app __dessin` dessine
   un PDF, sinon c'est la fenêtre. Un dessinateur qui tombe est relancé ; une page qui le fait tomber
   deux fois reste blanche ; un PDF qui ne s'ouvre pas montre le texte de l'index.
+- **Une couleur par mot** : `Theme::surligneur_de(rang du terme)`, l'or (ou l'accent) d'abord, puis quatre encres
+  de même clarté, distinctes aussi pour un daltonien ; au-delà, elles se répètent. `Termes` rattache au
+  terme tapé une phrase, un préfixe, une forme déclinée, une faute, une traduction. La page, l'en-tête
+  (trois mots, puis le total) et la carte du livre (chaque trait partagé selon les comptes) s'en servent.
 - **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`. La base ne donne
   que la boîte des lignes ; la place des mots y est estimée, à quelques lettres près.
 - **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`) : apparence,

@@ -12,7 +12,8 @@ projets, les clés et les mots de passe ne sont jamais lus, même dans un dossie
 ## Chercher
 
 Tape quelques mots dans le champ du haut. La liste de gauche donne les documents et la page de chaque
-passage ; la page elle-même s’ouvre à droite, les mots surlignés.
+passage ; la page elle-même s’ouvre à droite, les mots surlignés, chacun
+de sa couleur. Au-dessus de la page, chaque mot dit combien de fois il y est ; un clic mène au prochain.
 
 | Touche | Ce qu’elle fait |
 |---|---|
@@ -25,6 +26,7 @@ passage ; la page elle-même s’ouvre à droite, les mots surlignés.
 | Ctrl D | garder la phrase choisie, ou le passage, dans le carnet |
 | Ctrl B | montrer le carnet |
 | Ctrl I | la référence de la page, pour citer |
+| Maj Ctrl C | copier le nom, la page et un lien qui ouvre Fouine à cette page |
 | Ctrl O | ouvrir le document à cette page dans son application |
 | Ctrl E | exporter les résultats |
 | Ctrl F | revenir au champ de recherche |

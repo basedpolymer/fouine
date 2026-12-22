@@ -3,13 +3,13 @@ use crate::etat::{Etat, Panneau};
 use crate::lecture::ECART;
 use crate::code::{Genre, Langage, morceaux};
 use crate::markdown;
-use crate::moteur::{Contenu, Doc, Mise};
+use crate::occurrences::comptes;
+use crate::moteur::{Contenu, Densite, Doc, Mise, Parts};
 use crate::planche;
 use crate::sante::Statut;
 use crate::theme::{self, Theme};
 use crate::textes::nombre;
-use crate::vue::{barre, bouton, marques, message, mot};
-use std::collections::HashMap;
+use crate::vue::{barre, bouton, encres, message, mot};
 use std::ops::Range;
 use rune::tok::TextStyle;
 use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Span, Tx, col, el, positioned_text, rich, row};
@@ -38,6 +38,10 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let Some(d) = &s.lect.doc else { return sans_document(s, t, l - (l * 0.23).clamp(250., 400.)) };
     let large = l >= 1250.;
     let n = d.touches.len();
+    // Ce que la barre a de large, la liste ôtée. Très étroite, elle garde le lieu et les boutons : Entrée
+    // et Ctrl G mènent toujours aux passages.
+    let place = l - (l * 0.23).clamp(250., 400.);
+    let chapitre = d.chapitre(s.lect.page).filter(|_| l >= 1100.);
     let i = d.touches.partition_point(|p| *p < s.lect.page);
     // Sur une page touchée, son rang ; ailleurs, combien il y en a : jamais de tiret à deviner.
     let rang = if d.touches.get(i) == Some(&s.lect.page) { t!("{current} of {total}", current = nombre(i as i64 + 1), total = nombre(n as i64)) }
@@ -52,26 +56,18 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
             // liste le montre en entier), pour que les compteurs et le lieu gardent leur place.
             .min_w((d.titre.chars().count() as f32 * 8.5).min(if l >= 1100. { 150. } else { 64. })))
         // Étroite, la barre n'a pas la place d'un chapitre lisible : le plan à droite le montre.
-        .children(d.chapitre(s.lect.page).filter(|_| l >= 1100.).map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().min_w(90.).key("chapitre").role("group")))
+        .children(chapitre.map(|c| mot(c.title.clone(), theme::CORPS, t.doux).truncate().min_w(90.).key("chapitre").role("group")))
         .children((d.n > 1).then(|| mot(d.lieu(s.lect.page), theme::CORPS, t.doux).key("lieu").shrink_by(0.))));
-    if n > 0 {
-        tete = tete.child(row().gap(4.).items_center()
+    let fleches = n > 0 && place >= 480.;
+    if fleches {
+        tete = tete.child(row().key("passages").gap(4.).items_center()
             .child(fleche("avant", "↑", t!("Previous passage"), -1).shortcut_hint("Shift+Return").help(t!("Previous passage (Shift Return)")))
             .child(mot(rang, theme::CORPS, t.doux).key("rang").help(t!("The pages where your search appears; Return goes to the next one")))
             .child(fleche("apres", "↓", t!("Next passage"), 1).shortcut_hint("Return").help(t!("Next passage (Return)"))));
     }
-    // Le mot cherché sur la page : Ctrl G va au suivant, dans l'ordre où on lit.
-    let (mots, ici) = s.occurrences_page(s.lect.page);
-    if mots > 0 {
-        let (dit, voix) = match ici {
-            Some(k) => (t!("occurrence {current} of {total}", current = nombre(k as i64 + 1), total = nombre(mots as i64)),
-                        t!("Occurrence {current} of {total} on this page", current = nombre(k as i64 + 1), total = nombre(mots as i64))),
-            None => (tn!(mots as i64, "{n} occurrence", "{n} occurrences"), tn!(mots as i64, "{n} occurrence on this page", "{n} occurrences on this page")),
-        };
-        tete = tete.child(row().key("mots").role("button").label(crate::aide::a_voix_haute(&voix)).focusable(true).px(6.).h(30.).items_center().radius(6.)
-            .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).shortcut_hint("Ctrl+G").help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
-            .child(mot(dit, theme::PETIT, t.doux)).on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
-    }
+    let prises = 74. + if large { 262. } else { 184. } + if d.anki.is_some() { 124. } else { 0. } + if l >= 1100. { 150. } else { 64. } + if chapitre.is_some() { 102. } else { 0. }
+        + if d.n > 1 { 12. + 8.5 * d.lieu(s.lect.page).chars().count() as f32 } else { 0. } + if fleches { 132. } else { 0. };
+    tete = tete.children(comptes_vus(s, d, place - prises, t));
     // Chaque bouton dit sa touche : au survol, et au lecteur d'écran.
     tete = tete.child(bouton("garder", if large { t!("Keep this passage") } else { t!("Keep") }, t).shortcut_hint("Ctrl+D").help(t!("Keeps the selected sentence, or the passage, in the notebook (Ctrl D)"))
             .keeps_text_selection().on_press(|s: &mut Etat, tx: &mut Tx| s.garde(tx)))
@@ -84,6 +80,52 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
     let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)
+}
+
+/// Au plus autant de mots comptés un par un dans l'en-tête ; au-delà, le total les suit.
+const MOTS: usize = 3;
+/// Combien de fois chaque mot cherché est sur la page, ou leur total s'il n'y en a qu'un : Ctrl G va au
+/// suivant, dans l'ordre où on lit, un clic sur un mot au prochain de ce mot. `reste` : la place. Les
+/// noms partent d'abord (la couleur dit le mot, l'info-bulle et le lecteur d'écran aussi), puis les mots.
+fn comptes_vus(s: &Etat, d: &Doc, reste: f32, t: &Theme) -> Option<El> {
+    let (termes, ici) = s.occurrences_page(s.lect.page);
+    let (n, noms) = (termes.len(), d.formes.termes.noms());
+    if n == 0 { return None }
+    let mut par_mot = if noms.len() > 1 { comptes(&termes, ici) } else { vec![] };
+    let en_tout = par_mot.is_empty() || par_mot.len() > MOTS;
+    par_mot.truncate(MOTS);
+    let bref = |k: Option<usize>, n: usize| k.map_or_else(|| nombre(n as i64), |k| format!("{}/{}", nombre(k as i64), nombre(n as i64)));
+    let (dit, voix) = match ici {
+        Some(k) => (t!("occurrence {current} of {total}", current = nombre(k as i64 + 1), total = nombre(n as i64)),
+                    t!("Occurrence {current} of {total} on this page", current = nombre(k as i64 + 1), total = nombre(n as i64))),
+        None => (tn!(n as i64, "{n} occurrence", "{n} occurrences"), tn!(n as i64, "{n} occurrence on this page", "{n} occurrences on this page")),
+    };
+    let mots: Vec<(usize, &str, String, String)> = par_mot.into_iter().filter_map(|(terme, n, k)| {
+        let nom = d.formes.termes.noms().nth(terme)?;
+        let voix = match k {
+            Some(k) => t!("“{word}”: occurrence {current} of {total} on this page", word = nom, current = nombre(k as i64), total = nombre(n as i64)),
+            None => t!("“{word}”: {count} on this page", word = nom, count = nombre(n as i64)),
+        };
+        Some((terme, nom, bref(k, n), voix))
+    }).collect();
+    let long = |x: &str| x.chars().count() as f32;
+    let large = mots.iter().map(|m| 18. + 6. * long(m.1).min(19.) + 7. * long(&m.2)).sum::<f32>() + if en_tout { 12. + 6.7 * long(&dit) } else { 0. };
+    let courte = 36. * mots.len() as f32 + if en_tout { 44. } else { 0. };
+    let nommes = large <= reste;
+    if reste < 44. { return None }
+    let bouton = |cle: String, voix: &str| row().key(cle).role("button").label(crate::aide::a_voix_haute(voix)).focusable(true).h(30.).px(5.).center().radius(6.)
+        .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer);
+    let souligne = |nom: Option<&str>, combien: &str, c: Color| col().gap(1.).min_w(16.)
+        .child(row().gap(5.).justify_center().children(nom.map(|n| mot(n, theme::PETIT, t.encre).truncate().max_w(116.))).child(mot(combien, theme::PETIT, t.doux)))
+        .child(el().w_full().h(3.).radius(1.5).fill(c));
+    let total = en_tout.then(|| bouton("mots".into(), &voix).shortcut_hint("Ctrl+G").help(t!("Next word: Ctrl G; previous: Shift Ctrl G"))
+        // Un filet gris : tous les mots.
+        .child(if nommes || (mots.is_empty() && 12. + 6.7 * long(&dit) <= reste) { mot(dit, theme::PETIT, t.doux) } else { souligne(None, &bref(ici.map(|k| k + 1), n), t.trait_) })
+        .on_press(|s: &mut Etat, tx: &mut Tx| s.occurrence(1, tx)));
+    let mots = mots.into_iter().filter(|_| nommes || courte <= reste).map(|(terme, nom, combien, voix)| bouton(format!("mot{terme}"), &voix)
+        .help(t!("{count}. A click goes to the next one; Ctrl G goes through all the words", count = voix))
+        .child(souligne(nommes.then_some(nom), &combien, t.surligneur_de(terme))).on_press(move |s: &mut Etat, tx: &mut Tx| s.occurrence_de(terme, tx)));
+    Some(row().key("comptes").gap(2.).items_center().shrink_by(0.).children(mots).children(total))
 }
 
 /// Rien d'ouvert à droite : c'est là que la Planche entre. Rien trouvé : elle épie, « Fig. 0 ». La
@@ -157,11 +199,14 @@ fn page_dessin(s: &Etat, i: usize, t: &Theme) -> El {
     if let Some(f) = s.lect.feuilles.get(&(i as u32 + 1)) {
         p = p.pixels(&f.image);
         if let Some(x) = &f.texte {
-            let mut m = marques(&f.marques, t.surligneur, None);
-            if let Some(k) = s.occurrences_page(i as u32 + 1).1 && let Some(o) = f.occurrences().get(k) && let Some(h) = m.get_mut(o.0) { h.ring = Some((Color::BLACK, 2.)); }
+            let m = encres(&f.marques, t, None);
+            let ici = s.occurrences_page(i as u32 + 1).1.map_or_else(Vec::new, |k| f.cadres(k));
             p = p.child(positioned_text(x).key(format!("t{i}")).w_full().h_full().selection_color(Color::srgb(0x3f7fbf).alpha(0.32)).text_highlights(m)
                 // Comme un feutre : l'encre reste noire sous la couleur.
                 .blend_mode(BlendMode::Multiply));
+            // Le cadre de l'occurrence où Ctrl G vient de mener : Rune n'en dessine pas sur un texte posé.
+            let k = match s.lect.doc.as_ref().map(|d| &d.contenu) { Some(Contenu::Dessin { tailles }) => l / tailles[i].0.max(1.), _ => 1. };
+            p = p.children(ici.into_iter().map(|[x, y, w, h]| el().absolute(x * k - 3., y * k - 3.).w(w * k + 6.).h(h * k + 6.).radius(4.).border(2., Color::BLACK).inert()));
         }
     }
     row().w_full().h(h + ECART).justify_center().child(p)
@@ -181,7 +226,7 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     // Chaque mot touché porte une clé : c'est là que mènent un saut vers cette page et Ctrl G.
     let (mut k, ici) = (0, s.occurrences_page(n).1);
     let mut surligne = |b: &str| {
-        let mut m = marques(&d.formes.dans(b), t.surligneur, Some(t.sur));
+        let mut m = encres(&d.formes.marques(b), t, Some(t.sur));
         for h in &mut m {
             h.key = Some(format!("o{i}-{k}"));
             if ici == Some(k) { h.ring = Some((t.encre, 2.)); }
@@ -333,15 +378,24 @@ fn date_dite(secondes: f64) -> Option<String> {
 
 /// Les occurrences par page, moyennées sur une fenêtre d'un soixantième du livre : le trait d'une
 /// page dit où le sujet se concentre, pas le hasard d'une page. À dix pages, chaque page compte seule.
-fn lissee(comptes: &HashMap<u32, u32>, n: u32) -> Vec<f32> {
+fn lissee(comptes: &Densite, n: u32) -> Vec<f32> {
     let r = (n / 120) as usize;
     let mut cumul = vec![0u64; n as usize + 2];
-    for p in 1..=n as usize { cumul[p] = cumul[p - 1] + u64::from(comptes.get(&(p as u32)).copied().unwrap_or(0)); }
+    for p in 1..=n as usize { cumul[p] = cumul[p - 1] + comptes.get(&(p as u32)).map_or(0, |v| v.iter().map(|c| u64::from(c.1)).sum::<u64>()); }
     (0..=n as usize).map(|p| {
         if p == 0 { return 0. }
         let (a, b) = (p.saturating_sub(r).max(1), (p + r).min(n as usize));
         (cumul[b] - cumul[a - 1]) as f32 / (b + 1 - a) as f32
     }).collect()
+}
+
+/// La part de chaque terme dans un trait, de gauche à droite : (terme, début, fin). Seize arrêts au plus
+/// dans un dégradé : les huit premiers termes.
+fn partage(v: &[(usize, u32)]) -> Vec<(usize, f32, f32)> {
+    let v = &v[..v.len().min(8)];
+    let total = v.iter().map(|x| x.1).sum::<u32>().max(1) as f32;
+    let mut a = 0.;
+    v.iter().map(|(t, n)| { let d = a; a += *n as f32 / total; (*t, d, a) }).collect()
 }
 
 fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
@@ -357,16 +411,32 @@ fn plan(s: &Etat, d: &Doc, t: &Theme, large: bool) -> El {
     let epais = (h / n - 2.).clamp(2., 14.);
     let densite = lissee(&d.densite, d.n);
     // Au plus un trait par pixel, le plus dense de ses pages : un gros livre en aurait des milliers.
-    let mut seaux: Vec<(f32, f32)> = vec![];
+    let mut seaux: Vec<(f32, f32, Parts)> = vec![];
     for p in &d.touches {
-        let (v, c) = ((y(*p) * h).round(), densite.get(*p as usize).copied().unwrap_or(0.));
-        match seaux.last_mut() { Some((w, k)) if v - *w < 1. => *k = k.max(c), _ => seaux.push((v, c)) }
+        let (v, c, termes) = ((y(*p) * h).round(), densite.get(*p as usize).copied().unwrap_or(0.), d.densite.get(p).map_or(&[][..], |v| v));
+        match seaux.last_mut() {
+            Some((w, k, deja)) if v - *w < 1. => {
+                *k = k.max(c);
+                for (t, n) in termes { match deja.iter_mut().find(|x| x.0 == *t) { Some(x) => x.1 += n, None => deja.push((*t, *n)) } }
+                deja.sort_by_key(|x| x.0);
+            }
+            _ => seaux.push((v, c, termes.to_vec())),
+        }
     }
     let plus = seaux.iter().map(|x| x.1).fold(0., f32::max);
     // Chaque page touchée garde son trait ; sa longueur dit la densité autour d'elle. Avant que le
     // compte n'arrive, tous les traits sont pleins.
     let longueur = move |c: f32| if plus <= 0. { LARGEUR_BANDE } else { 5. + (LARGEUR_BANDE - 5.) * c / plus };
-    let traits = seaux.into_iter().map(|(v, c)| el().absolute(0., v).w(longueur(c)).h(epais).fill(t.surligneur));
+    // Plusieurs mots sur ces pages : le trait se partage entre leurs couleurs, selon leurs comptes.
+    let traits = seaux.into_iter().map(|(v, c, termes)| {
+        let e = el().absolute(0., v).w(longueur(c)).h(epais);
+        match &termes[..] {
+            // Pas encore compté : on ne sait pas quel mot.
+            [] => e.fill(if d.formes.termes.noms().len() > 1 { t.doux.alpha(0.4) } else { t.surligneur }),
+            [(terme, _)] => e.fill(t.surligneur_de(*terme)),
+            v => e.linear_gradient(std::f32::consts::FRAC_PI_2, partage(v).into_iter().flat_map(|(terme, a, b)| [(a, t.surligneur_de(terme)), (b, t.surligneur_de(terme))]).collect::<Vec<_>>()),
+        }
+    });
     // À la souris seulement : le clavier a déjà Page précédente, Page suivante et Entrée.
     let bande = el().key("bande").role("group").label(t!("Document outline: page {page} of {count}", page = s.lect.page, count = d.n)).w(LARGEUR_BANDE).h(h).cursor(Cursor::Pointer).children(segments)
         .child(el().key("ici").absolute(-5., y(s.lect.page) * h - 1.).w(40.).h(3.).radius(1.5).fill(t.encre))
@@ -408,15 +478,22 @@ pub fn citer(s: &Etat, t: &Theme, boite: El) -> El {
     boite.w(470.).gap(10.).anchored_fit("citer", Side::Bottom, Align::End, 6.)
         .child(mot(c, theme::CITATION, t.encre).wrap().w_full().selectable(true))
         .child(col().w_full().padding(10.).radius(6.).fill(t.bureau).child(mot(bib.trim_end(), theme::PETIT_CODE, t.encre).wrap().w_full().selectable(true)))
-        .child(row().gap(8.)
+        .child(row().w_full().gap(8.).flex_wrap()
             .child(bouton("cop-ref", t!("Copy the reference"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let c = s.citation().unwrap_or_default(); s.panneau = None; s.copie(c, t!("Reference copied."), tx); }))
-            .child(bouton("cop-bib", t!("Copy the BibTeX"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let b = s.bibtex(); s.panneau = None; s.copie(b, t!("BibTeX copied."), tx); })))
+            .child(bouton("cop-bib", t!("Copy the BibTeX"), t).on_press(|s: &mut Etat, tx: &mut Tx| { let b = s.bibtex(); s.panneau = None; s.copie(b, t!("BibTeX copied."), tx); }))
+            .child(bouton("cop-lien", t!("Copy the link"), t).help(t!("A link that opens Fouine at this page. Shift Ctrl C copies the name and the page with it"))
+                .on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; s.copie_lien(tx); })))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Mise;
-    use std::collections::HashMap;
+    use super::{Densite, Mise};
+    #[test]
+    fn un_trait_se_partage_entre_ses_mots() {
+        assert_eq!(super::partage(&[(0, 1), (2, 3)]), [(0, 0., 0.25), (2, 0.25, 1.)]);
+        assert_eq!(super::partage(&(0..12).map(|t| (t, 1)).collect::<Vec<_>>()).len(), 8);
+    }
+
     #[test]
     fn le_titre_dit_son_dossier_et_sa_date() {
         use super::sous_titre;
@@ -432,11 +509,11 @@ mod tests {
 
     #[test]
     fn la_densite_se_lisse_sur_un_gros_livre_pas_sur_un_petit() {
-        let petit: HashMap<u32, u32> = [(2, 4), (5, 1)].into();
+        let petit: Densite = [(2, vec![(0, 1), (1, 3)]), (5, vec![(0, 1)])].into();
         assert_eq!(super::lissee(&petit, 10)[1..].to_vec(), [0., 4., 0., 0., 1., 0., 0., 0., 0., 0.]);
         // Un chapitre dense au milieu d'un livre de 1 200 pages : une occurrence par page partout,
         // dix dans les pages 500 à 599. Le profil monte au chapitre, et reste plat ailleurs.
-        let gros: HashMap<u32, u32> = (1..=1200).map(|p| (p, if (500..600).contains(&p) { 10 } else { 1 })).collect();
+        let gros: Densite = (1..=1200).map(|p| (p, vec![(0, if (500..600).contains(&p) { 10 } else { 1 })])).collect();
         let l = super::lissee(&gros, 1200);
         assert_eq!((l[100], l[550], l[1100]), (1., 10., 1.));
         assert!(l[495] > 1. && l[495] < 10.);

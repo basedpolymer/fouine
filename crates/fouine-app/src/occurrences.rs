@@ -13,6 +13,26 @@ pub fn pas(n: usize, ici: Option<usize>, sens: isize) -> Option<usize> {
     Some(match ici.filter(|i| *i < n) { Some(i) => (i as isize + sens).rem_euclid(n as isize) as usize, None if sens >= 0 => 0, None => n - 1 })
 }
 
+/// Vers les occurrences d'un seul terme : la prochaine après le curseur, où qu'il soit, puis la première.
+/// `termes` : le terme de chaque occurrence de la page, dans l'ordre de lecture.
+pub fn vers(termes: &[usize], ici: Option<usize>, terme: usize) -> Option<usize> {
+    let apres = ici.map_or(0, |i| i + 1);
+    let mut siennes = (0..termes.len()).filter(|k| termes[*k] == terme);
+    siennes.clone().find(|k| *k >= apres).or_else(|| siennes.next())
+}
+
+/// Combien d'occurrences a chaque terme présent, dans l'ordre tapé, et le rang du curseur parmi les siennes.
+pub fn comptes(termes: &[usize], ici: Option<usize>) -> Vec<(usize, usize, Option<usize>)> {
+    let mut v: Vec<(usize, usize, Option<usize>)> = vec![];
+    for (k, t) in termes.iter().enumerate() {
+        let i = v.iter().position(|x| x.0 == *t).unwrap_or_else(|| { v.push((*t, 0, None)); v.len() - 1 });
+        v[i].1 += 1;
+        if ici == Some(k) { v[i].2 = Some(v[i].1); }
+    }
+    v.sort_by_key(|x| x.0);
+    v
+}
+
 /// Haut vers bas, puis gauche vers droite. Trier par hauteur seule ne suffit pas : « Azote » monte
 /// plus haut que « azote » sur la même ligne. Un rectangle rejoint la ligne ouverte tant que son
 /// milieu reste au-dessus du bas de celui qui l'a ouverte.
@@ -66,6 +86,16 @@ mod tests {
             melange.reverse();
             assert_eq!(ids(melange, rotation), ordre, "{rotation}");
         }
+    }
+
+    #[test]
+    fn un_compte_par_terme_et_le_chemin_vers_chacun() {
+        let page = [1, 0, 1, 2, 0, 1];
+        assert_eq!(comptes(&page, None), [(0, 2, None), (1, 3, None), (2, 1, None)]);
+        assert_eq!(comptes(&page, Some(2)), [(0, 2, None), (1, 3, Some(2)), (2, 1, None)]);
+        // La prochaine de CE terme, d'où qu'on parte, et la première après la dernière.
+        assert_eq!([None, Some(0), Some(2), Some(5)].map(|i| vers(&page, i, 1)), [Some(0), Some(2), Some(5), Some(0)]);
+        assert_eq!((vers(&page, Some(3), 0), vers(&page, Some(4), 0), vers(&page, None, 7)), (Some(4), Some(1), None));
     }
 
     #[test]

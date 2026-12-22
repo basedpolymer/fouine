@@ -2,9 +2,11 @@
 use crate::etat::{Etat, Panneau};
 use crate::moteur::{Carnet, Contenu, Dehors, Doc, Mise};
 use crate::dessin::{Rendu, Texte, calque};
-use crate::occurrences::{Occurrence, ordre_de_lecture, pas};
-use crate::surligne::Formes;
+use crate::occurrences::{Occurrence, ordre_de_lecture, pas, vers};
+use crate::surligne::{Formes, Marque};
 use crate::memoire::Pages;
+use crate::export::lien_seul;
+use fouine_core::deeplink::DeepLink;
 use fouine_core::{OcrLine, cite};
 use rune::{Pixels, PositionedText, Tx};
 use std::cell::Cell;
@@ -14,20 +16,42 @@ use std::ops::Range;
 pub const ECART: f32 = 18.;
 const LARGEUR: f32 = 860.;
 
-pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub marques: Vec<Range<usize>>,
+#[derive(Default)]
+pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub marques: Vec<Marque>,
+    /// Les mots surlignés dans l'ordre où on les lit : leur rang dans `marques`, et leur haut.
+    pub ordre: Vec<(usize, f32)>,
     /// L'octet où commence chaque caractère visible, et sa boîte en points depuis le haut à gauche.
     boites: Vec<(u32, [f32; 4])> }
 
 impl Feuille {
     fn pose(&mut self, (s, boites): Texte, taille: (f32, f32), formes: &Formes) {
         if s.is_empty() { return }
-        self.marques = formes.dans(&s);
         self.boites = s.char_indices().zip(&boites).filter(|(_, b)| b[3] > 0.).map(|((i, _), b)| (i as u32, *b)).collect();
         self.texte = Some(PositionedText::new(s, boites).view_box(taille.0, taille.1));
+        self.marque(formes);
     }
-    /// Les mots surlignés dans l'ordre où on les lit : leur rang dans `marques`, et leur haut.
-    pub fn occurrences(&self) -> Vec<(usize, f32)> {
-        let v = self.marques.iter().enumerate().filter_map(|(n, m)| {
+    fn marque(&mut self, formes: &Formes) {
+        self.marques = self.texte.as_ref().map_or_else(Vec::new, |t| formes.marques(t.text()));
+        self.ordre = self.occurrences();
+    }
+    /// Les boîtes de la `k`-ième occurrence, une par ligne, en points depuis le haut à gauche de la page.
+    pub fn cadres(&self, k: usize) -> Vec<[f32; 4]> {
+        let Some((m, _)) = self.ordre.get(k).and_then(|o| self.marques.get(o.0)) else { return vec![] };
+        let mut v: Vec<[f32; 4]> = vec![];
+        for b in self.boites.iter().filter(|(i, _)| m.contains(&(*i as usize))).map(|x| x.1) {
+            match v.last_mut() {
+                // Même ligne : à droite du début, et le milieu dans sa hauteur.
+                Some(l) if b[0] >= l[0] && (l[1]..l[1] + l[3]).contains(&(b[1] + b[3] / 2.)) => {
+                    let (x1, y0, y1) = ((l[0] + l[2]).max(b[0] + b[2]), l[1].min(b[1]), (l[1] + l[3]).max(b[1] + b[3]));
+                    *l = [l[0], y0, x1 - l[0], y1 - y0];
+                }
+                _ => v.push(b),
+            }
+        }
+        v
+    }
+    fn occurrences(&self) -> Vec<(usize, f32)> {
+        let v = self.marques.iter().enumerate().filter_map(|(n, (m, _))| {
             let b: Vec<&[f32; 4]> = self.boites.iter().filter(|(i, _)| m.contains(&(*i as usize))).map(|x| &x.1).collect();
             let (x0, y0) = (b.iter().map(|b| b[0]).reduce(f32::min)?, b.iter().map(|b| b[1]).reduce(f32::min)?);
             let (x1, y1) = (b.iter().map(|b| b[0] + b[2]).fold(x0, f32::max), b.iter().map(|b| b[1] + b[3]).fold(y0, f32::max));
@@ -110,7 +134,7 @@ impl Etat {
         let Some(d) = self.lect.doc.as_mut() else { return };
         d.formes = crate::surligne::Formes::default();
         (d.touches, d.densite, d.pourquoi) = (vec![], HashMap::new(), None);
-        for f in self.lect.feuilles.values_mut() { f.marques.clear(); }
+        for f in self.lect.feuilles.values_mut() { f.marques.clear(); f.ordre.clear(); }
         self.lect.occurrence = None;
     }
 
@@ -164,7 +188,7 @@ impl Etat {
         if meme {
             // Une nouvelle requête sur le document déjà ouvert : seuls les mots changent.
             let Some(Doc { contenu, .. }) = self.lect.doc.take() else { return };
-            for f in self.lect.feuilles.values_mut() { if let Some(t) = &f.texte { f.marques = d.formes.dans(t.text()); } }
+            for f in self.lect.feuilles.values_mut() { f.marque(&d.formes); }
             self.lect.doc = Some(Doc { contenu, ..d });
         } else {
             self.lect.tour += 1;
@@ -210,7 +234,7 @@ impl Etat {
                 if !matches!(self.lect.doc.as_ref().map(|d| &d.contenu), Some(Contenu::Dessin { .. })) { return }
                 if !self.lect.feuilles.contains_key(&page) {
                     let image = self.lect.image(largeur, hauteur);
-                    self.lect.feuilles.insert(page, Feuille { image, texte: None, marques: vec![], boites: vec![] });
+                    self.lect.feuilles.insert(page, Feuille { image, ..Default::default() });
                 }
                 let (Some(Doc { contenu: Contenu::Dessin { tailles }, formes, .. }), Some(f)) = (&self.lect.doc, self.lect.feuilles.get_mut(&page)) else { return };
                 f.image.set(largeur, hauteur, rgba);
@@ -324,7 +348,7 @@ impl Etat {
         let Some(f) = self.lect.feuilles.get(&page) else { return };
         let Some(t) = &f.texte else { return };
         self.lect.attendu = None;
-        let Some(m) = premiere(t.text(), &f.marques) else { return };
+        let Some(m) = premiere(t.text(), f.marques.iter().map(|m| &m.0)) else { return };
         let Some(points) = f.boites.iter().find(|(i, _)| *i as usize >= m.start).map(|x| x.1[1]) else { return };
         let Some(Doc { contenu: Contenu::Dessin { tailles }, .. }) = &self.lect.doc else { return };
         let y = points * self.largeur() / tailles[page as usize - 1].0.max(1.);
@@ -348,34 +372,45 @@ impl Etat {
         self.note_page(tx);
     }
 
-    /// Combien d'occurrences sur une page, et laquelle est la courante.
-    pub fn occurrences_page(&self, page: u32) -> (usize, Option<usize>) {
-        let Some(d) = &self.lect.doc else { return (0, None) };
-        let n = match &d.contenu {
-            Contenu::Dessin { .. } => self.lect.feuilles.get(&page).map_or(0, |f| f.marques.len()),
-            Contenu::Texte { pages, mise } => pages.get(self.rang(page)).filter(|p| p.0 == page).map_or(0, |p| match mise {
+    /// Le terme de chaque occurrence d'une page, dans l'ordre de lecture, et laquelle est la courante.
+    pub fn occurrences_page(&self, page: u32) -> (Vec<usize>, Option<usize>) {
+        let Some(d) = &self.lect.doc else { return (vec![], None) };
+        let termes = |t: &str| d.formes.marques(t).into_iter().map(|m| m.1).collect::<Vec<_>>();
+        let v = match &d.contenu {
+            Contenu::Dessin { .. } => self.lect.feuilles.get(&page).map_or_else(Vec::new, |f| f.ordre.iter().map(|o| f.marques[o.0].1).collect()),
+            Contenu::Texte { pages, mise } => pages.get(self.rang(page)).filter(|p| p.0 == page).map_or_else(Vec::new, |p| match mise {
                 // Compté comme c'est dessiné : sans les adresses des liens ni les marques.
-                Mise::Markdown => crate::markdown::blocs(&p.1).iter().flat_map(|b| crate::markdown::morceaux(b).into_iter().map(|m| d.formes.dans(m).len()).collect::<Vec<_>>()).sum(),
-                Mise::Transcription => crate::transcription::blocs(&p.1).iter().map(|b| d.formes.dans(&b.1).len()).sum(),
-                _ => d.formes.dans(&p.1).len(),
+                Mise::Markdown => crate::markdown::blocs(&p.1).iter().flat_map(|b| crate::markdown::morceaux(b).into_iter().flat_map(termes).collect::<Vec<_>>()).collect(),
+                Mise::Transcription => crate::transcription::blocs(&p.1).iter().flat_map(|b| termes(&b.1)).collect(),
+                _ => termes(&p.1),
             }),
-            Contenu::Attente => 0,
+            Contenu::Attente => vec![],
         };
-        (n, self.lect.occurrence.filter(|o| o.0 == page && o.1 < n).map(|o| o.1))
+        let n = v.len();
+        (v, self.lect.occurrence.filter(|o| o.0 == page && o.1 < n).map(|o| o.1))
     }
     /// L'occurrence suivante de la page, dans l'ordre où on la lit ; après la dernière, la première.
     /// Changer de page reste le rôle des flèches de passage.
     pub fn occurrence(&mut self, sens: isize, tx: &mut Tx) {
         let page = self.lect.page;
-        let (n, ici) = self.occurrences_page(page);
-        let Some(k) = pas(n, ici, sens) else { return self.dire(t!("No searched word on this page.").into(), tx) };
+        let (termes, ici) = self.occurrences_page(page);
+        let Some(k) = pas(termes.len(), ici, sens) else { return self.dire(t!("No searched word on this page.").into(), tx) };
+        self.montre_occurrence(k, tx);
+    }
+    /// La prochaine occurrence d'un seul des mots cherchés.
+    pub fn occurrence_de(&mut self, terme: usize, tx: &mut Tx) {
+        let (termes, ici) = self.occurrences_page(self.lect.page);
+        if let Some(k) = vers(&termes, ici, terme) { self.montre_occurrence(k, tx); }
+    }
+    fn montre_occurrence(&mut self, k: usize, tx: &mut Tx) {
+        let page = self.lect.page;
         self.lect.occurrence = Some((page, k));
         self.lect.vise = Some((page, tx.clock()));
         self.lect.immobile = true;
         let Some(d) = &self.lect.doc else { return };
         match &d.contenu {
             Contenu::Dessin { tailles } => {
-                let Some(y) = self.lect.feuilles.get(&page).and_then(|f| f.occurrences().get(k).map(|o| o.1)) else { return };
+                let Some(y) = self.lect.feuilles.get(&page).and_then(|f| f.ordre.get(k).map(|o| o.1)) else { return };
                 let y = y * self.largeur() / tailles[page as usize - 1].0.max(1.);
                 self.lect.haut = ((0..page as usize - 1).map(|i| self.taille(i)[1] + ECART).sum::<f32>() + y - self.lect.zone[1] * 0.3).max(0.).round();
                 tx.scroll_to_instant("defile", 0., self.lect.haut);
@@ -414,7 +449,7 @@ impl Etat {
             Contenu::Texte { pages, mise } => (&pages.get(self.rang(self.lect.page))?.1, *mise == Mise::Coupee),
             _ => (self.lect.feuilles.get(&self.lect.page)?.texte.as_ref()?.text(), true),
         };
-        phrase(page, premiere(page, &d.formes.dans(page))?, coupee)
+        phrase(page, premiere(page, d.formes.dans(page).iter())?, coupee)
     }
     pub fn citation(&self) -> Option<String> {
         let d = self.lect.doc.as_ref()?;
@@ -425,6 +460,22 @@ impl Etat {
         if d.n > 1 { v.push(d.lieu(self.lect.page)); }
         Some(v.join(", ") + ".")
     }
+    /// Le lien `fouine://` de cette page ; d'un enregistrement, au moment qu'on lit.
+    pub fn lien_lu(&self) -> Option<String> {
+        let d = self.lect.doc.as_ref()?;
+        let mut l = DeepLink::open(d.chemin.as_deref(), d.id, Some(self.lect.page));
+        if let DeepLink::Open { time, .. } = &mut l { *time = self.moment_lu(); }
+        Some(lien_seul(&l.to_string()))
+    }
+    pub fn copie_lien(&mut self, tx: &mut Tx) { if let Some(l) = self.lien_lu() { self.copie(l, t!("Link copied."), tx); } }
+    /// Le nom, la page et le lien : de quoi retrouver la page depuis ses notes.
+    pub fn reference_lue(&self) -> Option<String> {
+        let (d, l) = (self.lect.doc.as_ref()?, self.lien_lu()?);
+        let nom = d.cle.rsplit(['/', ':']).next().unwrap_or(&d.titre);
+        let lieu = match self.moment_lu() { Some(s) => t!("at {time}", time = crate::transcription::moment(s)), None => d.lieu(self.lect.page) };
+        Some(crate::resultats::reference(nom, &lieu, &l))
+    }
+    pub fn copie_reference(&mut self, tx: &mut Tx) { if let Some(r) = self.reference_lue() { self.copie(r, t!("Reference and link copied."), tx); } }
     pub fn bibtex(&self) -> String { self.lect.doc.as_ref().map(|d| cite::bibtex(std::slice::from_ref(&d.reference))).unwrap_or_default() }
 
     /// Un enregistrement s'ouvre au moment de ce qu'on lit : le paragraphe du mot trouvé.
@@ -471,9 +522,9 @@ fn fin_entete(page: &str) -> usize {
     if mots > 0 && mots < 14 && (majuscules || chiffre(l.split_whitespace().next()) || chiffre(l.split_whitespace().last())) { fin } else { 0 }
 }
 /// Le premier mot touché, celui de l'en-tête courant en dernier recours.
-fn premiere(page: &str, marques: &[Range<usize>]) -> Option<Range<usize>> {
+fn premiere<'a>(page: &str, marques: impl Iterator<Item = &'a Range<usize>> + Clone) -> Option<Range<usize>> {
     let fin = fin_entete(page);
-    marques.iter().find(|m| m.start >= fin).or(marques.first()).cloned()
+    marques.clone().find(|m| m.start >= fin).or(marques.clone().next()).cloned()
 }
 
 /// La phrase qui contient `r`, sur une ligne, 400 caractères au plus. `coupee` : les retours à la
@@ -519,10 +570,24 @@ mod tests {
         let mots = "Des homo-\ntopies en 2-\ndimension ici.";
         assert_eq!(super::phrase(mots, 0..3, true).unwrap(), "Des homotopies en 2-dimension ici.");
         let livre = "58 CHAPTER 2. DIFFUSION\nsuite de la diffusion. Fin";
-        let m = super::premiere(livre, &[14..23, 36..45]).unwrap();
+        let m = super::premiere(livre, [14..23, 36..45].iter()).unwrap();
         assert_eq!(super::phrase(livre, m, true).unwrap(), "suite de la diffusion.");
         assert_eq!(super::phrase(p, i..i + 9, true).unwrap(), "La valeur 3.14 de la diffusion est connue.");
         assert_eq!(super::phrase(p, i..i + 9, false).unwrap(), "diffusion est connue.");
+    }
+
+    /// Un mot coupé entre deux lignes a deux cadres, pas un grand qui couvrirait les deux lignes.
+    #[test]
+    fn le_cadre_d_une_occurrence_suit_ses_lignes() {
+        use super::{Feuille, Formes};
+        let texte = "un module\nélastique ici";
+        let boites = texte.char_indices().map(|(i, c)| { let l = i / 10; [((i - l * 10) * 5) as f32, l as f32 * 20., if c == '\n' { 0. } else { 5. }, if c == '\n' { 0. } else { 10. }] }).collect();
+        let mut f = Feuille::default();
+        f.pose((texte.into(), boites), (100., 100.), &Formes::new(["module élastique", "ici"], Default::default()));
+        assert_eq!(f.ordre.iter().map(|o| o.0).collect::<Vec<_>>(), [0, 1]);
+        let c = f.cadres(0);
+        assert_eq!((c.len(), c[0][0], c[0][2], c[1][0], c[1][1]), (2, 15., 30., 0., 20.), "{c:?}");
+        assert_eq!((f.cadres(1).len(), f.cadres(2).len()), (1, 0));
     }
 
     #[test]
@@ -532,7 +597,7 @@ mod tests {
         for (p, taille) in [(1, (10, 20)), (2, (30, 40)), (3, (30, 40))] {
             let image = rune::Pixels::new();
             image.set(taille.0, taille.1, vec![255; (taille.0 * taille.1 * 4) as usize]);
-            l.feuilles.insert(p, Feuille { image, texte: None, marques: vec![], boites: vec![] });
+            l.feuilles.insert(p, Feuille { image, ..Default::default() });
         }
         l.oublie(|p| p == 3);
         assert_eq!((l.feuilles.len(), l.reserve.len()), (1, 2));
@@ -540,7 +605,7 @@ mod tests {
         assert_eq!(l.image(30, 40).size(), (30, 40));
         assert_eq!(l.image(30, 40).size(), (10, 20));
         assert_eq!(l.image(30, 40).size(), (0, 0));
-        for p in 0..RESERVE as u32 * 2 { l.feuilles.insert(p, Feuille { image: rune::Pixels::new(), texte: None, marques: vec![], boites: vec![] }); }
+        for p in 0..RESERVE as u32 * 2 { l.feuilles.insert(p, Feuille::default()); }
         l.oublie(|_| false);
         assert_eq!(l.reserve.len(), RESERVE);
     }

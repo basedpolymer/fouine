@@ -8,15 +8,11 @@ use crate::theme::{self, Theme};
 use rune::tok::TextStyle;
 use rune::{Color, PointerButton, Cursor, Cx, El, ScrollSpec, TextHighlight, Transition, Tx, col, el, row, text};
 use rune_kit_core::{ScrollBar, ScrollBarStyle};
-use std::ops::Range;
 
-pub fn marques(r: &[Range<usize>], c: Color, sur: Option<Color>) -> Vec<TextHighlight> {
-    r.iter().map(|r| { let mut h = TextHighlight::new(r.clone(), c).radius(3.); h.fg = sur; h }).collect()
-}
 pub fn mot(s: impl Into<String>, f: TextStyle, c: Color) -> El { text(s.into()).font(f).color(c) }
 /// Chaque mot trouvé dans la couleur de son terme.
 pub fn encres(m: &[Marque], t: &Theme, sur: Option<Color>) -> Vec<TextHighlight> {
-    m.iter().flat_map(|(r, terme)| marques(std::slice::from_ref(r), t.surligneur_de(*terme), sur)).collect()
+    m.iter().map(|(r, terme)| { let mut h = TextHighlight::new(r.clone(), t.surligneur_de(*terme)).radius(3.); h.fg = sur; h }).collect()
 }
 /// Entrée presse un bouton comme Espace, à la façon de GTK : Rune suit le Mac, où Espace est seul à le faire.
 pub fn bouton(cle: &str, nom: &str, t: &Theme) -> El {

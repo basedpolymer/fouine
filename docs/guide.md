@@ -12,7 +12,8 @@ read, even inside a chosen folder.
 ## Searching
 
 Type a few words in the field at the top. The list on the left gives the documents and the page where
-each passage is; the page itself opens on the right, with the words highlighted.
+each passage is; the page itself opens on the right, with the words highlighted,
+each in its own colour. Above the page, each word shows how often it appears there; clicking it goes to the next one.
 
 | Key | What it does |
 |---|---|
@@ -25,6 +26,7 @@ each passage is; the page itself opens on the right, with the words highlighted.
 | Ctrl D | keep the selected sentence, or the passage, in the notebook |
 | Ctrl B | show the notebook |
 | Ctrl I | the reference of the page, to cite |
+| Shift Ctrl C | copy the name, the page and a link that opens Fouine at this page |
 | Ctrl O | open the document at this page in its application |
 | Ctrl E | export the results |
 | Ctrl F | back to the search field |

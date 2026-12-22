@@ -15,6 +15,7 @@ impl Etat {
                 let page = self.lect.doc.as_ref().filter(|d| d.id == doc).map(|_| self.lect.page);
                 self.ouvre_fenetre(doc, page, tx);
             }
+            (Key::Command('C' | 'c'), _, true) => self.copie_reference(tx),
             _ => return None,
         }
         Some(true)
