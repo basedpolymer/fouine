@@ -7,7 +7,10 @@ use std::time::Duration;
 const PATIENCE: Duration = Duration::from_secs(20);
 fn lance() -> Process { Process::start(Path::new(env!("CARGO_BIN_EXE_fouine-app")), ["__dessin"]).unwrap() }
 fn demande(p: &mut Process, d: Value) -> Result<(Value, Vec<u8>), Failure> { p.ask(&d, &[], PATIENCE, &|| false) }
-fn ouvre(p: &mut Process, chemin: &Path) -> Value { demande(p, json!({ "Ouvre": std::ffi::OsString::from(chemin) })).unwrap().0 }
+fn ouvre(p: &mut Process, chemin: &Path) -> Value {
+    let ext = chemin.extension().unwrap().to_str().unwrap();
+    demande(p, json!({ "Ouvre": { "chemin": std::ffi::OsString::from(chemin), "ext": ext } })).unwrap().0
+}
 
 #[test]
 fn dessine_puis_refuse_puis_dessine_encore() {
@@ -31,7 +34,7 @@ fn dessine_puis_refuse_puis_dessine_encore() {
 fn une_chute_se_voit() {
     let mut p = lance();
     std::process::Command::new("kill").args(["-KILL", &p.id().to_string()]).status().unwrap();
-    assert!(matches!(demande(&mut p, json!({ "Ouvre": { "Unix": [97] } })), Err(Failure::Died(_))));
+    assert!(matches!(demande(&mut p, json!({ "Ouvre": { "chemin": { "Unix": [97] }, "ext": "pdf" } })), Err(Failure::Died(_))));
     assert!(ouvre(&mut lance(), Path::new("/rien.pdf"))["Echec"].is_string());
 }
 
@@ -65,4 +68,25 @@ fn les_boites_suivent_la_page_recadree_et_tournee() {
     let (taille, b) = premiere("/Rotate 90");
     assert_eq!(taille, json!([800.0, 600.0]));
     assert!((595. ..625.).contains(&b[0]) && (145. ..160.).contains(&b[1]) && b[3] > 5., "{b:?}");
+}
+
+/// Une photo passe par le même enfant qu'un PDF : son image, et un texte vide que l'index remplace.
+#[test]
+fn une_photo_se_dessine_entre_deux_pdf() {
+    let bon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Tests/Fixtures/corpus/chimie-organique.pdf");
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("p.bmp");
+    // 8 × 4, tout en rouge : l'en-tête d'un BMP, puis bleu, vert, rouge.
+    let mut bmp = [&b"BM"[..], &150u32.to_le_bytes(), &[0; 4], &54u32.to_le_bytes(), &40u32.to_le_bytes(), &8u32.to_le_bytes(), &4u32.to_le_bytes(),
+                   &1u16.to_le_bytes(), &24u16.to_le_bytes(), &[0; 24]].concat();
+    bmp.extend([0, 0, 255].repeat(32));
+    std::fs::write(&photo, bmp).unwrap();
+    let mut p = lance();
+    assert_eq!(ouvre(&mut p, &bon)["Ouvert"].as_array().unwrap().len(), 4);
+    assert_eq!(ouvre(&mut p, &photo)["Ouvert"], json!([[8.0, 4.0]]));
+    let (r, pixels) = demande(&mut p, json!({ "Page": { "page": 1, "largeur": 4, "texte": true } })).unwrap();
+    assert_eq!(r["Page"], json!({ "largeur": 4, "hauteur": 2, "texte": ["", []] }));
+    assert_eq!(pixels, [255, 0, 0, 255].repeat(8));
+    assert!(demande(&mut p, json!({ "Page": { "page": 2, "largeur": 4, "texte": true } })).unwrap().0["Echec"].is_string());
+    assert_eq!(ouvre(&mut p, &bon)["Ouvert"].as_array().unwrap().len(), 4);
 }

@@ -134,7 +134,7 @@ est l'encre en petit texte : le signe, les numéros `[1]` des résultats, la sec
 - **Signe** (`planche::Signe`) : dans le champ (`~~(__°>`, `?` rien trouvé, `x` erreur, `/\` la suite se charge),
   en bas à gauche et dans l'onglet Index (elle bondit pendant une passe, `^` deux minutes après, `z z` au repos, `x`
   quand un dossier réclame un geste), `[=]<°__)~~` dans le message d'une copie ou d'un export.
-- **Icône** : `Packaging/linux/icons/<N>.png`, posés par `install.sh` ; la fenêtre porte celle de 256 px.
+- **Icône** : la fouine en loupe, `Packaging/linux/icons/fouine.svg` et ses tirages `<N>.png`, posés par `install.sh` ; la fenêtre porte celle de 256 px.
 
 ## Mesurer
 

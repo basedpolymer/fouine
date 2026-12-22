@@ -13,7 +13,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 
 pub struct Ailleurs { pub chemin: PathBuf, pub nom: String, pub dossier: String, pub est_dossier: bool }
-pub enum Contenu { Attente, Pdf { tailles: Vec<(f32, f32)> }, Texte { pages: Vec<(u32, Arc<str>)>, mise: Mise } }
+/// `Dessin` : le document lui-même, page à page ; `Texte` : ce que l'index en garde.
+pub enum Contenu { Attente, Dessin { tailles: Vec<(f32, f32)> }, Texte { pages: Vec<(u32, Arc<str>)>, mise: Mise } }
 /// Comment les lignes du texte extrait se remettent en page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mise { Code, /// Une ligne, un paragraphe.
@@ -320,14 +321,14 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         formes.extend(s.marked_forms(q, o.doc, &lues)?);
     }
     let chemin = Mounts::now().absolute(&d.vol_uuid, &d.rel_path).filter(|p| p.is_file());
-    let pdf = matches!(d.ext.as_str(), "pdf" | "ai") && chemin.is_some() && !o.texte;
+    let dessine = crate::dessin::dessinable(&d.ext) && chemin.is_some() && !o.texte;
     let n = (d.n_pages.max(1)) as u32;
     let cles: Vec<(i64, u32)> = (1..=n).map(|p| (o.doc, p)).collect();
     // Les balises d'un enregistrement viennent avant la parole : la première page n'en dit rien.
     let ecoutees: Vec<u32> = s.page_meta(&cles)?.into_iter().filter(|m| m.1.source == fouine_core::PageSource::Transcript).map(|m| (m.0 % fouine_core::schema::PAGES_PER_DOC) as u32).collect();
     let duree = Place::of(1, &d.ext, None).phrase().is_none() && !ecoutees.is_empty();
     let premiere = ecoutees.iter().copied().min().unwrap_or(1);
-    let contenu = if pdf { Contenu::Attente } else {
+    let contenu = if dessine { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
         Contenu::Texte { pages, mise: mise(&d.ext, duree) }
     };

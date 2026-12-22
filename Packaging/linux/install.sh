@@ -43,10 +43,11 @@ version=$("$built/fouine" --version)
 install -d "$root/share/metainfo"
 sed "s|@VERSION@|$version|; s|@DATE@|$(date -u +%Y-%m-%d)|" "$here/$id.metainfo.xml" > "$root/share/metainfo/$id.metainfo.xml"
 chmod 644 "$root/share/metainfo/$id.metainfo.xml"
-# L'icône de la Planche : la tête de face de 64 à 512 px, l'œil et le museau seuls en dessous.
+# L'icône : la fouine en loupe, tirée de icons/fouine.svg (rsvg-convert -w <N>).
 for n in 16 32 48 64 128 256 512; do
   install -Dm644 "$here/icons/$n.png" "$root/share/icons/hicolor/${n}x${n}/apps/$id.png"
 done
+install -Dm644 "$here/icons/fouine.svg" "$root/share/icons/hicolor/scalable/apps/$id.svg"
 
 install -d "$root/share/bash-completion/completions" "$root/share/zsh/site-functions" "$root/share/fish/vendor_completions.d"
 "$built/fouine" completions bash > "$root/share/bash-completion/completions/fouine"

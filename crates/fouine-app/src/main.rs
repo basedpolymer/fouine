@@ -6,6 +6,7 @@ mod apropos;
 mod carte;
 mod code;
 mod contenus;
+mod dessin;
 mod dossiers;
 mod etat;
 mod export;
@@ -19,7 +20,6 @@ mod occurrences;
 mod ouverture;
 mod illisibles;
 mod page;
-mod pdf;
 mod planche;
 mod racines;
 mod recherche;
@@ -45,7 +45,7 @@ fn main() {
     rune::marks::mark("fouine.main");
     // Les processus lecteurs sont ce même programme.
     if std::env::args_os().nth(1).is_some_and(|a| a == fouine_extract::WORKER_ARG) { fouine_extract::worker_main(); }
-    if std::env::args_os().nth(1).is_some_and(|a| a == pdf::DESSIN) { pdf::dessinateur(); }
+    if std::env::args_os().nth(1).is_some_and(|a| a == dessin::DESSIN) { dessin::dessinateur(); }
     let args = rune::extra_args();
     if args.first().is_some_and(|a| a == "--self-test") {
         std::process::exit(apropos::diagnostic(args.get(1).map_or("polymere", String::as_str)).min(1) as i32);
@@ -70,7 +70,7 @@ fn main() {
     // L'état, et la première recherche, partent avant la boucle de Rune : l'index s'ouvre et
     // répond pendant que la fenêtre se crée (une vingtaine de ms), pas après.
     let (a, b, c) = (h.clone(), h.clone(), h.clone());
-    let file = pdf::File::default();
+    let file = dessin::File::default();
     file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
     let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
     let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));

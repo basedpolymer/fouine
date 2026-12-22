@@ -85,6 +85,31 @@ impl Archive {
     /// `None` si l'entrée manque, ou ne se lit pas : pour ce qui n'est pas le corps du document.
     pub fn optional(&mut self, name: &str) -> Option<Vec<u8>> { if self.has(name) { self.read(name).ok() } else { None } }
 
+    /// Le plafond vaut pour UNE lecture entière : qui feuillette l'archive le rend à chaque page.
+    pub fn renew(&mut self) { self.left = self.cap; }
+
+    /// Ce que `see` dit de chaque entrée, d'après son début. Un ZIP s'ouvre où l'on veut ; les autres
+    /// se déroulent d'un trait, `bsdtar` rouvrant l'archive à chaque entrée demandée.
+    pub fn measure<T>(&mut self, names: &[String], see: &dyn Fn(&[u8]) -> Option<T>) -> Result<Vec<Option<T>>> {
+        if let Inner::Other(path) = &self.inner {
+            let source: std::ffi::OsString = [std::ffi::OsStr::new("@"), path.as_os_str()].into_iter().collect();
+            let stream = tool::run("bsdtar", &self.file, ["-cf".as_ref(), "-".as_ref(), "--format=newc".as_ref(), source.as_os_str()], MAX_STREAM)?;
+            let found: HashMap<String, &[u8]> = cpio(&stream).collect();
+            return Ok(names.iter().map(|n| found.get(n).and_then(|d| see(d))).collect());
+        }
+        Ok(names.iter().map(|n| {
+            self.renew();
+            // Un gros en-tête (vignette, profil de couleurs) repousse les dimensions plus loin.
+            see(&self.start(n)?).or_else(|| see(&self.read(n).ok()?))
+        }).collect())
+    }
+    fn start(&mut self, name: &str) -> Option<Vec<u8>> {
+        let Inner::Zip(zip, index) = &mut self.inner else { return None };
+        let mut out = Vec::new();
+        zip.by_index(*index.get(name)?).ok()?.take(HEAD).read_to_end(&mut out).ok()?;
+        Some(out)
+    }
+
     /// Les images, dans l'ordre de lecture (page2 avant page10).
     pub fn images(&self, under: &[&str]) -> Vec<String> {
         let mut found: Vec<String> = self.names.iter().filter(|n| {
@@ -95,6 +120,26 @@ impl Archive {
         found.sort_by(|a, b| natural(a, b));
         found
     }
+}
+
+/// Le début d'une image, où sont ses dimensions.
+const HEAD: u64 = 64 << 10;
+/// Une bande dessinée entière, déroulée.
+const MAX_STREAM: usize = 1 << 30;
+
+/// Les fichiers d'un flux cpio « newc » : treize nombres de huit chiffres après la marque, le nom,
+/// les données, chacun complété à quatre octets.
+fn cpio(stream: &[u8]) -> impl Iterator<Item = (String, &[u8])> {
+    let mut rest = stream;
+    std::iter::from_fn(move || {
+        let head = rest.get(..110).filter(|h| h.starts_with(b"070701"))?;
+        let field = |n: usize| usize::from_str_radix(std::str::from_utf8(&head[6 + 8 * n..14 + 8 * n]).ok()?, 16).ok();
+        let (size, name) = (field(6)?, field(11)?);
+        let at = (110 + name).next_multiple_of(4);
+        let (title, data) = (rest.get(110..(110 + name).checked_sub(1)?)?, rest.get(at..at + size)?);
+        rest = rest.get((at + size).next_multiple_of(4)..).unwrap_or_default();
+        Some((String::from_utf8_lossy(title).into_owned(), data)).filter(|f| f.0 != "TRAILER!!!")
+    })
 }
 
 /// Minuscules, sans point.

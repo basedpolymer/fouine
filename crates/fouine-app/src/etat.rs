@@ -4,7 +4,7 @@
 use crate::dossiers::Dossiers;
 use crate::lecture::Lecture;
 use crate::moteur::Moteur;
-use crate::pdf::File;
+use crate::dessin::File;
 use crate::recherche::Recherche;
 use crate::reglages::Reglages;
 use rune::{KeyEvent, Tx};
@@ -13,7 +13,7 @@ use rune::{KeyEvent, Tx};
 pub enum Panneau { Filtres, Citer, Reglages, Recherches, Tri, Actions }
 
 pub struct Etat {
-    pub moteur: Moteur, pub pdf: File,
+    pub moteur: Moteur, pub dessins: File,
     /// Ce qui s'ouvre par-dessus la page.
     pub panneau: Option<Panneau>,
     /// Ce que Fouine répond à un geste, et jusqu'à quand.
@@ -26,9 +26,9 @@ pub struct Etat {
 }
 
 impl Etat {
-    pub fn new(moteur: Moteur, pdf: File, ecrit: Dossiers, depart: &str) -> Self {
+    pub fn new(moteur: Moteur, dessins: File, ecrit: Dossiers, depart: &str) -> Self {
         let rech = Recherche::new(&moteur, depart);
-        Self { moteur, pdf, panneau: None, dit: None, emporte: false, rech, lect: Lecture::default(), reg: Reglages::new(ecrit) }
+        Self { moteur, dessins, panneau: None, dit: None, emporte: false, rech, lect: Lecture::default(), reg: Reglages::new(ecrit) }
     }
 
     pub fn copie(&mut self, texte: String, dit: &str, tx: &mut Tx) { tx.copy(texte); self.emporter(dit.into(), tx); }

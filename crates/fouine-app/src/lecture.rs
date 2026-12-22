@@ -1,7 +1,7 @@
 //! Le document ouvert : ses pages, le défilement, les sauts d'un passage à l'autre, garder et citer.
 use crate::etat::{Etat, Panneau};
 use crate::moteur::{Carnet, Contenu, Dehors, Doc, Mise};
-use crate::pdf::{Rendu, Texte, calque};
+use crate::dessin::{Rendu, Texte, calque};
 use crate::occurrences::{Occurrence, ordre_de_lecture, pas};
 use crate::surligne::Formes;
 use crate::memoire::Pages;
@@ -57,7 +57,7 @@ pub struct Lecture {
     passage: bool,
     /// Le texte sélectionné dans la page.
     pub choisi: String,
-    /// PDF qui ne se dessinent pas : leur texte les remplace.
+    /// Documents qui ne se dessinent pas : leur texte les remplace.
     pub sans_image: HashSet<i64>,
     /// L'occurrence où mène Ctrl G : sa page, et son rang dans l'ordre de lecture.
     pub occurrence: Option<(u32, usize)>,
@@ -157,7 +157,7 @@ impl Etat {
     pub fn pose_doc(&mut self, d: Doc, page: u32, tx: &mut Tx) {
         let page = if d.sans_page { self.lect.pages.de(&d.cle).unwrap_or(page) } else { page };
         self.lect.cible = None;
-        let meme = self.lect.doc.as_ref().is_some_and(|a| a.id == d.id && matches!(a.contenu, Contenu::Pdf { .. }) && matches!(d.contenu, Contenu::Attente));
+        let meme = self.lect.doc.as_ref().is_some_and(|a| a.id == d.id && matches!(a.contenu, Contenu::Dessin { .. }) && matches!(d.contenu, Contenu::Attente));
         self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);
         self.lect.occurrence = None;
         self.lect.choisi.clear();
@@ -170,7 +170,7 @@ impl Etat {
             self.lect.tour += 1;
             self.lect.oublie(|_| false);
             self.lect.demandees.clear();
-            match (&d.contenu, &d.chemin) { (Contenu::Attente, Some(c)) => self.pdf.ouvre(c.clone(), self.lect.tour), _ => self.pdf.ferme(self.lect.tour) }
+            match (&d.contenu, &d.chemin) { (Contenu::Attente, Some(c)) => self.dessins.ouvre(c.clone(), d.ext.clone(), self.lect.tour), _ => self.dessins.ferme(self.lect.tour) }
             self.lect.doc = Some(d);
             self.lect.haut = 0.;
         }
@@ -184,16 +184,16 @@ impl Etat {
         self.lect.tour += 1;
         self.lect.oublie(|_| false);
         self.lect.demandees.clear();
-        self.pdf.ferme(self.lect.tour);
+        self.dessins.ferme(self.lect.tour);
         self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);
     }
 
     /// Les lignes reconnues d'une page scannée : le texte à surligner.
     pub fn calque(&mut self, doc: i64, page: u32, lignes: &[OcrLine], tx: &mut Tx) {
-        let Some(Doc { id, contenu: Contenu::Pdf { tailles }, formes, .. }) = &self.lect.doc else { return };
+        let Some(Doc { id, contenu: Contenu::Dessin { tailles }, formes, .. }) = &self.lect.doc else { return };
         let (Some(f), Some(t)) = (self.lect.feuilles.get_mut(&page).filter(|_| *id == doc), tailles.get(page as usize - 1)) else { return };
         f.pose(calque(lignes, *t), *t, formes);
-        // Le saut attendait ce texte, celui du PDF étant vide.
+        // Le saut attendait ce texte, le document n'en ayant pas.
         if self.lect.page == page && self.lect.vise.is_some_and(|v| v.0 == page && tx.clock() - v.1 < 3.) && self.lect.immobile && self.lect.passage { self.montre_passage(page, tx); }
     }
 
@@ -203,16 +203,16 @@ impl Etat {
             Rendu::Ouvert { tour, tailles } if tour == self.lect.tour => {
                 let Some(d) = &mut self.lect.doc else { return };
                 d.n = tailles.len() as u32;
-                d.contenu = Contenu::Pdf { tailles };
+                d.contenu = Contenu::Dessin { tailles };
                 self.va(self.lect.page, tx);
             }
             Rendu::Page { tour, page, largeur, hauteur, rgba, texte } if tour == self.lect.tour => {
-                if !matches!(self.lect.doc.as_ref().map(|d| &d.contenu), Some(Contenu::Pdf { .. })) { return }
+                if !matches!(self.lect.doc.as_ref().map(|d| &d.contenu), Some(Contenu::Dessin { .. })) { return }
                 if !self.lect.feuilles.contains_key(&page) {
                     let image = self.lect.image(largeur, hauteur);
                     self.lect.feuilles.insert(page, Feuille { image, texte: None, marques: vec![], boites: vec![] });
                 }
-                let (Some(Doc { contenu: Contenu::Pdf { tailles }, formes, .. }), Some(f)) = (&self.lect.doc, self.lect.feuilles.get_mut(&page)) else { return };
+                let (Some(Doc { contenu: Contenu::Dessin { tailles }, formes, .. }), Some(f)) = (&self.lect.doc, self.lect.feuilles.get_mut(&page)) else { return };
                 f.image.set(largeur, hauteur, rgba);
                 if let Some(t) = texte {
                     // Presque rien d'écrit : c'est sans doute un scan, dont l'index garde les lignes.
@@ -226,7 +226,9 @@ impl Etat {
                 let Some(id) = self.lect.doc.as_ref().map(|d| d.id) else { return };
                 self.lect.sans_image.insert(id);
                 self.ouvre(id, Some(self.lect.page));
-                self.dire(if motif.contains("PDFium is missing") { t!("The PDFium library is missing: PDFs show as text only.") } else { t!("This PDF cannot be drawn: here is its text.") }.into(), tx);
+                self.dire(if motif.contains("PDFium is missing") { t!("The PDFium library is missing: PDFs show as text only.").into() }
+                    else if let Some(outil) = fouine_core::tool::missing_in(&motif) { t!("“{tool}” is not installed: here is the text of this document, without its pages.", tool = outil) }
+                    else { t!("This document cannot be drawn: here is its text.").into() }, tx);
             }
             _ => {}
         }
@@ -234,7 +236,7 @@ impl Etat {
 
     pub fn largeur(&self) -> f32 { ((self.lect.zone[0] - 48.).clamp(240., LARGEUR) * self.lect.zoom).round() }
     pub fn taille(&self, i: usize) -> [f32; 2] {
-        let Some(Doc { contenu: Contenu::Pdf { tailles }, .. }) = &self.lect.doc else { return [0.; 2] };
+        let Some(Doc { contenu: Contenu::Dessin { tailles }, .. }) = &self.lect.doc else { return [0.; 2] };
         let l = self.largeur();
         tailles.get(i).map_or([l, l], |t| [l, (l * t.1 / t.0.max(1.)).round()])
     }
@@ -244,7 +246,7 @@ impl Etat {
 
     /// Les pages à l'écran partent au dessin, la page courante d'abord ; les autres rendent leur image.
     pub fn demande(&mut self) -> bool {
-        let Some(Doc { contenu: Contenu::Pdf { tailles }, .. }) = &self.lect.doc else { return false };
+        let Some(Doc { contenu: Contenu::Dessin { tailles }, .. }) = &self.lect.doc else { return false };
         let (mut y, mut v, mut ici) = (0., vec![], 1);
         let milieu = self.lect.haut + self.lect.zone[1] * 0.4;
         for i in 0..tailles.len() {
@@ -256,14 +258,14 @@ impl Etat {
         }
         v.sort_by_key(|p| p.0.abs_diff(ici));
         self.lect.oublie(|p| v.iter().any(|(q, _)| *q == p));
-        if v != self.lect.demandees { self.lect.demandees = v.clone(); self.pdf.pages(v); }
+        if v != self.lect.demandees { self.lect.demandees = v.clone(); self.dessins.pages(v); }
         ici != std::mem::replace(&mut self.lect.page, ici)
     }
 
     pub fn defile(&mut self, haut: f32, tx: &mut Tx) -> bool {
         // Une liste de pages qui vient d'apparaître s'annonce en haut, parfois après le saut demandé.
         let saut = self.lect.vise.is_some_and(|v| tx.clock() - v.1 < 0.4);
-        if haut == 0. && self.lect.haut > 0. && saut && matches!(self.lect.doc.as_ref().map(|d| &d.contenu), Some(Contenu::Pdf { .. })) { tx.scroll_to_instant("defile", 0., self.lect.haut); return false }
+        if haut == 0. && self.lect.haut > 0. && saut && matches!(self.lect.doc.as_ref().map(|d| &d.contenu), Some(Contenu::Dessin { .. })) { tx.scroll_to_instant("defile", 0., self.lect.haut); return false }
         if haut == self.lect.haut { return false }
         self.lect.haut = haut;
         // Le défilement qu'un saut provoque n'est pas un geste.
@@ -302,7 +304,7 @@ impl Etat {
         let Some(d) = &self.lect.doc else { return };
         match &d.contenu {
             Contenu::Attente => {}
-            Contenu::Pdf { .. } => {
+            Contenu::Dessin { .. } => {
                 let i = self.lect.page as usize - 1;
                 self.lect.haut = (0..i).map(|i| self.taille(i)[1] + ECART).sum();
                 tx.scroll_to_instant("defile", 0., self.lect.haut);
@@ -324,7 +326,7 @@ impl Etat {
         self.lect.attendu = None;
         let Some(m) = premiere(t.text(), &f.marques) else { return };
         let Some(points) = f.boites.iter().find(|(i, _)| *i as usize >= m.start).map(|x| x.1[1]) else { return };
-        let Some(Doc { contenu: Contenu::Pdf { tailles }, .. }) = &self.lect.doc else { return };
+        let Some(Doc { contenu: Contenu::Dessin { tailles }, .. }) = &self.lect.doc else { return };
         let y = points * self.largeur() / tailles[page as usize - 1].0.max(1.);
         if y < self.lect.zone[1] * 0.75 { return }
         self.lect.haut = ((0..page as usize - 1).map(|i| self.taille(i)[1] + ECART).sum::<f32>() + y - self.lect.zone[1] * 0.3).round();
@@ -350,7 +352,7 @@ impl Etat {
     pub fn occurrences_page(&self, page: u32) -> (usize, Option<usize>) {
         let Some(d) = &self.lect.doc else { return (0, None) };
         let n = match &d.contenu {
-            Contenu::Pdf { .. } => self.lect.feuilles.get(&page).map_or(0, |f| f.marques.len()),
+            Contenu::Dessin { .. } => self.lect.feuilles.get(&page).map_or(0, |f| f.marques.len()),
             Contenu::Texte { pages, mise } => pages.get(self.rang(page)).filter(|p| p.0 == page).map_or(0, |p| match mise {
                 // Compté comme c'est dessiné : sans les adresses des liens ni les marques.
                 Mise::Markdown => crate::markdown::blocs(&p.1).iter().flat_map(|b| crate::markdown::morceaux(b).into_iter().map(|m| d.formes.dans(m).len()).collect::<Vec<_>>()).sum(),
@@ -372,7 +374,7 @@ impl Etat {
         self.lect.immobile = true;
         let Some(d) = &self.lect.doc else { return };
         match &d.contenu {
-            Contenu::Pdf { tailles } => {
+            Contenu::Dessin { tailles } => {
                 let Some(y) = self.lect.feuilles.get(&page).and_then(|f| f.occurrences().get(k).map(|o| o.1)) else { return };
                 let y = y * self.largeur() / tailles[page as usize - 1].0.max(1.);
                 self.lect.haut = ((0..page as usize - 1).map(|i| self.taille(i)[1] + ECART).sum::<f32>() + y - self.lect.zone[1] * 0.3).max(0.).round();

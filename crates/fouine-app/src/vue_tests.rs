@@ -4,7 +4,7 @@
 use crate::dossiers::{Dossier, Dossiers};
 use crate::etat::Etat;
 use crate::moteur::{Contenu, Doc, Mise, Moteur, Nouvelle};
-use crate::pdf::File;
+use crate::dessin::File;
 use crate::resultats::{InfoDoc, Touche, Tranche};
 use fouine_core::{Chapter, PageSource};
 use rune::{Cx, El, Env, Runtime, TextEdit, col, row, text};

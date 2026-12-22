@@ -892,8 +892,11 @@ msgstr "page {page}"
 msgid "The PDFium library is missing: PDFs show as text only."
 msgstr "La bibliothèque PDFium manque : les PDF s’affichent en texte seul."
 
-msgid "This PDF cannot be drawn: here is its text."
-msgstr "Ce PDF ne se dessine pas : voici son texte."
+msgid "“{tool}” is not installed: here is the text of this document, without its pages."
+msgstr "« {tool} » n’est pas installé : voici le texte de ce document, sans ses pages."
+
+msgid "This document cannot be drawn: here is its text."
+msgstr "Ce document ne se dessine pas : voici son texte."
 
 msgid "No searched word on this page."
 msgstr "Aucun mot cherché sur cette page."

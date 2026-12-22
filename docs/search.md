@@ -448,17 +448,19 @@ In the app, each result line shows:
   Fouine, or a sound wave for a page transcribed from a recording;
 - the `≈1` / `≈2` badge if the result came from a fuzzy variant.
 
-The preview on the right is a real PDF view positioned on the page found. On a
-typed page, PDFKit selects the occurrences; on a scanned page, the boxes recorded
-during recognition are drawn as highlights. Comic archives, `docx`, `pptx` and
-`xlsx` are rendered as images.
+The preview on the right is the document itself, positioned on the page found:
+PDF, DjVu (with `ddjvu`, from djvulibre), comic archives (`.cbz`, `.cbr`, `.cb7`)
+and pictures, `heic` and camera files included. The words searched are marked on
+the page: where the file says they are for a PDF or a DjVu, where text recognition
+found them for a scan, a comic or a photo. A photo or a comic page not read yet
+shows too, without marks.
 
 Highlighting marks whole words, at the same boundaries as the tokenizer
 (anything that is neither letter nor digit, the apostrophe included), so "or"
 gets no colour inside "sort". A prefix (`spectro*`) covers the word to its end,
 which is what it means.
 
-Every other format (`txt`, `md`, `html`, `epub`, `rtf`, `djvu`…) shows the
+Every other format (`txt`, `md`, `html`, `epub`, `docx`, `rtf`…) shows the
 indexed text of the page, terms highlighted in the same colours, selectable and
 copyable, with arrows to move through the pages of the document that carry text.
 That text comes from the database rather than from the file, so the preview

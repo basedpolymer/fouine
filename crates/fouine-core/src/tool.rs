@@ -11,7 +11,7 @@ pub const OPTIONAL: [(&str, &str); 4] = [
     ("bsdtar", "archives other than ZIP (cbr, cb7)"),
     ("ffprobe", "audio and video files"),
     ("ffmpeg", "the speech of recordings, and pictures in HEIC, AVIF or PSD"),
-    ("ddjvu", "DjVu pages without a text layer (djvulibre)"),
+    ("ddjvu", "the pages of a DjVu book, shown, or read when they have no text layer (djvulibre)"),
 ];
 
 /// `FOUINE_<OUTIL>` : chemin complet, pour en choisir un autre que celui du système.

@@ -128,8 +128,8 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
             };
             return col().key("pages").grow(1.).h_full().child(message(t, titre, &texte, None))
         }
-        Contenu::Pdf { tailles } => col().key(format!("doc{}", d.id)).w_full().growth(GrowthSpec::default())
-            .virtual_rows(tailles.len(), 1000., |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_pdf(s, i, &th))
+        Contenu::Dessin { tailles } => col().key(format!("doc{}", d.id)).w_full().growth(GrowthSpec::default())
+            .virtual_rows(tailles.len(), 1000., |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_dessin(s, i, &th))
             .virtual_row_heights(|s: &Etat, i| s.taille(i)[1] + ECART).virtual_row_heights_version((s.largeur().to_bits(), d.id)),
         Contenu::Texte { pages, .. } => col().key(format!("doc{}", d.id)).w_full().growth(GrowthSpec::default())
             .virtual_rows(pages.len(), 900., |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_texte(s, i, &th)),
@@ -150,9 +150,9 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
 
 fn papier(l: f32, t: &Theme) -> El { col().w(l).fill(t.papier).shadow(1., 3., Color::BLACK.alpha(if t.sombre { 0.4 } else { 0.14 })) }
 
-fn page_pdf(s: &Etat, i: usize, t: &Theme) -> El {
+fn page_dessin(s: &Etat, i: usize, t: &Theme) -> El {
     let [l, h] = s.taille(i);
-    // Le papier d'un PDF reste blanc : c'est son image.
+    // Le papier d'une page dessinée reste blanc : c'est son image.
     let mut p = papier(l, t).h(h).key(format!("f{i}")).label(t!("Page {page}", page = i + 1)).fill(Color::WHITE);
     if let Some(f) = s.lect.feuilles.get(&(i as u32 + 1)) {
         p = p.pixels(&f.image);

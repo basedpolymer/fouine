@@ -1,7 +1,7 @@
-//! Le dessin des pages PDF, dans un processus à part : un fichier défectueux y fait tomber PDFium
-//! sans emporter la fenêtre. Ici vivent les deux côtés, l'enfant ([`dessinateur`]) et le fil qui
-//! lui parle ([`File`]).
-use fouine_extract::process::{self, Failure, Process};
+//! Le dessin des pages (PDF, DjVu, bandes dessinées, photos), dans un processus à part : un fichier
+//! défectueux y fait tomber PDFium ou un décodeur sans emporter la fenêtre. Ici vivent les deux côtés,
+//! l'enfant ([`dessinateur`]) et le fil qui lui parle ([`File`]).
+use fouine_extract::{Viewer, process::{self, Failure, Process}};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -18,36 +18,58 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const CHUTES: usize = 8;
 
 #[derive(Serialize, Deserialize)]
-enum Demande { Ouvre(OsString), Page { page: u32, largeur: u32, texte: bool } }
+enum Demande { Ouvre { chemin: OsString, ext: String }, Page { page: u32, largeur: u32, texte: bool } }
 #[derive(Serialize, Deserialize)]
 enum Reponse { Ouvert(Vec<(f32, f32)>), Page { largeur: u32, hauteur: u32, texte: Option<Texte> }, Echec(String) }
 /// Le texte d'une page et la boîte de chaque caractère, en points depuis le haut à gauche de la page
 /// telle qu'elle se dessine (recadrée, tournée).
 pub type Texte = (String, Vec<[f32; 4]>);
 
+/// Ce format se montre page à page ; les autres, par le texte de l'index.
+pub fn dessinable(ext: &str) -> bool { PDF.contains(&ext) || Viewer::handles(ext) }
+/// Dessinés par PDFium.
+const PDF: [&str; 2] = ["pdf", "ai"];
+
 // L'enfant
 
+enum Ouvert { Pdf(PdfDocument<'static>), Autre(Viewer) }
+
 pub fn dessinateur() -> ! {
-    let mut ouvert: Option<PdfDocument<'static>> = None;
+    let mut ouvert: Option<Ouvert> = None;
     let fin = process::serve(Some(MEMOIRE), |d: Demande, _| match d {
-        Demande::Ouvre(chemin) => {
+        Demande::Ouvre { chemin, ext } => {
             ouvert = None;
-            match ouvre(Path::new(&chemin)) { Ok((doc, t)) => { ouvert = Some(doc); (Reponse::Ouvert(t), vec![]) } Err(e) => (Reponse::Echec(e), vec![]) }
+            match ouvre(Path::new(&chemin), &ext) { Ok((doc, t)) => { ouvert = Some(doc); (Reponse::Ouvert(t), vec![]) } Err(e) => (Reponse::Echec(e), vec![]) }
         }
-        Demande::Page { page, largeur, texte } => match ouvert.as_ref().ok_or("no document open".to_owned()).and_then(|d| dessine(d, page, largeur, texte)) {
+        Demande::Page { page, largeur, texte } => match ouvert.as_mut().ok_or("no document open".to_owned()).and_then(|d| dessine(d, page, largeur, texte)) {
             Ok(r) => r,
             Err(e) => (Reponse::Echec(e), vec![]),
         },
     });
     std::process::exit(fin.is_err() as i32)
 }
-fn ouvre(chemin: &Path) -> Result<(PdfDocument<'static>, Vec<(f32, f32)>), String> {
+fn ouvre(chemin: &Path, ext: &str) -> Result<(Ouvert, Vec<(f32, f32)>), String> {
+    if !PDF.contains(&ext) {
+        let v = Viewer::open(chemin, ext).map_err(|e| e.to_string())?;
+        let t = v.sizes().iter().map(|t| (t.0 as f32, t.1 as f32)).collect();
+        return Ok((Ouvert::Autre(v), t))
+    }
     let doc = fouine_extract::pdfium().map_err(|e| e.to_string())?.load_pdf_from_file(chemin, None).map_err(|e| e.to_string())?;
     let t: Vec<_> = doc.pages().page_sizes().map_err(|e| e.to_string())?.iter().map(|r| (r.width().value, r.height().value)).collect();
     if t.is_empty() { return Err("no page".into()) }
-    Ok((doc, t))
+    Ok((Ouvert::Pdf(doc), t))
 }
-fn dessine(doc: &PdfDocument, page: u32, largeur: u32, texte: bool) -> Result<(Reponse, Vec<u8>), String> {
+fn dessine(doc: &mut Ouvert, page: u32, largeur: u32, texte: bool) -> Result<(Reponse, Vec<u8>), String> {
+    let doc = match doc {
+        Ouvert::Pdf(doc) => doc,
+        Ouvert::Autre(v) => {
+            let image = v.draw(page, largeur).map_err(|e| e.to_string())?;
+            let taille = v.sizes()[page as usize - 1];
+            let rgba = image.pixels.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            let texte = texte.then(|| calque(&v.lines(page), (taille.0 as f32, taille.1 as f32)));
+            return Ok((Reponse::Page { largeur: image.width, hauteur: image.height, texte }, rgba))
+        }
+    };
     let p = doc.pages().get(page as i32 - 1).map_err(|e| e.to_string())?;
     let reglage = PdfRenderConfig::new().set_target_width(largeur as i32).set_maximum_height(16_000);
     let image = p.render_with_config(&reglage).map_err(|e| e.to_string())?;
@@ -83,7 +105,7 @@ fn lis(p: &PdfPage) -> Texte {
 // La fenêtre
 
 #[derive(Default)]
-struct Voulu { chemin: Option<PathBuf>, tour: u64, pages: Vec<(u32, u32)> }
+struct Voulu { chemin: Option<(PathBuf, String)>, tour: u64, pages: Vec<(u32, u32)> }
 
 /// Ce que la vue demande : un document, puis des (page, largeur en pixels). Le fil prend toujours la
 /// page la plus urgente, donc un défilement rapide n'accumule rien.
@@ -99,8 +121,8 @@ pub enum Rendu {
 
 impl File {
     fn verrou(&self) -> MutexGuard<'_, Voulu> { self.0.0.lock().unwrap_or_else(|e| e.into_inner()) }
-    pub fn ouvre(&self, chemin: PathBuf, tour: u64) {
-        *self.verrou() = Voulu { chemin: Some(chemin), tour, pages: vec![] };
+    pub fn ouvre(&self, chemin: PathBuf, ext: String, tour: u64) {
+        *self.verrou() = Voulu { chemin: Some((chemin, ext)), tour, pages: vec![] };
         self.0.1.notify_one();
     }
     pub fn ferme(&self, tour: u64) { *self.verrou() = Voulu { tour, ..Default::default() }; self.0.1.notify_one(); }
@@ -108,18 +130,18 @@ impl File {
 
     pub fn demarre(&self, envoie: impl Fn(Rendu) + Send + 'static) {
         let file = self.clone();
-        std::thread::Builder::new().name("pdf".into()).spawn(move || {
+        std::thread::Builder::new().name("dessin".into()).spawn(move || {
             let (mut fait, mut enfant) = (0, None);
             loop {
-                let (chemin, tour) = {
+                let ((chemin, ext), tour) = {
                     let mut v = file.verrou();
                     while v.tour == fait || v.chemin.is_none() { fait = v.tour; v = file.0.1.wait(v).unwrap_or_else(|e| e.into_inner()); }
                     (v.chemin.clone().unwrap_or_default(), v.tour)
                 };
                 fait = tour;
-                if let Err(motif) = file.sert(&chemin, tour, &mut enfant, &envoie) { envoie(Rendu::Echec { tour, motif }); }
+                if let Err(motif) = file.sert(&chemin, ext, tour, &mut enfant, &envoie) { envoie(Rendu::Echec { tour, motif }); }
             }
-        }).expect("fil PDF");
+        }).expect("fil du dessin");
     }
 
     /// Une demande à l'enfant, lancé au besoin. `Ok(None)` : la vue est passée à autre chose.
@@ -137,8 +159,8 @@ impl File {
     }
 
     /// Un document, jusqu'à ce que la vue en demande un autre.
-    fn sert(&self, chemin: &Path, tour: u64, enfant: &mut Option<Process>, envoie: &impl Fn(Rendu)) -> Result<(), String> {
-        let ouvre = Demande::Ouvre(chemin.into());
+    fn sert(&self, chemin: &Path, ext: String, tour: u64, enfant: &mut Option<Process>, envoie: &impl Fn(Rendu)) -> Result<(), String> {
+        let ouvre = Demande::Ouvre { chemin: chemin.into(), ext };
         match self.demande(enfant, &ouvre, tour)? {
             Some((Reponse::Ouvert(tailles), _)) => envoie(Rendu::Ouvert { tour, tailles }),
             Some((Reponse::Echec(m), _)) => return Err(m),
@@ -180,7 +202,7 @@ impl File {
     }
 }
 
-/// Le texte reconnu d'un scan, posé sur son image : chaque mot dans sa boîte, ou toute la ligne dans la
+/// Le texte d'un scan ou d'un DjVu, posé sur son image : chaque mot dans sa boîte, ou toute la ligne dans la
 /// sienne si l'index ne connaît pas les mots. Les lettres s'y partagent la place selon leur largeur habituelle.
 pub fn calque(lignes: &[fouine_core::OcrLine], taille: (f32, f32)) -> Texte {
     let large = |c: char| match c {

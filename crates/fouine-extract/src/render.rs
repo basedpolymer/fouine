@@ -13,7 +13,7 @@ impl Raster {
     pub fn within(self, side: u32) -> Result<Self> {
         if self.width.max(self.height) <= side { return Ok(self) }
         let image = RgbImage::from_raw(self.width, self.height, self.pixels).ok_or_else(|| bad("not an image"))?;
-        Ok(raster(DynamicImage::ImageRgb8(image).resize(side, side, FilterType::CatmullRom)))
+        Ok(raster(DynamicImage::ImageRgb8(image).resize(side, side, FilterType::CatmullRom), side))
     }
 
     /// Sans perte.
@@ -56,47 +56,61 @@ pub fn render(path: &Path, ext: &str, page: u32, options: &ExtractOptions) -> Re
         "cbz" | "cbr" | "cb7" => {
             let mut a = Archive::open(path)?;
             let name = a.images(&[]).into_iter().nth(nth).ok_or_else(|| missing(page))?;
-            decode(a.read(&name)?, 0)
+            decode(a.read(&name)?, 0, MAX_SIDE)
         }
         "docx" | "odt" | "ods" | "odp" | "xlsx" | "pptx" => {
             let (mut a, name) = ooxml::image_of_page(path, ext, page, options)?.ok_or_else(|| missing(page))?;
-            decode(a.read(&name)?, 0)
+            decode(a.read(&name)?, 0, MAX_SIDE)
         }
         // Un seul aperçu pour tout le document.
-        "sketch" | "fig" | "indd" => decode(design::preview(path, ext)?.ok_or_else(|| missing(page))?, 0),
-        _ if images::RAW.contains(&ext) => {
-            let data = read(path)?;
-            let turn = images::orientation(&data);
-            let shot = largest_jpeg(&data).ok_or_else(|| bad("no preview in this camera file"))?;
-            let mut image = load(shot)?;
-            if let Some(turn) = turn { image.apply_orientation(turn); }
-            Ok(raster(image))
-        }
-        _ if images::EXTENSIONS.contains(&ext) => decode(read(path)?, nth),
+        "sketch" | "fig" | "indd" => decode(design::preview(path, ext)?.ok_or_else(|| missing(page))?, 0, MAX_SIDE),
+        _ if images::RAW.contains(&ext) || images::EXTENSIONS.contains(&ext) => picture(path, ext, nth, MAX_SIDE),
         _ => Err(FouineError::Unsupported { ext: ext.into() }),
     }
 }
 
-fn read(path: &Path) -> Result<Vec<u8>> {
+/// Une photo, son grand côté réduit à `side`. `nth` : le rang de l'image dans un TIFF, depuis 0.
+pub fn picture(path: &Path, ext: &str, nth: usize, side: u32) -> Result<Raster> {
+    let data = read(path)?;
+    if !images::RAW.contains(&ext) { return decode(data, nth, side) }
+    let turn = images::orientation(&data);
+    let shot = largest_jpeg(&data).ok_or_else(|| bad("no preview in this camera file"))?;
+    let mut image = load(shot)?;
+    if let Some(turn) = turn { image.apply_orientation(turn); }
+    Ok(raster(image, side))
+}
+
+pub fn read(path: &Path) -> Result<Vec<u8>> {
     let (data, more) = guard::read_up_to(path, MAX_IMAGE)?;
     if more { Err(bad("the file is too large")) } else { Ok(data) }
 }
 
 /// `nth` : le rang de l'image dans un TIFF, depuis 0.
-fn decode(mut data: Vec<u8>, nth: usize) -> Result<Raster> {
+pub fn decode(mut data: Vec<u8>, nth: usize, side: u32) -> Result<Raster> {
     if nth > 0 { images::start_tiff_at(&mut data, nth).ok_or_else(|| missing(nth as u32 + 1))?; }
     match load(&data) {
-        Ok(image) => Ok(raster(image)),
+        Ok(image) => Ok(raster(image, side)),
         // HEIC, AVIF, PSD, et les variantes rares des autres.
         Err(why) => match through_ffmpeg(&data) {
             Err(FouineError::Skipped(m)) => Err(FouineError::Skipped(m)),
-            other => other.map(raster).map_err(|_| why),
+            other => other.map(|i| raster(i, side)).map_err(|_| why),
         },
     }
 }
 
 /// Une image déjà décodée par un outil (PPM).
-pub fn decoded(data: &[u8]) -> Result<Raster> { load(data).map(raster) }
+pub fn decoded(data: &[u8]) -> Result<Raster> { load(data).map(|i| raster(i, MAX_SIDE)) }
+
+/// Les dimensions d'une image telle qu'elle se montre, d'après son début.
+pub fn size(data: &[u8]) -> Option<(u32, u32)> {
+    let known = || {
+        let mut decoder = ImageReader::new(Cursor::new(data)).with_guessed_format().ok()?.into_decoder().ok()?;
+        let turned = decoder.orientation().is_ok_and(|o| o.to_exif() >= 5);
+        Some((decoder.dimensions(), turned))
+    };
+    let ((w, h), turned) = known().or_else(|| imagesize::blob_size(data).ok().map(|s| ((s.width as u32, s.height as u32), false)))?;
+    Some(if turned { (h, w) } else { (w, h) }).filter(|s| s.0 > 0 && s.1 > 0)
+}
 
 fn load(data: &[u8]) -> Result<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format().map_err(bad)?;
@@ -118,8 +132,8 @@ fn through_ffmpeg(data: &[u8]) -> Result<DynamicImage> {
     load(&tool::run("ffmpeg", &tool::name(&path), args, MAX_IMAGE)?)
 }
 
-fn raster(image: DynamicImage) -> Raster {
-    let image = if image.width().max(image.height()) > MAX_SIDE { image.resize(MAX_SIDE, MAX_SIDE, FilterType::Triangle) } else { image };
+fn raster(image: DynamicImage, side: u32) -> Raster {
+    let image = if image.width().max(image.height()) > side { image.resize(side, side, FilterType::Triangle) } else { image };
     let image = if image.color().has_alpha() {
         // Du noir sur transparent deviendrait du noir sur noir.
         let mut rgba = image.into_rgba8();

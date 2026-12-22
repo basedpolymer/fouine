@@ -1,5 +1,5 @@
 //! Images et archives d'images : aucune lettre à lire ici, mais des pages à reconnaître.
-use crate::{ExtractOptions, MAX_PAGE, archive::Archive, date, guard};
+use crate::{ExtractOptions, MAX_PAGE, archive::Archive, date, guard, render};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use std::{fs::File, io::{BufReader, Cursor, Read, Seek, SeekFrom}, path::Path};
 
@@ -67,6 +67,19 @@ pub fn start_tiff_at(data: &mut [u8], nth: usize) -> Option<()> {
     let at = at as u32;
     data[4..8].copy_from_slice(&if little { at.to_le_bytes() } else { at.to_be_bytes() });
     Some(())
+}
+
+/// Les dimensions de chaque page d'une photo : plusieurs pour un TIFF. `None` : illisibles d'ici.
+pub fn sizes(path: &Path, ext: &str) -> Result<Vec<Option<(u32, u32)>>> {
+    let pages = if matches!(ext, "tif" | "tiff") { tiff_pages(path).unwrap_or(1).clamp(1, MAX_PAGE) } else { 1 };
+    if pages == 1 { return Ok(vec![None]) }
+    let mut data = render::read(path)?;
+    let Some(first) = data.get(4..8).map(<[u8]>::to_vec) else { return Ok(vec![None]) };
+    Ok((0..pages as usize).map(|nth| {
+        data[4..8].copy_from_slice(&first);
+        start_tiff_at(&mut data, nth)?;
+        render::size(&data)
+    }).collect())
 }
 
 /// La chaîne des répertoires d'un TIFF. Elle peut tourner en rond : au-delà du plafond, on refuse.
