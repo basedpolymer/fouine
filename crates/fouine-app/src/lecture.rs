@@ -356,6 +356,9 @@ impl Etat {
             }
             Contenu::Texte { pages, mise } => {
                 let i = self.rang(self.lect.page);
+                let dit = self.lect.moment.filter(|m| passage && *mise == Mise::Transcription && (m.0, m.1) == (d.id, self.lect.page))
+                    .and_then(|m| crate::enregistrement::paragraphe(d, f64::from(m.2))).filter(|p| p.0 == self.lect.page && p.1 > 0);
+                if let Some((_, j)) = dit { return tx.scroll_key_to(format!("p{i}/s{i}-{j}"), (self.lect.zone[1] * 0.3).round()) }
                 let loin = passage && pages.get(i).is_some_and(|(_, t)| self.hauteur_avant(t, *mise, &d.formes) > self.lect.zone[1] * 0.75);
                 if loin { tx.scroll_key_to(format!("p{i}/o{i}-0"), (self.lect.zone[1] * 0.3).round()) } else { tx.scroll_key_to(format!("p{i}"), 0.) }
             }

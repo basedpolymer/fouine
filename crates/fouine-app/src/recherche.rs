@@ -402,6 +402,10 @@ impl Etat {
     }
     pub fn ouvre(&mut self, doc: i64, page: Option<u32>) {
         self.rech.vise = Some(doc);
+        // Un enregistrement s'ouvre à la seconde que sa ligne annonce.
+        let r = &self.rech;
+        self.lect.moment = page.and_then(|p| r.reponse.groupes.iter().find(|g| g.doc == doc && g.page == p).and_then(|g| g.temps)
+            .or_else(|| r.deplie.iter().filter(|d| d.doc == doc).flat_map(|d| &d.pages).find(|h| h.page == p).and_then(|h| h.temps)).map(|t| (doc, p, t)));
         let distance = self.rech.reponse.groupes.iter().find(|g| g.doc == doc && Some(g.page) == page).map_or(0, |g| g.distance);
         self.moteur.ouvre(Ouvre { doc, page, requete: self.rech.reponse.requete.clone(), mots: mots_tapes(&self.rech.tape), texte: self.lect.sans_image.contains(&doc),
                                   tape: self.rech.tape.clone(), distance });

@@ -142,6 +142,8 @@ pub struct Touche {
     pub doc: i64, pub page: u32, pub score: f64, pub extrait: String, pub marques: Vec<Marque>,
     /// 0 : le mot tapé ou sa déclinaison.
     pub distance: u32, pub source: PageSource, pub lieu: String,
+    /// La seconde d'un enregistrement où l'extrait est dit.
+    pub temps: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -192,7 +194,7 @@ pub type Facette = (Genre, Vec<(String, i64)>, usize);
 pub struct Groupe {
     pub doc: i64, pub titre: String, pub ext: String, pub page: u32, pub lieu: String, pub extrait: String, pub marques: Vec<Marque>,
     pub distance: u32, pub chargees: i64, pub touchees: Option<i64>, pub copies: Vec<String>, pub n_pages: i64, pub source: PageSource,
-    pub etat: Option<String>, pub racine: String,
+    pub etat: Option<String>, pub racine: String, pub temps: Option<u32>,
     /// Le dossier du fichier, ou ce qui le distingue de ses homonymes dans la liste.
     pub ou: String,
 }
@@ -269,7 +271,7 @@ impl Reponse {
         let mut groupes: Vec<Groupe> = ordre.into_iter().map(|id| {
             let (n, chargees) = par_doc[&id];
             let (h, i) = (&self.touches[n], &self.infos[&id]);
-            Groupe { doc: id, titre: i.titre.clone(), ext: i.ext.clone(), page: h.page, lieu: h.lieu.clone(), extrait: h.extrait.clone(), marques: h.marques.clone(),
+            Groupe { doc: id, titre: i.titre.clone(), ext: i.ext.clone(), page: h.page, temps: h.temps, lieu: h.lieu.clone(), extrait: h.extrait.clone(), marques: h.marques.clone(),
                      distance: h.distance, chargees, touchees: self.touchees.get(&id).copied(), copies: i.copies.clone(), n_pages: i.n_pages, source: h.source, etat: i.etat.clone(), racine: i.racine.clone(), ou: String::new() }
         }).collect();
         for (g, ou) in groupes.iter_mut().zip(ou(&self.infos, &ids)) { g.ou = ou; }
@@ -390,8 +392,9 @@ fn touches(s: &Store, hits: &[Hit], infos: &HashMap<i64, InfoDoc>, termes: &Term
     Ok(hits.iter().filter(|h| infos.contains_key(&h.doc_id)).map(|h| {
         let cle = (h.doc_id, h.page);
         // Le moment s'écrit comme dans la transcription, « 00:41 ».
-        let mut lieu = match h.source {
-            PageSource::Transcript => crate::transcription::moment(place::time_in_snippet(&h.snippet, "\u{1}").unwrap_or_else(|| moment(s, h))),
+        let temps = (h.source == PageSource::Transcript).then(|| place::time_in_snippet(&h.snippet, "\u{1}").unwrap_or_else(|| moment(s, h)));
+        let mut lieu = match temps {
+            Some(t) => crate::transcription::moment(t),
             _ if h.page == 1 && crate::transcription::enregistrement(&infos[&h.doc_id].ext) => t!("description").into(),
             _ => cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), None),
         };
@@ -402,7 +405,7 @@ fn touches(s: &Store, hits: &[Hit], infos: &HashMap<i64, InfoDoc>, termes: &Term
         let (extrait, marques) = extrait(&brut, '\u{1}', '\u{2}');
         let (extrait, marques) = if h.source == PageSource::Transcript { crate::transcription::sans_reperes(&extrait, &marques) } else { (extrait, marques) };
         let marques = marques.into_iter().map(|m| { let terme = termes.terme(&extrait[m.clone()]); (m, terme) }).collect();
-        Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu }
+        Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu, temps }
     }).collect())
 }
 
@@ -513,7 +516,7 @@ fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
         let lieu = lieu(&racines, &l);
         infos.insert(l.id, InfoDoc { dedans: dedans(&racines, &l.vol_uuid, &l.rel_path).into(), titre: titre(&l.rel_path), absolu: m.absolute(&l.vol_uuid, &l.rel_path), ext: l.ext, racine: l.top_folder, mtime: l.mtime,
                                      date: l.doc_date, n_pages: l.n_pages, rel: l.rel_path, copies: vec![], etat: etat(l.state, l.err.as_deref()) });
-        Touche { doc: l.id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu }
+        Touche { doc: l.id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu, temps: None }
     }).collect();
     let st = s.stats()?;
     let dossiers = dossiers(s)?.into_iter()
@@ -531,7 +534,7 @@ fn portee_seule(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
         let Some(row) = s.doc_row(*id)? else { continue };
         let i = info(row, &m, &racines);
         let lieu = if i.dedans.is_empty() { i.racine.clone() } else { format!("{} › {}", i.racine, i.dedans.replace('/', " › ")) };
-        touches.push(Touche { doc: *id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu });
+        touches.push(Touche { doc: *id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu, temps: None });
         infos.insert(*id, i);
     }
     Ok(Tranche { generation: d.generation, depart: d.depart, suite: d.suite, bruts: touches.len(), touches, infos, docs: d.portee.len() as i64, vide: true,

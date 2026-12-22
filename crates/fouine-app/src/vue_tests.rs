@@ -38,7 +38,7 @@ fn tranche(generation: u64) -> Tranche {
     let mut infos = HashMap::new();
     let touches = (1..=4).map(|id| {
         infos.insert(id, InfoDoc { rel: format!("{LONG}/{LONG} {id}.pdf"), titre: format!("{LONG} {id}"), ext: "pdf".into(), racine: LONG.into(), n_pages: 1_412, ..Default::default() });
-        Touche { doc: id, page: 3, score: 1., extrait: format!("{LONG} {LONG}"), marques: vec![(0..7, 0)], distance: 1, source: PageSource::Ocr, lieu: format!("{LONG}, p. 3") }
+        Touche { doc: id, page: 3, score: 1., extrait: format!("{LONG} {LONG}"), marques: vec![(0..7, 0)], distance: 1, source: PageSource::Ocr, lieu: format!("{LONG}, p. 3"), temps: None }
     }).collect();
     Tranche { generation, touches, infos, bruts: 4, pages: 1_203_456, docs: 4, environ: true, flou: true, quorum: true, ms: 12.,
               requete: Some(Arc::new(fouine_core::query("relevés").unwrap())), ..Default::default() }
@@ -219,6 +219,12 @@ fn le_lien_de_la_page_mene_a_la_page() {
         doc.contenu = Contenu::Texte { pages: vec![(7, "[01:10:00] Bonjour. [01:10:41] Le fluage.".into())], mise: Mise::Transcription };
         assert_eq!(lu(&s.lien_lu().unwrap()).2, Some(4241));
         assert!(s.reference_lue().unwrap().contains(&crate::transcription::moment(4241)));
+        // Choisi dans la liste, il s'ouvre à la seconde que la ligne annonce, pas au premier mot de la page.
+        (s.rech.reponse.groupes[0].page, s.rech.reponse.groupes[0].temps) = (7, Some(4200));
+        s.ouvre(1, Some(7));
+        assert_eq!(s.moment_lu(), Some(4200));
+        s.ouvre(1, None);
+        assert_eq!(s.moment_lu(), Some(4241));
     });
 }
 
@@ -641,7 +647,7 @@ fn les_pages_se_deplient_sous_le_document_choisi() {
     let dir = tempfile::tempdir().unwrap();
     let mut rt = fenetre(dir.path(), PETITE);
     let cles = |rt: &Runtime<Etat>| rt.elements().iter().filter_map(|e| e.key.clone()).filter(|k| k.starts_with("h1-")).map(|k| k.as_str().to_owned()).collect::<Vec<_>>();
-    let page = |p: u32| Touche { doc: 1, page: p, score: 1., extrait: format!("{LONG} {p}"), marques: vec![(0..7, 0)], distance: 0, source: PageSource::Native, lieu: format!("{LONG}, p. {p}") };
+    let page = |p: u32| Touche { doc: 1, page: p, score: 1., extrait: format!("{LONG} {p}"), marques: vec![(0..7, 0)], distance: 0, source: PageSource::Native, lieu: format!("{LONG}, p. {p}"), temps: None };
     rt.update(|s, tx| {
         assert_eq!((s.rangs(), s.depliees()), (4, None), "la frappe ne déplie rien");
         s.deplie(1);

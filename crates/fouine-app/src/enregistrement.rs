@@ -118,7 +118,7 @@ impl Etat {
 }
 
 /// Le paragraphe où tombe une seconde : sa page, et son rang dans la page.
-fn paragraphe(d: &Doc, t: f64) -> Option<(u32, usize)> {
+pub fn paragraphe(d: &Doc, t: f64) -> Option<(u32, usize)> {
     let Contenu::Texte { pages, .. } = &d.contenu else { return None };
     let page = d.premiere + t as u32 / FENETRE;
     let texte = &pages.iter().find(|p| p.0 == page)?.1;
