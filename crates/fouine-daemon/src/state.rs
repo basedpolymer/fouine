@@ -145,7 +145,8 @@ impl Daemon {
         // Une passe en cours verra l'arrêt ; sans elle, il ne doit pas tuer la suivante.
         if let Err(std::sync::TryLockError::WouldBlock) = self.busy.try_lock() { self.cancel.store(true, Ordering::Relaxed); }
         // « Arrêter » vaut aussi pour les scans qu'on avait demandés : sinon le lot suivant repartirait.
-        self.update(|s| s.reading_now = false);
+        // Un lot qui se prépare ne tient pas encore la machine : c'est par là qu'il l'apprend.
+        self.read_now(false);
         for j in dropped { self.report(crate::protocol::Report { pass: j.number, stopped: true, documents: j.documents, roots: j.crawled, ..Default::default() }); }
         self.publish_queue();
     }
@@ -215,6 +216,18 @@ pub(crate) mod tests {
         Daemon::new(store, PathBuf::from("/nulle/part"), Presence::start())
     }
 
+    /// « Arrêter » pendant qu'un lot de scans se prépare, avant qu'il ne tienne la machine : il doit le voir
+    /// en partant, et ses conditions se décider de nouveau.
+    #[test]
+    fn arreter_atteint_un_lot_qui_se_prepare() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(&dir);
+        d.read_now(true);
+        d.wake(|t| t.reload = false);
+        d.stop();
+        let _lot = d.begin();
+        assert!(!d.reads_now() && (d.must_stop() || d.has_work()));
+    }
     /// Un état qui ne s'écrit plus ne coûte que la barre de progression : rien ne s'arrête, et
     /// l'échec ne se dit qu'une fois, jusqu'au retour.
     #[test]

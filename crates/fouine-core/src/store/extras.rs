@@ -37,7 +37,9 @@ const CONTENTS: &str = "contents.";
 /// Un livre dont la table des matières est à chercher dans son texte.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Untitled { pub id: i64, pub pages: u32, /// À rendre avec le résultat.
-    pub mark: String }
+    pub mark: String,
+    /// Quand son texte a été rangé : relu depuis, ce qu'on y a trouvé ne vaut plus.
+    pub indexed_at: f64 }
 
 fn drop_mark(c: &Connection, id: i64) -> Result<()> {
     c.prepare_cached("DELETE FROM meta WHERE k = ?")?.execute([format!("{CONTENTS}{id}")])?;
@@ -78,31 +80,31 @@ impl Store {
     /// `version` de la recherche n'a pas encore vus. Un scan est revu quand sa reconnaissance finit.
     pub fn without_contents(&self, version: u32, least: u32) -> Result<Vec<Untitled>> {
         self.read(|c| {
-            let mut st = c.prepare("SELECT d.id, d.n_pages, d.ocr_state, m.v FROM docs d LEFT JOIN meta m ON m.k = ?1 || d.id
+            let mut st = c.prepare("SELECT d.id, d.n_pages, d.ocr_state, m.v, coalesce(d.indexed_at, 0) FROM docs d LEFT JOIN meta m ON m.k = ?1 || d.id
                 WHERE d.state = ?2 AND d.n_pages >= ?3 AND d.ext IN ('pdf', 'djvu', 'djv')
                   AND (m.v NOT LIKE '%:0' OR NOT EXISTS (SELECT 1 FROM chapters WHERE doc_id = d.id))
                 ORDER BY d.id")?;
-            let rows = st.query_map((CONTENTS, DocState::Extracted.code(), least), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?)))?;
+            let rows = st.query_map((CONTENTS, DocState::Extracted.code(), least), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?, r.get(4)?)))?;
             let mut out = vec![];
             for r in rows {
-                let (id, pages, ocr, before): (i64, u32, i64, Option<String>) = r?;
+                let (id, pages, ocr, before, indexed_at): (i64, u32, i64, Option<String>, f64) = r?;
                 let waiting = ocr == OcrState::Queued.code() || ocr == OcrState::Partial.code();
                 let mark = format!("{version}:{}", if waiting { "waiting" } else { "read" });
-                if before.is_none_or(|b| b.rsplit_once(':').is_none_or(|(m, _)| m != mark)) { out.push(Untitled { id, pages, mark }); }
+                if before.is_none_or(|b| b.rsplit_once(':').is_none_or(|(m, _)| m != mark)) { out.push(Untitled { id, pages, mark, indexed_at }); }
             }
             Ok(out)
         })
     }
 
-    /// Range un lot de tables reconstituées (vides : cherchées pour rien) en une transaction. Celle que
-    /// le fichier donne, relu entre-temps, n'est jamais remplacée.
+    /// Range un lot de tables reconstituées (vides : cherchées pour rien) en une transaction. Un
+    /// document relu entre-temps est passé : la prochaine recherche le reverra.
     pub fn file_contents(&self, found: &[(Untitled, Vec<Chapter>)]) -> Result<()> {
         if found.is_empty() { return Ok(()) }
         self.write(|c| {
             for (doc, chapters) in found {
                 let own: bool = c.prepare_cached("SELECT EXISTS (SELECT 1 FROM chapters WHERE doc_id = ?1)
-                        AND NOT EXISTS (SELECT 1 FROM meta WHERE k = ?2 AND v NOT LIKE '%:0') OR NOT EXISTS (SELECT 1 FROM docs WHERE id = ?1)")?
-                    .query_row((doc.id, format!("{CONTENTS}{}", doc.id)), |r| r.get(0))?;
+                        AND NOT EXISTS (SELECT 1 FROM meta WHERE k = ?2 AND v NOT LIKE '%:0') OR NOT EXISTS (SELECT 1 FROM docs WHERE id = ?1 AND coalesce(indexed_at, 0) = ?3)")?
+                    .query_row((doc.id, format!("{CONTENTS}{}", doc.id), doc.indexed_at), |r| r.get(0))?;
                 if own { continue }
                 c.prepare_cached("DELETE FROM chapters WHERE doc_id = ?")?.execute([doc.id])?;
                 insert_chapters(c, doc.id, chapters)?;
@@ -208,4 +210,33 @@ pub fn chapter_path(chapters: &[Chapter], page: u32) -> Vec<&Chapter> {
         path.push(c);
     }
     path
+}
+
+#[cfg(test)]
+mod essais_sommaires {
+    use super::*;
+    use crate::store::testing;
+    use crate::{Extraction, PageSource, PageText};
+
+    /// Un livre relu pendant qu'on cherchait dans son ancien texte : ce qu'on y a trouvé ne vaut plus, et
+    /// il reste à chercher.
+    #[test]
+    fn un_livre_relu_pendant_la_recherche_ne_recoit_pas_l_ancienne_table() {
+        let db = testing::db();
+        let id = db.upsert_doc(&testing::record("livre.pdf")).unwrap();
+        let read = |text: &str| {
+            let pages = vec![PageText { page: 1, text: text.into(), source: PageSource::Native }];
+            db.store_extraction(id, &Extraction { pages, page_count: 1, ocr_candidates: vec![], meta: DocMeta::default() }, 1).unwrap();
+        };
+        read("un");
+        let old = db.without_contents(1, 1).unwrap().remove(0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        read("autre");
+        db.file_contents(&[(old, vec![Chapter { page: 2, level: 1, title: "Ancien".into() }])]).unwrap();
+        assert!(db.chapters(id).unwrap().is_empty());
+        let again = db.without_contents(1, 1).unwrap();
+        assert_eq!(again.len(), 1);
+        db.file_contents(&[(again[0].clone(), vec![Chapter { page: 1, level: 1, title: "Neuf".into() }])]).unwrap();
+        assert_eq!(db.chapters(id).unwrap().len(), 1);
+    }
 }

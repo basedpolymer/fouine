@@ -2,7 +2,7 @@
 //! enregistrées, celle qu'on reprend, l'ordre de la liste. Un fichier à côté de l'index
 //! (`fouine.recherche.json`) : un index d'essai a le sien.
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Au-delà, les plus anciennes s'effacent.
 pub const HISTORIQUE: usize = 40;
@@ -42,7 +42,7 @@ impl Pages {
     /// Ne pas pouvoir retenir n'empêche pas de lire.
     pub fn garde(&self) {
         let f = Self::fichier();
-        if f.parent().is_some_and(|p| p.exists()) { let _ = std::fs::write(f, serde_json::to_vec(self).unwrap_or_default()); }
+        if f.parent().is_some_and(|p| p.exists()) { let _ = ecrit(&f, &serde_json::to_vec(self).unwrap_or_default()); }
     }
     pub fn de(&self, cle: &str) -> Option<u32> { self.0.iter().find(|x| x.0 == cle).map(|x| x.1) }
     /// Vrai si quelque chose est à écrire. La première page ne se retient pas : c'est là qu'on ouvre.
@@ -62,6 +62,12 @@ pub fn a_cote(extension: &str) -> PathBuf {
     base.with_extension(extension)
 }
 
+/// À côté puis d'un coup : une écriture interrompue laisserait un fichier illisible, et tout serait oublié.
+fn ecrit(f: &Path, octets: &[u8]) -> std::io::Result<()> {
+    let partiel = f.with_extension(format!("{}.part", std::process::id()));
+    std::fs::write(&partiel, octets).and_then(|()| std::fs::rename(&partiel, f)).inspect_err(|_| { let _ = std::fs::remove_file(&partiel); })
+}
+
 impl Memoire {
     fn fichier() -> PathBuf { a_cote("recherche.json") }
     pub fn lue() -> Self { std::fs::read(Self::fichier()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
@@ -69,7 +75,7 @@ impl Memoire {
         let f = Self::fichier();
         // Avant le premier dossier, l'index n'a pas encore de dossier où vivre.
         if f.parent().is_some_and(|p| !p.exists()) { return Ok(()) }
-        std::fs::write(f, serde_json::to_vec_pretty(self).unwrap_or_default())
+        ecrit(&f, &serde_json::to_vec_pretty(self).unwrap_or_default())
     }
 
     /// La plus récente en tête, sans doublon.
@@ -147,6 +153,19 @@ mod tests {
         assert!(p.note("d0", 1));
         assert_eq!(p.de("d0"), None);
         assert_eq!(serde_json::from_slice::<Pages>(&serde_json::to_vec(&p).unwrap()).unwrap(), p);
+    }
+
+    /// Une écriture coupée en chemin laisse le fichier d'avant.
+    #[test]
+    fn un_fichier_se_remplace_d_un_coup() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, lien) = (d.path().join("fouine.pages.json"), d.path().join("avant"));
+        ecrit(&f, b"avant").unwrap();
+        // Un second nom du même fichier : une écriture sur place le changerait aussi.
+        std::fs::hard_link(&f, &lien).unwrap();
+        ecrit(&f, b"apres").unwrap();
+        assert_eq!((std::fs::read(&f).unwrap(), std::fs::read(&lien).unwrap()), (b"apres".to_vec(), b"avant".to_vec()));
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 2);
     }
 
     #[test]

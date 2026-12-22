@@ -681,22 +681,44 @@ fn only_bare_words(q: &SearchQuery) -> bool {
     parser::is_only(&q.terms, &q.fts)
 }
 
+/// Combien de pages portent tous les mots TELS QUE TAPÉS, jusqu'au seuil : beaucoup de pages dans
+/// l'autre langue ne doivent pas faire taire celles que le quorum trouve dans la première.
+fn typed_pages(db: &Store, c: &Connection, q: &SearchQuery, strict: &SearchResults) -> Result<i64> {
+    if q.other_half().is_none() || strict.total_pages < schema::QUORUM_TRIGGER { return Ok(strict.total_pages) }
+    let typed = q.typed_half();
+    let exact = count(c, &morphology::effective(&typed.fts, applies_morphology(&typed)), &page_filter(&typed, "page_fts.rowid"), schema::QUORUM_TRIGGER)?.pages;
+    if exact >= schema::QUORUM_TRIGGER { Ok(exact) } else { Ok(matched_rowids(db, c, &typed)?.len() as i64) }
+}
+
 /// Les pages qui portent tous les mots d'abord, puis celles qui en portent la plupart.
 fn quorum_pass(db: &Store, c: &Connection, q: &SearchQuery, strict: &SearchResults, resume: &Resume) -> Result<Option<SearchResults>> {
-    let Some(fts) = quorum_expression(q, strict.total_pages) else { return Ok(None) };
-    // Les deux langues se relâchent ensemble ; celle qui n'a pas trois termes porteurs reste stricte.
-    let also = q.also.clone().map(|mut a| { if let Some(fts) = a.relaxed() { a.fts = fts; } a });
-    let trigger = schema::QUORUM_TRIGGER as usize;
-    let head = if q.offset == 0 && q.limit >= trigger { strict.hits.clone() }
+    if quorum_expression(q, 0).is_none() { return Ok(None) }
+    let Some(fts) = quorum_expression(q, typed_pages(db, c, q, strict)?) else { return Ok(None) };
+    // Les deux langues se relâchent ensemble, sauf si la traduction a déjà fait le compte ; celle qui
+    // n'a pas trois termes porteurs reste stricte.
+    let few = strict.total_pages < schema::QUORUM_TRIGGER;
+    let also = q.also.clone().map(|mut a| { if few && let Some(fts) = a.relaxed() { a.fts = fts; } a });
+    // Les langues alternent : deux fois le seuil, pour que toute page stricte de la langue tapée y soit.
+    let trigger = schema::QUORUM_TRIGGER as usize * if few { 1 } else { 2 };
+    let head = if few && q.offset == 0 && q.limit >= trigger { strict.hits.clone() }
                else { search_once(db, c, &SearchQuery { offset: 0, limit: trigger, ..q.clone() }, q, resume)?.hits };
-    let wide = SearchQuery { fts, also, offset: 0, limit: q.offset + q.limit + head.len(), ..q.clone() };
+    // Sans reculer les sommaires : cette fenêtre grandit d'une tranche à l'autre, l'ordre changerait.
+    let wide = SearchQuery { fts, also, offset: 0, limit: q.offset + q.limit + head.len(), demote_table_of_contents: false, ..q.clone() };
     let relaxed = search_once(db, c, &wide, q, resume)?;
     // À total égal, rien n'a été relâché : ne pas l'annoncer.
     if relaxed.total_pages <= strict.total_pages { return Ok(None) }
     let known: HashSet<(i64, u32)> = head.iter().map(|h| (h.doc_id, h.page)).collect();
     let tail = relaxed.hits.into_iter().filter(|h| !known.contains(&(h.doc_id, h.page)));
-    let hits = head.into_iter().chain(tail).skip(q.offset).take(q.limit).collect();
-    let widened = Some(Box::new(SearchQuery { offset: q.offset, limit: q.limit, ..wide }));
+    let first = head.len().saturating_sub(q.offset).min(q.limit);
+    let mut hits: Vec<Hit> = head.into_iter().chain(tail).skip(q.offset).take(q.limit).collect();
+    // Ils descendent à la fin de la première tranche, comme sans quorum.
+    let tail = &mut hits[first..];
+    let rows: Vec<Row> = tail.iter().map(|h| Row { doc: h.doc_id, page: h.page, fz: h.fuzzy_distance, r: h.score }).collect();
+    let tables = tables_of_contents(c, q, &rows)?;
+    for h in &mut *tail { h.table_of_contents = tables.contains(&schema::rowid(h.doc_id, h.page)); }
+    let depth = tail.len().min(schema::TOC_PROBE_DEPTH);
+    tail[..depth].sort_by_key(|h| h.table_of_contents);
+    let widened = Some(Box::new(SearchQuery { offset: q.offset, limit: q.limit, demote_table_of_contents: q.demote_table_of_contents, ..wide }));
     Ok(Some(SearchResults { hits, quorum: true, widened, total_pages: relaxed.total_pages, total_docs: relaxed.total_docs,
                             totals_approximate: relaxed.totals_approximate, ..Default::default() }))
 }

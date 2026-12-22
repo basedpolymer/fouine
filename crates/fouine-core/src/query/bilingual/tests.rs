@@ -166,3 +166,20 @@ fn les_mots_de_liaison_ne_se_surlignent_pas() {
     assert_eq!(forms("vitamine D"), ["d", "vitamine"]);
     assert_eq!(forms("dans"), ["dans"]);
 }
+
+/// Dix pages dans l'autre langue ne font pas taire ce que le quorum trouve dans la langue tapée.
+#[test]
+fn l_autre_langue_n_eteint_pas_le_quorum_de_la_langue_tapee() {
+    let db = testing::db();
+    let fr = db.doc("cours.pdf", &["hydrolyse du polyester", "polyester et vieillissement", "hydrolyse et vieillissement"]);
+    db.doc("book.pdf", &["hydrolysis of polyester, ageing"; 12]);
+    let q = |bilingual| SearchQuery { bilingual, ..parser::query("hydrolyse polyester vieillissement").unwrap() };
+    let pages = |r: &crate::SearchResults| r.hits.iter().filter(|h| h.doc_id == fr).count();
+    assert_eq!(pages(&db.search(&q(false)).unwrap()), 3);
+    let both = db.search(&q(true)).unwrap();
+    assert_eq!((pages(&both), both.total_pages, both.quorum), (3, 15, true));
+    let mut paged: Vec<_> = (0..5).flat_map(|n| db.search(&SearchQuery { offset: n * 3, limit: 3, ..q(true) }).unwrap().hits).map(|h| (h.doc_id, h.page)).collect();
+    paged.sort_unstable();
+    paged.dedup();
+    assert_eq!(paged.len(), 15);
+}

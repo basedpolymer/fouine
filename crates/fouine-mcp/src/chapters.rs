@@ -140,15 +140,17 @@ impl Server {
                 let mut v = p.json(ASSISTANT_MISSING);
                 let size = |v: &Value| encode(v).chars().count().max(v["text"].as_str().map_or(0, |t| t.chars().count()) + 200);
                 if size(&v) > room {
-                    if !pages.is_empty() { next = Some((page, offset)); break }
+                    if !pages.is_empty() || !empty.is_empty() { next = Some((page, offset)); break }
+                    // Des titres plus longs que la réponse laissent la place au texte.
+                    if encode(&json!(p.chapters)).chars().count() > room / 2 { p.chapters.clear(); v = p.json(ASSISTANT_MISSING); }
                     // Une page plus longue que la réponse entière se rend par morceaux.
-                    while size(&v) > room {
+                    while size(&v) > room && !p.text.is_empty() {
                         let keep = p.text.chars().count() * 3 / 4;
                         p.text = p.text.chars().take(keep).collect();
                         v = p.json(ASSISTANT_MISSING);
                     }
                 }
-                room -= size(&v);
+                room = room.saturating_sub(size(&v));
                 lines.push(format!("--- {}", p.header(0)));
                 lines.push(p.text.clone());
                 let rest = p.next_offset();
