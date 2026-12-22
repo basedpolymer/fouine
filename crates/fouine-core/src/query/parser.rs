@@ -6,7 +6,7 @@
 //!
 //! Un mot se cherche sans ce que la phrase lui a collé : `l'azote`, `polyester ?`, `Young's`,
 //! `produit-elle` (voir [`core_word`]).
-use super::{SearchQuery, morphology};
+use super::{SearchQuery, morphology, stem};
 use crate::{FouineError, relpath, text};
 use std::fmt;
 
@@ -377,6 +377,10 @@ pub(crate) fn quorum_fts(terms: &[String]) -> Option<String> {
 /// Un mot assez long, et qui n'est pas un mot-outil.
 pub(crate) fn carries_meaning(t: &str) -> bool { text::char_count(t) >= QUORUM_MIN_LENGTH && !is_stopword(&morphology::fold(t)) }
 pub(crate) fn is_stopword(folded: &str) -> bool { STOPWORDS.contains(&folded) }
+/// Un mot qui relie les autres, et n'a pas d'autre sens (« son », « or » et « est » en ont un).
+pub(crate) fn is_linking(folded: &str) -> bool {
+    stem::is_article(folded) || is_stopword(folded) || ["par", "sur", "ou", "que", "qui", "in", "on", "to", "for", "by", "at", "is", "are", "how"].contains(&folded)
+}
 
 /// Six sur dix de ces expressions (longueur du terme, expression) ; `None` sous trois.
 pub(crate) fn most_of(terms: Vec<(usize, String)>) -> Option<String> {

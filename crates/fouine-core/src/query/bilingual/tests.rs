@@ -135,3 +135,14 @@ fn soixante_termes_et_quarante_pieges() {
     let caught: Vec<_> = traps.iter().filter(|t| !also(t).is_empty()).map(|t| (*t, also(t))).collect();
     assert!(caught.is_empty(), "{caught:?}");
 }
+
+/// « de » et « dans » se cherchent, mais ne noircissent pas la page ; seuls, ils se montrent.
+#[test]
+fn les_mots_de_liaison_ne_se_surlignent_pas() {
+    let db = testing::db();
+    let d = db.doc("a.pdf", &["Le role de l'eau dans l'hydrolyse. La vitamine D de synthese."]);
+    let forms = |typed: &str| { let mut f = db.marked_forms(&parser::query(typed).unwrap(), d, &[1]).unwrap(); f.sort(); f };
+    assert_eq!(forms("rôle de l'eau dans l'hydrolyse"), ["eau", "hydrolyse", "role"]);
+    assert_eq!(forms("vitamine D"), ["d", "vitamine"]);
+    assert_eq!(forms("dans"), ["dans"]);
+}
