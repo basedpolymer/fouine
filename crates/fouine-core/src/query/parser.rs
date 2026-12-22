@@ -233,7 +233,9 @@ fn core_word(raw: &str) -> Option<&str> {
     if let Some(owner) = w.strip_suffix("'s").or_else(|| w.strip_suffix("'S")) { w = owner; }
     if let Some((verb, pronoun)) = w.rsplit_once('-') && INVERSIONS.iter().any(|i| pronoun.eq_ignore_ascii_case(i)) {
         let linked = ["-t", "-T"].iter().find_map(|t| verb.strip_suffix(t));
-        if linked.is_some() || verb.ends_with(['t', 'd', 'T', 'D']) { w = linked.unwrap_or(verb); }
+        // « add-on », « head-on » et « bolt-on » sont des mots anglais.
+        let english = ["add", "head", "bolt"].iter().any(|v| verb.eq_ignore_ascii_case(v));
+        if linked.is_some() || !english && verb.ends_with(['t', 'd', 'T', 'D']) { w = linked.unwrap_or(verb); }
     }
     w.contains(char::is_alphanumeric).then_some(w)
 }
@@ -439,7 +441,7 @@ mod tests {
             ("(azote)", "azote"), ("c(n),", "\"c(n)\""), ("Fe(OH)3", "\"Fe(OH)3\""), ("CH3(CH2)2", "\"CH3(CH2)2\""), ("définition:", "définition"),
             ("l'\"énergie libre\"", "\"énergie libre\""), ("l'hydro*", "hydro*"), ("azote / carbone", "azote AND carbone"),
             ("produit-elle", "produit"), ("y a-t-il", "y AND a"), ("peut-on", "peut"), ("Saint-Malo", "\"Saint-Malo\""),
-            ("add-ons", "\"add-ons\""), ("rendez-vous", "\"rendez-vous\""), ("pres:5 l'eau d’azote", "NEAR(eau azote, 5)"),
+            ("add-ons", "\"add-ons\""), ("add-on", "\"add-on\""), ("rendez-vous", "\"rendez-vous\""), ("pres:5 l'eau d’azote", "NEAR(eau azote, 5)"),
             ("texte:l'azote", "azote"), ("C++ 50%", "\"C++\" AND \"50%\""), ("1512,50 ?", "(\"1512,50\" OR \"1 512,50\")"),
         ] { assert_eq!(fts(typed), want, "{typed}"); }
         assert_eq!(query("azote -l'eau").unwrap().negative.as_deref(), Some("eau"));
