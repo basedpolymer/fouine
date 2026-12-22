@@ -61,7 +61,8 @@ fn t5_exclusion() {
     assert!(hits(&v).iter().all(|h| !h["snippet"].as_str().unwrap().to_lowercase().contains("biologie")));
     // L'exclusion vaut pour le document entier : aucune autre de ses pages ne porte le mot.
     let ids: BTreeSet<i64> = keys(&v).iter().map(|k| k.0).collect();
-    let mut extra: Vec<String> = OFF.iter().map(|s| s.to_string()).collect();
+    // Ce mot-là : une exclusion ne se traduit pas, « biology » peut y être.
+    let mut extra: Vec<String> = OFF.iter().chain(&["--no-bilingual"]).map(|s| s.to_string()).collect();
     for id in &ids { extra.extend(["--in".into(), id.to_string()]); }
     let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
     assert_eq!(total(&search(&db, "biologie", &extra, 500)), 0);
