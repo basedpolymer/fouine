@@ -171,6 +171,11 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Paquet** : `Packaging/macos/bundle.sh <programmes> <sortie.app>`. Les programmes de Fouine y sont dans
   `Contents/Helpers`, jamais à côté de `Contents/MacOS/Fouine` : le disque ignore la casse. Un essai prend
   `FOUINE_ID=io.github.basedpolymer.fouine.essai`, qui ne déclare pas `fouine://`.
+- **Fenêtre** : le champ de recherche est dans la barre de titre (`Titlebar`, `liste::haut`), les trois boutons à sa gauche ;
+  les autres fenêtres gardent celle du système (`vue::TITREE`). Entièrement couverte, une fenêtre ne se redessine pas.
+- **Mesures** (22/12/2026, i5 4 cœurs, Iris Plus, programme optimisé, machine chargée par des compilations) : fenêtre
+  visible en 330 ms, 65 Mo à vide, 123 Mo après un PDF de 400 pages feuilleté, dessinateur 62 Mo ; 12 404 pages trouvées
+  en 65 ms ; défilement d'un PDF à 3 ms de processeur par image au 95e centile.
 - Noctalia, les greffons de GStreamer et la commande à lier à une touche ne se montrent pas.
 
 ## Langues

@@ -3,6 +3,9 @@
 #
 #   Packaging/macos/bundle.sh <dossier des programmes> <sortie.app>
 #
+# Les programmes : MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release -p fouine-app -p fouine-cli -p fouine-daemon \
+# -p fouine-ocr -p fouine-speech (sans la variable, ils ne s'ouvriraient que sur la version de macOS qui construit).
+#
 #   Contents/MacOS/Fouine                                     l'application (fouine-app)
 #   Contents/Helpers/{fouine,fouined,fouine-ocr,fouine-speech}
 #   Contents/Frameworks/libpdfium.dylib
