@@ -7,7 +7,7 @@
 //! Un mot se cherche sans ce que la phrase lui a collé : `l'azote`, `polyester ?`, `Young's`,
 //! `produit-elle` (voir [`core_word`]).
 use super::{SearchQuery, morphology, stem};
-use crate::{FouineError, relpath, text};
+use crate::{FouineError, number, relpath, text};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,10 +267,10 @@ fn bare(s: &str) -> String {
     if ok { s.to_owned() } else { quote(s) }
 }
 
-/// Un terme dans l'expression : tel quel, entre guillemets s'il le faut, ou les deux écritures
-/// d'un montant, la forme tapée d'abord.
+/// Un terme dans l'expression : tel quel, entre guillemets s'il le faut, ou les écritures d'un
+/// nombre, la forme tapée d'abord.
 fn term_fts(t: &str) -> String {
-    match amount_forms(t) { Some([a, b]) => format!("({} OR {})", quote(&a), quote(&b)), None => bare(t) }
+    match amount_forms(t) { Some(forms) => format!("({})", forms.iter().map(|f| quote(f)).collect::<Vec<_>>().join(" OR ")), None => bare(t) }
 }
 
 /// L'expression ne demande que ces termes, tous : ni phrase, ni préfixe, ni `pres:`.
@@ -305,9 +305,18 @@ fn amount_variants(term: &str) -> Option<(String, String)> {
     Some((format!("{}{sep}{decimals}", groups.concat()), format!("{grouped}{sep}{decimals}")))
 }
 
-pub(crate) fn amount_forms(t: &str) -> Option<[String; 2]> {
-    let (compact, grouped) = amount_variants(t)?;
-    Some(if t.contains(' ') { [grouped, compact] } else { [compact, grouped] })
+/// Les écritures d'un nombre, la forme tapée en tête : groupé ou non, et tel qu'une feuille de calcul
+/// le montre quand on tape ce que montre sa barre de formule (« 0,262608695652174 » pour « 0,262608696 »).
+pub(crate) fn amount_forms(t: &str) -> Option<Vec<String>> {
+    let mut forms = match amount_variants(t) {
+        Some((compact, grouped)) => if t.contains(' ') { vec![grouped, compact] } else { vec![compact, grouped] },
+        None => vec![],
+    };
+    if let Some(shown) = number::as_shown(t) {
+        if forms.is_empty() { forms.push(t.into()); }
+        forms.push(shown);
+    }
+    (!forms.is_empty()).then_some(forms)
 }
 
 fn joined_amount(raw: &str, tokens: &[Token], i: &mut usize) -> Option<String> {
@@ -461,7 +470,7 @@ mod tests {
             ("l'\"énergie libre\"", "\"énergie libre\""), ("l'hydro*", "hydro*"), ("azote / carbone", "azote AND carbone"),
             ("produit-elle", "produit"), ("y a-t-il", "y AND a"), ("peut-on", "peut"), ("Saint-Malo", "\"Saint-Malo\""),
             ("add-ons", "\"add-ons\""), ("add-on", "\"add-on\""), ("rendez-vous", "\"rendez-vous\""), ("pres:5 l'eau d’azote", "NEAR(eau azote, 5)"),
-            ("texte:l'azote", "azote"), ("C++ 50%", "\"C++\" AND \"50%\""), ("1512,50 ?", "(\"1512,50\" OR \"1 512,50\")"),
+            ("texte:l'azote", "azote"), ("C++ 50%", "\"C++\" AND \"50%\""), ("1512,50 ?", "(\"1512,50\" OR \"1 512,50\")"), ("0.262608695652174", "(\"0.262608695652174\" OR \"0,262608696\")"), ("3.10", "\"3.10\""),
         ] { assert_eq!(fts(typed), want, "{typed}"); }
         assert_eq!(query("azote -l'eau").unwrap().negative.as_deref(), Some("eau"));
         assert_eq!((err("?"), err("- ' …")), (QueryError::Empty, QueryError::Empty));

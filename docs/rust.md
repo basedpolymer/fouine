@@ -143,6 +143,11 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   changement d'un dossier personnel coûte 0,6 s.
 - Un fichier seul enregistré se cherche en moins d'une seconde (le Swift attendait 3 s de calme, puis
   reparcourait la racine) : 0,15 s de silence, son dossier seul reparcouru, même pendant le repos.
+- Une feuille de calcul se lit telle qu'elle s'affiche, chaque cellule à sa place (`sheet.rs`) : le Swift
+  écrivait la valeur affichée puis la valeur rangée, avec son bruit (« 3.5000000000000001E-3 »). La valeur
+  ne suit que si le format la cache ; la requête ramène un nombre tapé en entier à ce qu'une cellule montre
+  (`fouine-core/number.rs`). Sur 220 vraies feuilles : texte 169 → 105 Mo, 43 000 → 27 000 pages, un
+  dixième de temps en moins, et les 6 millions de nombres qui se trouvaient se trouvent encore.
 - `extract.jobs` va jusqu'à 8 (le Swift : 4), toujours 4 d'office (décision 1) : au-delà de 4, seuls
   les dossiers pleins de sons et de vidéos vont plus vite.
 - Transcription (décision 6) : jamais la musique, c'est-à-dire le dossier Musique (`XDG_MUSIC_DIR`) et

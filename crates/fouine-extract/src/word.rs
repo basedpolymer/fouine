@@ -1,6 +1,6 @@
 //! doc, rtf, rtfd. Les octets de tête décident, pas le nom : un « .doc » est souvent autre chose, et ce
 //! qui n'est ni OLE, ni RTF, ni OOXML (du HTML, par exemple) est refusé.
-use crate::{ExtractOptions, date, decode, guard, ole::{self, Ole, u16_at, u32_at}, ooxml, paginate, rtf};
+use crate::{ExtractOptions, date, decode, guard, ole::{self, Ole, u16_at, u32_at}, ooxml, paginate, rtf, symbols};
 use encoding_rs::WINDOWS_1252;
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use std::path::Path;
@@ -61,7 +61,7 @@ fn word97(ole: &Ole, o: &ExtractOptions) -> Result<Extraction> {
             WINDOWS_1252.decode_without_bom_handling(body.get(from..to.min(body.len())).unwrap_or_default()).0.into_owned()
         }
     };
-    let text = clean(&raw);
+    let text = symbols::plain(clean(&raw));
     plausible(&text)?;
     Ok(paginate::from_text(text, &[], ole.properties(), &o.limits))
 }

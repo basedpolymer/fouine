@@ -125,7 +125,7 @@ pub fn translate(terms: &[String], morphology: bool) -> Option<OtherLanguage> {
         let t = &terms[term];
         if is_small(&morphology::fold(t)) { continue }
         let forms = match parser::amount_forms(t) {
-            Some(both) => both.to_vec(),
+            Some(forms) => forms,
             None if morphology => morphology::forms_among(t, terms),
             None => vec![morphology::fold(t)],
         };

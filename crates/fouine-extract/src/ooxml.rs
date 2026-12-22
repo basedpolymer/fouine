@@ -1,5 +1,5 @@
 //! docx, xlsx, pptx et les formats OpenDocument : des archives de XML.
-use crate::{ExtractOptions, archive::{Archive, natural}, date, guard, ole::{self, Ole}, paginate::{Heading, Pager}, sheet::Formats, xml::{self, GO, Node, STOP}};
+use crate::{ExtractOptions, archive::{Archive, natural}, date, guard, ole::{self, Ole}, paginate::{Heading, Pager}, sheet::{self, Formats, Grid}, symbols::{self, Font}, xml::{self, GO, Node, STOP}};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::SystemTime};
 use unicode_normalization::UnicodeNormalization;
@@ -16,12 +16,15 @@ pub fn read(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
         (Some("word/document.xml"), _) => word(&mut a, o)?,
         (Some("xl/workbook.xml"), _) | (None, "xlsx") => workbook(&mut a, o)?,
         (Some("ppt/presentation.xml"), _) | (None, "pptx") => slides(&mut a, o)?,
+        (Some(_), _) if a.optional("mimetype").map_or(ext == "ods", |m| m.starts_with(b"application/vnd.oasis.opendocument.spreadsheet")) => open_sheets(&mut a, o)?,
         (Some(_), _) => open_document(&mut a, o)?,
         (None, "docx") => return Err(FouineError::Extraction("container without word/document.xml".into())),
         (None, "doc") => return Err(crate::word::unrecognised(path)),
         (None, _) => return Err(FouineError::Extraction("container without content.xml".into())),
     };
     properties(&mut a, &mut out.meta);
+    // OpenDocument nomme la police dans un style, loin du texte : au mieux.
+    for text in out.pages.iter_mut().map(|p| &mut p.text).chain(out.meta.chapters.iter_mut().map(|c| &mut c.title)) { *text = symbols::plain(std::mem::take(text)); }
     // Les images embarquées (figures scannées, schémas) : des pages à reconnaître, APRÈS le texte.
     let images = pictures(&a).len() as u32;
     out.ocr_candidates.extend(out.page_count + 1..=out.page_count + images);
@@ -109,6 +112,8 @@ fn word_text(a: &mut Archive, entry: &str, levels: &HashMap<String, u8>, max: us
     // Un paragraphe peut en contenir d'autres (zone de texte) : une pile (début, niveau).
     let mut paragraphs: Vec<(usize, Option<u8>)> = vec![];
     let (mut inside, mut properties, mut fallback, mut alts) = (0usize, 0usize, 0usize, Vec::<String>::new());
+    // La police des lettres de la séquence, et celle de ses signes en zone privée.
+    let (mut letters, mut signs) = (None, None);
     let read = xml::walk(&data, |n| {
         match n {
             // La même zone de texte y est écrite une seconde fois, pour les vieux Word.
@@ -131,9 +136,15 @@ fn word_text(a: &mut Archive, entry: &str, levels: &HashMap<String, u8>, max: us
             Node::Start("tab", _) if properties == 0 => text.push('\t'),
             Node::Start("br" | "cr", _) if properties == 0 => text.push('\n'),
             Node::Start("noBreakHyphen", _) => text.push('-'),
+            Node::Start("r", _) => (letters, signs) = (None, None),
+            Node::Start("rFonts", e) => {
+                let font = |name| xml::attr(e, name).and_then(|f| Font::named(&f));
+                (letters, signs) = (font("ascii"), font("hAnsi").or_else(|| font("ascii")));
+            }
+            Node::Start("sym", e) => if let (Some(font), Some(code)) = (xml::attr(e, "font"), xml::attr(e, "char").and_then(|c| u32::from_str_radix(&c, 16).ok())) { text.extend(symbols::glyph(&font, code)); },
             Node::Start("t", _) => inside += 1,
             Node::End("t") => inside = inside.saturating_sub(1),
-            Node::Text(t) if inside > 0 => text.push_str(t),
+            Node::Text(t) if inside > 0 => symbols::push(&mut text, t, letters, signs),
             _ => {}
         }
         if text.len() > max { STOP } else { GO }
@@ -162,8 +173,6 @@ fn open_document(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
                 if name == "h" && let Some((offset, level)) = heading.take() { headings.push(Heading { offset, level, title: text[offset..].into() }); }
                 text.push('\n');
             }
-            // Une feuille de calcul s'appelle par son nom.
-            Node::Start("table", e) if inside == 0 => if let Some(title) = xml::attr(e, "name") { headings.push(Heading { offset: text.len(), level: 1, title }); },
             Node::Start("tab", _) if inside > 0 => text.push('\t'),
             Node::Start("line-break", _) => text.push('\n'),
             // Les espaces qui se suivent s'écrivent à part.
@@ -176,8 +185,6 @@ fn open_document(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
         if text.len() > max { STOP } else { GO }
     });
     checked("content.xml", &text, read)?;
-    // Dans un texte, les tableaux ne sont pas des chapitres.
-    if a.optional("mimetype").is_none_or(|m| !m.ends_with(b"spreadsheet")) { headings.retain(|h| text[h.offset..].starts_with(&h.title)); }
     pager.headed(text, &headings, false);
     Ok(pager.finish())
 }
@@ -196,7 +203,9 @@ fn slides(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
         let data = a.read(&entry)?;
         let (mut text, mut title, mut alts, max) = (String::new(), String::new(), Vec::<String>::new(), pager.left());
         let (mut inside, mut in_title) = (0usize, false);
+        let mut fonts = Fonts::default();
         let read = xml::walk(&data, |n| {
+            fonts.see(&n);
             match n {
                 Node::Start("sp", _) => in_title = false,
                 Node::Start("ph", e) => in_title = title.is_empty() && matches!(xml::attr(e, "type").as_deref(), Some("title" | "ctrTitle")),
@@ -206,7 +215,7 @@ fn slides(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
                 Node::End("p") => { text.push('\n'); if in_title { title.push(' '); } }
                 Node::Start("t", _) => inside += 1,
                 Node::End("t") => inside = inside.saturating_sub(1),
-                Node::Text(t) if inside > 0 => { text.push_str(t); if in_title { title.push_str(t); } }
+                Node::Text(t) if inside > 0 => { fonts.push(&mut text, t); if in_title { fonts.push(&mut title, t); } }
                 _ => {}
             }
             if text.len() > max { STOP } else { GO }
@@ -243,8 +252,9 @@ fn slide_parts(a: &mut Archive) -> Vec<String> {
 fn speaker_notes(a: &mut Archive, slide: &str, max: usize) -> String {
     let Some(part) = links(a, slide).into_iter().find(|(_, kind, _)| kind.ends_with("/notesSlide")).map(|(_, _, part)| part) else { return String::new() };
     let Some(data) = a.optional(&part) else { return String::new() };
-    let (mut text, mut inside, mut aside) = (String::new(), 0usize, false);
+    let (mut text, mut inside, mut aside, mut fonts) = (String::new(), 0usize, false, Fonts::default());
     let _ = xml::walk(&data, |n| {
+        fonts.see(&n);
         match n {
             Node::Start("sp", _) => aside = false,
             Node::Start("ph", e) => aside = matches!(xml::attr(e, "type").as_deref(), Some("sldImg" | "sldNum" | "hdr" | "ftr" | "dt")),
@@ -252,12 +262,29 @@ fn speaker_notes(a: &mut Archive, slide: &str, max: usize) -> String {
             Node::Start("br", _) | Node::End("p") => text.push('\n'),
             Node::Start("t", _) => inside += 1,
             Node::End("t") => inside = inside.saturating_sub(1),
-            Node::Text(t) if inside > 0 => text.push_str(t),
+            Node::Text(t) if inside > 0 => fonts.push(&mut text, t),
             _ => {}
         }
         if text.len() > max { STOP } else { GO }
     });
     text
+}
+
+/// Les polices de signes d'une séquence de diapositive : `latin` dessine tout le texte, `sym`
+/// seulement les signes en zone privée.
+#[derive(Default)]
+struct Fonts { letters: Option<Font>, signs: Option<Font> }
+impl Fonts {
+    fn see(&mut self, n: &Node) {
+        let font = |e| xml::attr(e, "typeface").and_then(|f| Font::named(&f));
+        match n {
+            Node::Start("r" | "p" | "fld", _) => *self = Self::default(),
+            Node::Start("latin", e) => self.letters = font(e),
+            Node::Start("sym", e) => self.signs = font(e),
+            _ => {}
+        }
+    }
+    fn push(&self, out: &mut String, text: &str) { symbols::push(out, text, self.letters, self.signs); }
 }
 
 /// Les relations d'une partie de l'archive : (identifiant, type, partie visée), sans les liens
@@ -321,7 +348,7 @@ fn alt_text(descr: &str) -> Option<String> {
     (!text.is_empty() && !address && !file_name && !generic && !made).then_some(text)
 }
 
-/// Une feuille, une page ; une ligne par rangée, cellules séparées d'une tabulation.
+/// Les feuilles d'un classeur, chacune sur ses pages.
 fn workbook(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
     let mut pager = Pager::new(&o.limits, DocMeta::default());
     let shared = a.optional("xl/sharedStrings.xml").map(|d| shared_strings(&d, o.limits.max_text_bytes)).unwrap_or_default();
@@ -343,8 +370,7 @@ fn workbook(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
     for entry in numbered(a, "xl/worksheets/") {
         let data = a.read(&entry)?;
         let text = cells(&entry, &data, &shared, &formats, pager.left())?;
-        let heading = Heading { offset: 0, level: 1, title: names.remove(&entry).unwrap_or_default() };
-        pager.headed(text, std::slice::from_ref(&heading), true);
+        pager.sheet(text, &names.remove(&entry).unwrap_or_default());
         if pager.full() { break; }
     }
     Ok(pager.finish())
@@ -377,34 +403,96 @@ fn shared_strings(data: &[u8], max: usize) -> Vec<String> {
 }
 
 fn cells(entry: &str, data: &[u8], shared: &[String], formats: &Formats, max: usize) -> Result<String> {
-    let (mut text, mut row, mut value) = (String::new(), Vec::<String>::new(), String::new());
+    let (mut grid, mut value) = (Grid::default(), String::new());
     let (mut kind, mut style, mut inside) = (None, None, 0usize);
+    // Où l'on est ; un producteur qui ne le dit pas compte sur l'ordre.
+    let (mut row, mut column) = (0, 0);
     let read = xml::walk(data, |n| {
         match n {
-            Node::Start("row", _) => row.clear(),
-            Node::Start("c", e) => { kind = xml::attr(e, "t"); style = xml::number(e, "s"); value.clear(); }
+            Node::Start("row", e) => { row = xml::number(e, "r").map_or(row, |r| r.saturating_sub(1)); column = 0; }
+            Node::End("row") => row += 1,
+            Node::Start("c", e) => {
+                (kind, style) = (None, None);
+                for a in e.attributes().with_checks(false).flatten() {
+                    match a.key.as_ref() {
+                        "t" => kind = Some(a.value.to_string()),
+                        "s" => style = a.value.parse().ok(),
+                        "r" => if let Some((c, r)) = sheet::position(&a.value) { (row, column) = (r, c); },
+                        _ => {}
+                    }
+                }
+                value.clear();
+            }
             Node::Start("v" | "t", _) => inside += 1,
             Node::End("v" | "t") => inside = inside.saturating_sub(1),
             Node::Text(t) if inside > 0 => value.push_str(t),
             Node::End("c") => {
                 let raw = value.trim();
-                let string = raw.parse::<usize>().ok().filter(|_| kind.as_deref() == Some("s")).and_then(|i| shared.get(i));
-                if let Some(s) = string { row.push(s.clone()); }
-                else if !raw.is_empty() {
-                    let shown = if matches!(kind.as_deref(), None | Some("n")) { formats.shown(raw, style) } else { None };
-                    row.push(shown.map_or_else(|| raw.to_string(), |s| format!("{s} {raw}")));
+                match kind.as_deref() {
+                    _ if raw.is_empty() => {}
+                    None | Some("n") => formats.push(grid.at(row, column), raw, style),
+                    Some("b") => grid.at(row, column).push_str(if raw == "0" { "FAUX" } else { "VRAI" }),
+                    Some("s") => if let Some(s) = raw.parse::<usize>().ok().and_then(|i| shared.get(i)).filter(|s| !s.trim().is_empty()) { sheet::push_text(grid.at(row, column), s); },
+                    Some(_) => sheet::push_text(grid.at(row, column), raw),
                 }
-            }
-            Node::End("row") => {
-                if !text.is_empty() { text.push('\n'); }
-                for (i, cell) in row.iter().enumerate() { if i > 0 { text.push('\t'); } text.push_str(cell); }
+                column += 1;
             }
             _ => {}
         }
-        if text.len() > max { STOP } else { GO }
+        if grid.text.len() > max { STOP } else { GO }
     });
-    checked(entry, &text, read)?;
-    Ok(text)
+    checked(entry, &grid.text, read)?;
+    Ok(grid.text)
+}
+
+/// Une feuille ods : le texte de chaque cellule est déjà celui qu'elle montre.
+fn open_sheets(a: &mut Archive, o: &ExtractOptions) -> Result<Extraction> {
+    let data = a.read("content.xml")?;
+    let mut pager = Pager::new(&o.limits, DocMeta::default());
+    let (mut grid, mut title, mut cell, mut value, mut aside) = (Grid::default(), String::new(), String::new(), None::<String>, String::new());
+    let (mut row, mut column, mut rows, mut columns) = (0usize, 0usize, 1usize, 1usize);
+    let (mut inside, mut in_cell, mut paragraphs, mut tables) = (0usize, false, 0usize, 0usize);
+    let mut max = pager.left();
+    let read = xml::walk(&data, |n| {
+        match n {
+            Node::Start("table", e) => { tables += 1; if tables == 1 { title = xml::attr(e, "name").unwrap_or_default(); (row, grid) = (0, Grid::default()); aside.clear(); } }
+            Node::End("table") => {
+                tables = tables.saturating_sub(1);
+                if tables == 0 {
+                    // Une forme posée sur la feuille n'a pas de cellule : son texte suit.
+                    for line in aside.lines() { sheet::push_text(grid.at(row, 0), line); row += 1; }
+                    max = max.saturating_sub(grid.text.len());
+                    pager.sheet(std::mem::take(&mut grid.text), &title);
+                }
+            }
+            Node::Start("table-row", e) => { (column, rows) = (0, xml::number(e, "number-rows-repeated").unwrap_or(1)); }
+            Node::End("table-row") => row += rows,
+            Node::Start("table-cell" | "covered-table-cell", e) => {
+                (in_cell, paragraphs, columns) = (true, 0, xml::number(e, "number-columns-repeated").unwrap_or(1));
+                cell.clear();
+                value = xml::attr(e, "value-type").and_then(|t| xml::attr(e, match t.as_str() { "date" => "date-value", "float" | "percentage" | "currency" => "value", _ => return None }));
+            }
+            Node::End("table-cell" | "covered-table-cell") => {
+                in_cell = false;
+                if !cell.trim().is_empty() {
+                    // Une valeur recopiée sur des colonnes ; au-delà, c'est du remplissage.
+                    for i in 0..columns.min(50) { sheet::push_shown(grid.at(row, column + i), &cell, value.as_deref()); }
+                }
+                column += columns;
+            }
+            Node::Start("p", _) => { inside += 1; if in_cell { if paragraphs > 0 { cell.push('\n'); } paragraphs += 1; } }
+            Node::End("p") => { inside = inside.saturating_sub(1); if !in_cell { aside.push('\n'); } }
+            Node::Start("tab" | "s", _) if inside > 0 => if in_cell { cell.push(' ') } else { aside.push(' ') },
+            Node::Start("line-break", _) if inside > 0 => if in_cell { cell.push('\n') } else { aside.push('\n') },
+            Node::Text(t) if inside > 0 => if in_cell { cell.push_str(t) } else { aside.push_str(t) },
+            _ => {}
+        }
+        if grid.text.len() > max { STOP } else { GO }
+    });
+    // Un fichier coupé, ou plus long que le plafond : ce qui est lu reste.
+    if !grid.text.is_empty() { pager.sheet(grid.text, &title); }
+    if pager.out.pages.is_empty() { checked("content.xml", "", read)?; }
+    Ok(pager.finish())
 }
 
 #[cfg(test)]
@@ -431,6 +519,17 @@ mod tests {
         assert_eq!(extract("a.doc", &zipped(&files)).unwrap().pages, out.pages);
     }
     #[test]
+    fn signes_des_polices_symbol_et_wingdings() {
+        let body = format!("<w:document {W}><w:p><w:r><w:t>Effet </w:t></w:r><w:r><w:rPr><w:rFonts w:ascii='Symbol' w:hAnsi='Symbol'/></w:rPr><w:t>D&#xF044;</w:t></w:r><w:r><w:t>H </w:t></w:r>\
+            <w:r><w:sym w:font='Wingdings' w:char='F0E0'/></w:r><w:r><w:rPr><w:rFonts w:ascii='Arial' w:hAnsi='Wingdings'/></w:rPr><w:t>D&#xF0FC;</w:t></w:r><w:r><w:sym w:font='Webdings' w:char='F061'/></w:r></w:p></w:document>");
+        assert_eq!(extract("a.docx", &zipped(&[("word/document.xml", &body)])).unwrap().pages[0].text, "Effet ΔΔH →D✓\n");
+        // `sym` ne dessine que les signes ; `latin`, tout le texte.
+        let slide = "<p:sld xmlns:p='p' xmlns:a='a'><p:sp><p:nvPr><p:ph type='title'/></p:nvPr><a:p><a:r><a:rPr><a:latin typeface='Calibri'/><a:sym typeface='Symbol'/></a:rPr><a:t>D&#xF067;</a:t></a:r>\
+            <a:r><a:rPr><a:latin typeface='Symbol'/></a:rPr><a:t>t</a:t></a:r><a:r><a:rPr><a:sym typeface='Wingdings'/></a:rPr><a:t>&#xF0E8;</a:t></a:r><a:r><a:t>t&#xE123;</a:t></a:r></a:p></p:sp></p:sld>";
+        let out = extract("a.pptx", &zipped(&[("ppt/presentation.xml", "<p/>"), ("ppt/slides/slide1.xml", slide)])).unwrap();
+        assert_eq!((out.pages[0].text.as_str(), out.meta.chapters[0].title.as_str()), ("Dγτ➔t\n", "Dγτ➔t"));
+    }
+    #[test]
     fn classeur_a_deux_feuilles() {
         let sheet = "<worksheet><sheetData><row><c t='s'><v>0</v></c><c s='1'><v>46027</v></c><c t='inlineStr'><is><t>ici</t></is></c></row><row><c><f>A1</f><v>2.5</v></c></row></sheetData></worksheet>";
         let files = [("xl/workbook.xml", "<workbook xmlns:r='r'><sheets><sheet name='Budget' r:id='b'/><sheet name='Vide' r:id='a'/></sheets></workbook>"),
@@ -438,7 +537,7 @@ mod tests {
             ("xl/sharedStrings.xml", "<sst><si><r><t>to</t></r><r><t>tal</t></r><rPh><t>non</t></rPh></si></sst>"),
             ("xl/styles.xml", "<s><cellXfs><xf numFmtId='0'/><xf numFmtId='14'/></cellXfs></s>"), ("xl/worksheets/sheet1.xml", sheet), ("xl/worksheets/sheet2.xml", "<worksheet/>")];
         let out = extract("a.xlsx", &zipped(&files)).unwrap();
-        assert_eq!((out.page_count, out.pages.len(), out.pages[0].text.as_str()), (2, 1, "total\t05/01/2026 46027\tici\n2.5"));
+        assert_eq!((out.page_count, out.pages.len(), out.pages[0].text.as_str()), (2, 1, "total\t05/01/2026\tici\n2,5"));
         assert_eq!(out.meta.chapters.iter().map(|c| (c.page, c.title.as_str())).collect::<Vec<_>>(), [(1, "Budget"), (2, "Vide")]);
     }
     #[test]

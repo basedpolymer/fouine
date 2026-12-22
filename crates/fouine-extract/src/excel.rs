@@ -1,5 +1,5 @@
 //! xls (BIFF5 à BIFF8) : un flux d'enregistrements. Une feuille, une page.
-use crate::{ExtractOptions, decode, ole::{Ole, u16_at, u32_at, u64_at}, paginate::{Heading, Pager}, sheet::Formats, word::cp1252};
+use crate::{ExtractOptions, decode, ole::{Ole, u16_at, u32_at, u64_at}, paginate::Pager, sheet::{self, Formats, Grid}, word::cp1252};
 use encoding_rs::WINDOWS_1252;
 use fouine_core::{Extraction, FouineError, Result};
 use std::{collections::BTreeMap, path::Path};
@@ -14,15 +14,12 @@ pub fn read(path: &Path, _ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     if sheets.is_empty() { return Err(none()); }
     let mut pager = Pager::new(&o.limits, ole.properties());
     for sheet in sheets {
-        let (mut text, mut row) = (String::new(), None);
-        for ((r, _), cell) in &sheet.cells {
-            if let Some(last) = row { text.push(if last == *r { '\t' } else { '\n' }); }
-            text.push_str(cell);
-            row = Some(*r);
-        }
+        let mut grid = Grid::default();
+        for ((row, column), cell) in &sheet.cells { grid.at((*row).into(), (*column).into()).push_str(cell); }
+        let mut text = grid.text;
         // Une feuille illisible n'emporte pas les autres.
         if !decode::plausible(&text) { text.clear(); }
-        pager.headed(text, &[Heading { offset: 0, level: 1, title: sheet.name }], true);
+        pager.sheet(text, &sheet.name);
         if pager.full() { break; }
     }
     Ok(pager.finish())
@@ -69,11 +66,12 @@ fn sheets(stream: &[u8], max: usize) -> Result<Vec<Sheet>> {
     let (mut current, mut ordinal, mut depth, mut formula, mut total) = (None::<usize>, 0usize, 0usize, None, 0);
     for (kind, offset, body) in &records {
         let cell = (u16_at(body, 0), u16_at(body, 2));
-        let number = |v: f64, style: u16| if !v.is_finite() { String::new() } else {
-            let raw = v.to_string();
-            match formats.shown(&raw, Some(style.into())) { Some(shown) if shown != raw => format!("{shown} {raw}"), _ => raw }
+        let number = |v: f64, style: u16| {
+            let mut out = String::new();
+            if v.is_finite() { formats.push(&mut out, &format!("{v:e}"), Some(style.into())); }
+            out
         };
-        let mut put = |(row, column): (u16, u16), text: String| if let Some(sheet) = current.and_then(|i| sheets.get_mut(i)) && !text.is_empty() {
+        let mut put = |(row, column): (u16, u16), text: String| if let Some(sheet) = current.and_then(|i| sheets.get_mut(i)) && !text.trim().is_empty() {
             total += text.len();
             sheet.cells.insert((row, column), text);
         };
@@ -86,8 +84,8 @@ fn sheets(stream: &[u8], max: usize) -> Result<Vec<Sheet>> {
                 depth += 1;
             }
             0x0A => depth = depth.saturating_sub(1),
-            0xFD => if let Some(text) = shared.get(u32_at(body, 6) as usize) { put(cell, text.clone()); },
-            0x0204 => put(cell, if wide { Cursor::new(vec![body.get(6..).unwrap_or_default()]).string().unwrap_or_default() } else { byte_string(body, 6) }),
+            0xFD => if let Some(text) = shared.get(u32_at(body, 6) as usize) { put(cell, line(text)); },
+            0x0204 => put(cell, line(&if wide { Cursor::new(vec![body.get(6..).unwrap_or_default()]).string().unwrap_or_default() } else { byte_string(body, 6) })),
             0x0203 => put(cell, number(f64::from_bits(u64_at(body, 6)), u16_at(body, 4))),
             0x027E => put(cell, number(rk(u32_at(body, 6)), u16_at(body, 4))),
             0xBD => for (i, item) in body.get(4..body.len().saturating_sub(2)).unwrap_or_default().as_chunks::<6>().0.iter().enumerate() {
@@ -96,7 +94,7 @@ fn sheets(stream: &[u8], max: usize) -> Result<Vec<Sheet>> {
             0x06 if body.len() >= 14 => if body[12..14] == [0xFF, 0xFF] { formula = (body[6] == 0).then_some(cell); }
                 else { put(cell, number(f64::from_bits(u64_at(body, 6)), u16_at(body, 4))); },
             0x0207 => if let Some(cell) = formula.take() {
-                put(cell, if wide { Cursor::new(vec![body]).string().unwrap_or_default() } else { byte_string(body, 0) });
+                put(cell, line(&if wide { Cursor::new(vec![body]).string().unwrap_or_default() } else { byte_string(body, 0) }));
             },
             _ => {}
         }
@@ -104,6 +102,8 @@ fn sheets(stream: &[u8], max: usize) -> Result<Vec<Sheet>> {
     }
     Ok(sheets)
 }
+
+fn line(text: &str) -> String { let mut out = String::new(); sheet::push_text(&mut out, text); out }
 
 fn short_name(body: &[u8], wide: bool) -> String {
     let count = usize::from(body.get(6).copied().unwrap_or(0));
@@ -187,7 +187,7 @@ mod tests {
         let book = [globals(len, len + sheet.len()), sheet.clone(), sheet.clone()].concat();
         for data in [&book, &[globals(1, 2), sheet.clone(), sheet].concat()] {
             let out = extract("a.xls", &ole(&[("Workbook", data.clone())])).unwrap();
-            assert_eq!(out.pages.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["étage\t05/01/2026 46027\n12.34\nok"; 2]);
+            assert_eq!(out.pages.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["étage\t05/01/2026\n12,34\nok"; 2]);
             assert_eq!(out.meta.chapters[1].title, "Deux");
         }
         for n in 0..book.len() { let _ = sheets(&book[..n], 1 << 20); }

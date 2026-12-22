@@ -176,7 +176,7 @@ fn une_feuille_une_page_et_les_deux_formes_de_chaine() {
     let r = read(&xls(d.path(), "feuille.xls", &book)).unwrap();
     assert_eq!((r.page_count, r.pages.len()), (2, 2));
     let (one, two) = (&r.pages[0].text, &r.pages[1].text);
-    assert!(one.contains("Ébulliométrie\t12.5") && one.contains("42"), "{one}");
+    assert!(one.contains("Ébulliométrie\t12,5") && one.contains("42"), "{one}");
     assert!(two.contains("Granulométrie μm") && !two.contains("Ébulliométrie"), "{two}");
 }
 

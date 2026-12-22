@@ -6,6 +6,7 @@ pub mod disk;
 pub mod error;
 #[cfg(test)]
 mod essais;
+pub mod number;
 pub mod open;
 pub mod paths;
 pub mod query;

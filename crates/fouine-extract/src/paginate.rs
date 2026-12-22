@@ -1,6 +1,22 @@
 //! Du texte aux pages : découpe, budget, recollage des mots coupés, écritures repliées.
 use fouine_core::{Chapter, DocMeta, ExtractLimits, Extraction, PageSource, PageText};
 
+/// Découpe une feuille entre deux rangées. Une rangée plus longue que `limit` reste entière, ses
+/// colonnes ne se retrouveraient plus ; au-delà de dix fois, elle se coupe comme un texte.
+fn split_rows(text: &str, limit: usize) -> Vec<String> {
+    if limit == 0 { return split(text, limit); }
+    let (mut pages, mut page, mut count) = (Vec::new(), String::new(), 0);
+    for row in text.split_inclusive('\n') {
+        let n = row.chars().count();
+        if count > 0 && count + n > limit { pages.push(std::mem::take(&mut page)); count = 0; }
+        if n > limit * 10 { pages.extend(split(row, limit)); continue; }
+        page.push_str(row);
+        count += n;
+    }
+    if !page.is_empty() { pages.push(page); }
+    pages
+}
+
 /// Découpe à `limit` caractères au plus, sur un paragraphe, sinon une ligne, sinon un mot.
 pub fn split(text: &str, limit: usize) -> Vec<String> {
     if limit == 0 { return if text.is_empty() { vec![] } else { vec![text.into()] }; }
@@ -80,8 +96,17 @@ impl<'a> Pager<'a> {
     pub fn left(&self) -> usize { self.budget.left }
     /// `keep` : une section vide garde sa page (la numérotation en dépend).
     pub fn section(&mut self, text: String, keep: bool) -> Placed {
+        let text = self.budget.take(text);
+        self.place(split(&text, self.limits.page_split_chars), keep)
+    }
+    /// Une feuille de calcul : ses pages se coupent entre deux rangées, son nom fait un chapitre.
+    pub fn sheet(&mut self, text: String, title: &str) {
+        let text = self.budget.take(text);
+        let first = self.place(split_rows(&text, self.limits.page_split_chars), true).first;
+        self.chapter(first, 1, title);
+    }
+    fn place(&mut self, pages: Vec<String>, keep: bool) -> Placed {
         let mut placed = Placed { first: self.out.page_count + 1, cuts: vec![] };
-        let pages = split(&self.budget.take(text), self.limits.page_split_chars);
         let mut offset = 0;
         for text in &pages {
             offset += text.len();
