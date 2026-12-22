@@ -33,7 +33,11 @@ pub static SPEECH_SMALL: Model = Model {
     pieces: &[Piece { name: "cohere-transcribe-2.0-nano-Q8_0.gguf", bytes: 527_797_280, sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
         url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf" }],
 };
+/// Ceux qui servent ici : macOS lit les scans lui-même.
+#[cfg(not(target_os = "macos"))]
 pub static ALL: &[&Model] = &[&OCR, &SPEECH, &SPEECH_SMALL];
+#[cfg(target_os = "macos")]
+pub static ALL: &[&Model] = &[&SPEECH, &SPEECH_SMALL];
 
 /// `FOUINE_MODELS`, sinon `models` à côté de l'index.
 pub fn dir() -> PathBuf {
@@ -41,6 +45,9 @@ pub fn dir() -> PathBuf {
 }
 
 pub fn find(name: &str) -> Result<&'static Model> {
+    if cfg!(target_os = "macos") && name == OCR.name {
+        return Err(FouineError::Usage("macOS reads scans by itself: there is no model to install for them".into()))
+    }
     ALL.iter().copied().find(|m| m.name == name).ok_or_else(|| {
         let names: Vec<_> = ALL.iter().map(|m| m.name).collect();
         FouineError::Usage(format!("no model named {name}: choose among {}", names.join(", ")))

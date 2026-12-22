@@ -224,7 +224,7 @@ impl Recognition<'_> {
         let draw = |p: &PendingOcr, path: &Path, stop: Stop| self.readers.render(path, &p.ext, p.page, stop);
         self.each(pages, run.options.jobs, run, sum, observe, draw, |p, image: Raster, sum, observe| {
             let started = Instant::now();
-            let read: Answered<OcrPage> = engine.read(&image, self.stop);
+            let read: Answered<OcrPage> = engine.read(&image, &run.options.languages, self.stop);
             for n in engine.notices() { observe(RecognitionEvent::Warning(&n)); }
             let read = match read? { Ok(r) => r, Err(why) => return Ok(Err(why)) };
             sum.counters.reading += started.elapsed();

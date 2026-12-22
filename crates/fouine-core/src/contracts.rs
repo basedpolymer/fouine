@@ -18,8 +18,8 @@ macro_rules! codes {
 
 codes!(/// D'où vient le texte d'une page (`page_src.src`).
     PageSource { Native = 0, Ocr = 2, Transcript = 3 });
-codes!(/// `page_src.engine`. `External` : une reconnaissance faite ailleurs (`fouine ocr import`).
-    OcrEngineId { None = 0, External = 2, PaddleOcr = 3 });
+codes!(/// `page_src.engine`. `Vision` : le lecteur de macOS. `External` : une reconnaissance faite ailleurs (`fouine ocr import`).
+    OcrEngineId { None = 0, Vision = 1, External = 2, PaddleOcr = 3 });
 codes!(DocState { Discovered = 0, Extracted = 1, Failed = 2, Skipped = 3 });
 codes!(OcrState { NotNeeded = 0, Queued = 1, Partial = 2, Done = 3, Failed = 4 });
 

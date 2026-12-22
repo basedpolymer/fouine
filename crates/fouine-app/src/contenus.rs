@@ -10,9 +10,9 @@ use fouine_engine::models::{self, Model};
 use rune::{El, Tx, col, el, row};
 use std::time::Duration;
 
-/// Les langues proposées pour la parole : celles que le modèle connaît, dites par le cœur ; une langue
+/// Les langues proposées : celles que les modèles connaissent, dites par le cœur ; une langue
 /// déjà réglée avec sa région s'y ajoute.
-const LANGUES: [&str; 14] = settings::SPEECH_LANGUAGES;
+const LANGUES: &[&str] = settings::LANGUAGES;
 
 /// Une langue déjà réglée avec sa région (fr-FR) prend la place de la langue seule : deux cases
 /// « Français » et « Français (France) » ne diraient pas laquelle compte.
@@ -31,6 +31,9 @@ fn langue(code: &str) -> Option<&'static str> {
         "fr" => cle!("French"), "en" => cle!("English"), "de" => cle!("German"), "es" => cle!("Spanish"), "it" => cle!("Italian"),
         "pt" => cle!("Portuguese"), "nl" => cle!("Dutch"), "pl" => cle!("Polish"), "el" => cle!("Greek"), "ja" => cle!("Japanese"),
         "zh" => cle!("Chinese"), "ar" => cle!("Arabic"), "ko" => cle!("Korean"), "vi" => cle!("Vietnamese"),
+        // Celles-ci, macOS seul les lit, sur un scan.
+        "cs" => cle!("Czech"), "da" => cle!("Danish"), "id" => cle!("Indonesian"), "ms" => cle!("Malay"), "nb" => cle!("Norwegian"), "ro" => cle!("Romanian"),
+        "ru" => cle!("Russian"), "sv" => cle!("Swedish"), "th" => cle!("Thai"), "tr" => cle!("Turkish"), "uk" => cle!("Ukrainian"),
         _ => return None,
     })
 }
@@ -164,8 +167,13 @@ fn langues(s: &Etat, t: &Theme) -> El {
             s.regle_base(spec, apres.join(","));
         })
     });
-    col().w_full().gap(6.).child(titre(t!("Languages spoken in your recordings"), t))
-        .child(aide(t!("Scanned pages are read in every language at once. These languages guide the writing down of what is said; ticking several makes it slower."), t))
+    let (nom, sens) = if cfg!(target_os = "macos") {
+        (t!("Languages of your scans and recordings"), t!("macOS reads scanned pages in these languages only, the first ones first. What is said in a recording is recognised without them."))
+    } else {
+        (t!("Languages spoken in your recordings"), t!("Scanned pages are read in every language at once. These languages guide the writing down of what is said; ticking several makes it slower."))
+    };
+    col().w_full().gap(6.).child(titre(nom, t))
+        .child(aide(sens, t))
         .child(row().w_full().flex_wrap().children(cases))
         .children((!libre).then(|| note_imposee(spec, t)))
 }
@@ -194,7 +202,11 @@ fn modeles(s: &Etat, t: &Theme) -> El {
         None => None,
     };
     col().w_full().gap(8.).child(titre(t!("Recognition models"), t))
-        .child(aide(t!("Reading scans and writing down speech need a model. Installing one downloads it once from its publisher; its fingerprint is checked before use."), t))
+        .child(aide(if cfg!(target_os = "macos") {
+            t!("macOS reads scans by itself; writing down speech needs a model. Installing one downloads it once from its publisher; its fingerprint is checked before use.")
+        } else {
+            t!("Reading scans and writing down speech need a model. Installing one downloads it once from its publisher; its fingerprint is checked before use.")
+        }, t))
         .children(lignes)
         .children(fin.map(|f| mot(f, theme::PETIT_FORT, t.encre).wrap().w_full()))
 }

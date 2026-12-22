@@ -375,6 +375,8 @@ Reads the pages that have no text (scans, pictures) and writes down the speech
 of recordings, from the queue that `extract` filled. Each ten minutes of a
 recording count as one page. The work runs on the graphics card, or on the
 processor when there is none or it fails; it needs the models of `fouine models`.
+On macOS, the text reader of the system (Vision) reads the scans: no model to
+install for them, and `FOUINE_GPU` does not concern it.
 Without `--jobs`, the number of pages prepared at the same time comes from
 `ocr.jobs` (4 by default, capped at 4). `--prio-folder` handles one folder
 first. Ctrl-C stops at once and loses only the page being read.
@@ -440,7 +442,8 @@ fouine ocr requeue --no-lines --limit 500 --json
 
 ### `fouine models [list [--verify]] [--json]`
 
-The recognition models: `ocr` (32 MB), `speech` (1.4 GB) and `speech-small`
+The recognition models: `ocr` (32 MB, not on macOS, which reads scans by itself),
+`speech` (1.4 GB) and `speech-small`
 (0.5 GB, for computers without a graphics card). `--verify` reads the files
 again and compares their fingerprints. They live in `models`, next to the index,
 or in `FOUINE_MODELS`.
@@ -512,7 +515,9 @@ Two kinds of value are refused with 64, and nothing is written, because they
 would name nothing on this machine: a `roots.pinned` whose identifier matches no
 folder (the message lists the folders), and an `ocr.languages` that contains a
 language the speech model does not know: Cohere Transcribe 2 hears ar, de, el,
-en, es, fr, it, ja, ko, nl, pl, pt, vi and zh (scans do not depend on it). The
+en, es, fr, it, ja, ko, nl, pl, pt, vi and zh (scans do not depend on it); on
+macOS, the languages Vision reads are accepted too (cs, da, id, ms, nb, ro, ru,
+sv, th, tr, uk). The
 language is checked at `set`, not at the next recognition pass, which may come
 days later, and what is kept is the canonical form, so "fr-fr" typed by hand
 becomes "fr-FR".
@@ -599,7 +604,10 @@ the recording on a graphics card.
 it, only the metadata is indexed.
 
 `ocr.languages` concerns recordings only: the reader of scans knows every
-script at once.
+script at once. On macOS it is the other way round: Vision reads a scan in the
+languages of this list, the first ones first, and only those (`fr` and `fr-CA`
+stand for `fr-FR`; a language this version of macOS does not read is left out,
+and French and English serve when none is left).
 
 `ocr.jobs` and `extract.jobs` are the default of `--jobs` when the option is
 absent; the command-line option takes precedence.

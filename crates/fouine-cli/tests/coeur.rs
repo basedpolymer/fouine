@@ -166,8 +166,8 @@ fn reglages() {
     assert_eq!(b.ok(&["config", "set", "agent.requireAC", "no"]), "agent.requireAC = false\n");
     let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,zz-ZZ"]);
     assert!(code == 64 && why.contains("unknown: zz-ZZ") && why.contains("nothing was written"), "{why}");
-    let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,ru-RU"]);
-    assert!(code == 64 && why.contains("unknown to the speech model: ru-RU — choose among ar, de,"), "{why}");
+    let (code, why) = b.refused(&["config", "set", "ocr.languages", "fr-FR,hu-HU"]);
+    assert!(code == 64 && why.contains("unknown to the speech model") && why.contains(": hu-HU — choose among ar, "), "{why}");
     assert_eq!(b.ok(&["config", "set", "ocr.languages", "fr-fr, en_us"]), "ocr.languages = fr-FR,en-US\n");
     // `JobsCapTests.swift` : hors des bornes, ramené et dit ; dedans, rien n'est dit. Le plafond
     // est à 8 depuis la décision 1 (le Swift : 4).

@@ -91,11 +91,18 @@ impl Spec {
 }
 
 /// Les langues de Cohere Transcribe 2, grand et petit modèle (`stt.cohere_v2.prompt.languages` de
-/// leurs fichiers) : une autre ne serait entendue par rien. Les scans ne dépendent d'aucune langue.
+/// leurs fichiers) : une autre ne serait entendue par rien. PP-OCRv6 lit les scans sans qu'on lui en dise une.
 pub const SPEECH_LANGUAGES: [&str; 14] = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"];
 
-/// `ocr.languages` sous sa forme canonique (`fr-fr` → `fr-FR`), ou les codes que le modèle de la
-/// parole ne connaît pas. Vérifié à l'écriture, pas des jours plus tard à la passe suivante.
+/// Celles que `ocr.languages` accepte. Vision demande la langue d'un scan, et en lit que la parole ne connaît pas.
+#[cfg(not(target_os = "macos"))]
+pub const LANGUAGES: &[&str] = &SPEECH_LANGUAGES;
+#[cfg(target_os = "macos")]
+pub const LANGUAGES: &[&str] = &["ar", "cs", "da", "de", "el", "en", "es", "fr", "id", "it", "ja", "ko", "ms", "nb", "nl", "pl", "pt", "ro",
+                                 "ru", "sv", "th", "tr", "uk", "vi", "zh"];
+
+/// `ocr.languages` sous sa forme canonique (`fr-fr` → `fr-FR`), ou les codes que rien ne
+/// connaît ici. Vérifié à l'écriture, pas des jours plus tard à la passe suivante.
 pub fn canonical_languages(value: &str) -> std::result::Result<String, Vec<String>> {
     let (mut kept, mut unknown) = (Vec::new(), Vec::new());
     for token in tokens(value) {
@@ -107,7 +114,7 @@ pub fn canonical_languages(value: &str) -> std::result::Result<String, Vec<Strin
             4 if p.chars().all(|c| c.is_ascii_alphabetic()) => Some(p[..1].to_uppercase() + &p[1..].to_lowercase()),
             _ => None,
         }).collect();
-        match rest.filter(|r| r.len() <= 2 && SPEECH_LANGUAGES.contains(&lang.as_str())) {
+        match rest.filter(|r| r.len() <= 2 && LANGUAGES.contains(&lang.as_str())) {
             Some(r) => kept.push(std::iter::once(lang).chain(r).collect::<Vec<_>>().join("-")),
             None => unknown.push(token.to_owned()),
         }
@@ -208,8 +215,9 @@ mod tests {
     fn langues() {
         assert_eq!(canonical_languages(" fr-fr, EN_us ,zh-hant-tw,de").unwrap(), "fr-FR,en-US,zh-Hant-TW,de");
         assert_eq!(canonical_languages("zz-ZZ,fr,en-USA,x").unwrap_err(), ["zz-ZZ", "en-USA", "x"]);
-        // Une vraie langue que le modèle n'entend pas : refusée aussi.
-        assert_eq!(canonical_languages("ru-RU,fr,sv").unwrap_err(), ["ru-RU", "sv"]);
+        // Une vraie langue qu'aucun modèle ne connaît : refusée aussi.
+        assert_eq!(canonical_languages("hu-HU,fr,fi").unwrap_err(), ["hu-HU", "fi"]);
+        assert_eq!(canonical_languages("ru-RU").is_ok(), cfg!(target_os = "macos"));
         assert_eq!(canonical_languages(&SPEECH_LANGUAGES.join(",")).unwrap(), SPEECH_LANGUAGES.join(","));
         assert_eq!(canonical_languages(OCR_LANGUAGES.default).unwrap(), OCR_LANGUAGES.default);
     }

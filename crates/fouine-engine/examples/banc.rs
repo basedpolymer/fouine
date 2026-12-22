@@ -22,7 +22,7 @@ fn main() {
         for f in files.iter().map(Path::new) {
             let image = render(f, &f.extension().unwrap().to_string_lossy(), 1, &ExtractOptions::default()).unwrap();
             let t = Instant::now();
-            let page = ocr.read(&image, &go).unwrap().unwrap();
+            let page = ocr.read(&image, &["fr-FR".into(), "en-US".into()], &go).unwrap().unwrap();
             times.push(t.elapsed().as_secs_f64());
             // Sans les mots recollés, qui compteraient comme des mots en trop.
             let raw: Vec<_> = page.lines.iter().map(|l| l.text.as_str()).collect();

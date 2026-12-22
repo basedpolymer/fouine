@@ -4,7 +4,7 @@ use crate::search::state_word;
 use crate::signe::Signe;
 use crate::{config, daemon, names, open_reader, open_writer, out, say};
 use clap::Args;
-use fouine_engine::models;
+use fouine_engine::{Ocr, Speech};
 use fouine_core::{AgentPhase, AgentStatus, DOUBTFUL_CONFIDENCE, DeepCheckReport, DocState, DocumentListing, FouineError, LockStatus, Result, Settings,
     Store, deep_check_seconds, disk, megabytes, settings, tool, volumes::Mounts};
 use fouine_daemon::protocol::Phase;
@@ -256,7 +256,7 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
             "db_bytes": s.db_bytes, "ocr_queue_len": s.ocr_queue_len, "write_lock": lock_json(&lock), "disk_space": disk::json(free),
             "pdfium": pdfium.as_ref().map_or_else(|e| e.to_string(), |_| "available".into()),
             "external_tools": tools.iter().map(|(n, p, _)| (n.to_string(), json!(p))).collect::<serde_json::Map<_, _>>(),
-            "recognition": {"ocr": recognizer("fouine-ocr", models::OCR.installed(&models::dir())), "speech": recognizer("fouine-speech", models::speech(&models::dir(), true).is_some())},
+            "recognition": {"ocr": recognizer("fouine-ocr", Ocr::missing().is_none()), "speech": recognizer("fouine-speech", Speech::missing().is_none())},
             "background_agent": background.json(stored.as_ref()),
             "roots": reports.iter().map(Report::json).collect::<Vec<_>>()});
         if let Some(d) = disk { out["disk_space_guidance"] = d.into(); }
@@ -278,8 +278,8 @@ pub fn doctor(a: DoctorArgs) -> Result<()> {
         for (name, path, purpose) in &tools {
             say!("{name:15}: {}", path.as_ref().map_or_else(|| format!("MISSING — {purpose} stay “skipped”; {TOOL_GUIDANCE}"), |p| p.display().to_string()));
         }
-        say!("scans          : {}", recognizer("fouine-ocr", models::OCR.installed(&models::dir())));
-        say!("speech         : {}", recognizer("fouine-speech", models::speech(&models::dir(), true).is_some()));
+        say!("scans          : {}", recognizer("fouine-ocr", Ocr::missing().is_none()));
+        say!("speech         : {}", recognizer("fouine-speech", Speech::missing().is_none()));
         say!("background agent : {}", background.line(stored.as_ref()));
         if let Some(l) = &background.log { say!("log            : {l}"); }
         if reports.is_empty() { say!("no root registered"); }

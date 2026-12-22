@@ -9,7 +9,7 @@ use crate::state::Daemon;
 use fouine_core::settings::{self, Settings};
 use fouine_core::{AgentPhase, AgentStatus, LockRole, OcrFilter, Result, is_busy, volumes};
 use fouine_engine::machine::{Machine, busctl};
-use fouine_engine::{Speech, models};
+use fouine_engine::{Ocr, Speech};
 use fouine_extract::{MEDIA_EXTENSIONS, WorkerPool};
 use fouine_index::{Reading, Recognition, RecognitionEvent, RecognitionOptions, RecognitionSummary};
 use std::time::{Duration, Instant};
@@ -175,9 +175,8 @@ fn absent(d: &Daemon, s: &Settings, filter: &OcrFilter) -> Option<String> {
     let waits = |f: OcrFilter| d.store.pending_ocr_count(&f).unwrap_or(1) > 0;
     let scans = OcrFilter { not_ext: media.clone(), ..filter.clone() };
     let sounds = OcrFilter { only_ext: media, ..filter.clone() };
-    let ocr = (!models::OCR.installed(&models::dir())).then(|| models::OCR.missing());
     let mut missing = vec![];
-    for (lacking, pages, wanted) in [(ocr, scans, true), (Speech::missing(), sounds, s.agent_transcribes())] {
+    for (lacking, pages, wanted) in [(Ocr::missing(), scans, true), (Speech::missing(), sounds, s.agent_transcribes())] {
         if !wanted || !waits(pages) { continue }
         // Un modèle est là pour une partie de ce qui attend : un lot a de quoi faire.
         missing.push(lacking?.to_string());
