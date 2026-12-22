@@ -1084,6 +1084,9 @@ msgstr "Dossier"
 msgid "The search failed."
 msgstr "La recherche n’a pas abouti."
 
+msgid "Add a word to search for."
+msgstr "Ajoute un mot à chercher."
+
 msgid "Nothing yet."
 msgstr "Rien encore."
 

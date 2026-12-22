@@ -344,8 +344,29 @@ fn naturel(s: &str) -> Vec<(String, u64)> {
 
 // Le fil de recherche
 
+/// « ext:ods » ou « dossier:Cours » sans un mot : la liste des documents, réduite à ceux-là.
+fn que_des_filtres(s: &Store, d: &Demande) -> fouine_core::Result<Option<Demande>> {
+    if !matches!(parser::parse(&d.texte), Err(parser::QueryError::Empty)) { return Ok(None) }
+    // L'analyse refuse une requête sans mot : on lui en prête un pour lire ses filtres.
+    let Ok(q) = parser::parse(&format!("{} mot", d.texte)) else { return Ok(None) };
+    if q.nodes.len() != 1 || q.exts.len() > 1 || q.folders.len() > 1 || q.exts.len() + q.folders.len() == 0 { return Ok(None) }
+    let mut lus = vec![];
+    if let Some(e) = q.exts.first() { lus.push((Genre::Type, e.clone())); }
+    if let Some(f) = q.folders.first() {
+        let pareil = |a: &str| fouine_core::text::fold(a) == fouine_core::text::fold(f);
+        let Some(f) = dossiers(s)?.into_iter().find(|x| pareil(x)) else { return Ok(None) };
+        lus.push((Genre::Dossier, f));
+    }
+    // Ce qui est tapé passe devant le panneau.
+    let filtres = lus.into_iter().chain(d.filtres.iter().cloned()).collect();
+    Ok(Some(Demande { texte: String::new(), filtres, ..d.clone() }))
+}
+
 fn requete(d: &Demande, sans: Option<Genre>) -> fouine_core::Result<SearchQuery> {
-    let mut q = fouine_core::query(&d.texte).map_err(|e| FouineError::Usage(e.to_string()))?;
+    let mut q = fouine_core::query(&d.texte).map_err(|e| FouineError::Usage(match e {
+        parser::QueryError::Empty | parser::QueryError::ExclusionOnly => t!("Add a word to search for.").into(),
+        e => e.to_string(),
+    }))?;
     (q.limit, q.offset, q.snippet_words) = (d.limite, d.depart, 30);
     q.snippet_markers = ("\u{1}".into(), "\u{2}".into());
     q.fuzzy = d.fautes;
@@ -427,6 +448,7 @@ fn passage(texte: &str, extrait: &str) -> Option<usize> {
 /// `None` : une demande plus récente attend, celle-ci ne sert plus.
 pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_core::Result<Option<Tranche>> {
     if d.texte.trim().is_empty() { return recents(s, d).map(Some) }
+    if let Some(d) = que_des_filtres(s, d)? { return recents(s, &d).map(Some) }
     let q = requete(d, None)?;
     let mut r = s.search(&q)?;
     if perimee() { return Ok(None) }
@@ -667,6 +689,11 @@ mod tests {
         let seul = cherche(s, &Demande { portee: vec![ids[2]], ..demande("") }, &|| false).unwrap().unwrap();
         assert_eq!((seul.docs, seul.touches.iter().map(|h| h.doc).collect::<Vec<_>>()), (1, vec![ids[2]]));
         assert_eq!(cherche(s, &demande("alpha -encore"), &|| false).unwrap().unwrap().exclus, ["encore"]);
+        // Un filtre sans mot donne la liste de ces documents, pas une erreur.
+        let t = cherche(s, &demande("ext:txt"), &|| false).unwrap().unwrap();
+        assert_eq!((t.vide, t.docs), (true, 3));
+        assert_eq!(cherche(s, &demande("ext:pdf"), &|| false).unwrap().unwrap().docs, 0);
+        assert_eq!(cherche(s, &demande("-alpha"), &|| false).unwrap_err().to_string(), t!("Add a word to search for."));
     }
 
     /// Le Swift : SearchModelExclusion et SearchModelDocYear. Un mot exclu écarte le document
