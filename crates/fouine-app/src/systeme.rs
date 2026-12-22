@@ -99,7 +99,7 @@ pub fn branche(app: rune::App<Etat>, d: &Demande, ecran: bool) -> rune::App<Etat
     if let Some(h) = crate::poignee() { h.update(move |s, tx| {
         s.zone_change(tx);
         #[cfg(target_os = "macos")]
-        s.raccourci_change();
+        { s.raccourci_change(); crate::macos::nomme_le_reste(); }
         if rapide { s.rapide(tx) }
     }); }
     #[cfg(target_os = "macos")]

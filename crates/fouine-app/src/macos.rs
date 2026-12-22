@@ -65,6 +65,18 @@ pub fn nomme_les_menus() {
     }));
 }
 
+/// Deux lignes que `set_labels` n'atteint pas dans cette version de Rune.
+pub fn nomme_le_reste() {
+    if !rune_objc::foundation::NSThread::is_main_thread() { return }
+    // SAFETY: le fil principal, vérifié.
+    let app = unsafe { rune_objc::app_kit::NSApplication::shared_application() };
+    let Some(menu) = app.main_menu().and_then(|m| m.item_at_index(0)).and_then(|m| m.submenu()) else { return };
+    for i in (0..menu.number_of_items()).filter_map(|i| menu.item_at_index(i)) {
+        let nom = match i.title().to_string().as_str() { "Hide Others" => t!("Hide Others"), "Show All" => t!("Show All"), _ => continue };
+        i.set_title(&NSString::from_str(nom));
+    }
+}
+
 /// La barre de menus. Chaque ligne rejoue la touche qu'elle montre : un seul chemin pour les deux. `keys_first` :
 /// la fenêtre devant reçoit la touche d'abord, un document à côté y répond donc pour lui.
 pub fn menus(app: App<Etat>) -> App<Etat> {
@@ -101,7 +113,7 @@ pub fn menus(app: App<Etat>) -> App<Etat> {
         rejoue("Go", t!("Back"), "cmd+bracketleft", c('[')),
         rejoue("Go", t!("Forward"), "cmd+bracketright", c(']')),
         rejoue("Help", t!("Fouine Guide"), "cmd+shift+slash", c('?')),
-    ].into_iter().fold(app.standard_menus(), App::menu_item)
+    ].into_iter().fold(app, App::menu_item)
 }
 
 impl Etat {

@@ -21,7 +21,7 @@ fouine-engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 jiff.workspace = true
-rune = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fcfa4eafec70ff7c6366f", features = ["tooling", "svg-text"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fcfa4eafec70ff7c6366f", features = ["tooling", "svg-text", "native-file-dialog"] }
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "82d76081efb52fc9091fcfa4eafec70ff7c6366f", default-features = false }
 # Les formules des pages HTML : KaTeX récrit en Rust, ses polices, et de quoi remplir leurs contours.
 ratex-parser = { version = "=0.1.16", default-features = false }
