@@ -9,7 +9,6 @@ use fouine_daemon::Request;
 use fouine_extract::WorkerPool;
 use fouine_index::{Event, Options, Pass, Reading};
 use std::io::{IsTerminal, Write};
-use std::path::Path;
 use std::process::exit;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

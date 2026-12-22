@@ -1,5 +1,5 @@
 //! `fouined`. Une base différente se désigne par `FOUINE_DB`, comme pour la commande.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
