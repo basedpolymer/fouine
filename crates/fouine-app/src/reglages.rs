@@ -26,11 +26,13 @@ pub struct Preferences {
     pub accent: bool,
     /// Chercher pendant la frappe ; sinon, Entrée cherche. Absent : allumé, comme le Swift.
     pub frappe: bool,
+    /// Chercher aussi dans l'autre langue, français ou anglais, les termes que Fouine connaît.
+    pub deux_langues: bool,
 }
 
 impl Default for Preferences {
     /// Sans service, la fenêtre met l'index à jour à son ouverture ; avec lui, c'est déjà fait.
-    fn default() -> Self { Self { apparence: Choix::Systeme, au_lancement: true, zone: true, accent: false, frappe: true } }
+    fn default() -> Self { Self { apparence: Choix::Systeme, au_lancement: true, zone: true, accent: false, frappe: true, deux_langues: true } }
 }
 
 impl Preferences {
@@ -42,10 +44,10 @@ impl Preferences {
         Self {
             apparence: Choix::TOUS.into_iter().find(|c| v["apparence"] == format!("{:?}", c.0)).map_or(d.apparence, |c| c.0),
             au_lancement: oui("au_lancement", d.au_lancement), zone: oui("zone", d.zone), accent: oui("accent", d.accent),
-            frappe: oui("frappe", d.frappe),
+            frappe: oui("frappe", d.frappe), deux_langues: oui("deux_langues", d.deux_langues),
         }
     }
-    fn json(&self) -> Value { json!({ "apparence": format!("{:?}", self.apparence), "au_lancement": self.au_lancement, "zone": self.zone, "accent": self.accent, "frappe": self.frappe }) }
+    fn json(&self) -> Value { json!({ "apparence": format!("{:?}", self.apparence), "au_lancement": self.au_lancement, "zone": self.zone, "accent": self.accent, "frappe": self.frappe, "deux_langues": self.deux_langues }) }
     pub fn garde(&self) -> std::io::Result<()> { std::fs::write(Self::fichier(), self.json().to_string()) }
 }
 
@@ -115,6 +117,8 @@ impl Etat {
             }
             Annonce::Demon(s) => {
                 self.reg.demon = s.is_some();
+                // Une lecture de scans n'est pas une passe : son arrêt se voit ici.
+                if s.as_ref().is_none_or(|s| !s.reading_now && s.pass.is_none()) { self.reg.arret = false; }
                 match &s {
                     Some(s) if s.total > 0 => self.reg.estime.observe(&format!("{:?}{:?}", s.phase, s.pass), s.done, s.total, maintenant()),
                     _ => if self.reg.avancement.is_none() { self.reg.estime.oublie() },
@@ -293,7 +297,9 @@ fn general(s: &Etat, t: &Theme) -> El {
     }
     c = c.child(trait_(t)).child(titre(t!("Search"), t))
         .child(case("frappe", t!("Search as I type"), p.frappe, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.frappe ^= true, tx)))
-        .child(aide(t!("Off, the search starts when you press Return."), t));
+        .child(aide(t!("Off, the search starts when you press Return."), t))
+        .child(case("deux-langues", t!("Also search in the other language"), p.deux_langues, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.regle_deux_langues(tx)))
+        .child(aide(t!("“transition vitreuse” also finds “glass transition”, and the other way round. Only French and English, and only the terms Fouine knows."), t));
     c = c.child(trait_(t)).child(titre(t!("Fouine on this computer"), t))
         .child(case("zone", t!("Keep Fouine in the system tray"), p.zone, true, t).on_press(|s: &mut Etat, tx: &mut Tx| s.change(|p| p.zone ^= true, tx)))
         .child(aide(t!("The small icon lets you search your documents and open Fouine. It also shows what the index is doing. While it is there, closing the window no longer quits Fouine."), t))
@@ -317,7 +323,7 @@ mod tests {
     fn une_preference_jamais_ecrite_garde_sa_valeur_d_office() {
         // Une installation neuve cherche pendant la frappe ; une mise à jour n'éteint rien.
         let p = Preferences::de(&serde_json::json!({ "zone": false }));
-        assert!(p.frappe && p.au_lancement && !p.zone && !p.accent);
+        assert!(p.frappe && p.deux_langues && p.au_lancement && !p.zone && !p.accent);
         let p = Preferences::de(&serde_json::json!({ "frappe": false }));
         assert!(!p.frappe);
         assert!(!Preferences::de(&p.json()).frappe, "le choix survit à la fermeture");

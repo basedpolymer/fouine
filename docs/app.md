@@ -36,11 +36,27 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Ouvrir** : `fouine_core::open`, partagé avec `fouine open`. Un enregistrement s'ouvre au moment du
   paragraphe où est le mot trouvé (mpv, VLC, Celluloid) ; chaque paragraphe transcrit commence par son
   moment, qu'un clic fait écouter.
-- **Clavier** : Ctrl F (ou L, K) le champ ; ↑ ↓ un document ; Entrée le passage suivant ; Ctrl G, Maj
+- **Clavier** : Ctrl F (ou L, K) le champ ; ↑ ↓ un document ; Entrée le passage suivant ; Alt ← et Alt → (ou les
+  boutons de côté de la souris) le lieu d'avant et d'après ; Ctrl G, Maj
   Ctrl G le mot suivant ou précédent dans la page ; Ctrl D garder ; Ctrl B le carnet ; Ctrl I citer ;
   Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
   documents est un seul arrêt de Tab (le document choisi) ; les flèches y emportent le focus. Chaque
   bouton dit sa touche au survol et au lecteur d'écran (`shortcut_hint`).
+- **Dossiers sous le champ** : `Reponse::dossiers`, tous les dossiers lus dans l'ordre où ils ont été
+  choisis, avec leurs pages (sans mots, leurs documents) comptées sans le filtre de dossier. Huit au plus.
+  Les comptes arrivent après les pages ; d'ici là, les précédents restent. Un clic n'en garde qu'un ; le
+  panneau des filtres, lui, en cumule. Un seul dossier lu : pas de rangée.
+- **Revenir** : `Etat::quitte` avant chaque saut, `Etat::revient` ensuite ; cinquante lieux, en mémoire
+  seulement. Une page que la frappe ou les flèches n'ont fait que montrer n'y entre pas, tant qu'on ne l'a
+  pas fait défiler.
+- **Reprise** : `<base>.pages.json`, la dernière page lue des 500 derniers documents, par volume et
+  chemin. Elle ne sert que sans page demandée ni trouvée. Écrite trois secondes après, et en quittant.
+- **Carnet** : une note et un sujet par passage (`carnet.db`, version 2 ; un carnet de la version 1 se lit
+  tel quel et reçoit sa colonne à la première écriture). Les copies suivent le sujet montré.
+- **Lire les scans maintenant** : `Request::ReadScans`, offert quand le service répond, que le modèle est
+  là et que les documents sont lus. Demandée, la lecture se montre et s'arrête ; d'elle-même, elle se tait.
+- **Autre langue** : `SearchQuery::bilingual`, allumé d'office ; la ligne « Aussi cherché » l'éteint pour les
+  mots tapés, Général pour de bon (`deux_langues` dans `<base>.app.json`).
 - **Requête vide** : la liste de tous les documents (récents, par nom, par nombre de pages) ; un lien
   montre ceux que Fouine n'a pas pu lire, chacun avec sa raison dite en français.
 - **Index qui ne s'ouvre pas** : un écran dit pourquoi (abîmé, occupé et par qui, trop récent, trop
@@ -107,12 +123,11 @@ presse-papiers est alors en mémoire, « Ouvrir » écrit la commande au lieu de
 
 Celle de `~/Projects/fouine-identite` (`INTEGRATION.md`) : gris neutres, noir, une seule encre (l'or). `Theme::accent`
 est l'encre en petit texte : le signe, les numéros `[1]` des résultats, la seconde couche des dessins.
-- **Polices** : Latin Modern 2.005 (GUST Font License), dix OTF de CTAN non modifiés dans `polices/`, avec licence et
-  notice : sans pour l'interface, romain pour ce qui se lit, chasse fixe pour le code et les dessins. Deux graisses
-  seulement (400, 700) ; le gras de la chasse fixe est celui de Latin Modern Mono Light (`theme::FIXE_GRAS`). L'œil
-  est petit : les corps sont d'un à deux points au-dessus de ceux d'une linéale d'écran. Latin Modern n'a ni U+202F
-  ni ✓ ▶ ≈ : Rune les prend dans sa police de repli. Son espace insécable (U+00A0) a la largeur d'un chiffre :
-  devant une unité, c'est U+202F.
+- **Polices** : New Computer Modern 8.1.1 en graisse Book (GUST Font License), le dessin de Latin Modern au trait plus
+  épais. `Tools/polices.py` en tire les OTF de `polices/`, réduits et renommés « Fouine Modern », avec licence et
+  notice : sans pour l'interface, romain pour ce qui se lit, chasse fixe pour le code et les dessins ; une quatrième,
+  de secours, porte les symboles (maths, flèches, ✓ ▶, indices et exposants). Deux graisses (400, 700). L'œil est
+  petit : les corps sont d'un à deux points au-dessus de ceux d'une linéale d'écran.
 - **Dessins** (`dessins/`, grille de 64 colonnes pour la chasse 0,525) : deux textes superposés, interligne égal au
   corps. En trame l'encre est posée sur le noir sans décalage ; en aplat (le colophon) elle passe dessous, décalée
   de 0,5 % : posée dessus, elle noyait le dessin. « Elle épie » : rien trouvé (« Fig. 0 »). « Elle bondit » : la

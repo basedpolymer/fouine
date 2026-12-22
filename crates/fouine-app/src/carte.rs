@@ -4,7 +4,7 @@ use crate::dossiers::Ordre;
 use crate::etat::Etat;
 use crate::planche::{self, Signe};
 use crate::reglages::{Onglet, aide, case, maintenant, plein, titre, trait_};
-use crate::sante::{self, Automatique, Entree, Geste, Gravite, Place, Sante, Service, Statut};
+use crate::sante::{self, Activite, Automatique, Entree, Geste, Gravite, Place, Sante, Service, Statut};
 use crate::textes::nombre;
 use crate::theme::{self, Theme};
 use crate::vue::{bouton, lien, mot};
@@ -25,13 +25,14 @@ impl Etat {
             // Avec le démon, l'avancement est le sien : il se lit dans son état.
             passe: if r.demon { None } else { r.avancement.map(|a| (a, r.arret)) },
             sante: &sante, auto: matches!(auto, Automatique::Marche | Automatique::Demarre), demon: r.etat_demon.as_deref(),
-            a_lire: stats.map_or(0, |s| s.docs_discovered), scans: stats.map_or(0, |s| s.ocr_queue_len), derniere: c.and_then(|c| c.derniere),
+            a_lire: stats.map_or(0, |s| s.docs_discovered), scans: stats.map_or(0, |s| s.ocr_queue_len), sans_lecteur: c.is_some_and(|c| c.sans_lecteur), derniere: c.and_then(|c| c.derniere),
         });
         (auto, sante, statut)
     }
 
     pub fn geste(&mut self, g: Geste, tx: &mut Tx) {
         match g {
+            Geste::LireScans => self.ordonne(Ordre::LireScans),
             Geste::MettreAJour => self.ordonne(Ordre::Passe),
             Geste::Arreter => self.ordonne(Ordre::Arret),
             Geste::AjouterDossier => self.choisit_dossier(tx),
@@ -100,7 +101,7 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
         c = c.child(mot(t!("They wait for the model that reads scans: install it in the Reading tab."), theme::CORPS, t.doux).wrap().w_full().key("detail"))
             .child(lien("vers-lecture".into(), t!("Go to Reading"), t).self_start().on_press(|s: &mut Etat| s.reg.onglet = Onglet::Contenus));
     } else if let Some(d) = sante::detail(&statut, maintenant()) {
-        let d = if s.reg.arret && statut.travaille() { t!("Stopping: the document being read finishes first.").into() }
+        let d = if s.reg.arret && statut.travaille() { if matches!(statut, Statut::Travail { activite: Activite::Scans, .. }) { t!("Stopping: the page being read finishes first.") } else { t!("Stopping: the document being read finishes first.") }.into() }
             // Sans service, la fenêtre met l'index à jour à son ouverture, si on ne l'a pas décoché.
             else if s.reg.prefs.au_lancement && matches!(statut, Statut::Repos { auto: false, a_lire: 0, scans: 0, .. }) { t!("Fouine updates the index each time it opens, and when you ask.").into() }
             else { d };
@@ -109,7 +110,8 @@ pub fn onglet(s: &Etat, t: &Theme) -> El {
     if let Statut::Travail { progres, .. } = &statut {
         c = c.child(planche::jauge_vue(progres.map(|p| p.part()), 30, false, theme::CODE, t));
         if let Some(p) = progres {
-            let mut l = t!("{done} / {total} documents", done = nombre(p.fait as i64), total = nombre(p.total as i64));
+            let (fait, total) = (nombre(p.fait as i64), nombre(p.total as i64));
+            let mut l = if matches!(statut, Statut::Travail { activite: Activite::Scans, .. }) { t!("{done} / {total} pages", done = fait, total = total) } else { t!("{done} / {total} documents", done = fait, total = total) };
             if let Some(r) = s.reg.estime.reste() { l = format!("{l} · {}", sante::reste(r)); }
             c = c.child(mot(l, theme::PETIT, t.doux).key("progres"));
         }

@@ -1,0 +1,17 @@
+New Computer Modern, version 8.1.1
+Copyright 2019--2026 by Antonis Tsolomitis (Samos, Greece).
+Based on the Latin Modern fonts of B. Jackowski and J.M. Nowacki (on behalf of TeX Users Groups), themselves
+based on the Computer Modern fonts of Donald E. Knuth.
+
+Released under the GUST Font License (GUST-FONT-LICENSE.txt, in this folder), which is the LaTeX Project Public
+License, version 1.3c or later, with one request about renamed derived works. (In the original package, NewCM10-Regular,
+NewCMUncial and NewCM*Devanagari are under the GPL instead: Fouine uses none of them.)
+
+MODIFIED FILES. Fouine ships twelve derived font files, "Fouine Modern" (fouine-modern-*.otf), made from these files of
+the package by Tools/polices.py: NewCMSans10-Book, -Bold, -BookOblique; NewCM10-Book, -BookItalic, -Bold, -BoldItalic;
+NewCMMono10-Book, -BookItalic, -Bold; NewCMMath-Book, -Bold; NewCM08-Book. The changes: fewer scripts and typographic
+features; new names, as the licence asks; a straight double quote added to the bold sans; superscript and subscript
+digits and signs added to the symbols, from the text figures. Do not report problems with these files to the authors
+of New Computer Modern.
+
+The complete, unmodified work: https://ctan.org/pkg/newcomputermodern (CTAN, fonts/newcomputermodern).

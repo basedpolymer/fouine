@@ -1,5 +1,5 @@
 //! Pourquoi cette page est dans les résultats. Ne lit pas la base : l'appelant apporte le texte.
-use super::{fuzzy, morphology, parser::{self, Node, ParsedQuery}};
+use super::{SearchQuery, Translation, fuzzy, morphology, parser::{self, Node, ParsedQuery}};
 use crate::text;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -36,12 +36,43 @@ pub enum Explanation {
     Partial { found: Vec<String>, missing: Vec<String> },
     /// Le mot tapé n'y est pas, un mot très proche y est.
     Fuzzy { typed: String, found: String, distance: usize },
+    /// Des mots tapés y sont dans l'autre langue ; `missing` : ceux qui n'y sont dans aucune.
+    Translated { terms: Vec<Translation>, missing: Vec<String> },
 }
 
 /// D'où vient le texte confronté. Sur un extrait, l'absence d'un mot ne prouve rien.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Evidence { WholePage, Snippet, /// Extrait d'une recherche élargie : la page peut ne pas porter tous les mots.
     QuorumSnippet }
+
+/// Comme [`explain`], pour une page qu'a pu trouver la traduction : `q` est la requête faite
+/// ([`super::SearchResults::widened`]). Ce que la page dit dans l'autre langue ne lui manque pas.
+/// `translated` : la page vient de l'autre langue ([`super::Hit::translated`]) ; `None` si on ne le sait pas.
+pub fn explain_in(q: &SearchQuery, words: &[QueryWord], page: &str, fuzzy_distance: u32, evidence: Evidence, translated: Option<bool>) -> Option<Explanation> {
+    let plain = explain(words, page, fuzzy_distance, evidence);
+    let Some(also) = q.also.as_ref().filter(|_| q.bilingual && translated != Some(false) && fuzzy_distance == 0) else { return plain };
+    let tokens: Vec<String> = text::words(page).map(text::fold).collect();
+    let absent: Vec<&QueryWord> = words.iter().filter(|w| !is_on(&tokens, w)).collect();
+    if absent.is_empty() && translated.is_none() { return plain }
+    let (mut terms, mut said) = (Vec::new(), Vec::new());
+    for t in also.units.iter().filter(|u| u.forms.iter().any(|f| is_phrase_on(&tokens, f))).filter_map(|u| u.translation.as_ref()) {
+        let covers = |w: &QueryWord| t.typed == w.text || t.typed.split(' ').any(|x| x == w.text);
+        // Sur la page entière, la traduction d'un mot qui y est aussi n'explique rien.
+        if evidence == Evidence::WholePage && !absent.iter().any(|w| covers(w)) { continue }
+        said.extend(words.iter().filter(|w| covers(w)).map(|w| &w.text));
+        // Celle des traductions que porte la page.
+        let found = t.also.iter().filter(|a| also.written(a).iter().any(|f| is_phrase_on(&tokens, f))).cloned().collect();
+        terms.push(Translation { typed: t.typed.clone(), also: found });
+    }
+    // Un extrait peut ne montrer que les mots qui n'ont pas de traduction.
+    if terms.is_empty() && translated == Some(true) { terms = also.translations(); }
+    if terms.is_empty() { return plain }
+    let missing = match evidence {
+        Evidence::WholePage => absent.iter().filter(|w| !said.contains(&&w.text) && !super::bilingual::is_small(&morphology::fold(&w.text))).map(|w| w.text.clone()).collect(),
+        _ => vec![],
+    };
+    Some(Explanation::Translated { terms, missing })
+}
 
 /// `None` quand il n'y a rien d'honnête à dire.
 pub fn explain(words: &[QueryWord], page: &str, fuzzy_distance: u32, evidence: Evidence) -> Option<Explanation> {
@@ -95,7 +126,18 @@ fn closest(missing: &[&&QueryWord], tokens: &[String], max: usize) -> Option<Exp
     best.map(|(distance, typed, found)| Explanation::Fuzzy { typed: typed.into(), found: found.into(), distance })
 }
 
+fn listed<'a>(v: impl Iterator<Item = &'a String>) -> String { v.map(String::as_str).collect::<Vec<_>>().join(", ") }
+
 impl Explanation {
+    /// Ce que la page porte à la place des mots tapés : « glass transition ».
+    pub fn found_words(&self) -> String {
+        match self {
+            Self::Translated { terms, .. } => listed(terms.iter().flat_map(|t| &t.also)),
+            Self::Fuzzy { found, .. } => found.clone(),
+            _ => String::new(),
+        }
+    }
+
     /// L'objet `why`. Une clé sans objet est absente.
     pub fn json(&self, table_of_contents: bool) -> Value {
         let mut out = match self {
@@ -104,6 +146,11 @@ impl Explanation {
             Self::Partial { found, missing } if missing.is_empty() => json!({"kind": "partial", "terms_found": found}),
             Self::Partial { found, missing } => json!({"kind": "partial", "terms_found": found, "terms_missing": missing}),
             Self::Fuzzy { typed, found, distance } => json!({"kind": "fuzzy", "typed": typed, "found": found, "distance": distance}),
+            Self::Translated { terms, missing } => {
+                let mut out = json!({"kind": "translated", "typed": listed(terms.iter().map(|t| &t.typed)), "found": self.found_words()});
+                if !missing.is_empty() { out["terms_missing"] = json!(missing); }
+                out
+            }
         };
         if table_of_contents { out["table_of_contents"] = true.into(); }
         out

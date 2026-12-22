@@ -80,6 +80,7 @@ fn search_input() -> Value {
         "source": {"type": "string", "enum": ["native", "ocr", "transcript"], "description": "Origin of the page text."},
         "since": {"type": "string", "description": "Files modified on or after YYYY-MM-DD."},
         "fuzzy": {"type": "string", "enum": ["off", "auto", "on"], "default": "auto", "description": "Typo tolerance; auto widens below 20 exact pages."},
+        "bilingual": {"type": "boolean", "default": true, "description": "Also search known terms in the other language (French, English); quotes, prefix* and near: turn it off."},
         "facet": {"type": "string", "enum": ["doc_year", "modified_year", "folder", "ext", "source", "lang"],
                   "description": "Also count results by this (doc_year = date the document carries, modified_year = file date)."},
         "doc_ids": {"type": "array", "items": {"type": "integer"}, "maxItems": 50, "description": "Search within these documents only."},
@@ -112,8 +113,8 @@ fn search_output() -> Value {
             "time_seconds": {"type": "integer", "description": "Moment in a recording: cite it, not the page."},
             "source": {"enum": ["ocr", "transcript"]},
             "fuzzy_distance": {"type": "integer"},
-            "why": {"type": "object", "description": "Only when the page is not an exact match: partial (quorum) or fuzzy.", "properties": {
-                "kind": {"enum": ["exact", "partial", "fuzzy"]},
+            "why": {"type": "object", "description": "Only when the page is not an exact match: partial (quorum), fuzzy, or translated (carries found, the other language's word for typed).", "properties": {
+                "kind": {"enum": ["exact", "partial", "fuzzy", "translated"]},
                 "terms_found": {"type": "array", "items": {"type": "string"}},
                 "typed": {"type": "string"}, "found": {"type": "string"}, "distance": {"type": "integer"},
                 "table_of_contents": {"type": "boolean"},
@@ -124,6 +125,8 @@ fn search_output() -> Value {
         "total_docs": {"type": "integer"},
         "totals_approximate": {"type": "boolean", "description": "Counts were capped: the real totals are at least these."},
         "name_matches": {"type": "array", "items": {"type": "integer"}, "description": "doc_ids whose FILE NAME matches (five at most); not pages."},
+        "also_searched": {"type": "array", "description": "Terms also searched in the other language.", "items": {"type": "object", "properties": {
+            "typed": {"type": "string"}, "also": {"type": "array", "items": {"type": "string"}}}}},
         "note": {"type": "string", "description": "What limits these results."},
         "quorum": {"type": "boolean", "description": "Fewer than ten pages carried every word: the tail of the list carries only most of them."},
         "fuzzy_expanded": {"type": "boolean", "description": "Some hits carry a spelling close to a word asked for, not the word."},

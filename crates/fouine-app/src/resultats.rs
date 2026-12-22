@@ -132,6 +132,8 @@ pub struct Demande {
     pub depart: usize, pub limite: usize, pub generation: u64,
     /// Les mêmes mots, l'index a grandi : rien ne doit bouger sous les yeux.
     pub suite: bool,
+    /// Chercher aussi les termes connus dans l'autre langue.
+    pub deux_langues: bool,
 }
 
 /// Une page trouvée.
@@ -167,11 +169,18 @@ pub struct Tranche {
     pub occupe: bool,
     /// Documents que Fouine n'a pas pu lire, dans tout l'index.
     pub illisibles: i64,
+    pub dossiers: Dossiers,
+    /// Ce qui a aussi été cherché dans l'autre langue.
+    pub traductions: Vec<String>,
 }
+
+/// Les dossiers lus, et ce que chacun donne à cette recherche (des pages ; sans mots, des documents).
+/// `None` : pas encore compté.
+pub type Dossiers = Vec<(String, Option<i64>)>;
 
 /// Ce qui arrive après les pages : les valeurs des filtres et les pages touchées de chaque document.
 #[derive(Debug, Default)]
-pub struct Comptes { pub generation: u64, pub facettes: Vec<(Genre, Vec<(String, i64)>)>, pub touchees: HashMap<i64, i64> }
+pub struct Comptes { pub generation: u64, pub facettes: Vec<(Genre, Vec<(String, i64)>)>, pub touchees: HashMap<i64, i64>, pub dossiers: Dossiers }
 
 /// Un filtre, ses valeurs les plus fréquentes et combien il en a en tout.
 pub type Facette = (Genre, Vec<(String, i64)>, usize);
@@ -181,7 +190,7 @@ pub type Facette = (Genre, Vec<(String, i64)>, usize);
 pub struct Groupe {
     pub doc: i64, pub titre: String, pub ext: String, pub page: u32, pub lieu: String, pub extrait: String, pub marques: Vec<Range<usize>>,
     pub distance: u32, pub chargees: i64, pub touchees: Option<i64>, pub copies: Vec<String>, pub n_pages: i64, pub source: PageSource,
-    pub etat: Option<String>,
+    pub etat: Option<String>, pub racine: String,
 }
 
 /// La liste telle que la fenêtre la tient : les tranches reçues, et ce qu'on en montre.
@@ -193,6 +202,8 @@ pub struct Reponse {
     pub vide: bool, pub panne: bool, pub occupe: bool, pub illisibles: i64,
     /// Valeurs de chaque filtre, et combien il y en a en tout.
     pub facettes: Vec<Facette>,
+    pub dossiers: Dossiers,
+    pub traductions: Vec<String>,
     pub touchees: HashMap<i64, i64>,
     /// La tranche demandée n'est pas arrivée.
     pub en_route: bool,
@@ -208,7 +219,7 @@ impl Reponse {
         let facettes = t.facettes.into_iter().map(|(g, v)| { let n = v.len(); (g, v.into_iter().take(VALEURS).collect(), n) }).collect();
         Self { touches: t.touches, infos: t.infos, bruts: t.bruts, pages: t.pages, docs: t.docs, environ: t.environ, flou: t.flou,
                quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne, occupe: t.occupe, illisibles: t.illisibles,
-               facettes, ..Default::default() }
+               facettes, dossiers: t.dossiers, traductions: t.traductions, ..Default::default() }
     }
     /// Le tri autre que par pertinence s'est arrêté au plafond : il ne range qu'une partie des pages.
     pub fn tri_partiel(&self, tri: Tri) -> bool { tri != Tri::Pertinence && !self.en_route && self.bruts >= PLAFOND_TRI && self.plus() }
@@ -232,6 +243,7 @@ impl Reponse {
     pub fn comptes(&mut self, c: Comptes) {
         self.facettes = c.facettes.into_iter().map(|(g, v)| { let n = v.len(); (g, v.into_iter().take(VALEURS).collect(), n) }).collect();
         self.touchees = c.touchees;
+        self.dossiers = c.dossiers;
     }
 
     /// Regroupe par document dans l'ordre de leur meilleure page, filtre l'affichage, trie.
@@ -253,7 +265,7 @@ impl Reponse {
             let (n, chargees) = par_doc[&id];
             let (h, i) = (&self.touches[n], &self.infos[&id]);
             Groupe { doc: id, titre: i.titre.clone(), ext: i.ext.clone(), page: h.page, lieu: h.lieu.clone(), extrait: h.extrait.clone(), marques: h.marques.clone(),
-                     distance: h.distance, chargees, touchees: self.touchees.get(&id).copied(), copies: i.copies.clone(), n_pages: i.n_pages, source: h.source, etat: i.etat.clone() }
+                     distance: h.distance, chargees, touchees: self.touchees.get(&id).copied(), copies: i.copies.clone(), n_pages: i.n_pages, source: h.source, etat: i.etat.clone(), racine: i.racine.clone() }
         }).collect();
         let info = |g: &Groupe| &self.infos[&g.doc];
         // Sans mots, l'ordre est celui de l'index, choisi à part.
@@ -313,6 +325,7 @@ fn requete(d: &Demande, sans: Option<Genre>) -> fouine_core::Result<SearchQuery>
     (q.limit, q.offset, q.snippet_words) = (d.limite, d.depart, 30);
     q.snippet_markers = ("\u{1}".into(), "\u{2}".into());
     q.fuzzy = d.fautes;
+    q.bilingual = d.deux_langues;
     q.in_doc_ids = d.portee.clone();
     for (g, v) in d.filtres.iter().filter(|f| Some(f.0) != sans) {
         match g {
@@ -372,7 +385,8 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
     let noms = std::mem::take(&mut r.name_matches).into_iter().map(|l| { let lieu = lieu(&racines, &l); (l, lieu) }).collect();
     Ok(Some(Tranche {
         generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, pages: r.total_pages, docs: r.total_docs, environ: r.totals_approximate,
-        flou: r.fuzzy_fallback, quorum: r.quorum, ms: r.elapsed_ms, noms, requete: Some(Arc::new(q)), exclus, ..Default::default()
+        flou: r.fuzzy_fallback, quorum: r.quorum, ms: r.elapsed_ms, noms, requete: Some(Arc::new(q)), exclus,
+        dossiers: dossiers(s)?.into_iter().map(|d| (d, None)).collect(), traductions: r.translations.into_iter().flat_map(|t| t.also).collect(), ..Default::default()
     }))
 }
 
@@ -387,6 +401,7 @@ pub fn comptes(s: &Store, d: &Demande, faite: &SearchQuery, perimee: &dyn Fn() -
     let (valeurs, touchees) = s.counts(faite, &libres)?;
     let mut valeurs = valeurs.into_iter();
     let mut facettes = vec![];
+    let mut par_dossier = HashMap::new();
     for (g, k) in genres {
         let v = if pose(g) {
             if perimee() { return Ok(None) }
@@ -395,11 +410,16 @@ pub fn comptes(s: &Store, d: &Demande, faite: &SearchQuery, perimee: &dyn Fn() -
             let q = SearchQuery { exts: sans.exts, folders: sans.folders, langs: sans.langs, sources: sans.sources, limit: faite.limit, ..faite.clone() };
             s.counts(&q, &[k])?.0.pop().unwrap_or_default()
         } else { valeurs.next().unwrap_or_default() };
+        if g == Genre::Dossier { par_dossier = v.iter().cloned().collect(); }
         facettes.push((g, v.into_iter().filter(|f| !f.0.is_empty()).collect()));
     }
     if perimee() { return Ok(None) }
-    Ok(Some(Comptes { generation: d.generation, facettes, touchees }))
+    Ok(Some(Comptes { generation: d.generation, facettes, touchees,
+        dossiers: dossiers(s)?.into_iter().map(|d| { let n = par_dossier.get(&d).copied().unwrap_or(0); (d, Some(n)) }).collect() }))
 }
+
+/// Dans l'ordre où ils ont été choisis, quoi que trouve la recherche : chacun garde sa place pendant la frappe.
+fn dossiers(s: &Store) -> fouine_core::Result<Vec<String>> { Ok(s.roots()?.into_iter().filter(|r| r.enabled).map(|r| r.label).collect()) }
 
 fn racines(s: &Store) -> fouine_core::Result<Vec<(String, String)>> { Ok(s.roots()?.into_iter().map(|r| (r.vol_uuid, r.rel_path)).collect()) }
 
@@ -427,9 +447,11 @@ fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
         Touche { doc: l.id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu }
     }).collect();
     let st = s.stats()?;
+    let dossiers = dossiers(s)?.into_iter()
+        .map(|d| { let n = s.count_documents(&DocumentFilter { folder: Some(d.clone()), ..f.clone() })?; Ok((d, Some(n))) }).collect::<fouine_core::Result<_>>()?;
     let facettes = vec![(Genre::Dossier, s.roots()?.into_iter().map(|r| (r.label, 0)).collect()),
                         (Genre::Type, s.document_extensions(&[], VALEURS)?.into_iter().map(|e| (e, 0)).collect())];
-    Ok(Tranche { generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, docs: s.count_documents(&f)?, vide: true, facettes,
+    Ok(Tranche { generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, docs: s.count_documents(&f)?, vide: true, facettes, dossiers,
                  illisibles: st.docs_unreadable(), ..Default::default() })
 }
 
@@ -449,7 +471,7 @@ mod tests {
     use fouine_core::{DocRecord, DocState, OcrState, PageText};
 
     fn demande(texte: &str) -> Demande {
-        Demande { texte: texte.into(), filtres: vec![], portee: vec![], fautes: FuzzyMode::Auto, depart: 0, limite: TRANCHE, generation: 1, suite: false, parcours: Parcours::Recents, illisibles: false }
+        Demande { texte: texte.into(), filtres: vec![], portee: vec![], fautes: FuzzyMode::Auto, depart: 0, limite: TRANCHE, generation: 1, suite: false, parcours: Parcours::Recents, illisibles: false, deux_langues: true }
     }
 
     #[test]

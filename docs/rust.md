@@ -57,7 +57,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
 
 - **Interface : la page d'abord.** Liste étroite à gauche, page en grand à droite, filtres en
   étiquettes dans le champ de recherche. Nouveautés retenues : chapitres et carte du livre, carnet
-  de passages, citations BibTeX (DOI, ISBN), doublons regroupés.
+  de passages (avec note et sujet), citations BibTeX (DOI, ISBN), doublons regroupés, dossiers en un clic
+  sous le champ, retour au lieu d'avant (Alt ←), reprise à la dernière page lue.
 - Ligatures (ﬁ) et chiffres en indice (H₂SO₄) s'écrivent en caractères simples, dans l'index comme
   dans la requête ; les lettres de formule de Word et de PowerPoint (𝛼, 𝑘, hors du plan de base,
   que PDFium rend en deux moitiés UTF-16) aussi.
@@ -279,7 +280,7 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   demande) ; avec lui, jamais : il le tient déjà à jour.
 - Premier lancement : le dossier personnel est coché d'office (le Swift ne cochait rien).
 - Le surligneur et l'accent sont l'or de la Planche sous toutes les couleurs ; l'accent de Noctalia sur demande.
-  Toute l'application est en Latin Modern (le Swift : polices du système).
+  Toute l'application est en New Computer Modern (le Swift : polices du système).
 - Textes : anglais dans le code, français par `fr.po` (gettext) ; la voix française tutoie.
 - Un lien `fouine://open?path=…` hors de l'index n'ouvre qu'un fichier ordinaire sous un dossier lu,
   sa cible réelle comprise : ni exécutable ni lanceur `.desktop` (le Swift refusait les `.app`).

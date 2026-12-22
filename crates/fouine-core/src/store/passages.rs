@@ -12,16 +12,18 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const VERSION: i64 = 1;
+/// 2 : le sujet. Un carnet ne se refait pas : une version neuve ajoute sa colonne à celui qui existe.
+const VERSION: i64 = 2;
 const DDL: &str = "
 CREATE TABLE IF NOT EXISTS passages(
   id INTEGER PRIMARY KEY, vol_uuid TEXT NOT NULL, rel_path TEXT NOT NULL, fingerprint TEXT,
   page INTEGER NOT NULL, page_label TEXT, chapter TEXT, text TEXT NOT NULL, note TEXT,
-  title TEXT, author TEXT, doi TEXT, isbn TEXT, doc_date REAL, created_at REAL NOT NULL
+  title TEXT, author TEXT, doi TEXT, isbn TEXT, doc_date REAL, created_at REAL NOT NULL, topic TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_passages_place ON passages(vol_uuid, rel_path);
 CREATE INDEX IF NOT EXISTS idx_passages_fingerprint ON passages(fingerprint) WHERE fingerprint IS NOT NULL;
-PRAGMA user_version = 1;";
+PRAGMA user_version = 2;";
+const ADD_TOPIC: &str = "ALTER TABLE passages ADD COLUMN topic TEXT; PRAGMA user_version = 2;";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Passage {
@@ -35,6 +37,8 @@ pub struct Passage {
     pub chapter: Option<String>,
     pub text: String,
     pub note: Option<String>,
+    /// Une étiquette libre, une par passage, pour rassembler ce qui parle de la même chose.
+    pub topic: Option<String>,
     pub reference: Reference,
     pub created_at: f64,
 }
@@ -57,9 +61,18 @@ impl Store {
         c.busy_timeout(Duration::from_secs(5))?;
         let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| fail(e.to_string()))?;
         if version > VERSION { return Err(fail("written by a newer version of Fouine — update it".into())) }
-        if version == VERSION { return Ok(Some(c)) }
+        // Un carnet plus ancien se lit tel quel : sa colonne ne s'ajoute qu'à la première écriture.
+        if version == VERSION || version > 0 && !create { return Ok(Some(c)) }
         if !create { return Ok(None) }
-        c.execute_batch(&format!("BEGIN IMMEDIATE; {DDL} COMMIT;"))?;
+        let mut c = c;
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Relue sous le verrou : un autre programme a pu faire le même pas entre-temps.
+        match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+            0 => tx.execute_batch(DDL)?,
+            1 => tx.execute_batch(ADD_TOPIC)?,
+            _ => {}
+        }
+        tx.commit()?;
         Ok(Some(c))
     }
 
@@ -86,12 +99,13 @@ impl Store {
             let Some(d) = self.doc_row(id)? else { return Ok(vec![]) };
             filter = (Some(d.record.vol_uuid), Some(d.record.rel_path), self.doc_info(id)?.fingerprint);
         }
-        let mut st = c.prepare("SELECT id, fingerprint, vol_uuid, rel_path, page, page_label, chapter, text, note,
-                                       title, author, doi, isbn, doc_date, created_at FROM passages
-            WHERE ?1 IS NULL OR vol_uuid = ?1 AND rel_path = ?2 OR fingerprint = ?3 ORDER BY created_at DESC, id DESC")?;
+        let topic = if c.prepare("SELECT topic FROM passages").is_ok() { "topic" } else { "NULL" };
+        let mut st = c.prepare(&format!("SELECT id, fingerprint, vol_uuid, rel_path, page, page_label, chapter, text, note,
+                                       title, author, doi, isbn, doc_date, created_at, {topic} FROM passages
+            WHERE ?1 IS NULL OR vol_uuid = ?1 AND rel_path = ?2 OR fingerprint = ?3 ORDER BY created_at DESC, id DESC"))?;
         let rows = st.query_map(filter, |r| Ok((r.get::<_, Option<String>>(1)?, Passage {
             id: r.get(0)?, doc_id: None, vol_uuid: r.get(2)?, rel_path: r.get(3)?, page: r.get(4)?, page_label: r.get(5)?,
-            chapter: r.get(6)?, text: r.get(7)?, note: r.get(8)?, created_at: r.get(14)?,
+            chapter: r.get(6)?, text: r.get(7)?, note: r.get(8)?, created_at: r.get(14)?, topic: r.get(15)?,
             reference: Reference { title: r.get(9)?, author: r.get(10)?, doi: r.get(11)?, isbn: r.get(12)?, doc_date: r.get(13)?,
                                    file_name: String::new() },
         })))?;
@@ -124,6 +138,13 @@ impl Store {
         let note = note.map(str::trim).filter(|n| !n.is_empty());
         let c = self.notebook(true)?.expect("carnet créé");
         found(c.execute("UPDATE passages SET note = ? WHERE id = ?", (note, id))?, id)
+    }
+
+    /// Un sujet se compare tel qu'écrit, aux espaces près ; vide, il s'enlève.
+    pub fn set_passage_topic(&self, id: i64, topic: Option<&str>) -> Result<()> {
+        let topic = topic.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        let c = self.notebook(true)?.expect("carnet créé");
+        found(c.execute("UPDATE passages SET topic = ? WHERE id = ?", (topic, id))?, id)
     }
 
     pub fn remove_passage(&self, id: i64) -> Result<()> {

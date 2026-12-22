@@ -105,7 +105,8 @@ pub fn markdown(passages: &[Passage]) -> String {
         for p in list {
             for l in p.text.lines() { out += format!("> {}", l.trim()).trim_end(); out.push('\n'); }
             let label = p.page_label.clone().unwrap_or_else(|| p.page.to_string());
-            out += &format!("\n— p. {label}{}\n\n", p.chapter.as_ref().map(|c| format!(", {c}")).unwrap_or_default());
+            let more = |sep: &str, x: &Option<String>| x.as_ref().map(|x| format!("{sep}{x}")).unwrap_or_default();
+            out += &format!("\n— p. {label}{}{}\n\n", more(", ", &p.chapter), more(" · ", &p.topic));
             if let Some(n) = &p.note { out += &format!("{n}\n\n"); }
         }
     }

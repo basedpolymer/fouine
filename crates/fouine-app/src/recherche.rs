@@ -3,7 +3,7 @@ use crate::etat::{Etat, Panneau};
 use crate::export::{self, Format};
 use crate::memoire::{Memoire, Session};
 use crate::moteur::{Ailleurs, Carnet, Contenu, Dehors, Doc, Moteur, Nouvelle, Ouvre, mots_tapes};
-use crate::resultats::{Demande, Filtre, Genre, Groupe, PLAFOND_TRI, PREMIERE, Parcours, Portee, Reponse, TRANCHE, Tri, reference};
+use crate::resultats::{Demande, Filtre, Genre, Groupe, PLAFOND_TRI, PREMIERE, Parcours, Portee, Reponse, TRANCHE, Tranche, Tri, reference};
 use fouine_core::{FuzzyMode, Passage};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use std::collections::HashSet;
@@ -11,9 +11,22 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Colonne { Resultats, Carnet }
 
+/// Ce qui s'écrit sous un passage du carnet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Champ { Note, Sujet }
+pub struct Redaction { pub passage: i64, pub champ: Champ, pub texte: TextEdit }
+
+/// Les passages montrés : tous, ceux d'un sujet, ceux qui n'en ont pas.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Sujet { #[default] Tous, Sans, Un(String) }
+impl Sujet {
+    fn garde(&self, p: &Passage) -> bool { match self { Self::Tous => true, Self::Sans => p.topic.is_none(), Self::Un(t) => p.topic.as_ref() == Some(t) } }
+}
+
 pub struct Recherche {
     pub saisie: TextEdit, tape: String, pub filtres: Vec<Filtre>, pub reponse: Reponse,
     pub colonne: Colonne, pub copies: HashSet<i64>, pub passages: Vec<Passage>,
+    pub sujet: Sujet, pub redige: Option<Redaction>,
     /// Les fichiers que leur nom fait trouver hors des documents lus, et s'ils sont dépliés.
     pub ailleurs: Vec<Ailleurs>, pub ailleurs_deplie: bool,
     /// Dernière recherche relancée parce que l'index grandissait.
@@ -35,6 +48,8 @@ pub struct Recherche {
     pub panne: crate::ouverture::Panne,
     /// Sans mots, tous les documents : leur ordre, et seulement les illisibles.
     pub parcours: Parcours, pub illisibles: bool,
+    /// Chercher aussi dans l'autre langue (le réglage), et la recherche pour laquelle on n'en a pas voulu.
+    pub deux_langues: bool, pub sans_autre: Option<String>,
     /// Le document demandé, avant même qu'il arrive : les flèches et le focus partent de lui.
     pub vise: Option<i64>,
 }
@@ -44,10 +59,11 @@ impl Recherche {
         let memoire = Memoire::lue();
         let mut r = Self {
             saisie: TextEdit::new(depart), tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats,
-            copies: HashSet::new(), passages: vec![], ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
+            copies: HashSet::new(), passages: vec![], sujet: Sujet::Tous, redige: None, ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
             portee: Portee::Tout, nom: None, renommee: None, suggestions: vec![], reprise: None, validee: None, memoire, panne: Default::default(), parcours: Parcours::default(), illisibles: false, vise: None,
+            deux_langues: crate::reglages::Preferences::lues().deux_langues, sans_autre: None,
         };
         // Reprendre où on en était : la dernière recherche validée, ses filtres, sa page.
         if depart.trim().is_empty() && let Some(s) = r.memoire.session.clone().filter(|s| !s.texte.trim().is_empty()) {
@@ -65,9 +81,23 @@ impl Recherche {
     }
     fn demande(&self, depart: usize, limite: usize, suite: bool) -> Demande {
         Demande { texte: self.tape.clone(), filtres: self.filtres.clone(), portee: self.portee.ids(), fautes: self.fautes, depart, limite, generation: self.generation, suite,
-                  parcours: self.parcours, illisibles: self.illisibles }
+                  parcours: self.parcours, illisibles: self.illisibles,
+                  deux_langues: self.deux_langues && !self.une_langue() }
     }
     pub fn a_des_filtres(&self) -> bool { !self.filtres.is_empty() || self.portee != Portee::Tout }
+    /// Les sujets du carnet et leur nombre de passages, dans l'ordre alphabétique.
+    pub fn sujets(&self) -> Vec<(String, i64)> {
+        let mut v: Vec<(String, i64)> = vec![];
+        for t in self.passages.iter().filter_map(|p| p.topic.as_ref()) {
+            match v.iter_mut().find(|x| x.0 == *t) { Some(x) => x.1 += 1, None => v.push((t.clone(), 1)) }
+        }
+        v.sort_by_cached_key(|x| fouine_core::text::fold(&x.0));
+        v
+    }
+    /// Ce que montre le carnet, et ce qu'il exporte.
+    pub fn passages_vus(&self) -> Vec<Passage> { self.passages.iter().filter(|p| self.sujet.garde(p)).cloned().collect() }
+    /// L'autre langue est éteinte pour cette recherche-ci.
+    pub fn une_langue(&self) -> bool { self.sans_autre.as_deref() == Some(self.tape.trim()) }
     /// Le texte de la dernière recherche faite.
     pub fn faite(&self) -> &str { &self.tape }
 }
@@ -130,6 +160,19 @@ impl Etat {
         self.relance();
     }
 
+    /// L'autre langue pour cette recherche : éteinte, puis rallumée. D'autres mots la rallument.
+    pub fn autre_langue(&mut self, tx: &mut Tx) {
+        let r = &mut self.rech;
+        r.sans_autre = if r.une_langue() { None } else { Some(r.tape.trim().to_owned()) };
+        self.relance();
+        self.focus_recherche(tx);
+    }
+    pub fn regle_deux_langues(&mut self, tx: &mut Tx) {
+        self.change(|p| p.deux_langues ^= true, tx);
+        (self.rech.deux_langues, self.rech.sans_autre) = (self.reg.prefs.deux_langues, None);
+        self.relance();
+    }
+
     // La portée
 
     /// Déjà limitée à ce document, la recherche ne repart pas.
@@ -178,14 +221,16 @@ impl Etat {
                 self.regroupe();
                 self.charge_pour_trier();
             }
-            Nouvelle::Tranche(t) if t.suite => {
+            Nouvelle::Tranche(mut t) if t.suite => {
+                self.garde_comptes(&mut t);
                 // Une erreur passagère ne remplace pas une liste qu'on lit.
                 if t.erreur.is_none() { self.rech.reponse = Reponse::de(t); self.regroupe(); }
                 // Ouvert avant d'être lu : son texte est peut-être arrivé.
                 if let Some(Doc { id, contenu: Contenu::Texte { pages, .. }, .. }) = &self.lect.doc && pages.is_empty() { self.ouvre(*id, None); }
                 if self.lect.doc.is_none() && let Some(g) = self.rech.reponse.groupes.first() { let id = g.doc; self.montre(id); }
             }
-            Nouvelle::Tranche(t) => {
+            Nouvelle::Tranche(mut t) => {
+                self.garde_comptes(&mut t);
                 self.rech.reponse = Reponse::de(t);
                 // Une première tranche pleine : le moteur cherche déjà la suite.
                 self.rech.reponse.en_route = self.rech.reponse.bruts == PREMIERE;
@@ -205,13 +250,34 @@ impl Etat {
             }
             Nouvelle::Comptes(c) => if c.generation == self.rech.generation { self.rech.reponse.comptes(c); self.regroupe(); },
             Nouvelle::Doc(d, page) => { self.pose_doc(*d, page, tx); self.retient_session(); }
-            Nouvelle::Carnet(p) => self.rech.passages = p,
+            Nouvelle::Carnet(p) => {
+                let r = &mut self.rech;
+                r.passages = p;
+                // Le dernier passage d'un sujet parti, le carnet ne reste pas vide.
+                if !r.passages.iter().any(|p| r.sujet.garde(p)) { r.sujet = Sujet::Tous; }
+                if r.redige.as_ref().is_some_and(|x| r.passages.iter().all(|p| p.id != x.passage)) { r.redige = None; }
+            }
             Nouvelle::Erreur(e) => self.dire(e, tx),
             Nouvelle::Calque { doc, page, lignes } => self.calque(doc, page, &lignes, tx),
             Nouvelle::Densite { doc, comptes } => if let Some(d) = self.lect.doc.as_mut().filter(|d| d.id == doc) { d.densite = comptes; },
             Nouvelle::Diagnostic(d) => { self.rech.panne.en_cours = false; self.rech.panne.diagnostic = Some(d) }
             Nouvelle::Ailleurs(mots, v) => if mots == self.rech.tape || v.is_empty() { self.rech.ailleurs = v },
         }
+    }
+
+    /// Les comptes par dossier arrivent après les pages : d'ici là, les précédents restent, et la rangée
+    /// ne clignote pas à chaque lettre.
+    fn garde_comptes(&self, t: &mut Tranche) {
+        for (d, n) in &mut t.dossiers { if n.is_none() { *n = self.rech.reponse.dossiers.iter().find(|x| x.0 == *d).and_then(|x| x.1); } }
+    }
+    /// Un dossier à la fois, d'un clic ; le même clic le retire. Le panneau des filtres, lui, en cumule.
+    pub fn seul_dossier(&mut self, d: Option<String>, tx: &mut Tx) {
+        let r = &mut self.rech;
+        let seul = d.as_ref().is_some_and(|d| { let mut v = r.filtres.iter().filter(|f| f.0 == Genre::Dossier); v.next().is_some_and(|f| f.1 == *d) && v.next().is_none() });
+        r.filtres.retain(|f| f.0 != Genre::Dossier);
+        if let Some(d) = d.filter(|_| !seul) { r.filtres.push((Genre::Dossier, d)); }
+        self.relance();
+        self.focus_recherche(tx);
     }
 
     /// L'index a grandi : ce qui vient d'être lu se cherche tout de suite, sans relancer à chaque document.
@@ -228,8 +294,11 @@ impl Etat {
     /// La frappe va au champ de recherche.
     pub fn focus_recherche(&mut self, tx: &mut Tx) { self.rech.saisie.focused = true; tx.focus("q", false); }
 
+    /// Le document que montrent la frappe ou les flèches : on ne fait qu'y passer.
     pub fn montre(&mut self, doc: i64) {
-        let page = self.rech.reponse.groupes.iter().find(|g| g.doc == doc).map(|g| g.page);
+        self.quitte(false);
+        // Sans mots, aucune page n'est trouvée : la dernière lue reprend.
+        let page = self.rech.reponse.groupes.iter().find(|g| g.doc == doc && !self.rech.reponse.vide).map(|g| g.page);
         self.ouvre(doc, page);
     }
     pub fn ouvre(&mut self, doc: i64, page: Option<u32>) {
@@ -242,10 +311,10 @@ impl Etat {
     /// le lui donner, il se perdrait, et Entrée ne mènerait plus au passage suivant.
     pub fn clique(&mut self, doc: i64, page: u32, tx: &mut Tx) {
         if let Some(g) = self.rech.reponse.groupes.iter().find(|g| g.doc == doc) { tx.focus(cle_ligne(g), false); }
-        self.choisit(doc, Some(page));
+        self.choisit(doc, (!self.rech.reponse.vide).then_some(page));
     }
     /// Un document choisi dans la liste : la recherche a servi, elle est retenue.
-    pub fn choisit(&mut self, doc: i64, page: Option<u32>) { self.valide(); self.ouvre(doc, page); }
+    pub fn choisit(&mut self, doc: i64, page: Option<u32>) { self.valide(); self.quitte(true); self.ouvre(doc, page); }
     /// Le document choisi : celui qu'on a demandé, sinon celui qui est ouvert.
     pub fn choisi(&self) -> Option<i64> { self.rech.vise.or(self.lect.doc.as_ref().map(|d| d.id)) }
     /// Le document voisin dans la liste.
@@ -327,6 +396,25 @@ impl Etat {
         self.focus_recherche(tx);
     }
 
+    // Le carnet
+
+    pub fn redige(&mut self, passage: i64, champ: Champ, tx: &mut Tx) {
+        let Some(p) = self.rech.passages.iter().find(|p| p.id == passage) else { return };
+        let mut texte = TextEdit::new(match champ { Champ::Note => &p.note, Champ::Sujet => &p.topic }.as_deref().unwrap_or(""));
+        texte.focused = true;
+        self.rech.saisie.focused = false;
+        self.rech.redige = Some(Redaction { passage, champ, texte });
+        tx.focus("redige", false);
+        // En bas de la liste, le champ et ses boutons s'ouvriraient sous le bord.
+        tx.scroll_into_view("redige-boutons");
+    }
+    /// Un texte vide enlève la note, ou le sujet.
+    pub fn redige_fini(&mut self) {
+        let Some(r) = self.rech.redige.take() else { return };
+        let t = r.texte.text.trim().to_owned();
+        self.moteur.carnet(match r.champ { Champ::Note => Carnet::Note(r.passage, t), Champ::Sujet => Carnet::Sujet(r.passage, t) });
+    }
+
     // Exporter et citer
 
     pub fn exporte(&mut self, tx: &mut Tx) {
@@ -381,8 +469,8 @@ impl Etat {
             (Key::Command('=' | '+'), ..) => self.agrandit(Some(1.15), tx),
             (Key::Command('-'), ..) => self.agrandit(Some(1. / 1.15), tx),
             (Key::Command('0'), ..) => self.agrandit(None, tx),
-            (Key::Up, false, false) if r.colonne == Colonne::Resultats => self.voisin(-1, tx),
-            (Key::Down, false, false) if r.colonne == Colonne::Resultats => self.voisin(1, tx),
+            (Key::Up, false, false) if !e.mods.alt && r.colonne == Colonne::Resultats => self.voisin(-1, tx),
+            (Key::Down, false, false) if !e.mods.alt && r.colonne == Colonne::Resultats => self.voisin(1, tx),
             (Key::Enter, false, _) if tx.focused() == Some("q") && self.rien_trouve() && !r.ailleurs.is_empty() => self.ouvre_ailleurs(0, false),
             // Sans recherche pendant la frappe, Entrée cherche ce qui est tapé ; ensuite, va au passage suivant.
             (Key::Enter, false, _) if tx.focused() == Some("q") && *r.saisie.text != *r.tape => self.relance(),
@@ -390,16 +478,18 @@ impl Etat {
             // Après un clic le focus reste sur la ligne : Entrée y avance dans la page, comme le dit la barre
             // du bas, au lieu de rouvrir le même document. Sans mots cherchés, il n'y a pas de passage.
             (Key::Enter, false, s) if !r.reponse.vide && ligne(tx.focused()).is_some_and(|d| l.doc.as_ref().is_some_and(|o| o.id == d)) => self.saute(if s { -1 } else { 1 }, tx),
-            (Key::PageDown, false, _) => self.va_en_haut(l.page + 1, tx),
-            (Key::PageUp, false, _) => self.va_en_haut(l.page.saturating_sub(1), tx),
-            (Key::Backspace, false, _) if r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout) => {
+            (Key::Left | Key::Right, ..) if e.mods.alt => self.revient(e.key == Key::Right, tx),
+            (Key::PageDown, false, _) => self.feuillette(1, tx),
+            (Key::PageUp, false, _) => self.feuillette(-1, tx),
+            // Après un clic sur un dossier, le focus est sur lui et non dans le champ.
+            (Key::Backspace, false, _) if tx.focused().is_some_and(|f| f == "q" || f.starts_with("d-")) && r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout) => {
                 if self.rech.filtres.pop().is_none() { self.rech.portee = Portee::Tout; }
                 self.relance();
             }
             (Key::Escape, ..) => {
                 // Le champ déjà vide : Échap retire aussi les filtres.
                 let filtres = r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout);
-                if self.rech.nom.take().is_some() { return true }
+                if self.rech.nom.take().is_some() || self.rech.redige.take().is_some() { return true }
                 if self.panneau.take().is_some() { return true }
                 if filtres {
                     (self.rech.filtres, self.rech.portee) = (vec![], Portee::Tout);

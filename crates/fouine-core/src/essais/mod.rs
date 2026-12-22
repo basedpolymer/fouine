@@ -67,7 +67,7 @@ pub(crate) fn pages_of(r: &SearchResults) -> Vec<u32> { r.hits.iter().map(|h| h.
 pub(crate) fn docs_of(r: &SearchResults) -> Vec<i64> { r.hits.iter().map(|h| h.doc_id).collect() }
 
 pub(crate) fn hit(doc_id: i64, path: &str, page: u32, score: f64) -> Hit {
-    Hit { doc_id, path: path.into(), page, score, snippet: String::new(), source: PageSource::Native,
+    Hit { doc_id, path: path.into(), page, score, snippet: String::new(), source: PageSource::Native, translated: false,
           fuzzy_distance: 0, table_of_contents: false }
 }
 

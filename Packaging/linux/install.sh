@@ -56,8 +56,8 @@ install -d "$root/share/bash-completion/completions" "$root/share/zsh/site-funct
 install -Dm644 "$repo/LICENSE" "$root/share/licenses/fouine/LICENSE"
 # Les notices des caisses liées sous Linux ; celles du dépôt sont celles du Mac.
 install -Dm644 "$here/THIRD_PARTY_LICENSES.md" "$root/share/licenses/fouine/THIRD_PARTY_LICENSES.md"
-# Latin Modern, embarquée dans fouine-app : sa licence et sa notice suivent chaque copie.
+# New Computer Modern, embarquée dans fouine-app : sa licence et sa notice suivent chaque copie.
 install -Dm644 "$repo/crates/fouine-app/polices/GUST-FONT-LICENSE.txt" "$root/share/licenses/fouine/GUST-FONT-LICENSE.txt"
-install -Dm644 "$repo/crates/fouine-app/polices/NOTICE-latin-modern.txt" "$root/share/licenses/fouine/NOTICE-latin-modern.txt"
+install -Dm644 "$repo/crates/fouine-app/polices/NOTICE-new-computer-modern.txt" "$root/share/licenses/fouine/NOTICE-new-computer-modern.txt"
 [ -f "$(dirname "$pdfium")/../LICENSE" ] && install -Dm644 "$(dirname "$pdfium")/../LICENSE" "$root/share/licenses/fouine/PDFium-binaries.LICENSE"
 echo "installed under $root"

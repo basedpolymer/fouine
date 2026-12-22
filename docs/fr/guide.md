@@ -20,6 +20,7 @@ passage ; la page elle-même s’ouvre à droite, les mots surlignés.
 | Tab | contrôle suivant ; la liste des documents n’est qu’un arrêt, celui du document ouvert |
 | Entrée | passage suivant (Maj Entrée : le précédent) |
 | Page préc., Page suiv. | page précédente ou suivante |
+| Alt ←, Alt → | revenir à ce que tu lisais avant un saut (un résultat, un chapitre, la carte, un lien), puis y retourner ; les boutons de côté de la souris font de même |
 | Ctrl G | mot surligné suivant dans la page (Maj Ctrl G : le précédent) |
 | Ctrl D | garder la phrase choisie, ou le passage, dans le carnet |
 | Ctrl B | montrer le carnet |
@@ -36,8 +37,23 @@ passage ; la page elle-même s’ouvre à droite, les mots surlignés.
 
 Fouine cherche pendant que tu tapes ; dans Général, il peut attendre Entrée.
 
+Sous le champ, chaque dossier dit ce qu’il donne pour cette recherche : un clic ne garde que lui, un
+second ramène les autres.
+
+Quand Fouine connaît un terme dans l’autre langue, français ou anglais, il le cherche aussi et le dit
+sous le champ. Un clic sur cette ligne ne cherche que tes mots ; Général l’éteint pour de bon.
+
+Un document ouvert sans recherche s’ouvre à la dernière page que tu as lue.
+
 Dépose sur la fenêtre un dossier que Fouine lit déjà : la recherche s’y restreint. Un dossier qu’il ne
 lit pas : Fouine demande avant de le lire.
+
+## Le carnet
+
+Chaque passage gardé peut porter une note et un sujet : clique sur **Noter** ou **Donner un sujet** en
+dessous. Entrée enregistre, Maj Entrée va à la ligne dans une note, Échap annule. Dès qu’un sujet
+existe, les sujets paraissent en haut : un clic ne montre que ses passages, et ce que tu copies (Markdown
+ou bibliographie) est ce qui est montré.
 
 ## L’index
 
@@ -48,6 +64,10 @@ Index des réglages, qui dit ce que fait Fouine et ce que contient l’index.
 **Mise à jour automatique.** Cochée, un petit service (`fouined`, lancé avec ta session) suit tes
 dossiers même quand Fouine est fermé, en dernière priorité. Décochée, l’index se met à jour quand tu le
 demandes et à chaque ouverture de Fouine (Général permet de l’éviter).
+
+**Pages scannées.** Le service les lit quand l’ordinateur est au repos. **Lire les scans maintenant**,
+dans l’onglet Index, n’attend pas ; on y voit les pages lues et le temps qui reste, et Arrêter remet le
+reste à plus tard.
 
 ## Dossiers
 

@@ -125,7 +125,7 @@ fn search(d: &Daemon, query: &str, limit: usize, offset: usize, names: usize) ->
         q.folder_excludes = folders::resolve(&q.folder_excludes, &known)?;
     }
     if !q.exts.is_empty() { folders::check_extensions(&q.exts, &d.store.document_extensions(&[], usize::MAX >> 1)?)?; }
-    (q.limit, q.offset) = (limit.min(1_000), offset);
+    (q.limit, q.offset, q.bilingual) = (limit.min(1_000), offset, true);
     let mut out = d.store.digest(&q, &explain::words_of(query), DigestOptions::default())?.json();
     if names > 0 {
         let start = Instant::now();

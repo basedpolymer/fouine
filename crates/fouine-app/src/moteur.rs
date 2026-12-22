@@ -24,6 +24,10 @@ pub enum Mise { Code, /// Une ligne, un paragraphe.
 pub struct Doc {
     pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub n: u32,
     pub chapitres: Vec<Chapter>, pub touches: Vec<u32>, pub formes: Formes, pub etiquettes: HashMap<u32, String>,
+    /// Le volume et le chemin : ce qui reste le même quand l'index est refait.
+    pub cle: String,
+    /// Ouvert sans dire où : ni page demandée, ni page trouvée.
+    pub sans_page: bool,
     pub reference: Reference, pub contenu: Contenu, pub duree: bool,
     /// La première page transcrite : celle des balises, s'il y en a une, la précède.
     pub premiere: u32,
@@ -84,7 +88,7 @@ pub struct Ouvre { pub doc: i64, pub page: Option<u32>, pub requete: Option<Arc<
     pub tape: String, pub distance: u32,
     /// Son image ne se dessine pas : montrer le texte de l'index.
     pub texte: bool }
-pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64) }
+pub enum Carnet { Relis, Garde { doc: i64, page: u32, texte: String }, Retire(i64), Note(i64, String), Sujet(i64, String) }
 pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carnet(Vec<Passage>), Erreur(String),
     /// Des fichiers trouvés par leur nom, hors des documents lus, pour ces mots.
     Ailleurs(String, Vec<Ailleurs>),
@@ -232,6 +236,8 @@ impl Moteur {
                     Carnet::Relis => Store::open_read_only(&base)?,
                     Carnet::Garde { doc, page, texte } => { let s = Store::open(&base)?; s.keep_passage(doc, page, &texte, None)?; s }
                     Carnet::Retire(id) => { let s = Store::open(&base)?; s.remove_passage(id)?; s }
+                    Carnet::Note(id, n) => { let s = Store::open(&base)?; s.set_passage_note(id, Some(&n))?; s }
+                    Carnet::Sujet(id, t) => { let s = Store::open(&base)?; s.set_passage_topic(id, Some(&t))?; s }
                 };
                 s.passages(None)
             })();
@@ -326,6 +332,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         Contenu::Texte { pages, mise: mise(&d.ext, duree) }
     };
     Ok((Doc {
+        cle: format!("{}:{}", d.vol_uuid, d.rel_path), sans_page: o.page.is_none() && touches.is_empty(),
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?.map(|p| (page, p)),
@@ -351,7 +358,8 @@ fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<Strin
     if o.tape.trim().is_empty() || o.requete.is_none() { return Ok(None) }
     let mots = explain::words_of(&o.tape);
     let Some((_, texte)) = s.page_texts(o.doc, page, 1)?.into_iter().find(|p| p.0 == page) else { return Ok(None) };
-    Ok(explain::explain(&mots, &texte, o.distance, explain::Evidence::WholePage).map(|e| crate::aide::pourquoi(&e)))
+    let Some(q) = o.requete.as_deref() else { return Ok(None) };
+    Ok(explain::explain_in(q, &mots, &texte, o.distance, explain::Evidence::WholePage, None).map(|e| crate::aide::pourquoi(&e)))
 }
 
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",

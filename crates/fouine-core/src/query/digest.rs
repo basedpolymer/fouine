@@ -89,6 +89,7 @@ impl Store {
         let (mut chapters, mut labels) = (self.chapter_titles(&keys)?, self.page_labels(&keys)?);
         let containers: Vec<i64> = exts.iter().filter(|e| stores_images_after_text(e.1)).map(|e| *e.0).collect();
         let text_pages = if containers.is_empty() { HashMap::new() } else { self.text_page_counts(&containers)? };
+        let asked = results.widened.as_deref().unwrap_or(q);
         let evidence = if results.quorum { Evidence::QuorumSnippet } else { Evidence::Snippet };
         let mut out = Vec::new();
         for hit in hits {
@@ -103,7 +104,7 @@ impl Store {
             }
             out.push(DigestHit {
                 relevance: relevance[&key], place, page_label: labels.remove(&key), chapter: chapters.remove(&key),
-                why: explain::explain(words, &hit.snippet, hit.fuzzy_distance, evidence), hit,
+                why: explain::explain_in(asked, words, &hit.snippet, hit.fuzzy_distance, evidence, Some(hit.translated)), hit,
             });
         }
         Ok(Digest { hits: out, documents, results, facet, next_offset, cursor: None, truncated: false, timed: true, notes })
@@ -160,6 +161,7 @@ impl DigestHit {
         match self.telling() {
             Some(Explanation::Partial { .. }) => tags.push("partial".into()),
             Some(Explanation::Fuzzy { found, .. }) => tags.push(format!("close spelling: {found}")),
+            Some(w @ Explanation::Translated { .. }) => tags.push(format!("translated: {}", w.found_words())),
             _ if h.fuzzy_distance > 0 => tags.push("close spelling".into()),
             _ => {}
         }
@@ -221,6 +223,7 @@ impl Digest {
                        ("fuzzy_expanded", self.hits.iter().any(|h| h.hit.fuzzy_distance > 0))] {
             if v { out[k] = true.into(); }
         }
+        if !r.translations.is_empty() { out["also_searched"] = json!(r.translations); }
         if !self.notes.is_empty() { out["note"] = self.notes.join(" · ").into(); }
         if !r.name_matches.is_empty() { out["name_matches"] = r.name_matches.iter().map(|d| d.id).collect(); }
         if let Some((k, counts)) = &self.facet {
@@ -249,12 +252,19 @@ impl Digest {
         Some(format!("facet {}: {}", k.name(), counts.join(" · ")))
     }
 
+    /// « also searched: glass transition », quand l'autre langue a été cherchée.
+    pub fn also_line(&self) -> Option<String> {
+        let t = &self.results.translations;
+        (!t.is_empty()).then(|| format!("also searched: {}", t.iter().map(|t| t.also.join(" / ")).collect::<Vec<_>>().join(" · ")))
+    }
+
     pub fn text(&self) -> String {
         let r = &self.results;
         let (pages, docs) = self.totals();
         let mut head = format!("{pages} in {docs}");
         if self.timed { head += &format!(" ({:.0} ms)", r.elapsed_ms); }
         let mut lines = vec![head];
+        lines.extend(self.also_line());
         lines.extend(self.notes.iter().map(|n| format!("note: {n}")));
         let find = |id: i64| self.documents.iter().find(|d| d.id == id);
         if !r.name_matches.is_empty() {
