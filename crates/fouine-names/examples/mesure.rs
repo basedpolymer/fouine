@@ -1,8 +1,8 @@
 //! Parcours et recherches sur cette machine. N'affiche que des nombres : les noms sont privés.
 //!
-//!   cargo run --release -p fouine-names --example mesure -- [fils] [home]
+//!   cargo run --release -p fouine-names --example mesure -- [fils] [home] [sauf=DOSSIER…]
 //!
-//! `home` : le dossier personnel seul. Relit aussi tous les noms du fichier écrit avec une liste de
+//! `home` : le dossier personnel seul. `sauf=` : un dossier à laisser fermé. Relit aussi tous les noms du fichier écrit avec une liste de
 //! secrets tenue à part de celle du parcours : une erreur de l'une ne se cache pas derrière l'autre.
 use fouine_names::{Names, Plan};
 use std::time::Instant;
@@ -48,6 +48,8 @@ fn main() {
     let threads = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(12);
     let mut plan = Plan::now();
     if std::env::args().any(|a| a == "home") { plan.starts = vec![plan.home.clone()]; }
+    for shut in std::env::args().filter_map(|a| a.strip_prefix("sauf=").map(std::path::PathBuf::from)) { plan.starts.retain(|s| !s.starts_with(&shut)); plan.closed.insert(shut); }
+    println!("{} départs, {} dossiers fermés", plan.starts.len(), plan.closed.len());
     let t = Instant::now();
     let (walked, r) = Names::walk_plan(plan, threads, &|| false).unwrap();
     println!("parcours {:?} · {r:?} · {} Mo", t.elapsed(), walked.bytes() >> 20);

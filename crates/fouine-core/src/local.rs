@@ -87,6 +87,13 @@ mod tests {
             assert_eq!(now(), policy::OFF, "un garde imbriqué ne lève pas le premier");
         }
         assert_eq!(now(), before);
+        // Un fil d'arrière-plan le reste : le réglage des disques, voisin de celui-ci, lui ôtait sa classe.
+        std::thread::spawn(|| unsafe {
+            let class = || { let (mut c, mut p) = (libc::qos_class_t::QOS_CLASS_DEFAULT, 0); libc::pthread_get_qos_class_np(libc::pthread_self(), &mut c, &mut p); c as u32 };
+            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0);
+            let _local = LocalOnly::thread();
+            assert_eq!(class(), libc::qos_class_t::QOS_CLASS_BACKGROUND as u32);
+        }).join().unwrap();
         assert!(!is_dataless(&std::fs::metadata("/etc/hosts").unwrap()));
     }
 }

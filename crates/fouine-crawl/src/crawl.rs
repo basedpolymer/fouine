@@ -36,7 +36,7 @@ pub const NOT_DOWNLOADED: &str = "not downloaded (no data on the disk yet) — i
 
 /// Le motif d'un fichier que le Mac laisse voir sans le laisser lire : un réglage, pas un défaut du
 /// document. Il se relit dès que le réglage change, ce que ni sa taille ni sa date ne disent.
-pub const NOT_ALLOWED: &str = "macOS does not let Fouine read this file (privacy settings or file permissions) — it will be indexed once allowed";
+pub const NOT_ALLOWED: &str = "read denied (privacy settings or file permissions) — it will be indexed once allowed";
 
 fn online_only(service: &str) -> String {
     format!("online only ({service}): Fouine does not download files — keep a local copy to index it")

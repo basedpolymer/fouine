@@ -79,6 +79,7 @@ fn add(path: &Path, label: Option<&str>) -> Result<()> {
         let n = rules.entries.len();
         say!("  {FILE_NAME} found: {n} rule{} — matching files stay out of the index", plural(n));
     }
+    if let Some(w) = policy::warning(&real) { say!("  {w}"); }
     if store.is_read_only() { say!("  fouined is indexing it (`fouine daemon status`)"); }
     Ok(())
 }
