@@ -361,6 +361,7 @@ impl Etat {
                 if let Some((_, j)) = dit { return tx.scroll_key_to(format!("p{i}/s{i}-{j}"), (self.lect.zone[1] * 0.3).round()) }
                 let loin = passage && pages.get(i).is_some_and(|(_, t)| self.hauteur_avant(t, *mise, &d.formes) > self.lect.zone[1] * 0.75);
                 if loin { tx.scroll_key_to(format!("p{i}/o{i}-0"), (self.lect.zone[1] * 0.3).round()) } else { tx.scroll_key_to(format!("p{i}"), 0.) }
+                if passage { self.de_cote(i, 0, tx); }
             }
         }
     }
@@ -381,6 +382,7 @@ impl Etat {
     /// Estimation : assez pour savoir si un mot est sous le bas de l'écran.
     fn hauteur_avant(&self, texte: &str, mise: Mise, formes: &Formes) -> f32 {
         let Some(m) = formes.dans(texte).into_iter().next() else { return 0. };
+        if mise == Mise::Tableau { return texte[..m.start].matches('\n').count() as f32 * 27. * self.lect.zoom }
         let (ligne, car) = if mise == Mise::Code { (22., 8.8) } else { (30., 8.6) };
         let par_ligne = (self.largeur() * 0.8 / (car * self.lect.zoom)).max(10.);
         texte[..m.start].split('\n').map(|l| (l.chars().count() as f32 / par_ligne).ceil().max(0.4) * ligne * self.lect.zoom).sum()
@@ -393,6 +395,14 @@ impl Etat {
         self.note_page(tx);
     }
 
+    /// Un tableau plus large que la page va aussi de côté jusqu'au mot, ou revient au bord.
+    fn de_cote(&self, i: usize, k: usize, tx: &mut Tx) {
+        let Some(Doc { contenu: Contenu::Texte { pages, mise: Mise::Tableau }, formes, .. }) = &self.lect.doc else { return };
+        let Some(f) = self.lect.doc.as_ref().and_then(|d| d.tableau(i)) else { return };
+        let mot = pages.get(i).and_then(|p| f.cote(&p.1, formes, k, self.lect.zoom));
+        tx.scroll_to_x("defile", match mot { Some((a, b)) if b + crate::tableau::MARGE > self.lect.zone[0] => a - self.lect.zone[0] * 0.4, _ => 0. });
+    }
+
     /// Le terme de chaque occurrence d'une page, dans l'ordre de lecture, et laquelle est la courante.
     pub fn occurrences_page(&self, page: u32) -> (Vec<usize>, Option<usize>) {
         let Some(d) = &self.lect.doc else { return (vec![], None) };
@@ -402,6 +412,7 @@ impl Etat {
             Contenu::Texte { pages, mise } => pages.get(self.rang(page)).filter(|p| p.0 == page).map_or_else(Vec::new, |p| match mise {
                 // Compté comme c'est dessiné : sans les adresses des liens ni les marques.
                 Mise::Markdown => crate::markdown::blocs(&p.1).iter().flat_map(|b| crate::markdown::morceaux(b).into_iter().flat_map(termes).collect::<Vec<_>>()).collect(),
+                Mise::Tableau => crate::tableau::lignes(&p.1, &d.formes).iter().flat_map(|l| termes(l)).collect(),
                 Mise::Transcription => crate::transcription::blocs(&p.1).iter().flat_map(|b| termes(&b.1)).collect(),
                 _ => termes(&p.1),
             }),
@@ -437,7 +448,7 @@ impl Etat {
                 tx.scroll_to_instant("defile", 0., self.lect.haut);
                 self.demande();
             }
-            Contenu::Texte { .. } => { let i = self.rang(page); tx.scroll_key_to(format!("p{i}/o{i}-{k}"), (self.lect.zone[1] * 0.3).round()) }
+            Contenu::Texte { .. } => { let i = self.rang(page); tx.scroll_key_to(format!("p{i}/o{i}-{k}"), (self.lect.zone[1] * 0.3).round()); self.de_cote(i, k, tx); }
             Contenu::Attente => {}
         }
     }

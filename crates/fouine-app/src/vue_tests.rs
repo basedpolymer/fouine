@@ -48,7 +48,7 @@ fn tranche(generation: u64) -> Tranche {
 fn document() -> Doc {
     Doc { id: 1, cle: "V:a.md".into(), sans_page: false, titre: LONG.into(), ext: "md".into(), chemin: None, n: 12, touches: vec![3, 7], formes: Default::default(), etiquettes: HashMap::new(),
           chapitres: (1..=3).map(|i| Chapter { title: format!("{i}. {LONG}"), level: 1, page: i * 3 }).collect(),
-          reference: Default::default(), duree: false, premiere: 1, pourquoi: Some((3, LONG.into())), illisible: None, dossier: LONG.into(), date: Some(1.6e9),
+          reference: Default::default(), tableaux: vec![], duree: false, premiere: 1, pourquoi: Some((3, LONG.into())), illisible: None, dossier: LONG.into(), date: Some(1.6e9),
           anki: None, densite: HashMap::new(),
           // Une suite sans espace (une clé, un encodage) se coupe à la largeur de la page (le Swift : TextSoftBreaks).
           contenu: Contenu::Texte { pages: (1..=12).map(|p| (p, Arc::from(format!("{LONG}\n\n{}\n\n{LONG}", "x7Qz".repeat(400))))).collect(), mise: Mise::Paragraphes } }
@@ -692,4 +692,56 @@ fn le_clic_droit_vise_un_document() {
     rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
     rt.frame(21. / 60.);
     rt.update(|s, _| assert!(s.panneau.is_none() && matches!(s.rech.portee, crate::resultats::Portee::Document(2, ..))));
+}
+
+/// Une feuille de calcul de deux pages : les colonnes tombent aux mêmes endroits sur les deux, les nombres
+/// à droite, une cellule vide garde sa place, une rangée se copie telle quelle, et un tableau large va de
+/// côté jusqu'au mot où mène Ctrl G.
+#[test]
+fn une_feuille_se_dessine_en_tableau() {
+    let d = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(d.path(), (944., 1025.));
+    let large = |n: usize| (0..30).map(|c| format!("valeur {n}-{c}")).collect::<Vec<_>>().join("\t");
+    // Des nombres de toutes les largeurs : leur bord droit est celui de la colonne.
+    let page = |debut: usize| (debut..debut + 22).map(|n| format!("{n}\t{},{}\t\tétat {n}{}\t{}\n", n * n * 7, "5".repeat(n % 4 + 1), if n == 4 { ", une remarque".repeat(8) } else { String::new() }, large(n))).collect::<String>();
+    let textes = [format!("Temps\tMasse\tVide\tRemarque\n{}", page(1)), page(23)];
+    let pages: Vec<(u32, Arc<str>)> = textes.iter().enumerate().map(|(i, t)| (i as u32 + 1, Arc::from(t.as_str()))).collect();
+    // Le bord d'une cellule, là où le pointeur change de colonne : la rangée est un seul texte.
+    let bords = |rt: &Runtime<Etat>, cle: &str, c: usize| {
+        let r = rect(rt, cle);
+        let texte = rt.elements().into_iter().find(|x| x.key.as_deref() == Some(cle)).and_then(|x| x.text).unwrap();
+        let avant = texte.split('\t').take(c).map(|x| x.len() + 1).sum::<usize>();
+        let dans = avant..avant + texte.split('\t').nth(c).unwrap().len();
+        let vus: Vec<f32> = (0..(r[2] * 2.) as usize).map(|x| x as f32 / 2.).filter(|x| rt.text_offset_at(cle, r[0] + x, r[1] + r[3] / 2.).is_some_and(|o| dans.start < o && o < dans.end)).collect();
+        (r[0] + vus[0], r[0] + *vus.last().unwrap())
+    };
+    rt.update(|s, tx| {
+        let tableaux = crate::tableau::Feuille::toutes(&pages, &[], |_| false);
+        s.lect.doc = Some(Doc { ext: "csv".into(), n: 2, chapitres: vec![], touches: vec![2], tableaux, formes: crate::surligne::Formes::new(["valeur 30-25"], Default::default()),
+                                contenu: Contenu::Texte { pages, mise: Mise::Tableau }, ..document() });
+        s.va_en_haut(1, tx);
+    });
+    for i in 0..6 { rt.frame(2. + f64::from(i) / 60.); }
+    let (bord, fin) = (rect(&rt, "r0-1")[0], bords(&rt, "r0-1", 1).1);
+    for r in ["r0-2", "r0-9", "r0-22"] { assert!((bords(&rt, r, 1).1 - fin).abs() < 1.5, "{r} : {} et {fin}", bords(&rt, r, 1).1); }
+    let remarque = bords(&rt, "r0-1", 3).0;
+    assert!(remarque > fin + 20. && (bords(&rt, "r0-22", 3).0 - remarque).abs() < 1.5, "la colonne vide garde sa place");
+    // De la rangée 2 à la phrase de la rangée 4, trop longue pour sa colonne : les tabulations y sont toutes.
+    let (de, a) = (rect(&rt, "r0-2"), rect(&rt, "r0-4-3"));
+    rt.pointer_down(de[0] + 1., de[1] + de[3] / 2.);
+    rt.pointer_move(a[0] + 60., a[1] + 14.);
+    rt.pointer_move(a[0] + a[2] - 1., a[1] + a[3] - 6.);
+    rt.pointer_up(a[0] + a[2] - 1., a[1] + a[3] - 6.);
+    rt.frame(2.5);
+    assert_eq!(rt.selected_text().expect("une sélection"), textes[0].lines().skip(2).take(3).collect::<Vec<_>>().join("\n").split_once("\tvaleur 4-0").unwrap().0);
+    rt.update(|s, tx| { s.va(2, tx); s.occurrence(1, tx); });
+    for i in 0..6 { rt.frame(3. + f64::from(i) / 60.); }
+    assert_eq!(rt.state.occurrences_page(2), (vec![0], Some(0)));
+    assert!((bords(&rt, "r1-7", 1).1 - rect(&rt, "r1-7")[0] - fin + bord).abs() < 1.5, "les colonnes de la première page");
+    let zone = rect(&rt, "defile");
+    let (mot, r) = (bords(&rt, "r1-7", 29), rect(&rt, "r1-7"));
+    assert!(mot.0 > zone[0] && mot.1 < zone[0] + zone[2] && r[1] > zone[1] && r[1] + r[3] < zone[1] + zone[3], "{mot:?}, {r:?} dans {zone:?}");
+    // Le numéro de la rangée reste en vue.
+    let numeros = rt.elements().into_iter().find(|x| x.text.as_deref().is_some_and(|t| t.starts_with("24\n"))).expect("les numéros").rect;
+    assert!(numeros[0] >= zone[0] - 1. && numeros[0] < zone[0] + 60., "{numeros:?}");
 }

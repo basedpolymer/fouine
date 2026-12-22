@@ -11,6 +11,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `menu.rs` | le clic droit sur un document : l'ouvrir, le montrer, chercher dedans, copier son lien ; le glisser ailleurs |
 | `lecture.rs`, `page.rs`, `occurrences.rs` | la grande page, le plan, d'un mot trouvé au suivant |
 | `markdown.rs`, `code.rs`, `transcription.rs` | Markdown mis en forme, code en nuances d'encre, moments des enregistrements |
+| `tableau.rs` | une feuille de calcul ou un csv, en colonnes |
 | `aide.rs`, `export.rs`, `memoire.rs` | l'aide à la requête et ce qui se dit à voix haute, l'export, ce qui est retenu |
 | `ouverture.rs`, `illisibles.rs` | l'index qui ne s'ouvre pas ; pourquoi un document n'a pas pu être lu |
 | `enregistrement.rs` | un enregistrement ou une vidéo lus dans la page |
@@ -93,6 +94,12 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   de même clarté, distinctes aussi pour un daltonien ; au-delà, elles se répètent. `Termes` rattache au
   terme tapé une phrase, un préfixe, une forme déclinée, une faute, une traduction. La page, l'en-tête
   (trois mots, puis le total) et la carte du livre (chaque trait partagé selon les comptes) s'en servent.
+- **Tableaux** (`xlsx`, `xls`, `ods`, `csv`, `tsv`) : dessinés depuis le texte de l'index, une feuille par
+  chapitre. Les colonnes sont mesurées sur toute la feuille, donc les mêmes à chaque page ; les nombres à
+  droite. La première rangée de titres, s'il y en a une, est rappelée en haut de chaque page ; les numéros
+  de rangée viennent au-delà de 40 rangées, les lettres quand il n'y a pas de titres. La valeur entière d'un
+  nombre arrondi ne se montre que si c'est elle qu'on a cherchée. Une rangée est un seul texte, ses
+  tabulations étirées : cellule par cellule, le défilement saccadait, et la copie rend la rangée telle quelle.
 - **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`. La base ne donne
   que la boîte des lignes ; la place des mots y est estimée, à quelques lettres près.
 - **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`) : apparence,
