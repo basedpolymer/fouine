@@ -348,10 +348,13 @@ when it says something:
 - `source` is `ocr` (text read from the image) or `transcript` (speech); a page
   of native text has none. The text form says `[ocr]` or `[transcript]`.
 - `fuzzy_distance` and `why` appear when the page does not carry the exact words
-  asked for. `why.kind` is `partial` (some of the words, under `quorum`) or
-  `fuzzy` (`typed`, `found`, `distance`); an exact hit has its words highlighted
-  in the snippet and needs no explanation. The text form says `[partial]` or
-  `[close spelling: …]`.
+  asked for. `why.kind` is `partial` (some of the words, under `quorum`),
+  `fuzzy` (`typed`, `found`, `distance`) or `translated` (`typed`, `found`); an exact hit has its words highlighted
+  in the snippet and needs no explanation. The text form says `[partial]`,
+  `[close spelling: …]` or `[translated: …]`.
+- `also_searched` lists the terms also searched in the other language, French or
+  English: `typed` and its translations in `also`. The text form says `also searched:
+  …`. The argument `bilingual: false` turns it off; quotes, a prefix and `near:` do too.
 - `name_matches` lists the documents whose file name matches, five at most, by
   `doc_id`; their paths are in `documents`. They are not pages, so they are
   counted in neither `hits` nor `total_pages`.

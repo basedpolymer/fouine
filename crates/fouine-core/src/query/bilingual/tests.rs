@@ -17,6 +17,11 @@ fn le_terme_le_plus_long_dans_les_deux_sens() {
     assert_eq!(also("Transitions vitreuses"), [pair("Transitions vitreuses", "glass transition")]);
     assert_eq!(also("glass transitions"), [pair("glass transitions", "transition vitreuse")]);
     assert_eq!(also("équation d'état de l’azote"), [pair("équation état", "equation of state"), pair("azote", "nitrogen")]);
+    assert_eq!(also("electrolysis"), [pair("electrolysis", "électrolyse")]);
+    assert_eq!(also("hydrolyses"), [pair("hydrolyses", "hydrolysis")]);
+    // Un mot qui se dit pareil n'est pas une traduction, mais reste exigé.
+    assert_eq!(also("gonflement hydrogels"), [pair("gonflement", "swelling")]);
+    assert!(also("hydrogel").is_empty() && fts("gonflement hydrogels").contains("hydrogel"));
 }
 
 #[test]
@@ -96,4 +101,37 @@ fn le_pourquoi_dit_la_traduction() {
     assert!(matches!(say("La transition vitreuse du polyester (glass transition).", None), Some(Explanation::Exact { .. })));
     assert_eq!(found(&["polyester"]).unwrap().json(false).to_string(),
                r#"{"kind":"translated","typed":"transition vitreuse","found":"glass transition","terms_missing":["polyester"]}"#);
+}
+
+/// Soixante termes et ce qu'ils doivent chercher dans l'autre langue.
+const PAIRS: &str = "transition vitreuse=glass transition;azote=nitrogen;polymère=polymer;cristallisation=crystallization;\
+enthalpie de fusion=enthalpy of fusion;masse molaire=molar mass;poids moléculaire=molecular weight;module de Young=Young's modulus;\
+tension superficielle=surface tension;réticulation=crosslinking;séparation de phase=phase separation;densité=density;\
+chromatographie en phase gazeuse=gas chromatography;résonance magnétique nucléaire=nuclear magnetic resonance;\
+diffraction des rayons X=X-ray diffraction;acide aminé=amino acid;acide gras=fatty acid;fibre alimentaire=dietary fiber;\
+perte de poids=weight loss;muscle squelettique=skeletal muscle;tension artérielle=blood pressure;énergie d'activation=activation energy;\
+transfert de chaleur=heat transfer;mécanique des fluides=fluid mechanics;viscosité=viscosity;gonflement=swelling;caoutchouc=rubber;\
+acier=steel;verre=glass;eau=water;chaleur=heat;hydrolyse=hydrolysis;fluage=creep;tensioactif=surfactant;entropie=entropy;\
+énergie libre=free energy;liaison hydrogène=hydrogen bond;champ magnétique=magnetic field;degré de polymérisation=degree of polymerization;\
+rayon de giration=radius of gyration;marche aléatoire=random walk;équation différentielle=differential equation;valeur propre=eigenvalue;\
+espace vectoriel=vector space;écart-type=standard deviation;loi normale=normal distribution;mouvement brownien=Brownian motion;\
+glass transition=transition vitreuse;amino acid=acide aminé;crosslinking=réticulation;swelling=gonflement;light scattering=diffusion de la lumière;\
+neutron scattering=diffusion des neutrons;melting point=point de fusion;block copolymer=copolymère à blocs;heat transfer=transfert de chaleur;\
+machine learning=apprentissage automatique;climate change=changement climatique;boiling=ébullition;partial differential equation=équation aux dérivées partielles";
+
+/// Quarante pièges : mots courants, faux amis, mots à deux sens. Se taire vaut mieux que se tromper.
+const TRAPS: &str = "pain;son;but;or;main;coin;four;court;rate;chair;lead;plomb;lie;fin;pour;mine;tour;sale;port;date;\
+actuellement;éventuellement;librairie;location;sensible;déception;figure;page;table;state;order;field;power;yield;spring;well;can;\
+par exemple;en effet;at least";
+
+#[test]
+fn soixante_termes_et_quarante_pieges() {
+    let (pairs, traps): (Vec<_>, Vec<_>) = (PAIRS.split(';').map(|l| l.split_once('=').unwrap()).collect(), TRAPS.split(';').collect());
+    assert_eq!((pairs.len(), traps.len()), (60, 40));
+    let wrong: Vec<_> = pairs.iter().filter(|(typed, wanted)| {
+        !matches!(&also(typed)[..], [(t, a)] if t.split_whitespace().next() == typed.split_whitespace().next() && a.split(" / ").any(|x| x == *wanted))
+    }).map(|(t, _)| (*t, also(t))).collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let caught: Vec<_> = traps.iter().filter(|t| !also(t).is_empty()).map(|t| (*t, also(t))).collect();
+    assert!(caught.is_empty(), "{caught:?}");
 }

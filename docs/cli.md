@@ -916,6 +916,12 @@ output says `[close spelling: …]`. Across
 every document, the tolerated distance is 1 from 6 to 8 letters and 2 from 9; on
 scanned pages it stays 2, where the mistakes come from recognition.
 
+**Known terms are searched in the other language too**, French or English. The
+output says so (`also searched: glass transition`), and so does the JSON:
+`also_searched` lists each term (`typed`) and its translations (`also`); a page found
+that way has a `why` of kind `translated`, with `typed` and `found`. `--no-bilingual`
+disarms it. See [French and English](search.md#french-and-english).
+
 Tables of contents move down: the text of the first fifty results is read again,
 and the ones that are contents pages, indexes or keyword lists go behind the
 others. None is removed, and the totals do not change. The `why` object of those
@@ -963,7 +969,7 @@ field has its ordinary value:
   whose pages are not repeated). When its volume is not mounted, `path` is the path
   inside the volume and `unmounted: true` says so.
 - At the top level, only when they apply: `note` (advice, notes separated by
-  "·"), `quorum`, `fuzzy_fallback`, `fuzzy_expanded`, `name_matches` (the ids of
+  "·"), `quorum`, `fuzzy_fallback`, `fuzzy_expanded`, `also_searched`, `name_matches` (the ids of
   the documents whose file name matches; their paths are in `documents`),
   `totals_approximate`, `facets` (with `--facet`) and `next_offset`.
 - Beyond 50 000 matched pages, the totals are capped and `totals_approximate:

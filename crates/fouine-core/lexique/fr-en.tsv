@@ -2423,6 +2423,7 @@ amorcage d'un ordinateur	booting	f
 amorçage de la polymérisation	initiation of polymerization
 amorceur	initiator
 Amorceur radicalaire	radical initiator
+amorphe	amorphous
 amortissement	damping
 amortisseur	shock absorber
 amortisseur	shock damper	e
@@ -8321,7 +8322,6 @@ chambre basse	lower chamber	e
 chambre à brouillard	cloud chamber
 chambre à bulles	bubble chamber
 chambre à bulle	bubble chamber	f
-Chambre à cathéter implantable	port
 chambre de combustion	combustion chamber
 chambre de commerce internationale	International Chamber of Commerce
 chambre des communes	house of commons
@@ -8448,6 +8448,8 @@ changement climatique	climatic change	e
 changement climatique	climatic variation	e
 changement climatique brutal	abrupt climate change
 changement culturel	culture change
+changement d'état	change of state
+changement d'état	phase change
 changement global	global change
 changement linguistique	language change
 changement linguistique	linguistic innovation	e
@@ -8613,7 +8615,6 @@ chélateur du phosphore	phosphate binder
 chéloïde	keloid
 chéloïde	keloidal scarring	e
 chéloïde	keloidal scar	e
-chemin auto-évitant	self-avoiding walk
 chemin clinique	clinical pathway
 chemin critique	critical path method
 chemin critique	critical path analysis	e
@@ -9358,6 +9359,7 @@ cirrhose	chronic liver failure	e
 cirrhose biliaire primitive	primary biliary cholangitis	f
 cirrhose infantile indienne	Indian childhood cirrhosis
 cis-diamminedichloroplatinum	cisplatin	f
+cisaillement	shear
 cisaillement des vents	wind shear
 ciseau	chisel
 cisplatine	cisplatin
@@ -9960,7 +9962,7 @@ colonne vertébrale humaine	human vertebral column
 colopathie fonctionnelle	irritable bowel syndrome	f
 colophane	rosin
 colophane	pix græca	e
-colorant	colourant
+colorant	dye
 colorants alimentaires	food coloring	f
 colorant alimentaire	food coloring
 colorant alimentaire	food color additive	e
@@ -12353,10 +12355,11 @@ croisillon	number sign
 croisillon	hash symbol	e
 croisillon	pound sign	e
 croisillon	pound symbol	e
+croissance	growth
 croissance bactérienne	bacterial growth
-croissance biologique	growth
 croissance biologique	biological growth	e
 croissance cellulaire	cell growth
+croissance en chaîne	chain growth
 croissance cristalline	crystal growth
 croissance démographique	population growth
 croissance démographique	population increase	e
@@ -12365,6 +12368,7 @@ croissance économique	economic growth
 croissance exponentielle	exponential growth
 croissance exponentielle	geometric decay	e
 croissance exponentielle	geometric growth	e
+croissance par étapes	step growth
 croissance du PIB	economic growth	f
 croissance de la population	population growth	f
 croissance post-traumatique	posttraumatic growth
@@ -12938,7 +12942,6 @@ date limite de consommation	expiration date
 date limite de consommation	expiry date	e
 date limite de consommation	use-by date	e
 date limite d'utilisation optimale	shelf life
-datte	date
 daunorubicine	daunorubicin
 dauphin	dolphin
 dauphin de l'Amazone	Amazon river dolphin	f
@@ -13483,6 +13486,7 @@ dénomination binomiale	binomial nomenclature	f
 dénonciation	denunciation
 dénonciation calomnieuse	false accusation
 denrée alimentaire	food	f
+densité	density
 densité API	API gravity
 densité asymptotique	natural density
 densité de charge	charge density
@@ -14775,6 +14779,7 @@ distance angulaire	angular distance	e
 distance angulaire	plane angle	e
 distance angulaire	plane angular measure	e
 distance d'arrêt	braking distance
+distance bout à bout	end-to-end distance
 distance de Chebyshev	Chebyshev distance	f
 distance euclidienne	Euclidean distance
 distance euclidienne	distance between two points	e
@@ -15237,7 +15242,6 @@ drêche	distillers grains
 drépanocytose	sickle-cell disease
 drépanocytose	sickle cell	e
 drépanocytose	sickle cell disorder	e
-drogue	drug
 drogue adrénergique	sympathomimetic drug	f
 drogue de confection	designer drug	f
 drogue sur mesure	designer drug
@@ -16176,6 +16180,7 @@ economie américaine	economy of the United States	f
 écotechnologie	ecotechnology
 écotourisme	ecotourism
 écotoxicologie	ecotoxicology
+écoulement	flow
 écoulement en charge	pipe flow
 écoulement compressible	compressible flow
 écoulement de Couette	Couette flow
@@ -17951,6 +17956,7 @@ epsilon d'une machine	machine epsilon
 équilibres ponctués	punctuated equilibrium	f
 Équilibrage	tire balance
 équilibrage de charge	load balancing	f
+équilibre	equilibrium
 équilibre chimique	chemical equilibrium
 Équilibre dynamique	dynamic equilibrium
 Équilibre dynamique	equilibrium dynamics	e
@@ -19422,7 +19428,6 @@ fabrication de sucre	manufacture of sugar
 fabrication de textiles	textile industry	f
 fabrique sucrière	sugar refinery	f
 face cachée de la Lune	far side of the Moon
-face-à-main	glasses	f
 facettage	faceting
 facette	facet
 facette dentaire	veneer
@@ -19887,6 +19892,8 @@ fibres nerveuses	axon	f
 fibres végétales	fiber plant	f
 fibra floematica	bast fibre	f
 fibration de Hopf	Hopf fibration
+fibre	fiber
+fibre	fibre
 fibre alimentaire	dietary fibre	e
 fibre animale	animal fiber
 fibré associé	associated bundle
@@ -20347,7 +20354,6 @@ flore intestinale	human gut flora	f
 floriculture	flower farming	e
 Florigène	florigen
 floristique	floristics
-flot	flow
 flot de retour	rip current	f
 flottabilité	buoyancy
 flottation	flotation
@@ -20405,7 +20411,7 @@ fluide supercritique	supercritical fluid
 fluidique	fluidics
 fluidisation	fluidization
 fluidothérapie	fluid replacement
-fluor	element 9	e
+fluor	fluorine
 fluoration de l'eau	water fluoridation
 fluorène	o-biphenylenemethane	e
 fluorescéine	fluorescein
@@ -24596,7 +24602,6 @@ hydantoïne	hydantoin
 hydarthrose	joint effusion
 hydramnios	polyhydramnios
 hydranencéphalie	hydranencephaly
-hydrates de carbone	carbohydrate	f
 hydrate de chloral	chloral hydrate
 hydrate de chloral	chloral monohydrate	e
 hydrate de chloral	trichloroacetaldehyde hydrate	e
@@ -25596,6 +25601,8 @@ indice d'octane	octane rating
 indice d'octane	anti-knock index	e
 indice d'octane	motor octane number	e
 indice d'octane	octane number	e
+indice de polymolécularité	polydispersity index
+indice de polymolécularité	dispersity
 indice des prix	price index
 indice des prix	price indexes	e
 indice des prix	price indices	e
@@ -29138,8 +29145,8 @@ luminothérapie	phototherapy
 luminothérapie	medical uses of light	e
 lune glacée	icy moon	f
 lune de miel	honeymoon
+lunettes	glasses	f
 lunettes connectées	smartglasses	f
-lunettes correctrices	glasses	f
 lunettes intelligentes	smartglasses
 lunettes intelligentes	digital eye glass	e
 lunettes intelligentes	smart glasses	e
@@ -29151,7 +29158,6 @@ lunettes de protection	safety goggles	e
 lunettes de soleil	sunglasses
 lunettes de soleil	dark glasses	e
 lunettes de soleil	sun glasses	e
-lunettes de vue	glasses
 lunette astronomique	refracting telescope
 lunette astronomique	dioptric telescope	e
 lupus érythémateux	lupus erythematosus
@@ -30125,6 +30131,7 @@ marchandise dangereuse	hazardous substance	e
 Marchantiophyta	liverwort
 marche aléatoire	random walk
 marché de l'art	art market
+marche auto-évitante	self-avoiding walk
 marché biface	two-sided market
 marché boursier	stock market
 marché boursier	equity market	e
@@ -30344,6 +30351,10 @@ masse maigre	fat-free mass
 Masse minimale	minimum mass
 masse molaire	molar mass
 masse molaire	molecular weight
+masse molaire moyenne en masse	weight-average molar mass
+masse molaire moyenne en masse	weight average molecular weight
+masse molaire moyenne en nombre	number-average molar mass
+masse molaire moyenne en nombre	number average molecular weight
 masse moléculaire	molecular weight
 masse moléculaire	molecular mass
 masse moléculaire relative	relative molecular mass
@@ -30855,10 +30866,8 @@ médiation familiale	family mediation
 médiation interculturelle	intercultural competence
 médiation scientifique	popularisation of science	f
 médicalisation	medicalization
+médicament	drug
 médicament	medication
-médicament	pharmaceutical drug	e
-médicament	curative substance	e
-médicament	pharmaceutical drug product	e
 médicament anti-allergie	anti-allergic agents
 médicament biologique	biopharmaceutical
 médicament biologique	biologic medical product	e
@@ -32427,7 +32436,6 @@ montre connectée	smartwatch	f
 montre intelligente	smartwatch
 montre intelligente	smart watch	e
 montre téléphone	smartwatch	f
-monture de lunettes	glasses	f
 monument national	national monument
 moracizine	moricizine
 morale	morality
@@ -36087,7 +36095,6 @@ paire différentielle	differential amplifier
 paire d'électrons de Lewis	electron pair
 paire d'électrons de Lewis	paired electrons	e
 paire de Lewis	electron pair	f
-paire de lunettes	glasses	f
 paire ordonnée	ordered pair	f
 Paire torsadée	twisted-pair cable
 Paire torsadée	twisted pair	e
@@ -38697,6 +38704,7 @@ poids corporel idéal	ideal body weight
 poids de Hamming	Hamming distance	f
 poids humain	human body weight	f
 poids-lourd	truck	f
+poids moléculaire	molecular weight
 poids de naissance	birth weight
 poids à peser	balance weight	e
 poids spécifique	specific weight
@@ -39085,7 +39093,7 @@ polyèdre sphérique	spherical polyhedron
 polyèdre de Szilassi	Szilassi polyhedron
 polyèdre toroïdal	toroidal polyhedron
 polyèdre uniforme	uniform polyhedron
-polyélectrolyte	polyelectrolytes
+polyélectrolyte	polyelectrolyte
 polyendocrinopathie auto-immune	autoimmune polyendocrine syndrome
 polyéthercétone	polyetherketone
 Polyéthercétonecétone	polyetherketoneketone
@@ -43135,7 +43143,7 @@ réseau de capteurs sans fil	wireless sensor network
 réseau de capteurs sans fil	sensor grid	e
 réseau de communication	telecommunications network	f
 réseau complexe	complex network
-réseau cristallin	crystal structure	f
+réseau cristallin	crystal lattice
 reseau de diffraction	diffraction grating	f
 réseau de diffraction optique	diffraction grating
 réseau de diffusion de contenu	content delivery network
@@ -44175,8 +44183,6 @@ salaire minimum	minimum pay	e
 salaison	salting
 salariat	wage labor
 salariat	wage labour	e
-salé	saltiness
-salé	salty taste	e
 salicyclate de sodium	sodium salicylate
 salicylaldéhyde	o-formylphenol	e
 salicylamide	o-hydroxybenzamide	e
@@ -44775,7 +44781,6 @@ séchage sous vide	vacuum drying
 sécheresse	drought
 sécheresse oculaire	keratoconjunctivitis sicca
 second principe de thermodynamique	second law of thermodynamics	f
-seconde	second
 seconde d'arc	arc second	e
 seconde d'arc	arc-sec	e
 seconde d'arc	second of arc	e
@@ -45323,7 +45328,6 @@ seuil absolu d'audition	threshold of hearing	e
 seuil anaérobie	anaerobic threshold
 seuil d'audition	absolute threshold of hearing	f
 seuil de compensation des carbonates	carbonate compensation depth
-seuil critique	phase change	f
 seuil critique de fusion du papillotement	flicker fusion threshold
 seuil de détection	absolute threshold
 Seuil différentiel	just-noticeable difference
@@ -46783,7 +46787,6 @@ structure de contrôle	control flow
 structure de contrôle	control flow statement	e
 structure d'un cristal	crystal structure	f
 structure cristalline	crystal structure
-structure cristalline	crystal lattice	e
 structure cristalline	crystalline order	e
 structure de données	data structure
 structure de données	information structure	e
@@ -48974,6 +48977,8 @@ teicoplanine	teicoplanin
 teignes	tinea
 teigne	scalp dermatophytosis	e
 teinte	hue
+teinture	dyeing	f
+teinture	dye	f
 teinture d'iode	tincture of iodine
 teinture naturelle	natural dye
 teinture de tournesol	litmus
@@ -50238,8 +50243,8 @@ thermochimie	thermochemistry
 thermochromisme	thermochromism
 thermocouple	thermal junction	e
 thermocouple	thermoelectric thermometer	e
-thermodurcissable	thermosetting polymer
-thermodurcissable	thermosetting plastic	e
+thermodurcissable	thermoset
+thermodurcissable	thermosetting
 thermodynamique	thermodynamics
 thermodynamique	pyro-dynamics	e
 thermodynamique	thermal science	e
@@ -52783,6 +52788,7 @@ vasospasme intracrânien	intracranial vasospasm
 vasovasostomie	vasovasostomy
 vautour	vulture
 veau	calf
+vecteur	vector
 vecteur d'accélération angulaire	angular acceleration	f
 vecteur ADN	genetic vector
 vecteur aléatoire	multivariate random variable
@@ -53045,6 +53051,7 @@ verre ionomère	glass ionomer cement
 verre lamine	laminated glass	f
 verre magmatique	volcanic glass	f
 verre métallique	amorphous metal	f
+verre optique	optical glass
 verre plat	sheet glass
 verre au plomb	lead glass	f
 verre de quartz	Fused quartz
@@ -53454,6 +53461,8 @@ Viscosimètre	viscometer
 viscosité	viscosity
 viscosité cinématique	kinematic viscosity
 viscosité dynamique	dynamic viscosity
+viscosité intrinsèque	intrinsic viscosity
+viscosité réduite	reduced viscosity
 viscosité sanguine	blood viscosity
 viscosité de volume	volume viscosity
 viseur d'étoiles	star tracker
@@ -53713,6 +53722,7 @@ voltmètre	voltmeter
 volumes pulmonaires	lung volumes
 volume courant	tidal volume
 volume d'éjection	stroke volume
+volume exclu	excluded volume
 volume globulaire moyen	mean corpuscular volume
 volume globulaire moyen	erythrocyte mean corpuscular volume	e
 volume massique	specific volume
@@ -53781,9 +53791,6 @@ voyeurisme	voyeurism
 vrac	bulk cargo
 vrac	bulk commodity	e
 vrac	bulk freight	e
-vue	visual perception
-vue	sense of sight	e
-vue	sensory visual perception	e
 vue matérialisée	materialized view
 vulcanisation	vulcanization
 vulgarisation	pop-sci	e

@@ -201,6 +201,11 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   enregistrement : la lui imposer (la première de la liste) n'a rien gagné en français, anglais ou
   allemand, et a fait passer de 0 à 17,9 % d'erreurs sur des phrases courtes en espagnol (voix de
   synthèse, exemple `ecoute` de `fouine-speech`).
+- Recherche : une élision (`l'eau`), un possessif (`Young's`), un pronom inversé (`produit-elle`) et la
+  ponctuation collée laissent un mot ; le Swift en faisait une phrase exacte (« l eau »), qui éteignait
+  aussi le quorum. Un mot à trait d'union reste une phrase, sans plus éteindre le quorum.
+- Recherche en français et en anglais à la fois (`SearchQuery::bilingual`, `query/bilingual.rs`) : le Swift
+  n'en a pas. Lexique `crates/fouine-core/lexique/fr-en.tsv`, tiré de Wikidata (CC0) par `Tools/lexique/`.
 - `extract.jobs` plafonne à 4 comme `JobsCap`, avec des processus lecteurs (2 Go chacun au plus).
 - Les scans s'appellent `ocr` partout : facette `source`, clé `pages_ocr` de `status --json`, ligne
   `pages` de `status` (le Swift disait `ocr_accurate`).
