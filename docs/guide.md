@@ -28,6 +28,7 @@ each in its own colour. Above the page, each word shows how often it appears the
 | Ctrl I | the reference of the page, to cite |
 | Shift Ctrl C | copy the name, the page and a link that opens Fouine at this page |
 | Ctrl O | open the document at this page in its application |
+| Ctrl Return | show the document in its own window, to read another one next to it |
 | Ctrl E | export the results |
 | Ctrl F | back to the search field |
 | Shift Ctrl F | search in the open document only; again, search everywhere |
@@ -54,6 +55,14 @@ When Fouine knows a term in the other language, French or English, it searches f
 says so under the field. A click on that line searches only your words; General turns it off for good.
 
 A document opened without a search opens at the last page you read.
+
+To read two documents side by side, **Ctrl Return**, or the two sheets at the top of the page, shows
+this one in its own window: the same page and the same highlighted words, without the list. The arrows
+and Space scroll it, Esc closes it; closing the main window closes them all.
+
+A recording or a video plays above its transcript: ▶ starts it, the bar moves through it, and a click
+on a time plays from there. The paragraph you hear is marked. What Fouine cannot play opens in your
+player, at the same moment.
 
 Drop a folder that Fouine already reads on the window: the search narrows to it. Drop a folder it
 does not read: Fouine asks before reading it.

@@ -304,6 +304,8 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   Toute l'application est en New Computer Modern (le Swift : polices du système).
 - Cinq couleurs de mots, mesurées pour rester distinctes à un daltonien, et la carte du livre les montre ;
   le Swift en avait d'autres.
+- Un document à côté, dans sa fenêtre : autant qu'on veut, 35 à 50 Mo chacun, dessinateur compris (le
+  Swift réemployait la plus ancienne au-delà de trois : 740 Mo pour trois).
 - Textes : anglais dans le code, français par `fr.po` (gettext) ; la voix française tutoie.
 - Un lien `fouine://open?path=…` hors de l'index n'ouvre qu'un fichier ordinaire sous un dossier lu,
   sa cible réelle comprise : ni exécutable ni lanceur `.desktop` (le Swift refusait les `.app`).

@@ -85,7 +85,7 @@ pub fn branche(app: rune::App<Etat>, d: &Demande, ecran: bool) -> rune::App<Etat
     if !ecran { return app }
     let zone = crate::reglages::Preferences::lues().zone;
     // L'icône tient Fouine ouverte quand la fenêtre se ferme ; sans elle, fermer c'est quitter.
-    app = app.keep_running().on_close(|s, tx| if s.reg.zone.is_none() { tx.quit() }).on_quit(|s, _| s.ecrit_pages(f64::MAX));
+    app = app.keep_running().on_close(|s, tx| { s.tait(); s.ferme_autres(); if s.reg.zone.is_none() { tx.quit() } }).on_quit(|s, _| s.ecrit_pages(f64::MAX));
     // Lancé avec la session : rien à l'écran, l'icône suffit. La recherche rapide : sa petite fenêtre seule.
     if d.rapide || d.cachee && zone { app = app.windowless(); }
     let rapide = d.rapide;
@@ -155,9 +155,10 @@ impl Etat {
         match a {
             // Le lien dit toute la recherche : un filtre resté posé cacherait ce qu'elle trouve.
             Action::Cherche(q) => { (self.rech.filtres, self.rech.portee) = (vec![], crate::resultats::Portee::Tout); self.remplace(&q) }
-            Action::Document(d) => { self.quitte(true); self.ouvre(d, None) }
+            Action::Document(d) => { self.quitte(true); self.lect.lien = Some(self.rech.generation); self.ouvre(d, None) }
             Action::Page { doc, page, manquante, temps } => {
                 self.quitte(true);
+                self.lect.lien = Some(self.rech.generation);
                 self.ouvre(doc, Some(page));
                 self.lect.moment = temps.map(|t| (doc, page, t));
                 if let Some(p) = manquante { self.dire(t!("This document has no page {page}: here is its first page.", page = p), tx); }
@@ -239,6 +240,8 @@ impl Etat {
     }
     /// Ctrl W : sans icône, c'est quitter ; avec, la fenêtre se cache et Fouine reste là.
     pub fn ferme_fenetre(&mut self, tx: &mut Tx) {
+        self.tait();
+        self.ferme_autres();
         if self.reg.zone.is_some() { if let Some(h) = crate::poignee() { h.hide(); } } else { tx.quit(); }
     }
     /// La petite fenêtre de recherche : la même recherche que la grande, en plus court.

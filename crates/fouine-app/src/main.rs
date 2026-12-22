@@ -8,6 +8,7 @@ mod code;
 mod contenus;
 mod dessin;
 mod dossiers;
+mod enregistrement;
 mod etat;
 mod export;
 mod fenetre;
@@ -63,7 +64,7 @@ fn main() {
     let _ = rune::set_app_icon(include_bytes!("../../../Packaging/linux/icons/256.png").as_slice());
     let spec = AppSpec {
         fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),
-        poll: Some(|s: &mut Etat, t, _| s.horloge(t)),
+        poll: Some(|s: &mut Etat, t, tx| s.horloge(t) | s.suit_lecteur(t, tx)),
         ..AppSpec::new("Fouine", (1400., 900.), || unreachable!("App::init builds the state"), vue::vue)
     };
     let app = App::new(spec);
@@ -76,7 +77,8 @@ fn main() {
     file.demarre(move |r| a.update(move |s, tx| s.dessin(r, tx)));
     let moteur = moteur::Moteur::demarre(fouine_core::paths::database(), move |n| b.update(move |s, tx| s.recoit(n, tx)));
     let dossiers = dossiers::Dossiers::demarre(fouine_core::paths::database(), move |n| c.update(move |s, tx| s.annonce(n, tx)));
-    let etat = Etat::new(moteur, file, dossiers, &demande.requete);
+    let mut etat = Etat::new(moteur, file, dossiers, &demande.requete);
+    etat.fen.moi = Some(h);
     rune::marks::mark("fouine.etat");
     let app = app.init(move || { rune::marks::mark("fouine.init"); etat }).on_key_capture(Etat::touche);
     let app = systeme::branche(app, &demande, ecran);

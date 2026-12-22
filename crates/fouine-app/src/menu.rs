@@ -47,16 +47,17 @@ pub fn glisse(e: El, doc: i64) -> El {
 pub fn vue(s: &Etat, t: &Theme, boite: El) -> El {
     let Some(c) = &s.cible else { return el() };
     let trait_ = || el().w_full().h(1.).my(4.).fill(t.trait_.alpha(0.6));
-    let ici = c.chemin.is_some();
+    // Une seconde fenêtre n'a ni liste ni champ, et n'en ouvre pas d'autre.
+    let (ici, liste) = (c.chemin.is_some(), !s.seconde());
     boite.w(340.).padding(8.).gap(2.).anchored_rect([c.point.x, c.point.y, 0., 0.], Side::Bottom, Align::Start, 2.).role("menu").label(c.titre.clone())
         .children(ici.then(|| entree("m-ouvrir", t!("Open in its application"), None, t).on_press(|s: &mut Etat, tx: &mut Tx| s.dehors(false, tx))))
-        .child(entree("m-fenetre", t!("Open in another window"), Some(t!("Ctrl Return")), t)
-            .on_press(|s: &mut Etat, tx: &mut Tx| if let Some(c) = s.du_menu() { s.ouvre_fenetre(c.doc, c.page, tx) }))
+        .children(liste.then(|| entree("m-fenetre", t!("Open in another window"), Some(t!("Ctrl Return")), t)
+            .on_press(|s: &mut Etat, tx: &mut Tx| if let Some(c) = s.du_menu() { s.ouvre_fenetre(c.doc, c.page, tx) })))
         .children(ici.then(|| entree("m-dossier", t!("Show in its folder"), None, t).on_press(|s: &mut Etat, tx: &mut Tx| s.dehors(true, tx))))
         .children(ici.then(trait_))
-        .child(entree("m-dedans", t!("Search in this document"), Some(t!("Shift Ctrl F")), t)
-            .on_press(|s: &mut Etat, tx: &mut Tx| if let Some(c) = s.du_menu() { s.dans_document(c.doc, c.titre, tx) }))
-        .child(trait_())
+        .children(liste.then(|| entree("m-dedans", t!("Search in this document"), Some(t!("Shift Ctrl F")), t)
+            .on_press(|s: &mut Etat, tx: &mut Tx| if let Some(c) = s.du_menu() { s.dans_document(c.doc, c.titre, tx) })))
+        .children(liste.then(trait_))
         .child(entree("m-lien", if c.page.is_some() { t!("Copy the link to this page") } else { t!("Copy the link") }, None, t)
             .on_press(|s: &mut Etat, tx: &mut Tx| if let Some(c) = s.du_menu() {
                 let l = crate::resultats::lien(c.chemin.as_deref(), c.doc, c.page.unwrap_or(1));

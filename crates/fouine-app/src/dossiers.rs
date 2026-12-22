@@ -76,6 +76,8 @@ impl Dossiers {
         std::thread::Builder::new().name("dossiers".into()).spawn(move || fil.tourne(recus)).expect("fil");
         d
     }
+    /// Une seconde fenêtre ne touche pas à l'index : rien n'écoute.
+    pub fn muet() -> Self { Self { ordres: channel().0, attente: Arc::default() } }
     pub fn ordonne(&self, o: Ordre) {
         self.attente.fetch_add(1, Ordering::Relaxed);
         let _ = self.ordres.send(o);

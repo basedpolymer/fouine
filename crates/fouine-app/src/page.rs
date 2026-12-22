@@ -65,7 +65,9 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
             .child(mot(rang, theme::CORPS, t.doux).key("rang").help(t!("The pages where your search appears; Return goes to the next one")))
             .child(fleche("apres", "↓", t!("Next passage"), 1).shortcut_hint("Return").help(t!("Next passage (Return)"))));
     }
-    let prises = 74. + if large { 262. } else { 184. } + if d.anki.is_some() { 124. } else { 0. } + if l >= 1100. { 150. } else { 64. } + if chapitre.is_some() { 102. } else { 0. }
+    // Dans sa propre fenêtre, un document n'en ouvre pas une autre.
+    let cote = !s.seconde() && place >= 480.;
+    let prises = 74. + if cote { 36. } else { 0. } + if large { 262. } else { 184. } + if d.anki.is_some() { 124. } else { 0. } + if l >= 1100. { 150. } else { 64. } + if chapitre.is_some() { 102. } else { 0. }
         + if d.n > 1 { 12. + 8.5 * d.lieu(s.lect.page).chars().count() as f32 } else { 0. } + if fleches { 132. } else { 0. };
     tete = tete.children(comptes_vus(s, d, place - prises, t));
     // Chaque bouton dit sa touche : au survol, et au lecteur d'écran.
@@ -76,10 +78,20 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
         .children(d.anki.clone().map(|a| bouton("anki", t!("Open in Anki"), t).help(t!("Opens Anki, where this deck comes from"))
             .on_press(move |s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: a.clone(), page: None, dossier: false, programme: true, temps: None }))))
         // « À cette page » seulement pour un document que son application sait ouvrir à une page.
-        .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(if crate::lecture::pagine(&d.ext) { t!("Opens the document at this page in its application (Ctrl O)") } else { t!("Opens the document in its application (Ctrl O)") }).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
-    let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).on_secondary_press(|s: &mut Etat, p: rune::PointerPress, tx: &mut Tx| s.menu_page(p, tx)).child(pages(s, d, t));
+        .child(row().gap(4.).children(cote.then(|| a_cote(d.id, t)))
+            .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(if crate::lecture::pagine(&d.ext) { t!("Opens the document at this page in its application (Ctrl O)") } else { t!("Opens the document in its application (Ctrl O)") }).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx))));
+    let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).on_layout_tx(|s: &mut Etat, r, _| s.lect.corps = r[3])
+        .on_secondary_press(|s: &mut Etat, p: rune::PointerPress, tx: &mut Tx| s.menu_page(p, tx)).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)
+}
+
+/// Ouvre ce document à côté, dans une seconde fenêtre : deux feuilles, l'une devant l'autre.
+fn a_cote(doc: i64, t: &Theme) -> El {
+    let feuille = |x: f32, y: f32| el().absolute(x, y).size(11., 13.).radius(2.).fill(t.papier).border(1.4, t.encre);
+    row().key("a-cote").role("button").label(t!("Open in its own window")).focusable(true).size(32., 32.).center().radius(6.).fill(t.papier).border(1., t.trait_)
+        .hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer).shortcut_hint("Ctrl+Return").help(t!("Shows this document in its own window, to read another one next to it (Ctrl Return)"))
+        .child(el().size(17., 17.).child(feuille(6., 0.)).child(feuille(0., 4.))).on_press(move |s: &mut Etat, tx: &mut Tx| s.ouvre_a_cote(doc, tx))
 }
 
 /// Au plus autant de mots comptés un par un dans l'en-tête ; au-delà, le total les suit.
@@ -176,7 +188,7 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
         Contenu::Texte { pages, .. } => col().key(format!("doc{}", d.id)).w_full().growth(GrowthSpec::default())
             .virtual_rows(pages.len(), 900., |_: &Etat, i| format!("p{i}").into(), move |s: &Etat, i| page_texte(s, i, &th)),
     };
-    let poignee = crate::poignee();
+    let poignee = s.fen.moi.clone();
     let defile = col().key("defile").scroll(ScrollSpec { stick_bottom: false }).w_full().grow(1.).min_h(0.)
         .on_layout_tx(|s: &mut Etat, r, tx| s.redimensionne([r[2], r[3]], tx))
         .on_scroll_offset(move |p| if let Some(h) = &poignee { let y = p.offset[1]; h.update_if(move |s, tx| { tx.instant(); s.defile(y, tx) }); })
@@ -187,6 +199,7 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
     col().key("pages").grow(1.).min_w(0.).h_full().selection_group(true)
         .on_selection_change(|s: &mut Etat, c, tx| { if c.dragging { tx.live_only(); } s.lect.choisi = c.selection().map_or_else(String::new, |x| x.text().to_owned()); })
         .children(absent)
+        .children(crate::enregistrement::barre(s, d, t))
         .child(barre(defile, t).w_full().grow(1.).min_h(0.))
 }
 
@@ -236,16 +249,20 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     };
     let lisible = |e: El, j: usize| e.key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32));
     if *mise == Mise::Transcription {
-        // Chaque paragraphe s'ouvre sur son moment : un clic y ouvre le lecteur.
-        f = f.children(crate::transcription::blocs(texte).into_iter().enumerate().map(|(j, (sec, b))| {
+        // Chaque paragraphe s'ouvre sur son moment : un clic l'écoute. Celui qu'on entend a son trait.
+        let blocs = crate::transcription::blocs(texte);
+        let ecoute = s.temps_ecoute(d.id).and_then(|t| crate::transcription::en_cours(&blocs, t, crate::transcription::debut(n + 1, d.premiere)));
+        f = f.children(blocs.into_iter().enumerate().map(|(j, (sec, b))| {
             let m = surligne(&b);
             let corps = lisible(mot(b, police, t.encre), j).text_highlights(m);
             let Some(sec) = sec else { return corps };
             let quand = crate::transcription::moment(sec);
-            col().w_full().gap(4.)
+            let entendu = ecoute == Some(j);
+            col().key(format!("s{i}-{j}")).w_full().gap(4.)
+                .children(entendu.then(|| el().key("entendu").absolute(-14., 0.).w(3.).h_full().radius(1.5).fill(t.accent)))
                 .child(row().key(format!("t{i}-{j}")).role("button").label(t!("Listen from {time}", time = quand)).focusable(true).self_start().px(6.).py(2.).gap(6.).radius(5.)
-                    .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Opens the recording at this moment"))
-                    .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT, t.doux))
+                    .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Plays the recording from this moment"))
+                    .child(mot("▶", theme::PETIT, if entendu { t.encre } else { t.doux })).child(mot(quand, theme::PETIT, if entendu { t.encre } else { t.doux }))
                     .on_press(move |s: &mut Etat, tx: &mut Tx| s.ecoute(sec, tx)))
                 .child(corps)
         }));

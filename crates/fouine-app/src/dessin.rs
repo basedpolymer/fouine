@@ -105,7 +105,7 @@ fn lis(p: &PdfPage) -> Texte {
 // La fenêtre
 
 #[derive(Default)]
-struct Voulu { chemin: Option<(PathBuf, String)>, tour: u64, pages: Vec<(u32, u32)> }
+struct Voulu { chemin: Option<(PathBuf, String)>, tour: u64, pages: Vec<(u32, u32)>, fini: bool }
 
 /// Ce que la vue demande : un document, puis des (page, largeur en pixels). Le fil prend toujours la
 /// page la plus urgente, donc un défilement rapide n'accumule rien.
@@ -122,10 +122,12 @@ pub enum Rendu {
 impl File {
     fn verrou(&self) -> MutexGuard<'_, Voulu> { self.0.0.lock().unwrap_or_else(|e| e.into_inner()) }
     pub fn ouvre(&self, chemin: PathBuf, ext: String, tour: u64) {
-        *self.verrou() = Voulu { chemin: Some((chemin, ext)), tour, pages: vec![] };
+        *self.verrou() = Voulu { chemin: Some((chemin, ext)), tour, ..Default::default() };
         self.0.1.notify_one();
     }
     pub fn ferme(&self, tour: u64) { *self.verrou() = Voulu { tour, ..Default::default() }; self.0.1.notify_one(); }
+    /// Une fenêtre se ferme : son fil s'arrête, et le processus qui dessinait avec lui.
+    pub fn finit(&self) { *self.verrou() = Voulu { tour: u64::MAX, fini: true, ..Default::default() }; self.0.1.notify_one(); }
     pub fn pages(&self, pages: Vec<(u32, u32)>) { self.verrou().pages = pages; self.0.1.notify_one(); }
 
     pub fn demarre(&self, envoie: impl Fn(Rendu) + Send + 'static) {
@@ -135,7 +137,7 @@ impl File {
             loop {
                 let ((chemin, ext), tour) = {
                     let mut v = file.verrou();
-                    while v.tour == fait || v.chemin.is_none() { fait = v.tour; v = file.0.1.wait(v).unwrap_or_else(|e| e.into_inner()); }
+                    while v.tour == fait || v.chemin.is_none() { if v.fini { return } fait = v.tour; v = file.0.1.wait(v).unwrap_or_else(|e| e.into_inner()); }
                     (v.chemin.clone().unwrap_or_default(), v.tour)
                 };
                 fait = tour;
