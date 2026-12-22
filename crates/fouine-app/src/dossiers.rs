@@ -170,7 +170,7 @@ impl Fil {
         let (derniere, _) = store.and_then(|s| s.index_freshness().ok()).unwrap_or((None, 0));
         (self.envoie)(Annonce::Index(Box::new(Comptes {
             stats: store.and_then(|s| s.stats().ok()), derniere, verrou: store.map_or(LockStatus::Free, Store::lock_status), libre, service: service::etat(),
-            sans_lecteur: !fouine_engine::models::OCR.installed(&fouine_engine::models::dir()),
+            sans_lecteur: fouine_engine::Ocr::missing().is_some(),
         })));
     }
     fn montre(&self, store: Option<&Store>) {

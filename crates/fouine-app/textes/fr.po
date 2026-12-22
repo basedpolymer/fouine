@@ -630,6 +630,24 @@ msgstr "Garde au moins une langue."
 msgid "Korean"
 msgstr "Coréen"
 
+msgid "Indonesian"
+msgstr "Indonésien"
+
+msgid "Malay"
+msgstr "Malais"
+
+msgid "Thai"
+msgstr "Thaï"
+
+msgid "Languages of your scans and recordings"
+msgstr "Langues de tes scans et de tes enregistrements"
+
+msgid "macOS reads scanned pages in these languages only, the first ones first. What is said in a recording is recognised without them."
+msgstr "macOS ne lit les pages scannées que dans ces langues, les premières d’abord. Ce qui se dit dans un enregistrement se reconnaît sans elles."
+
+msgid "macOS reads scans by itself; writing down speech needs a model. Installing one downloads it once from its publisher; its fingerprint is checked before use."
+msgstr "macOS lit les scans tout seul ; écrire la parole demande un modèle. L’installer le télécharge une fois chez son éditeur ; son empreinte est vérifiée avant usage."
+
 msgid "Languages spoken in your recordings"
 msgstr "Langues parlées dans tes enregistrements"
 
