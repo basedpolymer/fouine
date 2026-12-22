@@ -367,7 +367,8 @@ fn l_identite_ne_parait_que_dans_un_terminal() {
             .env("XDG_RUNTIME_DIR", b.dir.path()).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("COLORFGBG", "15;0")
             .env_remove("NO_COLOR").stdin(std::process::Stdio::null());
         for (k, v) in env { c.env(k, v); }
-        String::from_utf8(c.output().unwrap().stdout).unwrap()
+        // L'entrée fermée, `script` de BSD l'affiche : « ^D », puis de quoi l'effacer.
+        String::from_utf8(c.output().unwrap().stdout).unwrap().replace("^D\u{8}\u{8}", "")
     };
     let bare = |s: &str| {
         let (mut out, mut chars) = (String::new(), s.chars());
