@@ -31,6 +31,10 @@ static STAND_IN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 pub fn ocr_stand_in(command: Vec<String>) { let _ = STAND_IN.set(command); }
 
 impl Ocr {
+    /// Combien de lecteurs vont bien ensemble. Vision n'occupe qu'un cœur par page : deux lisent 1,7 fois plus
+    /// vite qu'un, quatre à peine plus (mesuré sur un i5 à 4 cœurs), 270 Mo chacun. Une carte graphique n'en veut qu'un.
+    pub const AT_ONCE: usize = if cfg!(target_os = "macos") { 2 } else { 1 };
+
     /// Ce qu'il faut installer pour lire les scans, si cette machine ne le peut pas encore. macOS a son
     /// lecteur. Ne lit que la taille des fichiers.
     pub fn missing() -> Option<FouineError> {

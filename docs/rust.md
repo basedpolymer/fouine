@@ -209,6 +209,8 @@ Le système est appelé depuis deux fichiers du cœur, `macos.rs` et `local.rs` 
   Carte absente, pleine ou en panne : le processeur prend le relais, et c'est dit.
 - Les deux programmes, et `libwebgpu_dawn.so`, se rangent à côté de `fouine` ou dans `../lib/fouine` (`../Helpers`
   dans une application du Mac, sans Dawn).
+- Sur le Mac, deux `fouine-ocr` lisent à la fois (`Ocr::AT_ONCE`) : Vision n'occupe qu'un cœur par page. Le fil qui a
+  dessiné une page la fait lire par un moteur libre ; celui de la passe ne fait que ranger.
 - Sur un passage sans parole, le modèle peut écrire sans fin jusqu'à sa limite : le morceau se recoupe au plus calme et
   chaque moitié se réécoute, jusqu'à quinze secondes, au lieu d'être perdu en entier.
 - `ffmpeg` et `ffprobe`, programmes de l'utilisateur, décodent les médias : rien n'est lié. Les balises

@@ -19,6 +19,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Assez pour occuper la carte, assez peu pour qu'un dossier épinglé entre-temps passe bientôt devant.
@@ -98,7 +99,27 @@ struct Sound { pcm: Vec<u8>, offset: f64 }
 
 /// Un seul moteur à la fois sur la carte, gardé d'un lot à l'autre. L'abandonner rend sa mémoire.
 #[derive(Default)]
-struct Engines { reader: Option<Ocr>, listener: Option<Speech> }
+struct Engines { reader: Option<Readers>, listener: Option<Speech> }
+
+/// Les lecteurs de scans libres : [`Ocr::AT_ONCE`] processus, qu'un fil prend et rend.
+struct Readers { free: Mutex<Vec<Ocr>>, back: Condvar }
+
+impl Readers {
+    fn with<T>(&self, f: impl FnOnce(&mut Ocr) -> T) -> T {
+        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut engine = loop {
+            match free.pop() { Some(e) => break e, None => free = self.back.wait(free).unwrap_or_else(PoisonError::into_inner) }
+        };
+        drop(free);
+        let out = f(&mut engine);
+        self.free.lock().unwrap_or_else(PoisonError::into_inner).push(engine);
+        self.back.notify_one();
+        out
+    }
+}
+
+/// Une page dessinée puis lue, ce que le moteur en a dit, le temps qu'il y a mis.
+struct Page { read: Answered<OcrPage>, notices: Vec<String>, took: Duration }
 type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
 type Observe<'a> = &'a mut dyn FnMut(RecognitionEvent);
 
@@ -207,27 +228,36 @@ impl Recognition<'_> {
         }
     }
 
-    fn read(&self, pages: &[PendingOcr], run: &Run, kept: &mut Option<Ocr>, sum: &mut RecognitionSummary, words: &mut Vocabulary,
+    /// Lue par le fil qui l'a dessinée : le moteur n'attend ni l'écriture de la précédente, ni l'autre moteur.
+    fn read(&self, pages: &[PendingOcr], run: &Run, kept: &mut Option<Readers>, sum: &mut RecognitionSummary, words: &mut Vocabulary,
             observe: Observe) -> Result<End> {
         let role = run.options.role;
         if kept.is_none() {
-            let mut engine = match Ocr::new(run.options.threads).and_then(|mut e| e.load(self.stop).map(|()| e)) {
+            let first = Ocr::new(run.options.threads).and_then(|mut e| e.load(self.stop).map(|()| e));
+            // Les autres se chargent à leur première page.
+            let all = first.and_then(|e| std::iter::once(Ok(e)).chain((1..Ocr::AT_ONCE).map(|_| Ocr::new(run.options.threads))).collect::<Result<Vec<_>>>());
+            let mut engines = match all {
                 Ok(e) => e,
                 Err(FouineError::Cancelled) => return Ok(End::Cancelled),
                 Err(e) => return Ok(End::Unusable(e)),
             };
-            for n in engine.notices() { observe(RecognitionEvent::Warning(&n)); }
-            observe(RecognitionEvent::Ready { what: "reading scans", device: engine.device().unwrap_or_default() });
-            *kept = Some(engine);
+            for n in engines[0].notices() { observe(RecognitionEvent::Warning(&n)); }
+            observe(RecognitionEvent::Ready { what: "reading scans", device: engines[0].device().unwrap_or_default() });
+            *kept = Some(Readers { free: Mutex::new(engines), back: Condvar::new() });
         }
-        let engine = kept.as_mut().expect("chargé");
-        let draw = |p: &PendingOcr, path: &Path, stop: Stop| self.readers.render(path, &p.ext, p.page, stop);
-        self.each(pages, run.options.jobs, run, sum, observe, draw, |p, image: Raster, sum, observe| {
-            let started = Instant::now();
-            let read: Answered<OcrPage> = engine.read(&image, &run.options.languages, self.stop);
-            for n in engine.notices() { observe(RecognitionEvent::Warning(&n)); }
-            let read = match read? { Ok(r) => r, Err(why) => return Ok(Err(why)) };
-            sum.counters.reading += started.elapsed();
+        let engines = kept.as_ref().expect("chargés");
+        let read = |p: &PendingOcr, path: &Path, stop: Stop| {
+            let image: Raster = self.readers.render(path, &p.ext, p.page, stop)?;
+            Ok(engines.with(|engine| {
+                let started = Instant::now();
+                let read = engine.read(&image, &run.options.languages, stop);
+                Page { read, notices: engine.notices(), took: started.elapsed() }
+            }))
+        };
+        self.each(pages, run.options.jobs.max(Ocr::AT_ONCE), run, sum, observe, read, |p, page: Page, sum, observe| {
+            for n in &page.notices { observe(RecognitionEvent::Warning(n)); }
+            let read = match page.read? { Ok(r) => r, Err(why) => return Ok(Err(why)) };
+            sum.counters.reading += page.took / Ocr::AT_ONCE as u32;
             let full = words.full();
             let kept = self.turn(role, observe, || {
                 if full { words.flush(self.store)?; }
