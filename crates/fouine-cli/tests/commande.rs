@@ -257,11 +257,14 @@ fn scans() -> Bench {
 fn la_file_attend_son_modele_et_s_echange() {
     let b = scans();
     let ocr = |args: &[&str]| {
-        let o = b.command(&[&["ocr"], args].concat()).env("FOUINE_MODELS", b.dir.path().join("aucun")).output().unwrap();
+        let o = b.command(&[&["ocr"], args].concat()).env("FOUINE_MODELS", b.dir.path().join("aucun"))
+            .env("FOUINE_ENGINES", b.dir.path().join("aucun")).output().unwrap();
         (o.status.code().unwrap(), String::from_utf8(o.stderr).unwrap())
     };
+    // macOS lit les scans sans modèle : il ne lui manque que le programme.
+    let lacking = if cfg!(target_os = "macos") { "the fouine-ocr program is missing" } else { "fouine models install ocr" };
     let (code, why) = ocr(&[]);
-    assert!(code == 1 && why.contains("fouine models install ocr") && why.lines().count() == 1, "{code} {why}");
+    assert!(code == 1 && why.contains(lacking) && why.lines().count() == 1, "{code} {why}");
     assert_eq!(b.json(&["status", "--json"])["ocr_queue_len"], 2, "rien n'a compté comme un échec");
     assert_eq!(ocr(&["--only", "rien.bmp"]).0, 64);
 
@@ -288,24 +291,22 @@ fn la_file_attend_son_modele_et_s_echange() {
     assert!(b.ok(&["ocr", "requeue", "--no-lines"]).starts_with("0 page(s)"));
 }
 
-/// Avec la carte, les modèles (`FOUINE_MODELS`) et les deux programmes à côté de `fouine`. Le son et
-/// l'image viennent de ffmpeg : aucun fichier d'essai dans le dépôt.
+/// Avec la carte, les modèles (`FOUINE_MODELS`) et les deux programmes à côté de `fouine`. Le scan est
+/// celui du corpus ; le silence vient de ffmpeg.
 #[test]
 #[ignore = "demande les modèles"]
 fn lire_et_ecouter_pour_de_vrai() {
     for gpu in ["1", "0"] {
         let b = Bench::new();
         b.put("docs/x.txt", "bonjour");
-        let image = b.home().join("docs/scan.png");
-        let draw = "color=c=white:s=1200x400,drawtext=text='La distillation de l eau':fontsize=64:x=80:y=80,drawtext=text='demande une colonne':fontsize=64:x=80:y=220";
-        for (out, args) in [(&image, ["-f", "lavfi", "-i", draw, "-frames:v", "1"]), (&b.home().join("docs/muet.wav"), ["-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "5"])] {
-            assert!(Command::new("ffmpeg").args(["-v", "error"]).args(args).arg(out).status().unwrap().success());
-        }
+        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Tests/Fixtures/corpus/notes-scannees.pdf"), b.home().join("docs/scan.pdf")).unwrap();
+        assert!(Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "5"]).arg(b.home().join("docs/muet.wav")).status().unwrap().success());
         b.ok(&["root", "add", b.home().join("docs").to_str().unwrap()]);
         let o = b.command(&["index", "--with-ocr"]).env("FOUINE_GPU", gpu).output().unwrap();
         let told = String::from_utf8(o.stdout).unwrap();
-        assert!(o.status.success() && told.contains(if gpu == "1" { "graphics card" } else { "processor" }), "{told} {}", String::from_utf8_lossy(&o.stderr));
-        let found = b.json(&["search", "distillation colonne", "--json"]);
+        let on = if cfg!(target_os = "macos") { "text reader of macOS" } else if gpu == "1" { "graphics card" } else { "processor" };
+        assert!(o.status.success() && told.contains(on), "{told} {}", String::from_utf8_lossy(&o.stderr));
+        let found = b.json(&["search", "rendement recristallisation", "--json"]);
         assert_eq!(found["total_docs"], 1, "{found}");
         let s = b.json(&["status", "--json"]);
         assert_eq!((&s["ocr_queue_len"], &s["docs_skipped"]), (&0.into(), &1.into()), "un silence n'a rien à chercher");

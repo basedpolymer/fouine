@@ -6,8 +6,20 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Une image blanche assez lourde pour entrer dans la file : un BMP s'écrit à la main.
+/// macOS lit les scans sans modèle : là, ce sont des enregistrements qui attendent le leur.
+const EXT: &str = if cfg!(target_os = "macos") { "wav" } else { "bmp" };
+const MODEL: &str = if cfg!(target_os = "macos") { "fouine models install speech" } else { "fouine models install ocr" };
+
+/// De quoi entrer dans la file, écrit à la main : quatre secondes de son, ou une image blanche assez lourde.
 fn scan(path: &Path) {
+    if EXT == "wav" {
+        let (rate, size) = (16_000u32, 4 * 32_000u32);
+        let mut wav = [&b"RIFF"[..], &(36 + size).to_le_bytes(), b"WAVEfmt "].concat();
+        for n in [16, 1 | 1 << 16, rate, 2 * rate, 2 | 16 << 16] { wav.extend(n.to_le_bytes()); }
+        wav.extend([&b"data"[..], &size.to_le_bytes()].concat());
+        wav.extend((0..size / 2).flat_map(|i| (if i / 40 % 2 == 0 { 8_000i16 } else { -8_000 }).to_le_bytes()));
+        return fs::write(path, wav).unwrap()
+    }
     let (side, size) = (400u32, 400 * 400 * 3u32);
     let mut bmp = b"BM".to_vec();
     for n in [54 + size, 0, 54, 40, side, side, 1 | 24 << 16, 0, size, 2835, 2835, 0, 0] { bmp.extend(n.to_le_bytes()); }
@@ -20,7 +32,7 @@ fn la_file_attend_son_modele_et_le_journal_le_dit() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path().canonicalize().unwrap();
     for d in ["home/scans", "run", "modeles"] { fs::create_dir_all(root.join(d)).unwrap(); }
-    for n in ["a", "b"] { scan(&root.join(format!("home/scans/{n}.bmp"))); }
+    for n in ["a", "b"] { scan(&root.join(format!("home/scans/{n}.{EXT}"))); }
     let db = root.join("base/fouine.db");
     // SAFETY: avant tout fil.
     unsafe { std::env::set_var("XDG_RUNTIME_DIR", root.join("run")); }
@@ -41,7 +53,7 @@ fn la_file_attend_son_modele_et_le_journal_le_dit() {
     assert_eq!(report.documents.queued, 2, "{report:?}");
 
     let waiting = client().follow(|s| (s.phase == Phase::Waiting).then_some(s)).unwrap();
-    assert!(waiting.detail.contains("fouine models install ocr") && waiting.ocr_queue == 2, "{waiting:?}");
+    assert!(waiting.detail.contains(MODEL) && waiting.ocr_queue == 2, "{waiting:?}");
     let store = fouine_core::Store::open_read_only(&db).unwrap();
     let told = store.agent_status().unwrap().unwrap();
     assert_eq!((told.phase, told.total), (fouine_core::AgentPhase::Waiting, 2));
@@ -53,7 +65,7 @@ fn la_file_attend_son_modele_et_le_journal_le_dit() {
                  "OCR waiting — "] {
         assert!(text.contains(line), "{line}\n{text}");
     }
-    assert!(!text.contains("a.bmp") && !text.contains("/scans"), "aucun nom de document\n{text}");
+    assert!(!text.contains(&format!("a.{EXT}")) && !text.contains("/scans"), "aucun nom de document\n{text}");
     // Une autre passe, et la file attend toujours le même modèle : ni lot lancé pour rien, ni redite.
     let again: Queued = client().ask(&Request::Index { roots: vec![], crawl: true, extract: true, only: None }).unwrap();
     client().follow(|s| s.reports.into_iter().find(|r| r.pass == again.pass)).unwrap();

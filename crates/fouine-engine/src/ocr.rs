@@ -45,13 +45,12 @@ impl Ocr {
         if let Some([program, args @ ..]) = STAND_IN.get().map(Vec::as_slice) {
             return Ok(Self { link: Link::new(program.into(), None, args.to_vec()), limit })
         }
-        let program = program("fouine-ocr")?;
         // Vision choisit seul entre la carte et le processeur, et n'a pas de fichier à lui montrer.
-        if cfg!(target_os = "macos") { return Ok(Self { link: Link::new(program, None, vec!["vision".into()]), limit }) }
+        if cfg!(target_os = "macos") { return Ok(Self { link: Link::new(program("fouine-ocr")?, None, vec!["vision".into()]), limit }) }
         let dir = models::dir();
         models::OCR.verify(&dir)?;
         let args = |device: &str| vec![device.to_owned(), threads.max(1).to_string(), dir.to_string_lossy().into_owned()];
-        Ok(Self { link: Link::new(program, Some(args("gpu")), args("cpu")), limit })
+        Ok(Self { link: Link::new(program("fouine-ocr")?, Some(args("gpu")), args("cpu")), limit })
     }
 
     /// `languages` : le réglage `ocr.languages`.
