@@ -445,13 +445,13 @@ comes in parts).
 
 ```
 [780] Précis d'électrochimie.pdf · 800 pages
-1. Introduction · p.13 (printed "1")
-2. Les électrodes · p.29 (printed "17")
-  3. Double couche · p.31 (printed "19")
+#1 Introduction · p.13 (printed "1")
+#2 1 Les électrodes · p.29 (printed "17")
+  #3 1.1 Double couche · p.31 (printed "19")
 ```
 
-- The number at the start of a line is what `fouine_read_pages` takes as
-  `chapter`. It counts the lines of the whole table, whatever `levels` is.
+- `#2` is the rank of the line, which `fouine_read_pages` takes as `chapter: 2`;
+  what follows is the title as the book numbers it. It counts the lines of the whole table, whatever `levels` is.
 - `rebuilt: true` (and a line of the text) says the file has no table of its own:
   Fouine found this one in the contents page printed in the book. See
   [rebuilt tables of contents](formats.md#rebuilt-tables-of-contents).

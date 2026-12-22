@@ -42,7 +42,7 @@ fn the_plan_gives_numbered_chapters_with_the_printed_page() {
     assert_eq!(p["chapters"].as_array().unwrap().len(), 5);
     assert_eq!(p["chapters"][3], json!({"chapter": 4, "level": 1, "title": "Résultats", "page": 11, "page_label": "9"}));
     assert!(p.get("rebuilt").is_none());
-    assert!(text(&r).contains("\n  3. Thermomètre · p.5 (printed \"3\")\n4. Résultats · p.11 (printed \"9\")"), "{}", text(&r));
+    assert!(text(&r).contains("\n  #3 Thermomètre · p.5 (printed \"3\")\n#4 Résultats · p.11 (printed \"9\")"), "{}", text(&r));
     // Les numéros sont ceux du plan entier, même quand on n'en demande que le premier niveau.
     let top = call(&mut s, "fouine_table_of_contents", json!({"doc_id": id, "levels": 1}));
     assert_eq!(structured(&top)["chapters"].as_array().unwrap().iter().map(|c| c["chapter"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 4, 5]);
@@ -117,7 +117,7 @@ fn bad_requests_are_refused_in_words() {
     for args in [json!({"doc_id": id}), json!({"doc_id": id, "chapter": 1, "first_page": 2}), json!({"doc_id": id, "last_page": 2})] {
         assert!(no(args).starts_with("give either chapter"));
     }
-    assert_eq!(no(json!({"doc_id": id, "chapter": 9})), format!("no chapter 9 in document {id} (its table of contents has 5 lines, see fouine_table_of_contents)"));
+    assert_eq!(no(json!({"doc_id": id, "chapter": 9})), format!("no chapter #9 in document {id} (its table of contents has 5 lines, see fouine_table_of_contents)"));
     assert_eq!(no(json!({"doc_id": id, "first_page": 31})), format!("no page 31 in document {id} (it has 30 pages)"));
     assert_eq!(no(json!({"doc_id": id, "first_page": 9, "last_page": 3})), "last_page 3 comes before first_page 9");
 }

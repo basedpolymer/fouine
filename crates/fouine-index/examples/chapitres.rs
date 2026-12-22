@@ -1,4 +1,4 @@
-//! Mesure de la reconstitution des tables des matières sur un index : `chapitres <base> [--montre <doc>] [--gagnes N]`.
+//! Mesure de la reconstitution des tables des matières sur un index : `chapitres <base> [--detail] [--montre <doc>] [--titres] [--pages N]`.
 //! Les livres qui ont une vraie table servent de vérité. N'écrit rien ; `--montre` affiche des titres (privés).
 use fouine_core::{Chapter, Store};
 use fouine_index::contents::{Contents, rebuild};
@@ -51,8 +51,10 @@ fn main() {
     let mut out = out.into_inner().unwrap();
     out.sort_by_key(|d| d.id);
     let wall = start.elapsed();
-    if show.is_some() {
-        for d in &out {
+    // `--titres` : les tables gagnées, en entier (privé).
+    let titles = args.iter().any(|a| a == "--titres");
+    if show.is_some() || titles {
+        for d in out.iter().filter(|d| !titles || d.truth.is_empty() && d.found.is_some()) {
             println!("== {} ({} p.) {:?}", d.id, d.count, d.found.as_ref().map(|f| (f.seen, f.listed, f.page, f.numbered)));
             for c in d.found.iter().flat_map(|f| &f.chapters) {
                 let t = d.truth.iter().filter(|t| alike(&key(&t.title), &key(&c.title))).min_by_key(|t| t.page.abs_diff(c.page));

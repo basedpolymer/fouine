@@ -54,7 +54,7 @@ Many scanned or older books carry no table of contents a program can use. For a
 PDF or DjVu of 40 pages or more without one, Fouine looks for the contents page
 printed in the book, then finds each of its titles in the pages. It keeps the
 result only when enough titles are found, in order; otherwise the book has no
-chapters, rather than wrong ones. This happens once per document, at the end of
+chapters, rather than wrong ones. The names of authors printed with the titles are left out. This happens once per document, at the end of
 an indexing pass or of a recognition, from the text already in the index. A table
 the file does carry is never touched.
 
