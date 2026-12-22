@@ -22,7 +22,7 @@ fn replies(s: &str) -> Vec<String> { mots(s).into_iter().map(|m| m.1).collect() 
 #[derive(Debug, Clone, Default)]
 pub struct Termes(Arc<Vec<Terme>>);
 #[derive(Debug)]
-struct Terme { mot: QueryWord, #[allow(dead_code)] nom: String,
+struct Terme { mot: QueryWord, nom: String,
     /// Ce qui se cherche pour lui : lui-même, ses déclinaisons, sa traduction. Chacune, une suite de mots repliés.
     formes: Vec<Vec<String>> }
 
@@ -45,7 +45,6 @@ impl Termes {
         }
         Self(Arc::new(v))
     }
-    #[allow(dead_code)] // l’en-tête de la page, au commit suivant
     pub fn noms(&self) -> impl ExactSizeIterator<Item = &str> { self.0.iter().map(|t| t.nom.as_str()) }
 
     /// Le terme d'un fragment surligné, à son rang dans la requête ; le premier dans le doute.
@@ -77,9 +76,7 @@ fn commence(m: &[String], prefixe: &[String]) -> bool {
 
 /// Les formes préparées une fois : chacune est une suite de mots repliés, et le terme dont elle vient.
 #[derive(Debug, Clone, Default)]
-pub struct Formes { formes: Vec<(Vec<String>, usize)>,
-    #[allow(dead_code)]
-    pub termes: Termes }
+pub struct Formes { formes: Vec<(Vec<String>, usize)>, pub termes: Termes }
 
 impl Formes {
     pub fn new<S: AsRef<str>>(formes: impl IntoIterator<Item = S>, termes: Termes) -> Self {

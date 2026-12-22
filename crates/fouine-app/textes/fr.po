@@ -1764,6 +1764,15 @@ msgid_plural "{n} occurrences on this page"
 msgstr[0] "{n} occurrence dans cette page"
 msgstr[1] "{n} occurrences dans cette page"
 
+msgid "“{word}”: occurrence {current} of {total} on this page"
+msgstr "« {word} » : occurrence {current} sur {total} dans cette page"
+
+msgid "“{word}”: {count} on this page"
+msgstr "« {word} » : {count} dans cette page"
+
+msgid "{count}. A click goes to the next one; Ctrl G goes through all the words"
+msgstr "{count}. Un clic va à la prochaine ; Ctrl G passe par tous les mots"
+
 # liste.rs : le menu des résultats
 
 msgid "Actions…"

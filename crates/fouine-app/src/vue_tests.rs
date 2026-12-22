@@ -137,7 +137,45 @@ fn rien_ne_deborde_de_la_plus_petite_fenetre() {
         let bas = rect(&rt, "bas");
         assert!(bas[1] + bas[3] <= taille.1 + 0.5, "{bas:?}");
         // Le fichier absent (disque débranché) se dit au-dessus du texte gardé.
-        for cle in ["quorum", "flou", "titre", "rang", "ouvrir", "absent"] { rect(&rt, cle); }
+        for cle in ["quorum", "flou", "titre", "ouvrir", "absent"] { rect(&rt, cle); }
+    }
+}
+
+/// Un compte par mot cherché, dans la couleur du mot, et rien dans l'en-tête ne se recouvre : étroit, il
+/// perd d'abord les noms, puis les comptes, puis les flèches. Un clic va au prochain de CE mot.
+#[test]
+fn l_en_tete_compte_chaque_mot_sans_se_recouvrir() {
+    use crate::surligne::{Formes, Termes};
+    let d = tempfile::tempdir().unwrap();
+    let mots = ["quadrats", "protocole", "étang", "berges", "relevés"];
+    // Ce qu'on voit : les mots comptés un par un, le total, les flèches.
+    for (taille, combien, vus) in [((1500., 950.), 5, (true, true, true)), ((1500., 950.), 2, (true, false, true)), ((944., 1025.), 5, (true, true, true)),
+                                   ((944., 1025.), 1, (false, true, true)), ((760., 600.), 5, (false, false, true)), (PETITE, 5, (false, false, false))] {
+        let mut rt = fenetre(d.path(), taille);
+        rt.update(|s, _| s.lect.doc.as_mut().unwrap().formes = Formes::new(&mots[..combien], Termes::new(&mots[..combien].join(" "), None)));
+        for i in 0..4 { rt.frame(1. + f64::from(i) / 60.); }
+        let e = rt.elements();
+        let a = |cle: &str| e.iter().any(|x| x.key.as_deref() == Some(cle));
+        let tete = e.iter().position(|x| x.key.as_deref() == Some("tete")).unwrap();
+        let mut v: Vec<[f32; 4]> = e.iter().filter(|x| x.parent == Some(tete)).map(|x| x.rect).collect();
+        // Le titre et le lieu partagent la première case.
+        let premier = e.iter().position(|x| x.parent == Some(tete)).unwrap();
+        v.remove(0);
+        v.extend(e.iter().filter(|x| x.parent == Some(premier)).map(|x| x.rect));
+        v.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert!(v.windows(2).all(|w| w[0][0] + w[0][2] <= w[1][0] + 0.5) && v.last().unwrap()[0] + v.last().unwrap()[2] <= taille.0, "{taille:?} {combien} : {v:?}");
+        assert_eq!((a("mot0"), a("mots"), a("avant")), vus, "{taille:?} {combien}");
+        // Trois mots au plus, puis le total.
+        assert!(!a("mot3"));
+        if !vus.0 { continue }
+        rt.update(|s, tx| {
+            let (termes, _) = s.occurrences_page(s.lect.page);
+            s.occurrence_de(1, tx);
+            let k = s.lect.occurrence.unwrap().1;
+            assert_eq!((termes[k], termes[..k].contains(&1)), (1, false));
+            s.occurrence_de(1, tx);
+            assert_eq!(s.lect.occurrence.unwrap().1, k + 1 + termes[k + 1..].iter().position(|t| *t == 1).unwrap());
+        });
     }
 }
 
@@ -150,7 +188,7 @@ fn le_champ_vide_la_page_ne_surligne_plus_rien() {
     rt.update(|s, tx| {
         let doc = s.lect.doc.as_mut().unwrap();
         doc.formes = crate::surligne::Formes::new(["quadrats"], Default::default());
-        doc.densite = HashMap::from([(3, 2)]);
+        doc.densite = HashMap::from([(3, vec![(0, 2)])]);
         assert!(!doc.formes.dans(LONG).is_empty());
         let g = s.rech.generation;
         s.recoit(Nouvelle::Tranche(Tranche { generation: g, vide: true, docs: 4, ..Default::default() }), tx);

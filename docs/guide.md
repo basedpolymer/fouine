@@ -12,7 +12,8 @@ read, even inside a chosen folder.
 ## Searching
 
 Type a few words in the field at the top. The list on the left gives the documents and the page where
-each passage is; the page itself opens on the right, with the words highlighted.
+each passage is; the page itself opens on the right, with the words highlighted,
+each in its own colour. Above the page, each word shows how often it appears there; clicking it goes to the next one.
 
 | Key | What it does |
 |---|---|

@@ -12,7 +12,8 @@ projets, les clés et les mots de passe ne sont jamais lus, même dans un dossie
 ## Chercher
 
 Tape quelques mots dans le champ du haut. La liste de gauche donne les documents et la page de chaque
-passage ; la page elle-même s’ouvre à droite, les mots surlignés.
+passage ; la page elle-même s’ouvre à droite, les mots surlignés, chacun
+de sa couleur. Au-dessus de la page, chaque mot dit combien de fois il y est ; un clic mène au prochain.
 
 | Touche | Ce qu’elle fait |
 |---|---|

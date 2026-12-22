@@ -14,7 +14,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `ouverture.rs`, `illisibles.rs` | l'index qui ne s'ouvre pas ; pourquoi un document n'a pas pu être lu |
 | `etat.rs` | ce que l'application sait, et les gestes |
 | `vue.rs`, `reglages.rs` | l'écran ; l'accueil et les réglages |
-| `surligne.rs` | retrouver sur la page les mots que le moteur a marqués |
+| `surligne.rs` | retrouver sur la page les mots que le moteur a marqués, et le terme tapé dont chacun vient (sa couleur) |
 | `theme.rs`, `planche.rs` | couleurs et caractères, couleurs de Noctalia ; l'identité « Planche » : dessins en caractères, signe selon l'état, jauge, filets |
 | `textes.rs` | les textes de l'interface, traduits selon la langue du système |
 | `sante.rs`, `carte.rs` | l'état de l'index (marche, pause, pannes) en données, puis à l'écran : ligne du bas, onglet Index |
@@ -64,6 +64,10 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Un programme, trois rôles** : `fouine-app __read` lit un document, `fouine-app __dessin` dessine
   un PDF, sinon c'est la fenêtre. Un dessinateur qui tombe est relancé ; une page qui le fait tomber
   deux fois reste blanche ; un PDF qui ne s'ouvre pas montre le texte de l'index.
+- **Une couleur par mot** : `Theme::surligneur_de(rang du terme)`, l'or (ou l'accent) d'abord, puis quatre encres
+  de même clarté, distinctes aussi pour un daltonien ; au-delà, elles se répètent. `Termes` rattache au
+  terme tapé une phrase, un préfixe, une forme déclinée, une faute, une traduction. La page, l'en-tête
+  (trois mots, puis le total) et la carte du livre (chaque trait partagé selon les comptes) s'en servent.
 - **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`. La base ne donne
   que la boîte des lignes ; la place des mots y est estimée, à quelques lettres près.
 - **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`) : apparence,
