@@ -29,24 +29,17 @@ fn la_phrase_puis_le_voisinage_remontent() {
     let near = db.doc("2.pdf", &[&format!("energie tres libre {filler}")]);
     let phrase = db.doc("3.pdf", &[&format!("energie libre {filler} x")]);
     assert_eq!(docs(&find(&db, "energie libre")), [phrase, near, far]);
-    let flat = SearchQuery { ranking_boosts: false, ..query("energie libre").unwrap() };
+    let flat = SearchQuery { rerank: false, ..query("energie libre").unwrap() };
     let s: Vec<f64> = db.search(&flat).unwrap().hits.iter().map(|h| h.score).collect();
-    assert!((s[0] - s[2]).abs() < 1e-9, "sans bonus, trois pages de même longueur se valent");
-}
-
-#[test]
-fn la_forme_tapee_avant_l_autre() {
-    let db = db();
-    let plural = db.doc("1.pdf", &["les entropies du gaz"]);
-    let typed = db.doc("2.pdf", &["l entropie du gaz"]);
-    assert_eq!(docs(&find(&db, "entropie")), [typed, plural]);
+    assert!((s[0] - s[2]).abs() < 1e-9, "sans relecture, trois pages de même longueur se valent");
 }
 
 #[test]
 fn quatrieme_page_du_meme_document_retrogradee() {
     let db = db();
-    let big = db.doc("gros.pdf", &["azote azote azote"; 6]);
-    let small = db.doc("petit.pdf", &["azote azote gaz"]);
+    let pages: Vec<String> = (0..6).map(|n| format!("l'azote et l'azote de la page{n}, sur le banc{n}, dans la cuve{n} avec un gaz{n}")).collect();
+    let big = db.doc("gros.pdf", &pages.iter().map(String::as_str).collect::<Vec<_>>());
+    let small = db.doc("petit.pdf", &["on y parle de la suite, puis dans un coin de l'azote"]);
     let r = find(&db, "azote");
     assert_eq!(r.hits.iter().position(|h| h.doc_id == small), Some(3));
     let q = query("azote").unwrap();

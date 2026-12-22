@@ -3,6 +3,7 @@
 mod deep_link;
 mod diversity_morphology;
 mod document_date_store;
+mod document_names;
 mod exclusion_refusal;
 mod filter_values;
 mod fix_regression;
@@ -26,7 +27,7 @@ mod page_layout;
 mod path_filter;
 mod query_parser;
 mod quorum;
-mod ranking_boost;
+mod rerank;
 mod root_label;
 mod schema_creation;
 mod search;
@@ -37,7 +38,6 @@ mod status_json;
 mod store;
 mod table_of_contents_probe;
 mod transcript_time;
-mod typed_form_boost;
 
 use crate::store::testing;
 pub(crate) use testing::{TempDb, db, ocr_page};

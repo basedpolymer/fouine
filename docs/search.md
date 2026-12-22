@@ -90,7 +90,7 @@ and `-`, `name:"analyse BP"` finds `RAPPORT2024__Analyse_BP_LIVRABLE`. Several
 
 `body:` switches the file name off. Without it, a word that also appears in a
 file's name pushes that file forward and shows the name banner. `body:report` is
-an ordinary page word (same pages, same totals), but a single `body:` removes the name bonus and the banner for the whole query.
+an ordinary page word, but a single `body:` makes names and the banner count for nothing in the whole query.
 `body:"ideal gas"` is an exact phrase.
 
 Curly quotes count as straight quotes. Many keyboards and editors replace typed
@@ -110,9 +110,8 @@ typed.
 
 A term Fouine knows is searched in the other language too: `transition vitreuse` also
 finds "glass transition", and `amino acid` finds "acide aminé". The longest term wins,
-so `masse molaire` is never cut into "masse" and "molaire". The first results alternate
-between the two languages, starting with the one you typed; totals, filters and facets
-count both.
+so `masse molaire` is never cut into "masse" and "molaire". The best page comes first,
+whatever its language; totals, filters and facets count both.
 
 - The terms come from a list of 42,000 French-English pairs built from Wikidata and
   shipped inside Fouine. Nothing is sent anywhere.
@@ -243,70 +242,68 @@ therefore sweeps a disproportionate share of the vocabulary.
 
 ## 2. What moves a page up
 
-Six rules change the order of the results. None of them changes which pages are
-found: the announced totals, the facets and the pages themselves are the same
-with or without them. Each has a command-line flag that disarms it, for
-calibration.
+The order is decided in two steps. First, bm25 scores every page found: it counts
+words, rare ones more than common ones. Then Fouine **reads the 200 best pages again**,
+in each language, and ranks them on their text. The rest follows in bm25 order. None
+of this changes which pages are found: the totals and the facets are the same with
+or without the second step.
 
-| Rule | What it does | Flag |
-|---|---|---|
-| Exact phrase | on `free energy`, the page carrying the two words in a row goes ahead of the one that has them thirty words apart | `--no-proximity` |
-| Nearby words | within about a dozen words of each other, the page moves up as well, a little less | `--no-proximity` |
-| Name of the file or folder | from two words on, the pages of a "Polymers.pdf" (or of anything filed under a "Polymers" folder) go ahead of an isolated mention in an unrelated book. On a single word, nothing moves: one book would fill the screen | `--no-proximity` |
-| The form you typed | a page carrying the word exactly as you typed it goes ahead of one carrying only an inflected form. Both stay findable | `--no-typed-form` |
-| One document does not take the whole screen | the three best pages of each document compete at full strength, and the following ones count for half. They do not disappear, they come after the other documents. Measured on the reference corpus, this takes a screen from 5.5 to 6.4 distinct documents | `--no-diversity` |
-| Tables of contents move down | the text of the first fifty results is read again, and the ones that are contents pages, indexes or keyword lists go behind the others. Nothing is removed | `--no-demote-toc` |
+What the second reading looks at:
 
-These rules stay out of the way when the query already says what you want: a
-quoted phrase, a `near:` or a `spectro*` prefix keeps the ranking you asked for.
+| What | Why |
+|---|---|
+| how many of the words are there, and how rare they are | a page with two words out of three comes behind one with all three, unless it is much better otherwise |
+| words close together | on `free energy`, the two words in a row beat the same words thirty lines apart |
+| a title | a short line made of your words is a heading, a caption or a definition: the page is about them |
+| the chapter | the page sits in, or opens, a chapter named after your words |
+| early in the page | a subject usually comes at the top |
+| the name of the document | see below |
+| running text | full value for prose, less for a bibliography, a table of contents, an index or a list of exercises |
+| copies | the same page in another edition or another folder counts for half, once the first is listed |
+| one document does not take the whole screen | its three best pages compete at full strength, the following ones count for half |
 
-A page counts as a contents page when two of three signs are present: at least
-30 % of its non-empty lines end in a page number, at least 5 % of its characters
-are leader dots or tabs, or its shape is a list (40 % of lines under six words,
-or very few distinct words per word). The verdict is based on the whole page,
-never on the snippet. Known limitation: a glossary with short entries,
-cross-references and trailing page numbers has the shape of an index, and gets
-moved down.
+Quoted phrases, prefixes and `near:` are read again in the same way. Only
+`--raw-fts` keeps the bm25 order, since Fouine does not know what such a query
+requires. `--no-rerank` turns the second reading off, `--no-diversity` the last rule
+(both for calibration).
 
-**When few pages contain all your words, the search keeps those that contain
-most of them.** Fouine requires every word on the same page, function words
-included, and that costs recall: `how to measure the heat released by a
-reaction` returns 0 pages where `the heat released by a reaction` returns 10,
-and the difference is "how" and "measure", not the subject. So when the strict search
-returns fewer than ten pages and the query has at least three bare words, the
-search runs again, requiring only 60 % of the words longer than three letters.
-Pages that contain every word keep the lead; the others follow, ranked as usual,
-and a line explains it: *"Few pages carry all your words: here are also the
-pages that carry most of them."*
+**A word carried by the name of the file counts for all its pages.** `Atkins enthalpy`
+finds the pages about enthalpy in "Atkins - Physical Chemistry.pdf", although no page
+but the cover says "Atkins". The name of the folder counts too. It takes at least two
+words, at least one of them on the page, and a name found in no more than 400
+documents; a word in quotes, `body:` and the operators keep to the pages.
 
-Function words are never required, whatever their length: about eighty French
-and English ones ("dans", "avec", "pour", "cette", "with", "that", "which"…)
-are left out of the count, on top of the three-letter rule. And a question with
-more than six remaining words keeps the six longest instead of giving up: a question in plain language often has seven or eight, and
-that is exactly where the strict AND fails.
+**Linking words are not required.** "how", "of", "the", "dans", "pour", "que"… are
+left out of the search when the query has other words: they say nothing about the
+subject, and an answer rarely repeats them. A word that has another meaning ("or",
+"son", "can") is still required, as is a single letter at the end (`vitamin C`), and
+quotes keep everything.
+
+**When few pages contain all your words, the search also takes those that contain
+most of them.** Below 50 pages, and with at least three words that matter, 60 % of the
+words are enough. A question with more than six words keeps the six longest. The pages
+missing a word are ranked with the others, behind them at equal merit, and a line
+says so: *"Few pages carry every word — also showing pages that carry most of
+them."*
 
 Some queries stay strict: a quoted phrase, a `near:`, a `*` prefix, a `-word`
-exclusion, a `name:` filter and a query restricted to one origin. They are
-applied as typed. A folder, an extension, a language or a date do not disarm
-this rule: otherwise the same question could return 28 pages on its own and zero
-under `folder:Livres`, which is exactly how an assistant writes its queries. A
-filter narrows the set of documents; it has no bearing on how many words a page
-must contain. When the strict search returns ten pages or more, nothing changes,
-not even one extra query. There is no setting in the app; `--no-quorum` disarms
-it.
+exclusion, a `name:` filter and a query restricted to one origin. A folder, an
+extension, a language or a date do not disarm this rule: a filter narrows the set of
+documents, it has no bearing on how many words a page must contain. There is no
+setting in the app; `--no-quorum` disarms it.
 
-A result that comes from the loosened pass is not presented as exact: its "why
-this result" says *partial* and lists the words the excerpt shows, without
-concluding that the others are missing, since an excerpt proves no absence.
+A result found that way is not presented as exact: its "why this result" says
+*partial* and lists the words the excerpt shows, without concluding that the others
+are missing, since an excerpt proves no absence.
 
-A bench of 42 queries and 963 human relevance judgements settles which of these
-rules earn their place. The quorum gains 0.031 nDCG@10 with no query made worse.
-The contents-page demotion gains 0.021, and 0.101 on prefix queries. Diversity
-costs 0.010 on pages and gains 0.065 on documents, which is the number the app
-shows. Morphology is the clearest win, 0.744 against 0.703.
-The typed-form rule is inside the noise, and is kept because it is defensible,
-not because it was measured. Every figure, its paired test and the reservations
-that go with it are in "the bench, in numbers", at the end of this page.
+A page is marked as a table of contents (`table_of_contents` in JSON) when two of
+three signs are present: at least 30 % of its non-empty lines end in a page number, at
+least 5 % of its characters are leader dots or tabs, or its shape is a list. This is a
+label only; the ranking uses its own, finer measure. Known limitation of both: a
+glossary with short entries and trailing page numbers looks like an index.
+
+Every one of these rules was kept because removing it costs something on the bench:
+see "the bench, in numbers", at the end of this page.
 
 ---
 
@@ -441,9 +438,7 @@ The percentage in front of a line is relative. `fouine search` prints `100 %`,
 It means nothing absolute. 100 % means "nothing here scores higher", never "this
 is the answer", and the same page can be 100 % for one query and 40 % for
 another. The assistant server and `search --json` return the same number
-(`relevance_pct`), from one shared computation. When the quorum has widened a
-search, the pages that contain every word stay at the top of the list even if
-another scores higher.
+(`relevance_pct`), from one shared computation.
 
 In the app, each result line shows:
 
@@ -479,7 +474,7 @@ the reason the page is there:
 | What happened | What the line says |
 |---|---|
 | all your words are on the page | "Found because this page contains “kinetics” and “chemistry”." |
-| only some of them | "Found because this page contains “energy”; “free” is not on it." |
+| only some of them | "Found because this page contains “energy”; “free” is not on it." A linking word, or a word carried by the name of the document, is never said to be missing |
 | a close spelling | "Found with a close spelling: “converslon” → “conversion”." |
 
 The line shows no number: "≈2" says no more than "a close spelling", and the
@@ -516,39 +511,47 @@ without it.
 
 ## 6. The bench, in numbers
 
-None of the ranking rules above can be decided without human judgements. The
-tooling lives in [`Tools/ranking/`](../Tools/ranking/README.md). `pool.py` runs a set of queries
-against several configurations and pools the results into a sheet to annotate.
-`annotate.py` collects the ratings at the terminal (one keystroke per page, with
-the text of the page in front of you). `evaluate.py` computes nDCG@10, P@10 and
-MRR, per page and per document, with a paired test against a reference system
-that says whether a difference holds. Count two to three hours of annotation,
-starting with the queries the configurations rank differently.
+A ranking rule is a guess until it is measured. The bench asks questions, pools the
+first pages of the rankings to compare, has each page graded **without saying which
+ranking it came from** (0 irrelevant, 1 mentions it, 2 useful, 3 what was needed), then
+computes nDCG@10 (1 would be the best possible first ten) and P@10 (the share of the
+first ten graded 2 or 3). A page nobody graded counts as 0, and so does a copy of a page
+already listed. The method and the scripts are in
+[`Tools/ranking/`](../Tools/ranking/README.md).
 
-The bench has 42 queries (exact terms, phrases, prefixes, paraphrases,
-multi-word questions, OCR typos, and five deliberately absurd ones), rated 0
-(irrelevant), 1 (useful) or 2 (what I needed). There were 790 judgements on
-09/09/2026, and 963 after the 149 new candidates raised by the quorum and the
-contents-page demotion were read on 11/09/2026. **A candidate nobody has judged
-counts as 0**, which is why a new ranking has to be pooled and judged again
-before its figures can be trusted.
+### The second reading (22/12/2026)
 
-### The two ranking rules, judged then armed (11/09/2026)
+On an index of 8,400 documents and 500,000 pages (books, lectures, notes, recordings,
+in French and English). The grades were given by a language model that read each page, not by a person:
+they are worth comparing with each other, not with the 2026 figures below.
 
-| Rule | nDCG@10 | per document | won / equal / lost | p |
+| Questions | graded pages | nDCG@10 before → after | P@10 before → after | better / equal / worse |
 |---|---:|---:|---:|---:|
-| quorum | **+0.031** | +0.032 | 6 / 43 / 0 | 0.040 |
-| contents pages moved down | **+0.021** | +0.014 | 13 / 33 / 3 | 0.019 |
-| both together | **+0.052** | n/a | n/a | < 0.001 |
+| 85, used to set the weights | 2,296 | 0.482 → **0.733** | 0.493 → **0.733** | 70 / 6 / 9 |
+| 45, written afterwards and never used to tune | 703 | 0.449 → **0.792** | 0.416 → **0.678** | 40 / 2 / 3 |
 
-The quorum never pushes down a page already found: it adds pages underneath, and
-what it adds is mostly *useful* (rated 1) rather than *the answer*. That is a
-recall gain, and ten mediocre results including one good one beat an empty page.
-The demotion pays off most on prefix queries, +0.101, the clearest case being
-`polymer*` at 0.312 → 0.806: six contents pages and two indexes leave the top
-ten, and the four pages about the subject move up. Its one real loss is
-`chromato*` (−0.103): the IUPAC Compendium glossary, with short entries,
-cross-references and trailing page numbers, has the shape of an index.
+By kind, on the 45 new ones: single terms 0.59 → 0.78, French concepts 0.58 → 0.83,
+English concepts 0.54 → 0.82, full questions 0.32 → 0.63, author + subject 0.17 → 0.91.
+
+What each part is worth, as the nDCG@10 lost on the 85 questions when it is removed:
+prose, bibliography and contents measure 0.020, titles 0.020, copies 0.011, chapters
+0.011, exercises 0.010, early in the page 0.008, proximity 0.006, number of pages found in the
+document 0.005, name of the document 0.004. Measured and dropped, because they gained
+nothing or cost something: preferring the form typed over its plural (−0.007 to −0.024,
+an earlier rule), a penalty for short pages, the language of the page, digits, the
+neighbouring pages.
+
+The weights sit on a plateau: moving any one of them by a third costs 0.007 at most,
+which is why they are round numbers. Reading 100, 200, 300 or 500 pages again gives the
+same nDCG@10 within 0.002, counting only the graded pages.
+
+**What it does not solve.** Questions whose answer uses other words. "How do you measure
+the heat given off by a reaction" is answered by a page that says "calorimeter" and
+"enthalpy". Fouine compares words, not meanings.
+
+Earlier bench (11/09/2026, 42 queries, 963 human grades from 0 to 2): taking pages that
+carry most of the words was worth +0.031 nDCG@10 with no query made worse, morphology
+0.744 against 0.703. Both are still there.
 
 ### Speed (19/12/2026)
 

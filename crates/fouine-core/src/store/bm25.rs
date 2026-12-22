@@ -92,12 +92,10 @@ fn weight(rows: i64, hit: i64) -> f64 {
     if x <= 0.0 { 1e-6 } else { x }
 }
 
-/// `[longueur moyenne, idf]` d'une requête d'UNE phrase que portent `hit` pages de tout l'index,
-/// sans la parcourir : ce que rendrait `fouine_bm25_idf`, qui rejoue la phrase pour les compter
-/// (pour un préfixe, toute sa mise en route une fois de plus). Le nombre de pages et de mots de
-/// l'index se lit où FTS5 le range : l'enregistrement 1 de `page_fts_data`, des varints — les
-/// pages, puis les mots de chaque colonne (`sqlite3Fts5IndexGetAverages`).
-pub(crate) fn idf_of_one_phrase(c: &Connection, hit: i64) -> crate::Result<Vec<f64>> {
+/// Pages de l'index, et mots par page en moyenne. Lus où FTS5 les range : l'enregistrement 1 de
+/// `page_fts_data`, des varints — les pages, puis les mots de chaque colonne
+/// (`sqlite3Fts5IndexGetAverages`).
+pub(crate) fn averages(c: &Connection) -> crate::Result<(i64, f64)> {
     let block: Vec<u8> = c.prepare_cached("SELECT block FROM page_fts_data WHERE id = 1")?.query_row([], |r| r.get(0))?;
     let (mut values, mut v, mut n) = (Vec::new(), 0u64, 0);
     for &b in &block {
@@ -109,7 +107,15 @@ pub(crate) fn idf_of_one_phrase(c: &Connection, hit: i64) -> crate::Result<Vec<f
     }
     let rows = values.first().copied().unwrap_or(0) as i64;
     let tokens = values.iter().skip(1).sum::<u64>() as i64;
-    Ok(vec![tokens as f64 / rows as f64, weight(rows, hit)])
+    Ok((rows, tokens as f64 / rows as f64))
+}
+
+/// `[longueur moyenne, idf]` d'une requête d'UNE phrase que portent `hit` pages de tout l'index,
+/// sans la parcourir : ce que rendrait `fouine_bm25_idf`, qui rejoue la phrase pour les compter
+/// (pour un préfixe, toute sa mise en route une fois de plus).
+pub(crate) fn idf_of_one_phrase(c: &Connection, hit: i64) -> crate::Result<Vec<f64>> {
+    let (rows, average) = averages(c)?;
+    Ok(vec![average, weight(rows, hit)])
 }
 
 /// Les fréquences de la page dans `q.freq`, sa longueur en retour.

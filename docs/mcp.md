@@ -234,7 +234,8 @@ code ("code mode"). Claude Code and Claude Desktop give the model the text form.
 
 The JSON follows one rule: **an absent field has its ordinary value**. A hit
 with no `slide` is not a slide, a page with no `source` is native text, a reply
-with no `quorum` means every page carries every word. The `outputSchema` states
+with no `quorum` means every page, or the name of its file, carries every word that
+matters (linking words such as "of" are not required). The `outputSchema` states
 this once, so no reply has to spell out `null`, `false` or `0`.
 
 All carry the same annotations: `readOnlyHint: true`, `destructiveHint:
@@ -344,8 +345,7 @@ when it says something:
 - `relevance_pct` is this hit's score as a share of the best-scoring hit of this
   reply, 0 to 100, the number the command line prints. It is relative: 100 means
   "nothing here scores higher", never "the answer", and two queries cannot be
-  compared through it. Under `quorum`, the pages that contain every word stay at
-  the top whatever their percentage.
+  compared through it.
 - `slide`, `embedded_image` and `time_seconds` say what the page really is, and
   the text form puts them on the page's line: `p.2 (slide 2)`, `p.170 (picture
   117 in the file)`, `p.1 (at 12:40)`. A page of a recording covers about ten
@@ -373,9 +373,8 @@ when it says something:
   nothing and the query was run once more, tolerating typos across every
   document. Either way, what comes back is not the literal answer to the
   question asked.
-- `quorum: true`: fewer than ten pages contained all the words, and the search
-  also returned the pages that contain most of them. The top of the list
-  contains every word, the rest does not.
+- `quorum: true`: few pages contained all the words, and the search also took the
+  pages that contain most of them, ranked with the others. `why` says `partial`.
 - `totals_approximate: true` appears beyond 50 000 pages found: the totals are
   then capped, and the real ones are *at least* that.
 - `total_pages` counts plurals with singulars, so `polymer` also counts the pages

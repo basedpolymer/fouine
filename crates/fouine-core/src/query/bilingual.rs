@@ -58,21 +58,25 @@ impl OtherLanguage {
 
 fn any_of(forms: &[String]) -> String { format!("({})", forms.iter().map(|f| quote(f)).collect::<Vec<_>>().join(" OR ")) }
 
+/// L'expression qui exige une écriture de chaque groupe.
+pub(crate) fn all_of(groups: &[Vec<String>]) -> String { groups.iter().map(|g| any_of(g)).collect::<Vec<_>>().join(" AND ") }
+
 impl SearchQuery {
-    /// La requête, accompagnée de sa traduction si elle en demande une et que le lexique en a.
-    pub(crate) fn in_both_languages(&self) -> Cow<'_, Self> {
-        if !self.bilingual || self.also.is_some() || !parser::is_only(&self.terms, &self.fts) { return Cow::Borrowed(self) }
-        match translate(&self.terms, self.morphology) {
-            Some(also) => Cow::Owned(Self { also: Some(Box::new(also)), ..self.clone() }),
-            None => Cow::Borrowed(self),
-        }
+    /// La requête telle qu'elle se cherche : sans exiger les mots qui ne font que relier les autres, et
+    /// accompagnée de sa traduction si elle en demande une et que le lexique en a.
+    pub(crate) fn prepared(&self) -> Cow<'_, Self> {
+        if self.also.is_some() || !parser::is_only(&self.terms, &self.fts) { return Cow::Borrowed(self) }
+        let also = if self.bilingual { translate(&self.terms, self.morphology) } else { None };
+        let terms = parser::required(&self.terms);
+        if also.is_none() && terms.len() == self.terms.len() { return Cow::Borrowed(self) }
+        Cow::Owned(Self { fts: parser::all_of(&terms), terms, also: also.map(Box::new), ..self.clone() })
     }
 
     /// La moitié traduite, en requête ordinaire : mêmes filtres, mêmes exclusions.
     pub(crate) fn other_half(&self) -> Option<Self> {
         let also = self.also.as_ref().filter(|_| self.bilingual)?;
         Some(Self {
-            fts: also.fts.clone(), terms: vec![], also: None, bilingual: false,
+            fts: also.fts.clone(), terms: vec![], groups: also.forms(), also: None, bilingual: false,
             // Déclinée ici : sans termes, plus rien ne le ferait.
             negative: self.negative.as_ref().map(|n| morphology::effective(n, self.morphology && !self.terms.is_empty())),
             ..self.clone()
@@ -127,7 +131,7 @@ pub fn translate(terms: &[String], morphology: bool) -> Option<OtherLanguage> {
         };
         units.push(Unit { forms, translation: None });
     }
-    let fts = units.iter().map(|u| any_of(&u.forms)).collect::<Vec<_>>().join(" AND ");
+    let fts = all_of(&units.iter().map(|u| u.forms.clone()).collect::<Vec<_>>());
     Some(OtherLanguage { fts, units, english: !english })
 }
 

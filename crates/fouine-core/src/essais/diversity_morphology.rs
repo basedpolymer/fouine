@@ -108,10 +108,11 @@ fn pagination_stays_disjoint_with_diversity_on_the_fuzzy_path() {
     let mut query = SearchQuery { limit: 4, fuzzy: FuzzyMode::On, ..q("cinetique") };
     let all = db.search(&query).unwrap();
     assert_eq!(all.total_pages, 7);
-    assert!(all.hits.iter().any(|h| h.fuzzy_distance == 1));
     let first = keys(&all);
     query.offset = 4;
-    let second = keys(&db.search(&query).unwrap());
+    let rest = db.search(&query).unwrap();
+    assert_eq!(all.hits.iter().chain(&rest.hits).filter(|h| h.fuzzy_distance == 1).count(), 2);
+    let second = keys(&rest);
     assert_eq!((first.len(), second.len()), (4, 3));
     disjoint(&first, &second, 7);
 }
@@ -207,7 +208,6 @@ fn the_phrase_bonus_recognises_inflected_forms() {
     let filler = repeat("remplissage", 30);
     set_pages(&db, doc, &[(1, &format!("polymere {filler} reticule")), (2, &format!("polymeres reticules {filler}"))]);
     assert_eq!(pages_of(&find(&db, "polymere reticule")), [2, 1]);
-    assert_eq!(pages_of(&db.search(&SearchQuery { ranking_boosts: false, ..q("polymere reticule") }).unwrap()), [1, 2]);
 }
 
 #[test]
@@ -218,8 +218,6 @@ fn the_name_bonus_recognises_inflected_forms() {
     set_pages(&db, named, &[(1, "remplissage polymere ici reticule")]);
     set_pages(&db, other, &[(1, "remplissage polymere ici reticule")]);
     assert_eq!(docs_of(&find(&db, "polymere reticule")), [named, other]);
-    assert_eq!(docs_of(&db.search(&SearchQuery { ranking_boosts: false, ..q("polymere reticule") }).unwrap()),
-               sorted(&[named, other]));
 }
 
 #[test]

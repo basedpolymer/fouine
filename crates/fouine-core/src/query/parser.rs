@@ -275,7 +275,7 @@ fn term_fts(t: &str) -> String {
 
 /// L'expression ne demande que ces termes, tous : ni phrase, ni préfixe, ni `pres:`.
 pub(crate) fn is_only(terms: &[String], fts: &str) -> bool {
-    !terms.is_empty() && terms.iter().map(|t| term_fts(t)).collect::<Vec<_>>().join(" AND ") == fts
+    !terms.is_empty() && all_of(terms) == fts
 }
 
 // Montants : le document porte « 1 512,50 », on tape « 1512,50 ».
@@ -356,7 +356,6 @@ fn tokenize(input: &str) -> Vec<Token> {
 
 // Quorum : peu de pages portent tous les mots, on en exige alors six sur dix.
 
-const QUORUM_MIN_LENGTH: usize = 4;
 const QUORUM_MAX_WORDS: usize = 6;
 const QUORUM_FRACTION: f64 = 0.6;
 /// Mots vides d'au moins quatre lettres, repliés : jamais exigés.
@@ -376,13 +375,33 @@ pub(crate) fn quorum_fts(terms: &[String]) -> Option<String> {
     most_of(terms.iter().filter(|t| carries_meaning(t)).map(|t| (text::char_count(t), term_fts(t))).collect())
 }
 
-/// Un mot assez long, et qui n'est pas un mot-outil.
-pub(crate) fn carries_meaning(t: &str) -> bool { text::char_count(t) >= QUORUM_MIN_LENGTH && !is_stopword(&morphology::fold(t)) }
+/// Ni une lettre seule, ni un mot-outil : « PID » et « SN1 » en disent plus que bien des mots longs.
+pub(crate) fn carries_meaning(t: &str) -> bool { text::char_count(t) >= 2 && !is_dispensable(&morphology::fold(t)) }
 pub(crate) fn is_stopword(folded: &str) -> bool { STOPWORDS.contains(&folded) }
 /// Un mot qui relie les autres, et n'a pas d'autre sens (« son », « or » et « est » en ont un).
 pub(crate) fn is_linking(folded: &str) -> bool {
     stem::is_article(folded) || is_stopword(folded) || ["par", "sur", "ou", "que", "qui", "in", "on", "to", "for", "by", "at", "is", "are", "how"].contains(&folded)
 }
+
+/// Un mot qu'une page peut ne pas porter : la question le dit, la réponse pas toujours. Ceux qui ont
+/// un autre sens n'y sont pas : « or », « son », « si », « as », « no », « can ».
+pub(crate) fn is_dispensable(folded: &str) -> bool {
+    const OTHERS: [&str; 26] = ["et", "ce", "ces", "cet", "se", "sa", "ses", "est", "il", "ils", "ne", "pas", "y", "qu", "s", "c", "be", "it", "its", "why",
+                                "who", "do", "not", "was", "has", "sert"];
+    is_linking(folded) || OTHERS.contains(&folded)
+}
+
+/// Les mots qu'une page doit porter. Une lettre seule qui finit la question compte (« vitamine C »),
+/// et une question qui n'a que des mots-outils les garde.
+pub(crate) fn required(terms: &[String]) -> Vec<String> {
+    let last = terms.len().saturating_sub(1);
+    let kept: Vec<String> = terms.iter().enumerate().filter(|(i, t)| !is_dispensable(&morphology::fold(t)) || (*i == last && last > 0 && text::char_count(t) == 1))
+        .map(|(_, t)| t.clone()).collect();
+    if kept.iter().all(|t| text::char_count(t) == 1) { terms.to_vec() } else { kept }
+}
+
+/// L'expression qui exige tous ces mots.
+pub(crate) fn all_of(terms: &[String]) -> String { terms.iter().map(|t| term_fts(t)).collect::<Vec<_>>().join(" AND ") }
 
 /// Six sur dix de ces expressions (longueur du terme, expression) ; `None` sous trois.
 pub(crate) fn most_of(terms: Vec<(usize, String)>) -> Option<String> {

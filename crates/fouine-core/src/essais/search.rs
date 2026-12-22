@@ -357,24 +357,10 @@ fn table_of_contents_fixture() -> TempDb {
 #[test]
 fn table_of_contents_goes_behind_the_other_results() {
     let db = table_of_contents_fixture();
-    let mut query = SearchQuery { demote_table_of_contents: false, ..q("spectroscopie") };
-    let before = db.search(&query).unwrap();
-    assert_eq!(before.hits[0].page, 1);
-    assert!(!before.hits.iter().any(|h| h.table_of_contents));
-    query.demote_table_of_contents = true;
-    let after = db.search(&query).unwrap();
-    assert_eq!(after.hits.last().unwrap().page, 1);
-    assert_eq!(sorted(&pages_of(&after)), sorted(&pages_of(&before)));
-    assert_eq!(after.total_pages, before.total_pages);
-    assert_eq!(after.hits.iter().filter(|h| h.table_of_contents).map(|h| h.page).collect::<Vec<_>>(), [1]);
-}
-
-#[test]
-fn demotion_keeps_the_order_of_the_other_pages() {
-    let db = table_of_contents_fixture();
-    let others = |demote: bool| -> Vec<u32> {
-        let r = db.search(&SearchQuery { demote_table_of_contents: demote, ..q("spectroscopie") }).unwrap();
-        pages_of(&r).into_iter().filter(|p| *p != 1).collect()
-    };
-    assert_eq!(others(true), others(false));
+    let bare = db.search(&SearchQuery { rerank: false, ..q("spectroscopie") }).unwrap();
+    assert_eq!(bare.hits[0].page, 1);
+    let r = find(&db, "spectroscopie");
+    assert_eq!(r.hits.last().unwrap().page, 1);
+    assert_eq!(sorted(&pages_of(&r)), sorted(&pages_of(&bare)));
+    assert_eq!(r.hits.iter().filter(|h| h.table_of_contents).map(|h| h.page).collect::<Vec<_>>(), [1]);
 }

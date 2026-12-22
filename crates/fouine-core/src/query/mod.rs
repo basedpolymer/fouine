@@ -11,6 +11,7 @@ pub mod grouping;
 pub mod morphology;
 pub mod parser;
 pub mod place;
+mod rerank;
 pub(crate) mod search;
 mod stem;
 pub mod toc;
@@ -53,11 +54,12 @@ pub struct SearchQuery {
     pub path_excludes: Vec<String>,
     pub fuzzy: FuzzyMode,
     pub fuzzy_scope: FuzzyScope,
-    /// Au-delà, les totaux sont bornés et le classement se réduit à bm25.
+    /// Au-delà, les totaux sont bornés.
     pub approximate_threshold: i64,
-    pub ranking_boosts: bool,
+    /// Relire les meilleures pages de bm25 pour les classer d'après leur texte (`rerank`).
+    pub rerank: bool,
     pub morphology: bool,
-    pub typed_form_boost: bool,
+    /// Faire reculer les pages d'un document au-delà de la troisième.
     pub diversify_documents: bool,
     pub quorum: bool,
     /// Chercher aussi les termes connus du lexique dans l'autre langue (français, anglais).
@@ -66,7 +68,8 @@ pub struct SearchQuery {
     /// La question dans l'autre langue. La recherche la remplit et la rend dans
     /// [`SearchResults::widened`] ; sans effet si `bilingual` est éteint.
     pub also: Option<Box<bilingual::OtherLanguage>>,
-    pub demote_table_of_contents: bool,
+    /// Les écritures de chaque terme, quand `terms` est vide : la moitié traduite d'une question.
+    pub groups: Vec<Vec<String>>,
     /// Faux après `texte:` : le nom du document ne compte pas.
     pub name_boost: bool,
     pub snippet_markers: (String, String),
@@ -85,8 +88,8 @@ impl Default for SearchQuery {
             folder_excludes: vec![], ext_excludes: vec![], name_excludes: vec![], path_excludes: vec![],
             fuzzy: FuzzyMode::Auto, fuzzy_scope: FuzzyScope::OcrOnly,
             approximate_threshold: schema::APPROXIMATE_COUNT_THRESHOLD,
-            ranking_boosts: true, morphology: true, typed_form_boost: true, diversify_documents: true,
-            quorum: true, bilingual: false, also: None, demote_table_of_contents: true, name_boost: true,
+            rerank: true, morphology: true, diversify_documents: true,
+            quorum: true, bilingual: false, also: None, groups: vec![], name_boost: true,
             snippet_markers: ("«".into(), "»".into()), snippet_words: 12,
         }
     }
@@ -135,7 +138,7 @@ pub struct SearchResults {
     pub fuzzy_fallback: bool,
     /// Documents dont le NOM répond.
     pub name_matches: Vec<DocumentListing>,
-    /// Peu de pages portaient tous les mots : celles qui en portent la plupart suivent.
+    /// Peu de pages portaient tous les mots : celles qui en portent la plupart sont aussi rendues.
     pub quorum: bool,
     /// La requête élargie qui a donné ces pages, s'il a fallu élargir (mots relâchés, fautes, autre
     /// langue) : c'est elle qu'il faut donner à `facets`, `matched_pages` et `marked_forms` pour

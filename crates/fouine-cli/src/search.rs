@@ -66,18 +66,14 @@ pub struct SearchArgs {
     #[arg(long)] mark: Option<Mark>,
     /// Only the words as typed: do not also search known terms in the other language (French, English)
     #[arg(long)] no_bilingual: bool,
-    /// Calibration: no bonus for phrases, nearby words and file names
-    #[arg(long)] no_proximity: bool,
+    /// Calibration: rank by word counts alone, without reading the best pages again
+    #[arg(long)] no_rerank: bool,
     /// Calibration: the words as typed, without singular and plural
     #[arg(long)] no_morphology: bool,
     /// Calibration: do not demote the fourth and later pages of a document
     #[arg(long)] no_diversity: bool,
-    /// Calibration: no bonus for the words as typed
-    #[arg(long)] no_typed_form: bool,
     /// Calibration: always require every word
     #[arg(long)] no_quorum: bool,
-    /// Calibration: leave tables of contents where they rank
-    #[arg(long)] no_demote_toc: bool,
 }
 
 fn since(s: &str) -> Result<f64, String> { dates::start_of_day(s).ok_or_else(|| "expects a date written YYYY-MM-DD".into()) }
@@ -105,8 +101,8 @@ pub fn search(a: SearchArgs) -> Result<()> {
                                             Origin::Transcript => PageSource::Transcript }).into_iter().collect(),
         fuzzy: match a.fuzzy { Fuzzy::Off => FuzzyMode::Off, Fuzzy::Auto => FuzzyMode::Auto, Fuzzy::On => FuzzyMode::On },
         fuzzy_scope: match a.fuzzy_scope { Scope::Ocr => FuzzyScope::OcrOnly, Scope::All => FuzzyScope::All },
-        ranking_boosts: !a.no_proximity, morphology: q.morphology && !a.no_morphology, typed_form_boost: !a.no_typed_form,
-        diversify_documents: !a.no_diversity, quorum: !a.no_quorum, bilingual: !a.no_bilingual, demote_table_of_contents: !a.no_demote_toc,
+        rerank: !a.no_rerank, morphology: q.morphology && !a.no_morphology,
+        diversify_documents: !a.no_diversity, quorum: !a.no_quorum, bilingual: !a.no_bilingual,
         snippet_markers: used, snippet_words: a.snippet_words as usize, ..q
     };
     let words = if a.raw_fts { vec![] } else { explain::words_of(&a.query) };

@@ -6,16 +6,11 @@ pub const VERSION: i64 = 11;
 pub const PAGES_PER_DOC: i64 = 100_000;
 pub const MAX_PAGE: u32 = PAGES_PER_DOC as u32 - 1;
 
-// Classement : réglé sur 963 jugements humains. Ne pas toucher sans refaire la mesure.
-pub const PHRASE_BOOST: f64 = 0.8;
-pub const NEAR_BOOST: f64 = 0.4;
-pub const PROXIMITY_WINDOW: u32 = 12;
-pub const DOCUMENT_NAME_BOOST: f64 = 0.3;
-pub const TYPED_FORM_BOOST: f64 = 0.5;
+// Classement : mesuré (`Tools/ranking`), comme les poids de la relecture (`query::rerank`). Ne pas
+// toucher sans refaire la mesure.
 pub const DIVERSITY_FULL_STRENGTH_PAGES: usize = 3;
 pub const DIVERSITY_DEMOTION: f64 = 0.5;
-pub const QUORUM_TRIGGER: i64 = 10;
-pub const TOC_PROBE_DEPTH: usize = 50;
+pub const QUORUM_TRIGGER: i64 = 50;
 pub const APPROXIMATE_COUNT_THRESHOLD: i64 = 50_000;
 
 pub const fn rowid(doc_id: i64, page: u32) -> i64 { doc_id * PAGES_PER_DOC + page as i64 }

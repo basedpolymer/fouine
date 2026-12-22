@@ -752,17 +752,15 @@ once, and nothing is repeated. `--json` is meant for programs; it is compact
 | `--names N` | also return up to N files found by their name, that Fouine does not read (`files` in the JSON) |
 | `--json` | JSON output, for programs (compact when not printed to a terminal) |
 | `--snippet-words N` | words in each snippet, 8 to 64 (24 by default) |
-| `--raw-fts` | bypass the query parser: the string goes to FTS5 as it is, with no morphology and no ranking bonus |
+| `--raw-fts` | bypass the query parser: the string goes to FTS5 as it is, with no morphology and in bm25 order |
 | `--fuzzy <off\|auto\|on>` | fuzzy search (`auto` by default) |
 | `--fuzzy-scope <ocr\|all>` | scope of fuzzy search (`ocr` by default) |
 | `--mark <guillemets\|brackets\|asterisks\|none>` | what surrounds the matched words in a snippet (`guillemets` by default; in a terminal, the highlight alone unless you ask for marks) |
-| `--no-proximity` | disarm the three ranking bonuses: exact phrase, nearby words, file name (calibration) |
+| `--no-rerank` | keep the order bm25 gives: do not read the best pages again ([what moves a page up](search.md#2-what-moves-a-page-up), calibration) |
 | `--no-bilingual` | only the words as typed: do not also search known terms in the other language, French or English ([searching](search.md#french-and-english)) |
 | `--no-morphology` | search the words as typed, without singular and plural (calibration) |
 | `--no-diversity` | do not demote the fourth and later pages of the same document (calibration) |
-| `--no-typed-form` | do not promote pages carrying the words as typed over those carrying only an inflected form (calibration) |
-| `--no-quorum` | require every word on the same page even when fewer than ten pages carry them all (calibration) |
-| `--no-demote-toc` | leave tables of contents and indexes where the ranking puts them (calibration) |
+| `--no-quorum` | require every word even when few pages carry them all (calibration) |
 
 The query syntax is described in [searching](search.md). The `dossier:`, `ext:`,
 `pres:`, `nom:`, `texte:` and `chemin:` prefixes belong to the query language:
@@ -890,18 +888,14 @@ JSON then carries `fuzzy_fallback: true` (absent otherwise), and each result kee
 `fuzzy_distance`. The normal path pays nothing. The fallback does not happen with
 `--fuzzy off`, with `--raw-fts`, or beyond the first slice.
 
-**The quorum loosens the AND on all the words**, and only when the strict search
-returns fewer than ten pages. The query runs again requiring 60 % of the words
-longer than three letters, pages that contain them all stay first, and the
-output notes: `Few pages carry every word — also showing pages that carry most
-of them.` The JSON then carries `quorum: true`. A phrase,
-a `pres:`, a `*` prefix, an exclusion, a `nom:` filter and a query restricted to
-one origin stay strict. A folder, an extension, a language or a date do not
-disarm it: otherwise the same question could return 28 pages on its own and zero
-under `dossier:Livres`. About eighty French and English function words are never
-required, and a question with more than six meaningful words keeps the six
-longest. The assistant server reports it the same way, so both surfaces agree
-about the same results. `--no-quorum` disarms it.
+**The quorum loosens the AND on all the words** when fewer than 50 pages carry them
+all: with at least three words that matter, 60 % of them are enough, and the output
+notes: `Few pages carry every word — also showing pages that carry most of them.` The
+JSON then carries `quorum: true`. A phrase, a `pres:`, a `*` prefix, an exclusion, a
+`nom:` filter and a query restricted to one origin stay strict; a folder, an extension,
+a language or a date do not disarm it. Linking words ("of", "how", "dans") are never
+required, quorum or not. `--no-quorum` disarms it; the details are in
+[searching](search.md#2-what-moves-a-page-up).
 The `why` of a result from the loosened pass reads `partial`, never `exact`: the
 page does not contain every word.
 
@@ -922,12 +916,8 @@ output says so (`also searched: glass transition`), and so does the JSON:
 that way has a `why` of kind `translated`, with `typed` and `found`. `--no-bilingual`
 disarms it. See [French and English](search.md#french-and-english).
 
-Tables of contents move down: the text of the first fifty results is read again,
-and the ones that are contents pages, indexes or keyword lists go behind the
-others. None is removed, and the totals do not change. The `why` object of those
-results then carries `table_of_contents: true`. `--no-demote-toc` disarms it.
-Known limitation: a glossary (short entries, cross-references, trailing page
-numbers) passes for a contents page.
+A page that is a table of contents, an index or a keyword list carries
+`table_of_contents: true` in its `why` object. The ranking moves such pages down.
 
 Documents found by their file name come out on their own line. `fouine search
 RAPPORT2024` would otherwise return seven unrelated pages while three files are
@@ -979,9 +969,7 @@ field has its ordinary value:
 `relevance_pct` is the percentage the text output prints: this hit's score as a
 share of the best-scoring hit of this reply, 0 to 100. It is relative, never
 absolute, and it cannot be compared from one query to the next: 100 means
-"nothing here scores higher", not "the answer". The order of the list can differ
-from it: under a quorum pass, the pages that contain every word stay first even
-when a looser page scores better.
+"nothing here scores higher", not "the answer".
 
 Three keys say what a page really is. `slide` is the slide number for a `.pptx`
 or `.odp`: cite the slide, not the page, because the pictures embedded in the

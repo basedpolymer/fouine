@@ -84,6 +84,28 @@ pub fn plain_letters(s: &str) -> String {
 /// (dévanagari, hébreu…) ils portent le sens. « ø », « ł », « œ » ne sont pas des accents.
 pub fn fold(s: &str) -> String {
     if s.is_ascii() { return s.to_ascii_lowercase(); }
+    fold_apart(s).unwrap_or_else(|| fold_together(s))
+}
+
+/// Caractère par caractère, dix fois plus vite sur une page. `None` si deux caractères du texte
+/// peuvent se lier : un signe écrit à part, des jamos.
+fn fold_apart(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii() { out.push(c.to_ascii_lowercase()); continue }
+        if is_combining_mark(c) || ('\u{1100}'..'\u{1200}').contains(&c) { return None }
+        let mut parts = std::iter::once(c).nfd();
+        match (parts.next(), parts.next()) {
+            // Ni accent ni casse : guillemets, tirets, idéogrammes.
+            (Some(only), None) if only == c && !c.is_alphabetic() => out.push(c),
+            (Some(base), Some(_)) if base.is_ascii() && base.is_alphabetic() => out.push(base.to_ascii_lowercase()),
+            _ => out.push_str(&fold_together(c.encode_utf8(&mut [0; 4]))),
+        }
+    }
+    Some(out)
+}
+
+fn fold_together(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut strip = false;
     for c in s.nfd() {
@@ -112,6 +134,21 @@ mod tests {
         assert_eq!(fold("POLYME\u{300}RES"), "polymeres");
         assert_eq!(fold("Straße ΣΊΣΥΦΟΣ Łódź Œuvre Йод"), "strasse σισυφοσ łodz œuvre иод");
         assert_eq!(fold("हिन्दी"), "हिन्दी");
+    }
+    /// Le repli caractère par caractère rend ce que rend le repli d'ensemble.
+    #[test]
+    fn le_repli_rapide_suit_le_repli_complet() {
+        let palette = ['a', 'É', 'œ', 'Œ', 'ß', 'ς', 'Σ', 'ϊ', 'Й', 'ı', 'İ', '’', '«', '…', '≠', 'Ω', 'K', '한', 'ᄀ', 'ᅡ', 'क', '\u{93c}', '\u{301}', '語', 'ﬁ', '²', 'Ǆ', ' '];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..20_000 {
+            let s: String = (0..seed % 9).map(|_| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; palette[(seed % palette.len() as u64) as usize] }).collect();
+            seed = seed.wrapping_add(1);
+            if let Some(fast) = fold_apart(&s) { assert_eq!(fast, fold_together(&s), "{s:?}"); }
+        }
+        for c in ('\u{80}'..'\u{3100}').filter(|c| !is_combining_mark(*c)) {
+            let s = c.to_string();
+            if let Some(fast) = fold_apart(&s) { assert_eq!(fast, fold_together(&s), "{c:?}"); }
+        }
     }
     #[test]
     fn graphemes() {

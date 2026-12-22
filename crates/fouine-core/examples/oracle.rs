@@ -108,12 +108,10 @@ fn run(store: &Store, input: &str, options: &[&str]) -> Result<Value, fouine_cor
             "--facet" => o.facet = FacetKey::from_name(it.next().unwrap()),
             "--fuzzy" => q.fuzzy = match *it.next().unwrap() { "on" => FuzzyMode::On, "off" => FuzzyMode::Off, _ => FuzzyMode::Auto },
             "--fuzzy-scope" => q.fuzzy_scope = if *it.next().unwrap() == "all" { FuzzyScope::All } else { FuzzyScope::OcrOnly },
-            "--no-proximity" => q.ranking_boosts = false,
+            "--no-rerank" => q.rerank = false,
             "--no-morphology" => q.morphology = false,
             "--no-diversity" => q.diversify_documents = false,
-            "--no-typed-form" => q.typed_form_boost = false,
             "--no-quorum" => q.quorum = false,
-            "--no-demote-toc" => q.demote_table_of_contents = false,
             o => panic!("option inconnue {o}"),
         }
     }

@@ -248,7 +248,12 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   ouvert immuable : sa taille et sa date). La tranche suivante, `Store::counts` et `Store::facets`
   le reprennent sans rien appeler ; `Store::one_shot` en dispense une commande d'un coup,
   `Store::forget_rankings` les oublie (mesures).
-- Le score est `fouine_bm25`, une fonction FTS5 écrite en Rust (`store/bm25.rs`, le seul `unsafe`
+- Le classement se fait en deux temps, sans rapport avec les bonus du Swift : bm25 sur toutes les pages
+  trouvées, puis la relecture des 200 meilleures de chaque langue (`query/rerank.rs`), réglée sur 2 296
+  jugements. `SearchQuery::rerank` l'éteint (`--no-rerank`). Un mot que porte le nom du fichier compte pour
+  toutes ses pages (`named_branches`), les mots de liaison ne sont plus exigés (`parser::required`), et le
+  quorum joue sous 50 pages au lieu de 10. La méthode et les chiffres : `search.md`, `Tools/ranking/`.
+- Le score du premier temps est `fouine_bm25`, une fonction FTS5 écrite en Rust (`store/bm25.rs`, le seul `unsafe`
   du cœur) : la formule de bm25 au bit près, sans la requête SQL par page qui lisait sa longueur.
   Les facettes se comptent en Rust ; `Store::counts` en sert plusieurs d'une seule lecture.
 - Un `.db` recopié seul, sans `-wal` ni `-shm`, se lit sans rien créer à côté (le Swift le

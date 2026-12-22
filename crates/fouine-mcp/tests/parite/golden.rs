@@ -1,4 +1,6 @@
-//! GoldenTranscriptTests.swift : les onze séances de la version Swift, rejouées sur le serveur Rust.
+//! GoldenTranscriptTests.swift : les onze séances de la version Swift, rejouées sur le serveur Rust. Une
+//! seule réponse en diffère : dans `search-lexical`, deux pages au texte presque identique ne valent plus
+//! autant l'une que l'autre (`query/rerank.rs`).
 //! `> ` une ligne envoyée telle quelle, `< ` la réponse attendue, une requête sans réponse est une
 //! notification. Comparaison structurelle ; `"<any>"` couvre ce qui dépend de la machine.
 use crate::support::*;

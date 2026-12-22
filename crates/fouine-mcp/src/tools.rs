@@ -119,7 +119,7 @@ fn search_output() -> Value {
         "copies": {"type": "array", "items": {"type": "integer"}, "description": "Documents with the same text, whose pages are not repeated."},
     }});
     json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object",
-        "description": "An absent field has its ordinary value: no slide = not a slide, no source = native text, no quorum = every page carries every word.",
+        "description": "An absent field has its ordinary value: no slide = not a slide, no source = native text, no quorum = every page, or the name of its file, carries every word that matters (linking words like 'of' are not required).",
         "required": ["hits", "documents", "total_pages", "total_docs"], "properties": {
         "hits": {"type": "array", "items": {"type": "object", "required": ["doc_id", "page", "snippet", "relevance_pct"], "properties": {
             "doc_id": {"type": "integer"},
@@ -148,7 +148,7 @@ fn search_output() -> Value {
         "also_searched": {"type": "array", "description": "Terms also searched in the other language.", "items": {"type": "object", "properties": {
             "typed": {"type": "string"}, "also": {"type": "array", "items": {"type": "string"}}}}},
         "note": {"type": "string", "description": "What limits these results."},
-        "quorum": {"type": "boolean", "description": "Fewer than ten pages carried every word: the tail of the list carries only most of them."},
+        "quorum": {"type": "boolean", "description": "Few pages carried every word, so pages carrying only most of them are ranked in too: see why."},
         "fuzzy_expanded": {"type": "boolean", "description": "Some hits carry a spelling close to a word asked for, not the word."},
         "fuzzy_fallback": {"type": "boolean", "description": "The exact search found nothing; the query was replayed tolerating typos."},
         "facets": {"type": "object"},

@@ -6,9 +6,9 @@ use crate::store::testing;
 fn both(input: &str) -> SearchQuery { SearchQuery { bilingual: true, ..parser::query(input).unwrap() } }
 fn also(input: &str) -> Vec<(String, String)> {
     let q = both(input);
-    q.in_both_languages().also.as_ref().map(|a| a.translations()).unwrap_or_default().into_iter().map(|t| (t.typed, t.also.join(" / "))).collect()
+    q.prepared().also.as_ref().map(|a| a.translations()).unwrap_or_default().into_iter().map(|t| (t.typed, t.also.join(" / "))).collect()
 }
-fn fts(input: &str) -> String { both(input).in_both_languages().also.as_ref().map(|a| a.fts.clone()).unwrap_or_default() }
+fn fts(input: &str) -> String { both(input).prepared().also.as_ref().map(|a| a.fts.clone()).unwrap_or_default() }
 fn pair(a: &str, b: &str) -> (String, String) { (a.into(), b.into()) }
 
 #[test]
@@ -38,21 +38,22 @@ fn guillemets_prefixe_et_proximite_ne_se_traduisent_pas() {
     }
     // Une exclusion et un filtre, eux, valent pour les deux moitiés.
     let q = both("azote -polymères ext:pdf");
-    let half = q.in_both_languages().other_half().unwrap();
+    let half = q.prepared().other_half().unwrap();
     assert_eq!((half.negative.as_deref(), half.exts.len()), (Some("(\"polymères\" OR \"polymere\")"), 1));
-    assert!(SearchQuery { bilingual: false, ..both("azote") }.in_both_languages().also.is_none());
+    assert!(SearchQuery { bilingual: false, ..both("azote") }.prepared().also.is_none());
 }
 
 #[test]
-fn les_deux_langues_alternent_et_comptent_ensemble() {
+fn les_deux_langues_se_classent_et_comptent_ensemble() {
     let db = testing::db();
     let fr = db.doc("cours.pdf", &["La transition vitreuse.", "La transition vitreuse des verres.", "Rien."]);
     let en = db.doc("book.pdf", &["The glass transition.", "Glass transitions of polymers.", "Nothing.", "Another glass transition."]);
     let q = both("transition vitreuse");
     let r = db.search(&q).unwrap();
     assert_eq!((r.total_pages, r.total_docs), (5, 2));
-    assert_eq!(r.hits.iter().map(|h| h.doc_id).collect::<Vec<_>>(), [fr, en, fr, en, en]);
-    assert_eq!(r.hits.iter().map(|h| h.translated).collect::<Vec<_>>(), [false, true, false, true, true]);
+    let mut found: Vec<_> = r.hits.iter().map(|h| (h.doc_id, h.page, h.translated)).collect();
+    found.sort_unstable();
+    assert_eq!(found, [(fr, 1, false), (fr, 2, false), (en, 1, true), (en, 2, true), (en, 4, true)]);
     assert!(r.hits.iter().all(|h| h.snippet.contains('«')), "{:?}", r.hits);
     assert_eq!(r.translations, [Translation { typed: "transition vitreuse".into(), also: vec!["glass transition".into()] }]);
     // Les tranches se suivent sans trou ni doublon.
@@ -72,12 +73,24 @@ fn les_deux_langues_alternent_et_comptent_ensemble() {
     assert_eq!((off.total_pages, off.translations.len(), off.widened.is_none()), (2, 0, true));
 }
 
+/// La langue tapée n'a pas de priorité : la page qui en traite passe devant celle qui la cite.
+#[test]
+fn la_meilleure_page_vient_d_abord_dans_les_deux_langues() {
+    let db = testing::db();
+    let filler = "on note la valeur dans le tableau et on passe a la suite du travail avec les autres".repeat(4);
+    db.doc("cours.pdf", &[&format!("{filler} transition vitreuse {filler}")]);
+    let en = db.doc("book.pdf", &["The glass transition\nThe glass transition of a polymer is the temperature at which it stops being a glass and is soft."]);
+    assert_eq!(db.search(&both("transition vitreuse")).unwrap().hits[0].doc_id, en);
+}
+
 #[test]
 fn une_page_dans_les_deux_langues_ne_vient_qu_une_fois() {
     let db = testing::db();
     let id = db.doc("resume.pdf", &["Résumé : la cristallisation. Abstract: crystallization.", "Crystallisation of ice."]);
     let r = db.search(&both("cristallisation")).unwrap();
-    assert_eq!(r.hits.iter().map(|h| (h.doc_id, h.page, h.translated)).collect::<Vec<_>>(), [(id, 1, false), (id, 2, true)]);
+    let mut found: Vec<_> = r.hits.iter().map(|h| (h.doc_id, h.page, h.translated)).collect();
+    found.sort_unstable();
+    assert_eq!(found, [(id, 1, false), (id, 2, true)]);
     assert_eq!(r.total_pages, 2);
 }
 
@@ -92,7 +105,7 @@ fn peu_de_pages_les_deux_langues_se_relachent() {
 
 #[test]
 fn le_pourquoi_dit_la_traduction() {
-    let q = both("transition vitreuse polyester").in_both_languages().into_owned();
+    let q = both("transition vitreuse polyester").prepared().into_owned();
     let say = |page: &str, translated| explain::explain_in(&q, &explain::words_of("transition vitreuse polyester"), page, 0, Evidence::WholePage, translated);
     let found = |missing: &[&str]| Some(Explanation::Translated {
         terms: vec![Translation { typed: "transition vitreuse".into(), also: vec!["glass transition".into()] }], missing: missing.iter().map(|m| m.to_string()).collect() });
@@ -156,7 +169,7 @@ fn soixante_termes_et_quarante_pieges() {
     assert!(caught.is_empty(), "{caught:?}");
 }
 
-/// « de » et « dans » se cherchent, mais ne noircissent pas la page ; seuls, ils se montrent.
+/// « de » et « dans » ne noircissent pas la page ; seuls, ils se cherchent et se montrent.
 #[test]
 fn les_mots_de_liaison_ne_se_surlignent_pas() {
     let db = testing::db();

@@ -200,7 +200,7 @@ a disk. A document already indexed keeps its text in both cases.
 
 Some folders don't belong in an index at all (health records, passwords,
 accounts), and some files only get in the way. The `INDEX.md` a tool generated,
-for example, ranks above the lecture it lists, because it repeats every word of
+for example, competes with the lecture it lists, because it repeats every word of
 it.
 
 These rules can live in two places, and Fouine applies both together:

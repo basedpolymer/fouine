@@ -335,7 +335,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
         cle: format!("{}:{}", d.vol_uuid, d.rel_path), sans_page: o.page.is_none() && touches.is_empty(),
         id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres: s.chapters(o.doc)?, touches, formes: Formes::new(formes),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
-        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page)?.map(|p| (page, p)),
+        reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page, &d.rel_path)?.map(|p| (page, p)),
         illisible: crate::resultats::etat(d.state, d.err.as_deref()), densite: HashMap::new(),
         dossier: d.rel_path.rsplit_once('/').map_or_else(String::new, |x| x.0.to_owned()), date: d.doc_date,
         anki: chemin.as_deref().and_then(|c| crate::systeme::ouvre_anki(c, &fouine_index::sources::directory(), crate::systeme::anki)),
@@ -354,12 +354,12 @@ fn densite(s: &Store, doc: i64, touches: &[u32], formes: &Formes) -> fouine_core
     Ok(comptes)
 }
 /// Sur le texte entier de la page : sur un extrait, l'absence d'un mot ne prouverait rien.
-fn pourquoi(s: &Store, o: &Ouvre, page: u32) -> fouine_core::Result<Option<String>> {
+fn pourquoi(s: &Store, o: &Ouvre, page: u32, chemin: &str) -> fouine_core::Result<Option<String>> {
     if o.tape.trim().is_empty() || o.requete.is_none() { return Ok(None) }
     let mots = explain::words_of(&o.tape);
     let Some((_, texte)) = s.page_texts(o.doc, page, 1)?.into_iter().find(|p| p.0 == page) else { return Ok(None) };
     let Some(q) = o.requete.as_deref() else { return Ok(None) };
-    Ok(explain::explain_in(q, &mots, &texte, o.distance, explain::Evidence::WholePage, None).map(|e| crate::aide::pourquoi(&e)))
+    Ok(explain::explain_in(q, &mots, &texte, o.distance, explain::Evidence::WholePage, None).map(|e| crate::aide::pourquoi(&e.with_name(chemin))))
 }
 
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",

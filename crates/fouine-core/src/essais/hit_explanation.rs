@@ -21,6 +21,20 @@ fn some_words_missing() {
 }
 
 #[test]
+fn a_linking_word_is_never_missing() {
+    assert_eq!(say("la viscosite d'un polymere", "Viscosite, polymere : 12 Pa.s"), exact(&["viscosite", "polymere"]));
+    assert_eq!(say("vitamine D", "La vitamine C."), Some(Explanation::Partial { found: vec!["vitamine".into()], missing: vec!["D".into()] }));
+}
+
+#[test]
+fn a_word_carried_by_the_file_name_is_not_missing() {
+    let say = |q: &str, name: &str| say(q, "L'enthalpie d'une reaction.").unwrap().with_name(name);
+    assert_eq!(Some(say("atkins enthalpie", "Livres/Atkins - Chimie physique.pdf")), exact(&["enthalpie"]));
+    assert_eq!(Some(say("polymere enthalpie", "Livres/Polymeres/chap3.pdf")), exact(&["enthalpie"]));
+    assert_eq!(say("atkins enthalpie libre", "Livres/Atkins.pdf"), Explanation::Partial { found: vec!["enthalpie".into()], missing: vec!["libre".into()] });
+}
+
+#[test]
 fn close_spelling() {
     assert_eq!(explain_text("converslon", "Taux de conversion mesure.", 1),
                Some(Explanation::Fuzzy { typed: "converslon".into(), found: "conversion".into(), distance: 1 }));

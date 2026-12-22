@@ -123,24 +123,34 @@ rendre `0 page(s)`. Attention depuis le lot MP1 : une requête à zéro page
 exacte est **rejouée en tolérant les fautes**, et la ligne « No exact match »
 sur l'erreur standard est ce qui prouve que l'exact n'a rien rendu.
 
-**Les deux réglages du lot RK2, jugés puis armés (11/09/2026).** Le quorum
-(relâchement du ET sur *tous* les mots quand la recherche stricte rend moins de
-dix pages, RK-04) et le malus des tables des matières (RK-07) ont été livrés
-**éteints**, mesurés au banc sous les systèmes `lexical-quorum`, `lexical-toc`
-et `lexical-quorum-toc` (pool `rk2-2026-09-11/`, produit avec un
-`systems-rk2.json` posé à côté du pool), puis **jugés** : 149 candidats lus
-(AUDIT-RK2), quorum **+0,031** nDCG@10 pages (6 V / 43 É / 0 D, p = 0,040), malus
-**+0,021** (13 / 33 / 3, p = 0,019 ; +0,101 sur les préfixes), ensemble
-**+0,052** (p < 0,001). Ils sont **armés par défaut** depuis : `lexical` les porte,
-et ce sont `lexical-noquorum`, `lexical-notoc` et `lexical-noquorum-notoc`
-(`--no-quorum`, `--no-demote-toc`) qui servent désormais de témoins —
-`lexical-noquorum-notoc` est ce que le pool rk2 appelait `lexical`. Le premier
-tour d'un système neuf le sous-estime **par construction** : un candidat que
-lui seul remonte n'a aucun jugement, vaut 0 dans le nDCG, et ses chiffres sont
-des **planchers** tant que les nouveaux candidats ne sont pas annotés
-(`annotate.py --dir … --status` en donne le compte) — c'est exactement ce qui
-est arrivé à RK2 (+0,000 lu, +0,031 réel). Sept requêtes ont été ajoutées à
-`queries.txt` au passage (quatre paraphrases, trois préfixes).
+**Comparer deux versions en aveugle (22/12/2026).** C'est la méthode qui a réglé
+la relecture (`query/rerank.rs`), et celle à refaire avant d'y toucher :
+
+```sh
+fouine backup /tmp/banc.db                             # une copie, jamais l'index
+cargo build --release -p fouine-core --example banc     # avant le changement, puis après
+target/release/examples/banc /tmp/banc.db questions.txt 10 > avant.jsonl
+python3 Tools/ranking/aveugle.py lots /tmp/banc.db juges/ avant.jsonl apres.jsonl
+# noter juges/lot*.txt dans juges/notes*.tsv, puis :
+python3 Tools/ranking/aveugle.py notes juges/ avant.jsonl apres.jsonl
+```
+
+Les pages des deux versions sont mélangées, sans dire laquelle les a rendues, et
+une page déjà notée ne se renote pas. Les notes vont de 0 à 3 : 0 hors sujet (ou
+sommaire, index, bibliographie), 1 le sujet y est cité, 2 une partie utile, 3 ce
+qu'il fallait. Un modèle de langue peut noter, à condition de **lire** chaque page
+(un script qui compte des mots mesurerait bm25 avec bm25) ; ses notes se comparent
+entre elles, pas à celles d'une personne.
+
+Trois règles apprises en le faisant : garder des questions **jamais vues par le
+réglage** et ne donner que leur chiffre comme preuve ; noter les pages nouvelles de
+chaque essai avant de conclure (sans note, elles valent 0 et l'essai perd par
+construction) ; regarder à l'œil les questions qui perdent. Ne rien publier des
+questions ni des notes : elles citent les documents de quelqu'un.
+
+**Avant la relecture.** Le quorum (+0,031 nDCG@10, 6 V / 43 É / 0 D) et le recul des
+sommaires (+0,021) avaient été jugés à la main le 11/09/2026 sur 42 requêtes. Le
+premier est resté ; le second est remplacé par la mesure plus fine de la relecture.
 
 **Limite connue et assumée.** On n'annote que ce qu'au moins un système a
 remonté (méthode TREC dite du *pooling*) : une page qu'aucun système ne trouve

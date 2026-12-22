@@ -1,11 +1,13 @@
-//! La recherche : une requête FTS5, des bonus de classement, puis la tranche demandée.
+//! La recherche : une requête FTS5 rangée par bm25, la relecture des meilleures pages
+//! ([`super::rerank`]), puis la tranche demandée.
 //!
 //! Trois règles tiennent tout le fichier. `doc_id` et `page` se tirent du ROWID : lire les
 //! colonnes de `page_fts` relirait le texte de chaque page. Les filtres s'appliquent DANS la
 //! sous-requête FTS, avant `LIMIT`. Extraits et chemins ne se lisent que pour la tranche rendue.
 use super::morphology::{self, Expansions};
 use super::parser::{self, quote};
-use super::{FacetKey, FuzzyMode, FuzzyScope, Hit, SearchQuery, SearchResults, UNDETERMINED_LANGUAGE, fuzzy, place, toc};
+use super::rerank::{self, Candidate, Side, Terms};
+use super::{FacetKey, FuzzyMode, FuzzyScope, Hit, SearchQuery, SearchResults, UNDETERMINED_LANGUAGE, bilingual, fuzzy, place, toc};
 use crate::store::{bm25, page_meta};
 use crate::{DocumentListing, PageSource, Result, Store, schema, text};
 use rusqlite::types::Value;
@@ -16,8 +18,6 @@ use std::time::Instant;
 /// En mode `auto`, les orthographes proches n'entrent que sous ce nombre de pages exactes.
 const AUTO_FUZZY_THRESHOLD: i64 = 20;
 pub(crate) const FUZZY_VARIANT_CAP: usize = 12;
-/// Trois mots à trois formes : au-delà, la phrase ne se cherche que telle que tapée.
-const PROBE_COMBINATIONS_CAP: usize = 27;
 const PER_DOC: i64 = schema::PAGES_PER_DOC;
 /// Les pages trouvées se lisent en seize tranches d'autant de pages de l'index, que se
 /// partagent les lecteurs (un par cœur, au plus six : huit ne gagnent plus rien), à partir de
@@ -98,7 +98,7 @@ impl Store {
     /// pages : ce que valent [`Store::facets`] pour chaque clé puis [`Store::matched_page_counts`],
     /// pour le prix d'une facette (six fois moins quand aucun filtre n'est posé).
     pub fn counts(&self, q: &SearchQuery, keys: &[FacetKey]) -> Result<(Vec<FacetValues>, HashMap<i64, i64>)> {
-        let q = &*q.in_both_languages();
+        let q = &*q.prepared();
         if q.searches_names_only() || q.fts.trim().is_empty() {
             let facets = keys.iter().map(|k| self.facets(q, *k)).collect::<Result<_>>()?;
             return Ok((facets, self.matched_page_counts(q)?))
@@ -115,7 +115,7 @@ impl Store {
 
     /// Pages touchées par document, sur tout le résultat et pas seulement la tranche rendue.
     pub fn matched_page_counts(&self, q: &SearchQuery) -> Result<HashMap<i64, i64>> {
-        let q = &*q.in_both_languages();
+        let q = &*q.prepared();
         if q.fts.trim().is_empty() { return Ok(HashMap::new()) }
         self.read(|c| {
             if !q.searches_names_only() { return Ok(per_doc(&matched_rowids(self, c, q)?).into_iter().collect()) }
@@ -129,7 +129,7 @@ impl Store {
     /// La carte du livre : les pages de ce document qui répondent, dans l'ordre.
     pub fn matched_pages(&self, q: &SearchQuery, doc_id: i64) -> Result<Vec<u32>> {
         if q.fts.trim().is_empty() { return Ok(vec![]) }
-        let q = &*q.in_both_languages();
+        let q = &*q.prepared();
         if let Some(other) = q.other_half() {
             let mut pages = self.matched_pages(&q.typed_half(), doc_id)?;
             pages.extend(self.matched_pages(&other, doc_id)?);
@@ -162,7 +162,7 @@ impl Store {
     /// comprises) : de quoi les surligner sur la page elle-même. `pages` borne la lecture.
     pub fn marked_forms(&self, q: &SearchQuery, doc_id: i64, pages: &[u32]) -> Result<Vec<String>> {
         if q.fts.trim().is_empty() || pages.is_empty() { return Ok(vec![]) }
-        let q = &*q.in_both_languages();
+        let q = &*q.prepared();
         if let Some(other) = q.other_half() {
             let mut forms = self.marked_forms(&q.typed_half(), doc_id, pages)?;
             for f in self.marked_forms(&other, doc_id, pages)? { if !forms.contains(&f) { forms.push(f); } }
@@ -298,7 +298,7 @@ fn applies_morphology(q: &SearchQuery) -> bool { q.morphology && !q.terms.is_emp
 
 fn search(db: &Store, c: &Connection, q: &SearchQuery, resume: &Resume) -> Result<SearchResults> {
     if q.searches_names_only() { return by_name(c, q) }
-    let both = q.in_both_languages();
+    let both = q.prepared();
     let r = search_words(db, c, &both, resume)?;
     let Some(also) = both.also.as_ref().filter(|_| q.bilingual) else { return Ok(r) };
     let translations = also.translations();
@@ -306,10 +306,13 @@ fn search(db: &Store, c: &Connection, q: &SearchQuery, resume: &Resume) -> Resul
 }
 
 fn search_words(db: &Store, c: &Connection, q: &SearchQuery, resume: &Resume) -> Result<SearchResults> {
-    let exact = search_once(db, c, q, q, resume)?;
     let name_matches = if q.offset == 0 { documents_matching_name(c, q, NAMES_SHOWN)? } else { vec![] };
     // Le quorum d'abord : il garde les mots tapés, la tolérance en change l'orthographe.
-    if let Some(r) = quorum_pass(db, c, q, &exact, resume)? { return Ok(SearchResults { name_matches, ..r }) }
+    if let Some(wide) = relaxed(c, q)? {
+        let r = search_once(db, c, &wide, q, resume)?;
+        return Ok(SearchResults { name_matches, quorum: true, widened: Some(Box::new(wide)), ..r })
+    }
+    let exact = search_once(db, c, q, q, resume)?;
     // Sur le TOTAL : une tranche vide au-delà du dernier résultat n'est pas une recherche vide.
     let deserves = exact.total_pages == 0 && !q.terms.is_empty() && q.fuzzy != FuzzyMode::Off
         && !(q.fuzzy == FuzzyMode::On && q.fuzzy_scope == FuzzyScope::All);
@@ -341,17 +344,38 @@ impl Totals {
     }
 }
 
-/// Le classement entier d'une requête : toutes ses pages avec leur score final (bonus et
-/// diversité compris), rangées jusqu'à `sorted` seulement — ce que les tranches ont demandé.
+/// Une page relue, et la langue où elle a été trouvée.
+#[derive(Clone, Copy)]
+struct Placed { row: Row, typed: bool, translated: bool }
+
+/// Le classement entier d'une requête : les pages relues, dans leur ordre définitif, puis toutes les
+/// autres avec leur score bm25 (diversité comprise), rangées jusqu'à `sorted` seulement — ce que les
+/// tranches ont demandé.
 ///
-/// `other` : le classement de la même question dans l'autre langue. Les deux ne se mélangent pas
-/// par leur score : un mot français rare dans un index anglais vaudrait dix fois sa traduction, et
-/// ses pages passeraient toutes devant. Elles alternent par rang, la langue tapée d'abord.
-struct Ranking { rows: Vec<Row>, sorted: usize, totals: Totals, widest: String, other: Option<Box<Ranking>> }
+/// `other` : le reste du classement de la même question dans l'autre langue. Ces deux restes ne se
+/// mélangent pas par leur score : un mot français rare dans un index anglais vaudrait dix fois sa
+/// traduction. Ils alternent par rang, la langue tapée d'abord. `scale` : ce qui ramène leurs scores
+/// sous celui de la dernière page relue.
+struct Ranking { head: Vec<Placed>, scale: f64, rows: Vec<Row>, sorted: usize, totals: Totals, widest: String, other: Option<Box<Ranking>> }
 
 impl Ranking {
-    /// La tranche demandée, et parmi elle les pages venues de l'autre langue.
+    /// La tranche demandée, et parmi elle les pages venues de l'autre langue seulement.
     fn slice(&mut self, offset: usize, limit: usize) -> (Vec<Row>, HashSet<i64>) {
+        let (read, end) = (self.head.len(), offset.saturating_add(limit));
+        let head = &self.head[offset.min(read)..end.min(read)];
+        let mut rows: Vec<Row> = head.iter().map(|p| p.row).collect();
+        let mut from_other: HashSet<i64> = head.iter().filter(|p| !p.typed).map(|p| p.row.rowid()).collect();
+        if end > read {
+            let (tail, translated) = self.tail(offset.saturating_sub(read), end - read.max(offset));
+            let scale = self.scale;
+            rows.extend(tail.into_iter().map(|r| Row { r: r.r * scale, ..r }));
+            from_other.extend(translated);
+        }
+        (rows, from_other)
+    }
+
+    /// Une tranche de ce qui n'a pas été relu.
+    fn tail(&mut self, offset: usize, limit: usize) -> (Vec<Row>, HashSet<i64>) {
         let Some(mut other) = self.other.take() else { return (self.own(offset, limit), HashSet::new()) };
         // Les `end` premières de chacun suffisent aux `end` premières de l'ensemble.
         let end = offset.saturating_add(limit);
@@ -373,10 +397,11 @@ impl Ranking {
     /// L'expression qui découpe l'extrait de chaque page. Il montre les mots des deux langues, mais
     /// une page que l'autre n'a pas trouvée se passe d'en relire les listes : le quart du temps.
     fn cuts(&self, rows: &[Row]) -> Vec<(Vec<Row>, String)> {
-        let Some(other) = self.other.as_ref().filter(|o| !o.rows.is_empty()) else { return vec![(rows.to_vec(), self.widest.clone())] };
+        let Some(other) = self.other.as_ref() else { return vec![(rows.to_vec(), self.widest.clone())] };
         let wanted: HashSet<i64> = rows.iter().map(Row::rowid).collect();
-        let among = |r: &Ranking| r.rows.iter().map(Row::rowid).filter(|id| wanted.contains(id)).collect::<HashSet<_>>();
-        let (typed, translated) = (among(self), among(other));
+        let among = |rows: &[Row], placed: fn(&Placed) -> bool| rows.iter().map(Row::rowid).chain(self.head.iter().filter(|p| placed(p)).map(|p| p.row.rowid()))
+            .filter(|id| wanted.contains(id)).collect::<HashSet<_>>();
+        let (typed, translated) = (among(&self.rows, |p| p.typed), among(&other.rows, |p| p.translated));
         let pick = |a: bool, b: bool| rows.iter().filter(|r| (typed.contains(&r.rowid()), translated.contains(&r.rowid())) == (a, b)).copied().collect();
         let both = format!("({}) OR ({})", self.widest, other.widest);
         [(pick(true, false), self.widest.clone()), (pick(false, true), other.widest.clone()), (pick(true, true), both)]
@@ -395,6 +420,11 @@ impl Ranking {
             self.sorted = end;
         }
         self.rows.get(offset..end).unwrap_or_default().to_vec()
+    }
+
+    /// Toutes les pages, relues ou non, chacune une fois au moins.
+    fn rowids(&self) -> impl Iterator<Item = i64> {
+        self.head.iter().map(|p| p.row.rowid()).chain(self.rows.iter().chain(self.other.iter().flat_map(|o| &o.rows)).map(Row::rowid))
     }
 }
 
@@ -421,7 +451,7 @@ const RANKINGS_KEPT: usize = 4;
 
 /// Ce qui ne change pas le classement ne distingue pas deux requêtes.
 fn ranking_key(q: &SearchQuery) -> SearchQuery {
-    SearchQuery { offset: 0, limit: 0, snippet_words: 0, snippet_markers: Default::default(), demote_table_of_contents: false, quorum: false, ..q.clone() }
+    SearchQuery { offset: 0, limit: 0, snippet_words: 0, snippet_markers: Default::default(), quorum: false, ..q.clone() }
 }
 
 impl Rankings {
@@ -451,7 +481,7 @@ impl Rankings {
         let (epoch, q) = (resume.epoch?, ranking_key(q));
         let kept = self.kept();
         let ranking = &kept.iter().find(|k| k.epoch == epoch && k.q == q)?.ranking;
-        let mut ids: Vec<i64> = ranking.rows.iter().chain(ranking.other.iter().flat_map(|o| &o.rows)).map(Row::rowid).collect();
+        let mut ids: Vec<i64> = ranking.rowids().collect();
         drop(kept);
         resume.used.set(true);
         ids.sort_unstable();
@@ -460,7 +490,7 @@ impl Rankings {
     }
 }
 
-/// `typed` : la requête d'où viennent les bonus, quand ce n'est pas `q` (quorum).
+/// `typed` : la requête dont les termes classent, quand ce n'est pas `q` (quorum).
 fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery, resume: &Resume) -> Result<SearchResults> {
     if q.fts.trim().is_empty() { return Ok(SearchResults::default()) }
     let mut ranking = match db.rankings.take(q, typed, resume) { Some(r) => r, None => rank_languages(db, c, q, typed)? };
@@ -471,13 +501,10 @@ fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery,
     // Les sommaires se cherchent pendant que les extraits se découpent : mêmes pages, autre lecteur.
     let keys: Vec<(i64, u32)> = rows.iter().map(|r| (r.doc, r.page)).collect();
     let (tables, mut snippets, meta, paths) = std::thread::scope(|s| {
-        let tables = s.spawn(|| db.read(|c| tables_of_contents(c, q, &rows)));
+        let tables = s.spawn(|| db.read(|c| tables_of_contents(c, &rows)));
         let rest = (snippets(db, c, q, &cuts), page_meta(c, &keys), rel_paths(c, &keys));
         Ok::<_, crate::FouineError>((tables.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?, rest.0?, rest.1?, rest.2?))
     })?;
-    let mut rows = rows;
-    let depth = rows.len().min(schema::TOC_PROBE_DEPTH);
-    rows[..depth].sort_by_key(|r| tables.contains(&r.rowid())); // tri stable
     Ok(SearchResults {
         hits: rows.iter().map(|r| Hit {
             doc_id: r.doc, page: r.page, score: r.r, fuzzy_distance: r.fz,
@@ -491,89 +518,171 @@ fn search_once(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery,
     })
 }
 
-/// Le classement de `q`, et celui de sa traduction à côté.
+/// Le classement de `q`, sa traduction comprise.
 fn rank_languages(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery) -> Result<Ranking> {
-    let Some(other) = q.other_half() else { return rank(db, c, q, |n| probes(typed, n)) };
-    let groups = q.also.as_ref().map(|a| a.forms()).unwrap_or_default();
-    let (ours, theirs) = std::thread::scope(|s| {
-        let theirs = s.spawn(|| db.read(|c| rank(db, c, &other, |n| translated_probes(typed, &groups, n))));
-        let ours = rank(db, c, &q.typed_half(), |n| probes(typed, n));
-        (ours, theirs.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-    });
-    let (mut ours, theirs) = (ours?, theirs?);
-    if !theirs.rows.is_empty() {
+    let (ours, theirs) = match q.other_half() {
+        None => (rank(db, c, q, typed)?, None),
+        Some(other) => {
+            let half = typed.other_half().unwrap_or_else(|| other.clone());
+            let (ours, theirs) = std::thread::scope(|s| {
+                let theirs = s.spawn(|| db.read(|c| rank(db, c, &other, &half)));
+                let ours = rank(db, c, &q.typed_half(), &typed.typed_half());
+                (ours, theirs.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            });
+            (ours?, Some(theirs?))
+        }
+    };
+    let diversify = q.diversify_documents && q.in_doc_ids.len() != 1;
+    let (ours, theirs) = (ours, theirs.filter(|t| !t.rows.is_empty()));
+    let mut totals = Totals::of(&ours.rows, q.approximate_threshold);
+    if let Some(theirs) = &theirs {
         let mut all: Vec<Row> = ours.rows.iter().chain(&theirs.rows).copied().collect();
         all.sort_unstable_by_key(Row::rowid);
         all.dedup_by_key(|r| r.rowid());
-        ours.totals = Totals::of(&all, q.approximate_threshold);
+        totals = Totals::of(&all, q.approximate_threshold);
     }
-    ours.other = Some(Box::new(theirs));
-    Ok(ours)
+    let mut out = Ranking { head: vec![], scale: 1.0, rows: vec![], sorted: 0, totals, widest: String::new(), other: None };
+    let mut found = vec![ours];
+    found.extend(theirs);
+    if q.rerank { out.head = read_again(db, c, &found, diversify)?; }
+    let read: HashSet<i64> = out.head.iter().map(|p| p.row.rowid()).collect();
+    for f in &mut found {
+        if !read.is_empty() { f.rows.retain(|r| !read.contains(&r.rowid())); }
+        if diversify { self::diversify(&mut f.rows); }
+    }
+    if let (Some(last), Some(best)) = (out.head.last(), found.iter().flat_map(|f| &f.rows).map(|r| r.r).reduce(f64::min)) && best < 0.0 {
+        // Un score nul en bas de la relecture : le reste s'y range à zéro, dans son ordre à lui.
+        out.scale = last.row.r / best;
+    }
+    let mut found = found.into_iter();
+    if let Some(ours) = found.next() { (out.rows, out.widest) = (ours.rows, ours.widest); }
+    out.other = found.next().map(|f| Box::new(Ranking { head: vec![], scale: 1.0, rows: f.rows, sorted: 0, totals, widest: f.widest, other: None }));
+    Ok(out)
 }
 
-/// Toutes les pages de `q` et leur score. Le score, la diversité et la tranche se calculent ici
-/// plutôt qu'en SQL : SQLite rangeait toutes les pages trouvées par une fonction de fenêtre, des
-/// millisecondes par millier.
-fn rank(db: &Store, c: &Connection, q: &SearchQuery, probes: impl Fn(i64) -> Probes) -> Result<Ranking> {
+/// Les pages d'une langue, par rowid croissant, et de quoi les relire.
+struct Found { rows: Vec<Row>, best: Vec<i64>, widest: String, terms: Option<Terms>, loose: Option<Terms>, idf: Vec<f64> }
+
+/// Relit les meilleures pages de chaque langue, et les range toutes ensemble.
+fn read_again(db: &Store, c: &Connection, found: &[Found], diversify: bool) -> Result<Vec<Placed>> {
+    let mut sides = Vec::new();
+    for f in found {
+        let Some(terms) = f.terms.clone() else { return Ok(vec![]) };
+        let mut per_doc = HashMap::<i64, usize>::new();
+        for pages in f.rows.chunk_by(|a, b| a.doc == b.doc) { *per_doc.entry(pages[0].doc).or_default() += pages.len(); }
+        sides.push(Side { terms, loose: f.loose.clone(), idf: f.idf.clone(), per_doc });
+    }
+    let at = |f: &Found, id: i64| f.rows.binary_search_by_key(&id, Row::rowid).ok().map(|i| f.rows[i]);
+    let pages = found.iter().flat_map(|f| f.best.iter().map(move |&id| Candidate { rowid: id, fz: at(f, id).map_or(0, |r| r.fz) }));
+    let pages = rerank::distinct(pages);
+    Ok(rerank::rerank(db, c, &sides, pages, diversify)?.into_iter().map(|(id, score)| {
+        let (typed, translated) = (at(&found[0], id), found.get(1).and_then(|f| at(f, id)));
+        let (doc, page) = (id / PER_DOC, (id % PER_DOC) as u32);
+        let fz = typed.or(translated).map_or(0, |r| r.fz);
+        // Négatif, comme bm25 : plus petit, meilleur.
+        Placed { row: Row { doc, page, fz, r: -score }, typed: typed.is_some(), translated: translated.is_some() }
+    }).collect())
+}
+
+/// Toutes les pages de `q` et leur score bm25, calculé ici plutôt qu'en SQL : SQLite rangeait toutes
+/// les pages trouvées par une fonction de fenêtre, des millisecondes par millier. `typed` : la requête
+/// dont les termes classent.
+fn rank(db: &Store, c: &Connection, q: &SearchQuery, typed: &SearchQuery) -> Result<Found> {
     let fts = morphology::effective(&q.fts, applies_morphology(q));
     let filter = page_filter(q, "page_fts.rowid");
-    let exact = Branch::exact(&fts, &filter);
-    let mut rows = exact.rows(db, c, true)?;
-    // Les mêmes pages, dans le même ordre, qu'un comptage arrêté au seuil.
-    let mut totals = Totals::of(&rows, q.approximate_threshold);
-    let plan = fuzzy_plan(db, c, q, &fts, &filter, totals.pages)?;
-    let probes = probes(totals.pages);
-    let diversity = q.diversify_documents && totals.pages < q.approximate_threshold && q.in_doc_ids.len() != 1;
-    let widest = match plan {
-        Some(plan) => {
-            for b in &plan.branches { rows.extend(b.rows(db, c, true)?); }
-            // Une page trouvée par plusieurs orthographes : sa plus petite distance, son meilleur score.
-            rows.sort_unstable_by_key(Row::rowid);
-            rows.dedup_by(|b, a| {
-                if a.rowid() != b.rowid() { return false }
-                (a.fz, a.r) = (a.fz.min(b.fz), if b.r < a.r { b.r } else { a.r });
-                true
-            });
-            totals = Totals::of(&rows, q.approximate_threshold);
-            plan.widest
-        }
-        None => fts,
-    };
-    boost(db, c, &probes, &mut rows)?;
-    if diversity { diversify(&mut rows); }
-    Ok(Ranking { rows, sorted: 0, totals, widest, other: None })
+    let terms = terms(typed);
+    let mut side = named_branches(c, q, &filter)?;
+    let names = side.len();
+    let near = if q.rerank { near_expression(q) } else { None };
+    side.extend(near.map(|n| Branch::exact(&n, &filter)));
+    fn joined<T>(h: std::thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> { h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) }
+    let (mut rows, idf, more) = std::thread::scope(|s| {
+        let idf = s.spawn(|| match terms.as_ref().filter(|_| q.rerank) { Some(t) => db.read(|c| idf_of(c, t)), None => Ok(vec![]) });
+        let more: Vec<_> = side.iter().map(|b| s.spawn(move || db.read(|c| b.rows(db, c, true)))).collect();
+        let rows = Branch::exact(&fts, &filter).rows(db, c, true)?;
+        Ok::<_, crate::FouineError>((rows, joined(idf)?, more.into_iter().map(joined).collect::<Result<Vec<_>>>()?))
+    })?;
+    // La tolérance se décide sur les seules pages qui portent les mots.
+    let plan = fuzzy_plan(db, c, q, &fts, (rows.len() as i64).min(q.approximate_threshold + 1))?;
+    // De quoi découper un extrait : toutes les écritures, dont une au moins est sur la page. L'expression
+    // elle-même rejouerait pour chaque page toutes les combinaisons d'une question relâchée.
+    let mut widest = match terms.as_ref().filter(|_| asks_words(q) || !q.groups.is_empty()) { Some(t) => rerank::any_form(t), None => fts.clone() };
+    let mut loose = None;
+    if let Some(plan) = plan {
+        for b in &plan.branches { rows.extend(b.rows(db, c, true)?); }
+        loose = terms.as_ref().map(|t| loosened(t, q, &plan.variants));
+        widest = match &loose { Some(t) if asks_words(q) => rerank::any_form(t), _ => plan.widest };
+    }
+    // Les meilleures de chaque chemin : bm25 seul met devant des pages courtes où les mots se croisent.
+    let mut best = top(&rows, rerank::DEPTH);
+    for found in &more { best.extend(top(found, rerank::DEPTH)); }
+    rows.extend(more.into_iter().take(names).flatten());
+    // Une page trouvée par plusieurs chemins : sa plus petite distance, son meilleur score.
+    if !rows.is_sorted_by(|a, b| a.rowid() < b.rowid()) {
+        rows.sort_unstable_by_key(Row::rowid);
+        rows.dedup_by(|b, a| {
+            if a.rowid() != b.rowid() { return false }
+            (a.fz, a.r) = (a.fz.min(b.fz), if b.r < a.r { b.r } else { a.r });
+            true
+        });
+    }
+    Ok(Found { rows, best, widest, terms, loose, idf })
+}
+
+/// Les `n` meilleures de ces pages.
+fn top(rows: &[Row], n: usize) -> Vec<i64> {
+    let mut rows = rows.to_vec();
+    if rows.len() > n { rows.select_nth_unstable_by(n, rank_order); rows.truncate(n); }
+    rows.iter().map(Row::rowid).collect()
+}
+
+/// Trois mots à trois formes : au-delà, les mots proches ne se cherchent que tels que tapés.
+const NEAR_COMBINATIONS: usize = 27;
+/// Mots entre deux termes proches.
+const NEAR_WINDOW: usize = 12;
+
+/// Les mots de la question à douze mots les uns des autres, dans chacune de leurs formes.
+fn near_expression(q: &SearchQuery) -> Option<String> {
+    let groups = if !q.groups.is_empty() { q.groups.clone() } else if only_bare_words(q) { term_forms(q) } else { return None };
+    if groups.len() < 2 { return None }
+    let sequences: Vec<Vec<&str>> = if groups.iter().map(Vec::len).product::<usize>() <= NEAR_COMBINATIONS {
+        groups.iter().fold(vec![vec![]], |out, list| {
+            out.iter().flat_map(|p| list.iter().map(|f| { let mut p = p.clone(); p.push(f.as_str()); p })).collect()
+        })
+    } else { vec![groups.iter().map(|f| f[0].as_str()).collect()] };
+    Some(sequences.iter().map(|s| format!("NEAR({}, {NEAR_WINDOW})", s.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join(" OR "))
+}
+
+/// Les termes de `q` et leurs écritures ; `None` pour une expression FTS5 libre.
+fn terms(q: &SearchQuery) -> Option<Terms> {
+    if !q.groups.is_empty() { return Some(rerank::terms_of(&q.groups)) }
+    if asks_words(q) { return Some(rerank::terms_of(&term_forms(q))) }
+    rerank::terms_of_expression(&q.fts, applies_morphology(q))
+}
+
+/// Les mêmes termes, avec les orthographes proches que la tolérance leur a trouvées.
+fn loosened(terms: &Terms, q: &SearchQuery, variants: &Variants) -> Terms {
+    if q.terms.len() != terms.len() { return terms.clone() }
+    let mut out = terms.clone();
+    for (forms, typed) in out.iter_mut().zip(&q.terms) {
+        let near = variants.iter().filter(|(t, _)| t == typed).flat_map(|(_, v)| v).map(|v| v.1.clone()).collect::<Vec<_>>();
+        forms.extend(rerank::terms_of(&[near]).into_iter().flatten());
+    }
+    out
+}
+
+/// L'IDF de chaque terme, sur tout l'index. Un seul terme n'en a pas besoin.
+fn idf_of(c: &Connection, terms: &Terms) -> Result<Vec<f64>> {
+    if terms.len() == 1 { return Ok(vec![1.0]) }
+    let sql = format!("SELECT {}(page_fts) FROM page_fts WHERE page_fts MATCH ? LIMIT 1", bm25::IDF);
+    let found: Option<Vec<u8>> = c.prepare_cached(&sql)?.query_row([rerank::any_form(terms)], |r| r.get(0)).optional()?;
+    let phrases = found.map(|b| bm25::decode_idf(&b)).unwrap_or_default();
+    Ok(rerank::idf_of_terms(terms, phrases.get(1..).unwrap_or_default(), bm25::averages(c)?.0 as f64))
 }
 
 /// L'ordre rendu : score croissant (bm25 est négatif), puis distance, document, page.
 fn rank_order(a: &Row, b: &Row) -> std::cmp::Ordering {
     a.r.partial_cmp(&b.r).unwrap_or(std::cmp::Ordering::Equal).then(a.fz.cmp(&b.fz)).then(a.doc.cmp(&b.doc)).then(a.page.cmp(&b.page))
-}
-
-/// Les bonus multiplient un score NÉGATIF : plus grand, plus haut. Même somme, dans le même
-/// ordre, que `r * (1.0 + 0.8 * x + …)` en SQL.
-fn boost(db: &Store, c: &Connection, p: &Probes, rows: &mut [Row]) -> Result<()> {
-    // Chaque sonde parcourt l'index pour son compte (une phrase de mots fréquents : des dizaines
-    // de millisecondes) : une par lecteur, la première ici.
-    let probe = |c: &Connection, expr: &str, doc: bool| -> Result<HashSet<i64>> {
-        let fts = if doc { "docs_fts" } else { "page_fts" };
-        Ok(c.prepare(&format!("SELECT rowid FROM {fts} WHERE {fts} MATCH ?"))?.query_map([expr], |r| r.get(0))?.collect::<Result<_, _>>()?)
-    };
-    let all: Vec<_> = p.each().collect();
-    if all.is_empty() { return Ok(()) }
-    let found = std::thread::scope(|s| {
-        let probe = &probe;
-        let others: Vec<_> = all.iter().skip(1).map(|&(_, expr, _, doc)| s.spawn(move || db.read(|c| probe(c, expr, doc)))).collect();
-        let first = probe(c, all[0].1, all[0].3);
-        std::iter::once(first).chain(others.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))).collect::<Result<Vec<_>>>()
-    })?;
-    // Dans l'ordre des sondes : la somme se fait comme avant, au bit près.
-    let sets: Vec<(HashSet<i64>, f64, bool)> = found.into_iter().zip(&all).map(|(ids, &(_, _, weight, doc))| (ids, weight, doc)).collect();
-    for row in rows {
-        let mut m = 1.0;
-        for (ids, weight, doc) in &sets { m += weight * f64::from(u8::from(ids.contains(&if *doc { row.doc } else { row.rowid() }))); }
-        row.r *= m;
-    }
-    Ok(())
 }
 
 /// Les pages d'un même document au-delà de la troisième perdent la moitié de leur score. Les
@@ -657,13 +766,11 @@ fn rel_paths(c: &Connection, keys: &[(i64, u32)]) -> Result<HashMap<i64, String>
     Ok(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
-/// Les sommaires des premières lignes, qui descendront à leur fin ; rien ne disparaît. Première
-/// tranche seulement : plus bas, reculer une page ne change plus rien d'utile.
-fn tables_of_contents(c: &Connection, q: &SearchQuery, rows: &[Row]) -> Result<HashSet<i64>> {
+/// Les sommaires et les index parmi ces pages : la relecture les a fait reculer, le lecteur sait pourquoi.
+fn tables_of_contents(c: &Connection, rows: &[Row]) -> Result<HashSet<i64>> {
     let mut tables = HashSet::new();
-    if !q.demote_table_of_contents || q.offset != 0 || rows.is_empty() { return Ok(tables) }
-    let depth = rows.len().min(schema::TOC_PROBE_DEPTH);
-    let mut st = c.prepare(&format!("SELECT rowid, body FROM page_fts WHERE rowid IN ({})", list(rows[..depth].iter().map(Row::rowid))))?;
+    if rows.is_empty() { return Ok(tables) }
+    let mut st = c.prepare(&format!("SELECT rowid, body FROM page_fts WHERE rowid IN ({})", list(rows.iter().map(Row::rowid))))?;
     let mut found = st.query([])?;
     while let Some(r) = found.next()? {
         if toc::is_table_of_contents(r.get_ref(1)?.as_str().unwrap_or("")) { tables.insert(r.get(0)?); }
@@ -686,95 +793,55 @@ fn only_bare_words(q: &SearchQuery) -> bool {
     parser::is_only(&q.terms, &q.fts)
 }
 
-/// Combien de pages portent tous les mots TELS QUE TAPÉS, jusqu'au seuil : beaucoup de pages dans
-/// l'autre langue ne doivent pas faire taire celles que le quorum trouve dans la première.
-fn typed_pages(db: &Store, c: &Connection, q: &SearchQuery, strict: &SearchResults) -> Result<i64> {
-    if q.other_half().is_none() || strict.total_pages < schema::QUORUM_TRIGGER { return Ok(strict.total_pages) }
-    let typed = q.typed_half();
-    let exact = count(c, &morphology::effective(&typed.fts, applies_morphology(&typed)), &page_filter(&typed, "page_fts.rowid"), schema::QUORUM_TRIGGER)?.pages;
-    if exact >= schema::QUORUM_TRIGGER { Ok(exact) } else { Ok(matched_rowids(db, c, &typed)?.len() as i64) }
+/// Rien que des mots nus, tous exigés ou la plupart.
+fn asks_words(q: &SearchQuery) -> bool {
+    only_bare_words(q) || (!q.terms.is_empty() && parser::quorum_fts(&q.terms).as_ref() == Some(&q.fts))
 }
 
-/// Les pages qui portent tous les mots d'abord, puis celles qui en portent la plupart.
-fn quorum_pass(db: &Store, c: &Connection, q: &SearchQuery, strict: &SearchResults, resume: &Resume) -> Result<Option<SearchResults>> {
+/// La requête qui se contente de la plupart des mots, quand trop peu de pages les portent tous et que
+/// d'autres en portent la plupart. Celles de la langue tapée seulement : beaucoup de pages dans
+/// l'autre ne doivent pas les faire taire.
+fn relaxed(c: &Connection, q: &SearchQuery) -> Result<Option<SearchQuery>> {
     if quorum_expression(q, 0).is_none() { return Ok(None) }
-    let Some(fts) = quorum_expression(q, typed_pages(db, c, q, strict)?) else { return Ok(None) };
+    let pages = |q: &SearchQuery, at: i64| Ok::<_, crate::FouineError>(count(c, &morphology::effective(&q.fts, applies_morphology(q)), &page_filter(q, "page_fts.rowid"), at)?.pages);
+    let typed = pages(&q.typed_half(), schema::QUORUM_TRIGGER)?;
+    let Some(fts) = quorum_expression(q, typed) else { return Ok(None) };
+    let mut wide = SearchQuery { fts, ..q.clone() };
+    // Rien de plus que les pages strictes : ne pas annoncer que des mots manquent.
+    let mut more = pages(&wide.typed_half(), typed + 1)? > typed;
     // Les deux langues se relâchent ensemble, sauf si la traduction a déjà fait le compte ; celle qui
     // n'a pas trois termes porteurs reste stricte.
-    let few = strict.total_pages < schema::QUORUM_TRIGGER;
-    let also = q.also.clone().map(|mut a| { if few && let Some(fts) = a.relaxed() { a.fts = fts; } a });
-    // Les langues alternent : deux fois le seuil, pour que toute page stricte de la langue tapée y soit.
-    let trigger = schema::QUORUM_TRIGGER as usize * if few { 1 } else { 2 };
-    let head = if few && q.offset == 0 && q.limit >= trigger { strict.hits.clone() }
-               else { search_once(db, c, &SearchQuery { offset: 0, limit: trigger, ..q.clone() }, q, resume)?.hits };
-    // Sans reculer les sommaires : cette fenêtre grandit d'une tranche à l'autre, l'ordre changerait.
-    let wide = SearchQuery { fts, also, offset: 0, limit: q.offset + q.limit + head.len(), demote_table_of_contents: false, ..q.clone() };
-    let relaxed = search_once(db, c, &wide, q, resume)?;
-    // À total égal, rien n'a été relâché : ne pas l'annoncer.
-    if relaxed.total_pages <= strict.total_pages { return Ok(None) }
-    let known: HashSet<(i64, u32)> = head.iter().map(|h| (h.doc_id, h.page)).collect();
-    let tail = relaxed.hits.into_iter().filter(|h| !known.contains(&(h.doc_id, h.page)));
-    let first = head.len().saturating_sub(q.offset).min(q.limit);
-    let mut hits: Vec<Hit> = head.into_iter().chain(tail).skip(q.offset).take(q.limit).collect();
-    // Ils descendent à la fin de la première tranche, comme sans quorum.
-    let tail = &mut hits[first..];
-    let rows: Vec<Row> = tail.iter().map(|h| Row { doc: h.doc_id, page: h.page, fz: h.fuzzy_distance, r: h.score }).collect();
-    let tables = tables_of_contents(c, q, &rows)?;
-    for h in &mut *tail { h.table_of_contents = tables.contains(&schema::rowid(h.doc_id, h.page)); }
-    let depth = tail.len().min(schema::TOC_PROBE_DEPTH);
-    tail[..depth].sort_by_key(|h| h.table_of_contents);
-    let widened = Some(Box::new(SearchQuery { offset: q.offset, limit: q.limit, demote_table_of_contents: q.demote_table_of_contents, ..wide }));
-    Ok(Some(SearchResults { hits, quorum: true, widened, total_pages: relaxed.total_pages, total_docs: relaxed.total_docs,
-                            totals_approximate: relaxed.totals_approximate, ..Default::default() }))
-}
-
-// Les bonus de classement
-
-#[derive(Default)]
-pub(crate) struct Probes {
-    pub(crate) phrase: Option<String>, pub(crate) near: Option<String>, pub(crate) name: Option<String>,
-    pub(crate) typed: Option<String>,
-}
-
-/// Vide au-delà du seuil de comptage : une phrase de mots-outils parcourrait des listes
-/// gigantesques pour départager des pages que personne ne saurait classer.
-pub(crate) fn probes(q: &SearchQuery, matched: i64) -> Probes {
-    let none = Probes::default();
-    if !(q.ranking_boosts || q.typed_form_boost) || q.terms.is_empty() || matched >= q.approximate_threshold
-        || !only_bare_words(q) { return none }
-    let forms = term_forms(q);
-    // Seulement si la déclinaison a ajouté une forme : sinon toutes les pages l'auraient.
-    let typed = (q.typed_form_boost && applies_morphology(q) && forms.iter().any(|f| f.len() > 1))
-        .then(|| forms.iter().map(|f| quote(&f[0])).collect::<Vec<_>>().join(" AND "));
-    // Deux mots au moins, pour le nom aussi : à un seul, toutes les pages du livre dont le
-    // titre porte le mot montent d'un bloc.
-    if !q.ranking_boosts || q.terms.len() < 2 { return Probes { typed, ..none } }
-    Probes { typed, ..nearness(q, &forms) }
-}
-
-/// Les bonus de la moitié traduite : ses mots proches, et ceux du nom. Pas la phrase : l'ordre des
-/// mots change d'une langue à l'autre, et un terme de plusieurs mots en est déjà une.
-fn translated_probes(typed: &SearchQuery, groups: &[Vec<String>], matched: i64) -> Probes {
-    if !typed.ranking_boosts || groups.len() < 2 || matched >= typed.approximate_threshold { return Probes::default() }
-    Probes { phrase: None, ..nearness(typed, groups) }
-}
-
-fn nearness(q: &SearchQuery, forms: &[Vec<String>]) -> Probes {
-    let combinations = forms.iter().map(Vec::len).product::<usize>();
-    let sequences: Vec<Vec<&str>> = if combinations <= PROBE_COMBINATIONS_CAP {
-        forms.iter().fold(vec![vec![]], |out, list| {
-            out.iter().flat_map(|p| list.iter().map(|f| { let mut p = p.clone(); p.push(f.as_str()); p })).collect()
-        })
-    } else { vec![forms.iter().map(|f| f[0].as_str()).collect()] };
-    let or = |f: &dyn Fn(&Vec<&str>) -> String| Some(sequences.iter().map(f).collect::<Vec<_>>().join(" OR "));
-    let mut names: Vec<&String> = Vec::new();
-    for f in forms.iter().flatten() { if !names.contains(&f) { names.push(f); } }
-    Probes {
-        phrase: or(&|s| quote(&s.join(" "))),
-        near: or(&|s| format!("NEAR({}, {})", s.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" "), schema::PROXIMITY_WINDOW)),
-        name: q.name_boost.then(|| names.iter().map(|n| quote(n)).collect::<Vec<_>>().join(" OR ")),
-        typed: None,
+    if let Some(other) = q.other_half() {
+        let translated = pages(&other, schema::QUORUM_TRIGGER)?;
+        if typed + translated < schema::QUORUM_TRIGGER && let Some(also) = &mut wide.also && let Some(fts) = also.relaxed() {
+            also.fts = fts;
+            more = more || pages(&wide.other_half().unwrap_or_default(), translated + 1)? > translated;
+        }
     }
+    Ok(more.then_some(wide))
+}
+
+// Les mots portés par le nom du fichier
+
+/// « Atkins enthalpie » : l'auteur est dans le nom du fichier, pas sur chaque page. Une page à qui il
+/// ne manque qu'un mot répond aussi quand son document s'appelle ainsi. Une branche par mot.
+fn named_branches(c: &Connection, q: &SearchQuery, filter: &Filter) -> Result<Vec<Branch>> {
+    let groups = if !q.groups.is_empty() { q.groups.clone() } else if asks_words(q) { term_forms(q) } else { return Ok(vec![]) };
+    if !q.name_boost || groups.len() < 2 { return Ok(vec![]) }
+    let mut out = Vec::new();
+    for (i, forms) in groups.iter().enumerate() {
+        let name = any_of(forms);
+        let docs: i64 = c.prepare_cached("SELECT count(*) FROM (SELECT 1 FROM docs_fts WHERE docs_fts MATCH ? LIMIT ?)")?
+            .query_row((&name, rerank::NAMED_DOCS + 1), |r| r.get(0))?;
+        if docs == 0 || docs > rerank::NAMED_DOCS { continue }
+        let rest: Vec<Vec<String>> = groups.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, g)| g.clone()).collect();
+        let mut b = Branch::exact(&bilingual::all_of(&rest), filter);
+        b.one_phrase = false;
+        b.from += &format!(" AND page_fts.rowid / {PER_DOC} IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?)");
+        b.args.push(name.into());
+        out.push(b);
+    }
+    Ok(out)
 }
 
 /// Les formes de chaque mot, la forme tapée en tête.
@@ -785,15 +852,6 @@ fn term_forms(q: &SearchQuery) -> Vec<Vec<String>> {
         None if m => morphology::forms_among(t, &q.terms),
         None => vec![morphology::fold(t)],
     }).collect()
-}
-
-impl Probes {
-    /// (nom, expression, poids, sur le document plutôt que sur la page)
-    pub(crate) fn each(&self) -> impl Iterator<Item = (&'static str, &String, f64, bool)> {
-        [("ph", &self.phrase, schema::PHRASE_BOOST, false), ("nr", &self.near, schema::NEAR_BOOST, false),
-         ("dn", &self.name, schema::DOCUMENT_NAME_BOOST, true), ("tf", &self.typed, schema::TYPED_FORM_BOOST, false)]
-            .into_iter().filter_map(|(t, e, w, d)| Some((t, e.as_ref()?, w, d)))
-    }
 }
 
 // La tolérance aux fautes
@@ -824,6 +882,8 @@ impl Branch {
                from: format!("FROM page_fts{} WHERE page_fts MATCH ?{}", filter.join, filter.sql),
                args: std::iter::once(Value::Text(fts.into())).chain(filter.args.iter().cloned()).collect() }
     }
+    fn expression(&self) -> &str { match self.args.first() { Some(Value::Text(t)) => t, _ => "" } }
+
     /// Dans l'ordre des rowid, celui de FTS5. bm25 coûte une lecture par page trouvée : passé
     /// `SCAN_PARALLEL_FROM` pages, la lecture s'arrête et le reste se lit en tranches parallèles,
     /// remises bout à bout. Le score ne change pas (FTS5 compte l'IDF sur toute la table) ; une
@@ -834,7 +894,7 @@ impl Branch {
         // Les fréquences d'abord, le score après : l'IDF se calcule à côté, la lecture ne l'attend pas.
         // Un préfixe vaut des centaines de mots : tout en parallèle d'emblée.
         let read = if ranked { Read::Parts } else { Read::Pages };
-        let prefix = matches!(self.args.first(), Some(Value::Text(t)) if t.contains('*'));
+        let prefix = self.expression().contains('*');
         let (mut rows, mut parts, from) = if prefix { (Vec::new(), Vec::new(), i64::MIN) } else {
             let (rows, parts, more) = self.scan(c, None, Some(SCAN_PARALLEL_FROM), read)?;
             if !more { return if ranked { let idf = self.idf(c, Some(rows.len()))?; self.scored(c, rows, &parts, &idf) } else { Ok(rows) } }
@@ -925,24 +985,24 @@ impl Branch {
     fn pages(&self) -> String { format!("SELECT {0} / {PER_DOC} AS doc_id, {0} % {PER_DOC} AS page {1}", self.rowid, self.from) }
 }
 
-struct FuzzyPlan { exact: Branch, branches: Vec<Branch>, widest: String }
+struct FuzzyPlan { branches: Vec<Branch>, widest: String, variants: Variants }
 
-impl FuzzyPlan {
-    /// `WITH … u AS (doc_id, page)` : toutes les branches, pour les comptes en SQL.
-    fn prelude(self) -> (String, Args) {
-        let mut sql = format!("WITH ex AS ({})", self.exact.pages());
-        let (mut args, mut union) = (self.exact.args, String::from("SELECT * FROM ex"));
-        for (i, b) in self.branches.into_iter().enumerate() {
-            sql += &format!(", fz{i} AS ({})", b.pages());
-            union += &format!(" UNION ALL SELECT * FROM fz{i}");
-            args.extend(b.args);
-        }
-        (format!("{sql}, u AS ({union})"), args)
-    }
+/// Toutes les branches de `q` : ses mots, ceux que porte le nom du fichier, les orthographes proches.
+/// `only` restreint à un document SANS changer la décision de tolérance, prise sur tout le résultat.
+fn branches(db: &Store, c: &Connection, q: &SearchQuery, only: Option<i64>) -> Result<Vec<Branch>> {
+    let fts = morphology::effective(&q.fts, applies_morphology(q));
+    let mut filter = page_filter(q, "page_fts.rowid");
+    let matched = count(c, &fts, &filter, AUTO_FUZZY_THRESHOLD)?.pages;
+    let narrowed = only.map(|id| SearchQuery { in_doc_ids: vec![id], ..q.clone() });
+    if let Some(n) = &narrowed { filter = page_filter(n, "page_fts.rowid"); }
+    let mut out = vec![Branch::exact(&fts, &filter)];
+    out.extend(named_branches(c, q, &filter)?);
+    if let Some(p) = fuzzy_plan(db, c, narrowed.as_ref().unwrap_or(q), &fts, matched)? { out.extend(p.branches); }
+    Ok(out)
 }
 
 /// `None` quand il n'y a aucune orthographe proche à ajouter.
-fn fuzzy_plan(db: &Store, c: &Connection, q: &SearchQuery, exact: &str, filter: &Filter, matched: i64) -> Result<Option<FuzzyPlan>> {
+fn fuzzy_plan(db: &Store, c: &Connection, q: &SearchQuery, exact: &str, matched: i64) -> Result<Option<FuzzyPlan>> {
     let variants = fuzzy_variants(db, c, q, matched)?;
     if variants.is_empty() { return Ok(None) }
     let (mut branches, mut widest) = (Vec::new(), exact.to_owned());
@@ -967,7 +1027,7 @@ fn fuzzy_plan(db: &Store, c: &Connection, q: &SearchQuery, exact: &str, filter: 
         widest = expanded;
     }
     if widest == exact { return Ok(None) }
-    Ok(Some(FuzzyPlan { exact: Branch::exact(exact, filter), branches, widest }))
+    Ok(Some(FuzzyPlan { branches, widest, variants }))
 }
 
 /// Pour chaque terme tapé, ses voisins et leur distance.
@@ -1119,16 +1179,9 @@ fn grouping_prelude(db: &Store, c: &Connection, q: &SearchQuery, only: Option<i6
         return Ok((format!("WITH n AS (SELECT d.id AS doc_id, {} AS rid {from}),
             u AS (SELECT doc_id, coalesce(rid % {PER_DOC}, 1) AS page FROM n{kept})", first_text_rowid(q, "d.id")), args))
     }
-    let fts = morphology::effective(&q.fts, applies_morphology(q));
-    let mut filter = page_filter(q, "page_fts.rowid");
-    let matched = count(c, &fts, &filter, AUTO_FUZZY_THRESHOLD)?.pages;
-    let narrowed = only.map(|id| SearchQuery { in_doc_ids: vec![id], ..q.clone() });
-    if let Some(n) = &narrowed { filter = page_filter(n, "page_fts.rowid"); }
-    if let Some(p) = fuzzy_plan(db, c, narrowed.as_ref().unwrap_or(q), &fts, &filter, matched)? { return Ok(p.prelude()) }
-    let mut args: Args = vec![fts.into()];
-    args.extend(filter.args);
-    Ok((format!("WITH u AS (SELECT page_fts.rowid / {PER_DOC} AS doc_id, page_fts.rowid % {PER_DOC} AS page
-        FROM page_fts{} WHERE page_fts MATCH ?{})", filter.join, filter.sql), args))
+    let (mut union, mut args) = (Vec::new(), Args::new());
+    for b in branches(db, c, q, only)? { union.push(b.pages()); args.extend(b.args); }
+    Ok((format!("WITH u AS ({})", union.join(" UNION ALL ")), args))
 }
 
 /// Toutes les pages que trouve `q`, toutes orthographes comprises, par rowid croissant et sans
@@ -1142,15 +1195,8 @@ fn matched_rowids(db: &Store, c: &Connection, q: &SearchQuery) -> Result<Vec<i64
         ids.dedup();
         return Ok(ids)
     }
-    let fts = morphology::effective(&q.fts, applies_morphology(q));
-    let filter = page_filter(q, "page_fts.rowid");
-    let matched = count(c, &fts, &filter, AUTO_FUZZY_THRESHOLD)?.pages;
-    let branches = match fuzzy_plan(db, c, q, &fts, &filter, matched)? {
-        Some(p) => std::iter::once(p.exact).chain(p.branches).collect(),
-        None => vec![Branch::exact(&fts, &filter)],
-    };
     let mut ids = Vec::new();
-    for b in &branches { ids.extend(b.rows(db, c, false)?.iter().map(Row::rowid)); }
+    for b in branches(db, c, q, None)? { ids.extend(b.rows(db, c, false)?.iter().map(Row::rowid)); }
     if !ids.is_sorted_by(|a, b| a < b) { ids.sort_unstable(); ids.dedup(); }
     Ok(ids)
 }
@@ -1283,7 +1329,7 @@ mod tests {
         let db = crate::store::testing::db();
         db.doc("a.pdf", &["azote liquide", "azote"]);
         let q = super::super::parser::query("azote").unwrap();
-        let held = |db: &Store| db.rankings.take(&q, &q, &Resume::at(db.epoch())).map(|r| r.rows.len());
+        let held = |db: &Store| db.rankings.take(&q, &q, &Resume::at(db.epoch())).map(|r| r.head.len() + r.rows.len());
         assert_eq!(held(&db), None);
         db.search(&SearchQuery { limit: 1, ..q.clone() }).unwrap();
         assert_eq!((held(&db), held(&db)), (Some(2), None));
@@ -1299,7 +1345,7 @@ mod tests {
         let rows: Vec<Row> = (0..200u32).map(|i| Row { doc: 1, page: i + 1, fz: 0, r: -f64::from((i * 37) % 101) }).collect();
         let mut sorted = rows.clone();
         sorted.sort_unstable_by(rank_order);
-        let mut ranking = Ranking { rows, sorted: 0, totals: Totals { pages: 200, docs: 1, approximate: false }, widest: String::new(), other: None };
+        let mut ranking = Ranking { head: vec![], scale: 1.0, rows, sorted: 0, totals: Totals { pages: 200, docs: 1, approximate: false }, widest: String::new(), other: None };
         for (offset, limit) in [(40, 10), (0, 5), (45, 30), (190, 50), (0, 200), (300, 4)] {
             let got: Vec<u32> = ranking.slice(offset, limit).0.iter().map(|r| r.page).collect();
             let want: Vec<u32> = sorted.iter().skip(offset).take(limit).map(|r| r.page).collect();

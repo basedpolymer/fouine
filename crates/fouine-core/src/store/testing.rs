@@ -35,6 +35,14 @@ impl TempDb {
         self.replace_pages(id, &pages).unwrap();
         id
     }
+    pub fn put_chapters(&self, id: i64, chapters: &[Chapter]) {
+        self.write(|c| {
+            for (seq, ch) in chapters.iter().enumerate() {
+                c.execute("INSERT INTO chapters (doc_id, seq, page, level, title) VALUES (?, ?, ?, ?, ?)", (id, seq as i64, ch.page, ch.level, &ch.title))?;
+            }
+            Ok(())
+        }).unwrap();
+    }
     pub fn ints(&self, sql: &str) -> Vec<i64> {
         self.read(|c| Ok(c.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)).unwrap()
     }

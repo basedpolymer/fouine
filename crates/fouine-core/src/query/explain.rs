@@ -1,6 +1,6 @@
 //! Pourquoi cette page est dans les résultats. Ne lit pas la base : l'appelant apporte le texte.
 use super::{SearchQuery, Translation, fuzzy, morphology, parser::{self, Node, ParsedQuery}};
-use crate::text;
+use crate::{schema, text};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -11,10 +11,13 @@ pub enum WordKind { Word, Phrase, Prefix }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryWord { pub text: String, pub kind: WordKind, pub variants: Vec<String> }
 
-/// Les mots positifs : citer un mot exclu montrerait ce qu'on a demandé d'écarter.
+/// Les mots positifs que la recherche exige : citer un mot exclu montrerait ce qu'on a demandé d'écarter,
+/// et « de » ne manque à aucune page.
 pub fn words(q: &ParsedQuery) -> Vec<QueryWord> {
     let bare: Vec<&String> = q.nodes.iter().filter_map(|n| match n { Node::Term(t) => Some(t), _ => None }).collect();
-    q.nodes.iter().flat_map(|n| {
+    let plain = q.nodes.iter().all(|n| matches!(n, Node::Term(_) | Node::Not(_)));
+    let asked = if plain { parser::required(&bare.iter().map(|t| (*t).clone()).collect::<Vec<_>>()) } else { vec![] };
+    q.nodes.iter().filter(|n| !plain || !matches!(n, Node::Term(t) if !asked.contains(t))).flat_map(|n| {
         let one = |t: &String, kind, variants| QueryWord { text: t.clone(), kind, variants };
         match n {
             Node::Term(t) => vec![one(t, WordKind::Word, morphology::variants_among(t, &bare))],
@@ -129,6 +132,23 @@ fn closest(missing: &[&&QueryWord], tokens: &[String], max: usize) -> Option<Exp
 fn listed<'a>(v: impl Iterator<Item = &'a String>) -> String { v.map(String::as_str).collect::<Vec<_>>().join(", ") }
 
 impl Explanation {
+    /// Un mot que porte le nom du document ou de son dossier ne manque pas à la page : la recherche l'a
+    /// compté pour présent (« Atkins enthalpie »).
+    pub fn with_name(self, rel_path: &str) -> Self {
+        let tokens: Vec<String> = text::words(&schema::document_index_name(rel_path)).map(text::fold).collect();
+        let absent = |missing: Vec<String>| -> Vec<String> {
+            missing.into_iter().filter(|w| !is_on(&tokens, &QueryWord { text: w.clone(), kind: WordKind::Word, variants: morphology::variants(w) })).collect()
+        };
+        match self {
+            Self::Partial { found, missing } => match absent(missing) {
+                missing if missing.is_empty() => Self::Exact { terms: found },
+                missing => Self::Partial { found, missing },
+            },
+            Self::Translated { terms, missing } => Self::Translated { terms, missing: absent(missing) },
+            other => other,
+        }
+    }
+
     /// Ce que la page porte à la place des mots tapés : « glass transition ».
     pub fn found_words(&self) -> String {
         match self {

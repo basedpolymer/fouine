@@ -97,12 +97,12 @@ fn raw_fts_goes_to_fts5_untouched() {
     assert_eq!(total(&search(&db, "body:fichier", &["--fuzzy", "off", "--raw-fts"], 500)), total(&raw));
 }
 
-/// Diversité, forme tapée, sans proximité : l'ordre change, jamais l'ensemble.
+/// Sans diversité, sans relecture : l'ordre change, jamais l'ensemble.
 #[test]
 fn ranking_flags_keep_the_set() {
     let Some(db) = database() else { return };
     let plain = search(&db, "fichier", OFF, 500);
-    for flag in ["--no-diversity", "--no-typed-form", "--no-proximity", "--no-demote-toc"] {
+    for flag in ["--no-diversity", "--no-rerank"] {
         let other = search(&db, "fichier", &["--fuzzy", "off", flag], 500);
         assert_eq!((total(&other), &other["total_docs"]), (total(&plain), &plain["total_docs"]), "{flag}");
         if total(&plain) <= 500 { assert_eq!(keys(&other), keys(&plain), "{flag}"); }

@@ -159,9 +159,6 @@ fn exact_matches_come_first_and_pages_are_never_duplicated() {
     let r = db.search(&on("polymere")).unwrap();
     assert_eq!((r.hits.len(), r.total_pages, pages_of(&r)), (2, 2, vec![1, 2]));
     assert_eq!((r.hits[0].fuzzy_distance, r.hits[1].fuzzy_distance), (0, 1));
-    let control = db.search(&SearchQuery { typed_form_boost: false, ..q("polymrre") }).unwrap();
-    let raw = control.hits.iter().find(|h| h.page == 2).unwrap().score;
-    assert!((r.hits[1].score - raw / 2.0).abs() < 1e-9);
 }
 
 /// Les comptes (facettes, pages par document, carte du livre) voient les pages élargies.
@@ -179,18 +176,17 @@ fn counts_follow_the_widened_pages() {
 }
 
 #[test]
-fn fuzzy_hit_with_better_score_beats_weaker_exact_hit() {
+fn without_the_rerank_a_fuzzy_hit_can_beat_a_weaker_exact_hit() {
     let db = db();
     let doc = add_doc(&db, "Users/alice/Cours/scores.pdf", "pdf", "Cours", 1_700_000_000.0, None);
     let filler = (1..=60).map(|n| format!("mot{n}")).collect::<Vec<_>>().join(" ");
     db.complete_ocr(doc, 1, &ocr_page(&format!("{filler} polymere {filler}"), 0.9)).unwrap();
     db.complete_ocr(doc, 2, &ocr_page(&repeat("polymrre", 6), 0.9)).unwrap();
     db.warm_vocabulary().unwrap();
-    let r = db.search(&SearchQuery { typed_form_boost: false, ..on("polymere") }).unwrap();
+    let r = db.search(&SearchQuery { rerank: false, ..on("polymere") }).unwrap();
     assert_eq!(r.hits.len(), 2);
     assert_eq!((r.hits[0].page, r.hits[0].fuzzy_distance, r.hits[1].page, r.hits[1].fuzzy_distance), (2, 1, 1, 0));
     assert!(r.hits[0].score < r.hits[1].score);
-    assert_eq!(pages_of(&db.search(&on("polymere")).unwrap()), [1, 2]);
 }
 
 #[test]
