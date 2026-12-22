@@ -1,6 +1,6 @@
 //! Mesure le modèle de la parole sans `fouine` autour :
 //! `ecoute <modèle.gguf> <gpu|cpu> <auto|nom|xx> son.f32…` (16 kHz, mono, f32 petit-boutiste).
-//! `nom` force la langue écrite en tête du nom du fichier (`fr-…`). Une ligne par son : nom,
+//! `FILS` règle le nombre de fils (6 d'office). `nom` force la langue écrite en tête du nom du fichier (`fr-…`). Une ligne par son : nom,
 //! secondes de son, secondes de calcul, langue rendue, texte.
 use std::{path::Path, time::Instant};
 use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, SessionOptions, TimestampKind};
@@ -9,10 +9,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [model, device, language, files @ ..] = &args[..] else { panic!("ecoute <modèle> <gpu|cpu> <auto|nom|xx> son…") };
     transcribe_cpp::disable_logging();
-    let options = ModelOptions { backend: if device == "gpu" { Backend::Vulkan } else { Backend::Cpu }, ..Default::default() };
+    let options = ModelOptions { backend: match device.as_str() { "gpu" if cfg!(target_os = "macos") => Backend::Metal, "gpu" => Backend::Vulkan, _ => Backend::Cpu }, ..Default::default() };
     let start = Instant::now();
     let model = Model::load_with(Path::new(model), &options).unwrap();
-    let mut session = model.session_with(&SessionOptions { n_threads: 6, ..Default::default() }).unwrap();
+    let mut session = model.session_with(&SessionOptions { n_threads: std::env::var("FILS").ok().and_then(|n| n.parse().ok()).unwrap_or(6), ..Default::default() }).unwrap();
     eprintln!("chargé en {:.1} s", start.elapsed().as_secs_f64());
     for f in files.iter().map(Path::new) {
         let bytes = std::fs::read(f).unwrap();

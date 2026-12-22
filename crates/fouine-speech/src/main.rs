@@ -5,6 +5,12 @@ use fouine_extract::process::{background, serve};
 use std::path::Path;
 use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, Session, SessionOptions, TimestampKind, devices};
 
+/// Vulkan, ou Metal sur un Mac à puce Apple. Un Mac Intel n'a que son processeur : `fouine-engine` ne demande pas la carte.
+#[cfg(not(target_os = "macos"))]
+const CARD: (Backend, &str) = (Backend::Vulkan, "Vulkan");
+#[cfg(target_os = "macos")]
+const CARD: (Backend, &str) = (Backend::Metal, "Metal");
+
 /// Ce que le calcul prend en plus du modèle, et qu'on laisse au bureau.
 const HEADROOM: u64 = 900 << 20;
 
@@ -32,15 +38,15 @@ enum Answer { Ready(String), Heard(Heard) }
 fn build(gpu: bool, threads: i32, path: &Path) -> Result<(Session, String), String> {
     if gpu {
         let needed = std::fs::metadata(path).map_or(0, |m| m.len()) + HEADROOM;
-        let free = devices().iter().filter(|d| d.kind.eq_ignore_ascii_case("vulkan")).map(|d| d.memory_free).max();
+        let free = devices().iter().filter(|d| d.kind.eq_ignore_ascii_case(CARD.1)).map(|d| d.memory_free).max();
         match free {
-            None => return Err("no Vulkan graphics card".into()),
+            None => return Err(format!("no {} graphics card", CARD.1)),
             // Zéro : le pilote ne le dit pas.
             Some(free) if free > 0 && free < needed => return Err(format!("{} MB free on it, {} needed", free >> 20, needed >> 20)),
             _ => {}
         }
     }
-    let options = ModelOptions { backend: if gpu { Backend::Vulkan } else { Backend::Cpu }, ..Default::default() };
+    let options = ModelOptions { backend: if gpu { CARD.0 } else { Backend::Cpu }, ..Default::default() };
     let model = Model::load_with(path, &options).map_err(|e| e.to_string())?;
     let session = model.session_with(&SessionOptions { n_threads: threads, ..Default::default() }).map_err(|e| e.to_string())?;
     Ok((session, if gpu { "graphics card".into() } else { format!("processor ({threads} threads)") }))

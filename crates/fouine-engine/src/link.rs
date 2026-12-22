@@ -8,12 +8,13 @@ const LOAD: Duration = Duration::from_secs(180);
 /// Après tant de demandes que seul le processeur a su traiter, la carte est laissée tranquille.
 const MAX_LOST: u32 = 3;
 
-/// `FOUINE_ENGINES` (un dossier), à côté de l'exécutable, puis `../lib/fouine`.
+/// `FOUINE_ENGINES` (un dossier), à côté de l'exécutable, puis `../lib/fouine`, ou `../Helpers` dans
+/// une application du Mac.
 pub fn program(name: &str) -> Result<PathBuf> {
     let exe = std::env::current_exe().and_then(std::fs::canonicalize).unwrap_or_default();
     let here = exe.parent().map(PathBuf::from).unwrap_or_default();
     let forced = std::env::var_os("FOUINE_ENGINES").map(PathBuf::from);
-    let places = match forced { Some(dir) => vec![dir], None => vec![here.clone(), here.join("../lib/fouine")] };
+    let places = match forced { Some(dir) => vec![dir], None => vec![here.clone(), here.join(if cfg!(target_os = "macos") { "../Helpers" } else { "../lib/fouine" })] };
     places.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
         .ok_or_else(|| FouineError::Ocr(format!("the {name} program is missing from this installation of Fouine")))
 }
@@ -116,9 +117,10 @@ fn told(e: &Failure) -> String {
 }
 
 /// `FOUINE_GPU=0`, ou aucune carte : sans nœud de rendu, seul un émulateur répondrait, bien plus
-/// lent que le processeur employé directement.
+/// lent que le processeur employé directement. Sur un Mac, la carte est Metal, donc une puce d'Apple.
 pub(crate) fn no_gpu() -> bool {
     std::env::var("FOUINE_GPU").is_ok_and(|v| fouine_core::settings::parse_bool(&v) == Some(false))
+        || cfg!(all(target_os = "macos", not(target_arch = "aarch64")))
         || cfg!(target_os = "linux") && !std::fs::read_dir("/dev/dri").into_iter().flatten().flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with("renderD"))
 }
