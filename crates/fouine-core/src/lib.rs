@@ -6,6 +6,9 @@ pub mod disk;
 pub mod error;
 #[cfg(test)]
 mod essais;
+pub mod local;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod number;
 pub mod open;
 pub mod paths;
