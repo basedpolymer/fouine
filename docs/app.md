@@ -18,6 +18,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `fenetre.rs` | un document dans sa propre fenêtre, à côté |
 | `etat.rs` | ce que l'application sait, et les gestes |
 | `vue.rs`, `reglages.rs` | l'écran ; l'accueil et les réglages |
+| `scan.rs` | la place des mots d'une page lue par Fouine, même scannée de travers |
 | `surligne.rs` | retrouver sur la page les mots que le moteur a marqués, et le terme tapé dont chacun vient (sa couleur) |
 | `theme.rs`, `planche.rs` | couleurs et caractères, couleurs de Noctalia ; l'identité « Planche » : dessins en caractères, signe selon l'état, jauge, filets |
 | `textes.rs` | les textes de l'interface, traduits selon la langue du système |
@@ -100,8 +101,11 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   de rangée viennent au-delà de 40 rangées, les lettres quand il n'y a pas de titres. La valeur entière d'un
   nombre arrondi ne se montre que si c'est elle qu'on a cherchée. Une rangée est un seul texte, ses
   tabulations étirées : cellule par cellule, le défilement saccadait, et la copie rend la rangée telle quelle.
-- **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`. La base ne donne
-  que la boîte des lignes ; la place des mots y est estimée, à quelques lettres près.
+- **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`, qui a la place de chaque
+  mot à un tiers de lettre près. `scan.rs` la remet sur l'encre à l'affichage : sans la marge du détecteur, et
+  suivant la pente d'une page scannée de travers, dont chaque ligne n'a qu'un rectangle droit. Les 3 % de
+  lignes sans boîtes de mots (debout, surtout) n'ont que la leur. Un scan venu avec son propre texte se surligne
+  là où son fichier le dit, fût-ce une demi-lettre à côté.
 - **Réglages de la fenêtre** : `<base>.app.json`, à côté de l'index (`fouine.app.json`) : apparence,
   zone de notification, mise à jour à l'ouverture (allumée d'office, sans effet quand `fouined`
   tourne), surligneur et accent (or d'office, l'accent de Noctalia sur demande, quelles que soient les

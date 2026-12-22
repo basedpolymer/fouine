@@ -229,7 +229,7 @@ impl Etat {
     pub fn calque(&mut self, doc: i64, page: u32, lignes: &[OcrLine], tx: &mut Tx) {
         let Some(Doc { id, contenu: Contenu::Dessin { tailles }, formes, .. }) = &self.lect.doc else { return };
         let (Some(f), Some(t)) = (self.lect.feuilles.get_mut(&page).filter(|_| *id == doc), tailles.get(page as usize - 1)) else { return };
-        f.pose(calque(lignes, *t), *t, formes);
+        f.pose(calque(&crate::scan::recale(lignes, *t), *t), *t, formes);
         // Le saut attendait ce texte, le document n'en ayant pas.
         if self.lect.page == page && self.lect.vise.is_some_and(|v| v.0 == page && tx.clock() - v.1 < 3.) && self.lect.immobile && self.lect.passage { self.montre_passage(page, tx); }
     }
