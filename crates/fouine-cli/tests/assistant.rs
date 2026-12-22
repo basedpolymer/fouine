@@ -219,6 +219,12 @@ fn installer_et_voir_les_clients() {
     let printed: Value = serde_json::from_str(&b.ok(&["mcp", "install", "--print", "--json"])).unwrap();
     assert_eq!(printed["args"], json!(["mcp", "--stdio"]));
     assert!(b.ok(&["mcp", "install", "--print"]).contains("table for a TOML configuration (Codex):\n[mcp_servers.fouine]\n"));
+    // Claude Desktop, là où chaque système le range ; lui affiche les liens.
+    let desktop = b.home().join(if cfg!(target_os = "macos") { "Library/Application Support/Claude" } else { ".config/Claude" });
+    fs::create_dir_all(&desktop).unwrap();
+    b.ok(&["mcp", "install", "--client", "claude-desktop"]);
+    let desktop: Value = serde_json::from_slice(&fs::read(desktop.join("claude_desktop_config.json")).unwrap()).unwrap();
+    assert_eq!(desktop["mcpServers"]["fouine"]["args"], json!(["mcp", "--stdio", "--links"]));
     // Aucun client configuré ni configurable : code 1.
     let nothing = Bench::new();
     assert_eq!(nothing.run(&["mcp", "install"]).status.code(), Some(1));

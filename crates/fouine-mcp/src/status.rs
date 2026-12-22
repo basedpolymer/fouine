@@ -67,7 +67,7 @@ impl Server {
         Some(json!({"role": h.role.name(), "pid": h.pid, "since": h.since.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()}))
     }
 
-    /// Le démon `fouined` : sa prise s'il répond, son service systemd, son dernier rapport en base.
+    /// Le démon `fouined` : sa prise s'il répond, son service, son dernier rapport en base.
     fn agent(&mut self) -> Value {
         if let Some((v, at)) = &self.agent && at.elapsed() < self.opts.ttl { return v.clone() }
         let live = fouine_daemon::Client::probe(self.index.path()).and_then(|mut c| c.ask::<Status>(&Request::Status).ok());
@@ -109,8 +109,8 @@ pub(crate) fn agent_summary(live: Option<&Status>, installed: bool, report: Opti
             if !s.detail.is_empty() { out += &format!(": {}", s.detail); }
             (true, out)
         }
-        (None, true, r) => (false, format!("registered but not running ({}) — start it: `systemctl --user start fouined`",
-                                           r.map_or_else(|| "no report published yet".into(), last))),
+        (None, true, r) => (false, format!("registered but not running ({}) — start it: `{}`",
+                                           r.map_or_else(|| "no report published yet".into(), last), fouine_daemon::START)),
         (None, false, None) => (true, "not registered".into()),
         (None, false, Some(r)) => (r.phase == AgentPhase::Stopped, format!("not registered — {}", last(r))),
     }

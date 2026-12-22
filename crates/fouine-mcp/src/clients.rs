@@ -1,11 +1,11 @@
 //! La configuration des clients MCP de cette machine : `fouine mcp install` l'écrit,
 //! `fouine mcp status` la lit sans rien toucher.
 //!
-//! Sous Linux : Claude Code par sa commande `claude mcp` ; Cursor dans `~/.cursor/mcp.json` ;
-//! Codex dans `$CODEX_HOME/config.toml` (`~/.codex`) ; Antigravity dans
-//! `~/.gemini/config/mcp_config.json`. Claude
-//! Desktop n'a pas de version Linux officielle : son dossier (`~/.config/Claude`, celui des
-//! portages) n'existe pas, et il est sauté comme tout client absent.
+//! Claude Code par sa commande `claude mcp` ; Cursor dans `~/.cursor/mcp.json` ; Codex dans
+//! `$CODEX_HOME/config.toml` (`~/.codex`) ; Antigravity dans `~/.gemini/config/mcp_config.json`.
+//! Claude Desktop dans `~/Library/Application Support/Claude` sur le Mac ; il n'a pas de version Linux
+//! officielle, son dossier (`~/.config/Claude`, celui des portages) y manque, et il est sauté comme
+//! tout client absent.
 //!
 //! Ce qu'on écrit : la seule entrée `fouine`. Les autres serveurs et réglages restent, les
 //! autres clés de l'entrée aussi (un `env` posé à la main). Copie `.fouine-bak` d'abord,
@@ -71,7 +71,8 @@ impl Report {
 
 /// Où chaque client range sa configuration, et la commande de Claude Code.
 #[derive(Debug, Clone)]
-pub struct Places { pub home: PathBuf, pub config: PathBuf, pub codex: PathBuf, pub claude: Option<PathBuf> }
+pub struct Places { /// Le dossier de réglages des applications, où Claude Desktop a le sien.
+    pub config: PathBuf, pub home: PathBuf, pub codex: PathBuf, pub claude: Option<PathBuf> }
 
 fn absolute_var(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
@@ -80,7 +81,11 @@ fn absolute_var(name: &str) -> Option<PathBuf> {
 impl Places {
     pub fn from_env() -> Self {
         let home = fouine_core::paths::home();
-        Self { config: absolute_var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")),
+        #[cfg(target_os = "macos")]
+        let config = home.join("Library/Application Support");
+        #[cfg(not(target_os = "macos"))]
+        let config = absolute_var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+        Self { config,
                codex: absolute_var("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
                claude: which("claude", std::env::var_os("PATH").as_deref()), home }
     }
