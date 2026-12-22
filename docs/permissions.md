@@ -220,6 +220,23 @@ Anki does not need it either: its collection sits in
 
 ---
 
+## Does finding files by name ask for anything?
+
+No. Fouine also knows the names of the files on your Mac, without reading them. For that it opens your home folder
+and the Applications folders, and leaves closed everything macOS guards with a prompt: Desktop, Documents, Downloads,
+Music, the Trash, and external disks. Files in those places are found by name only once you have added the folder
+to Fouine, or granted it Full Disk Access. `~/Library`, network volumes and the inside of a Photos library or
+of an app are never opened.
+
+---
+
+## A file is listed as "read denied"
+
+macOS shows Fouine the file but refuses to open it. The file is skipped, not marked as damaged, and Fouine reads it
+on the first pass after you grant the permission.
+
+---
+
 ## Can Fouine ask for less?
 
 It already asks for the minimum. The entitlements dictionary built into the app
@@ -228,7 +245,7 @@ permissions requested are those of the locations you choose, one per location,
 at the moment you add them.
 
 Some folders cannot be added at all, so that Fouine never needs to ask for more:
-the root of the disk, the whole home folder, `~/Library`, `/System`, `/Library`,
-`/Applications`, `/private`.
+the root of the disk, `~/Library`, `/System`, `/Library`, `/Applications`, `/usr`, `/private`.
+Your whole home folder can be added: macOS then asks for each protected folder in it.
 
 See [privacy](privacy.md).
