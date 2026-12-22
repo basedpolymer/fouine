@@ -41,12 +41,47 @@ fn media(root: &Value) -> Media {
 }
 
 /// Mono, 16 kHz, f32 petit-boutistes : ce qu'attend la reconnaissance de la parole.
+///
+/// ffmpeg s'arrête pour de bon quand trop de paquets sont abîmés, même si le son redevient bon plus
+/// loin : un passage illisible emportait tout ce qui le suit. La suite se relit alors par tranches
+/// courtes, du silence à la place de ce qui est perdu, pour que l'heure des mots reste juste.
 pub fn sound(path: &Path, start: u32, seconds: u32) -> Result<Vec<u8>> {
+    let whole = decode(path, start, seconds);
+    if matches!(whole, Err(FouineError::Skipped(_))) { return whole }
+    let there = probe(path).map_or(0.0, |m| m.seconds) - f64::from(start);
+    let expected = there.clamp(0.0, f64::from(seconds)) as usize * SOUND_BYTES;
+    let got = whole.as_ref().map_or(0, Vec::len);
+    if got + SLICE as usize * SOUND_BYTES / 2 >= expected { return whole }
+    let size = SLICE as usize * SOUND_BYTES;
+    // La tranche où la lecture s'est arrêtée se relit : sa fin ne vaut rien.
+    let kept = got / size;
+    let mut pcm = whole.as_ref().map(|w| w[..kept * size].to_vec()).unwrap_or_default();
+    let mut end = pcm.len();
+    for at in (kept as u32 * SLICE..expected.div_ceil(SOUND_BYTES) as u32).step_by(SLICE as usize) {
+        let slice = decode(path, start + at, SLICE).unwrap_or_default();
+        let audible = slice.as_chunks::<4>().0.iter().all(|b| f32::from_le_bytes(*b).abs() <= GARBAGE);
+        if audible && !slice.is_empty() { pcm.extend_from_slice(&slice); end = pcm.len(); }
+        pcm.resize((at / SLICE + 1) as usize * size, 0);
+    }
+    // Rien de lisible après l'arrêt : la piste finit là, ou tout le reste est perdu.
+    pcm.truncate(end.max(kept * size));
+    if pcm.is_empty() { whole } else { Ok(pcm) }
+}
+
+/// Une seconde de son : 16 000 échantillons de quatre octets.
+const SOUND_BYTES: usize = 64_000;
+/// Longueur d'une tranche relue, en secondes.
+const SLICE: u32 = 10;
+/// Aucun son sain n'approche cette amplitude : ce sont des paquets abîmés pris pour du son.
+const GARBAGE: f32 = 4.0;
+
+fn decode(path: &Path, start: u32, seconds: u32) -> Result<Vec<u8>> {
     let (start, length) = (start.to_string(), seconds.to_string());
     let before = ["-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-ss", &start, "-t", &length, "-i"];
-    let after = ["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"];
+    // `async` : un trou laissé par des paquets perdus devient du silence. Un son sain ne change pas d'un bit.
+    let after = ["-map", "0:a:0", "-vn", "-sn", "-dn", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"];
     let args = before.iter().map(OsStr::new).chain([path.as_os_str()]).chain(after.iter().map(OsStr::new));
-    let mut pcm = tool::run("ffmpeg", &tool::name(path), args, (seconds as usize + 1) * 64_000)?;
+    let mut pcm = tool::run("ffmpeg", &tool::name(path), args, (seconds as usize + 1) * SOUND_BYTES)?;
     pcm.truncate(pcm.len() / 4 * 4);
     Ok(pcm)
 }
@@ -245,6 +280,35 @@ mod tests {
         }
         eprintln!("{same} same, {} left to ffprobe: {refused:?}", refused.len());
         assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
+
+    /// Un passage illisible au milieu d'un enregistrement n'emporte pas ce qui le suit, et ce qui le
+    /// suit garde son heure.
+    #[test]
+    fn un_passage_abime_n_emporte_pas_la_suite() {
+        let Some(ffmpeg) = crate::tool::find("ffmpeg") else { return };
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("a.m4a");
+        // Un son de plus en plus fort : chaque seconde se reconnaît à son niveau.
+        let made = std::process::Command::new(&ffmpeg).args(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=300:duration=120:sample_rate=16000",
+            "-af", "volume='0.2+t/60':eval=frame", "-c:a", "aac", "-b:a", "64k"]).arg(&path).status().is_ok_and(|s| s.success());
+        if !made { return }
+        let healthy = sound(&path, 0, 121).unwrap();
+        let level = |pcm: &[u8], at: usize| {
+            let second = &pcm[at * SOUND_BYTES..(at + 1) * SOUND_BYTES];
+            (second.as_chunks::<4>().0.iter().map(|b| f64::from(f32::from_le_bytes(*b)).powi(2)).sum::<f64>() / 16_000.0).sqrt()
+        };
+        let whole = std::fs::read(&path).unwrap();
+        // Ces graines-là arrêtent ffmpeg 9 pour de bon vers 24 s ; d'autres ne laissent que des trous.
+        for mut seed in [1u64, 2, 11, 12] {
+            let mut bytes = whole.clone();
+            let (from, to) = (bytes.len() / 5, bytes.len() * 7 / 10);
+            for b in &mut bytes[from..to] { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; *b = seed as u8; }
+            std::fs::write(&path, &bytes).unwrap();
+            let read = sound(&path, 0, 121).unwrap();
+            assert!(read.len().abs_diff(healthy.len()) < SOUND_BYTES, "{} contre {}", read.len(), healthy.len());
+            for at in [5, 15, 95, 105, 115] { assert!((level(&read, at) - level(&healthy, at)).abs() < 0.01, "seconde {at}"); }
+        }
     }
 
     #[test]
