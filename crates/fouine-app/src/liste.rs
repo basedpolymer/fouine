@@ -425,7 +425,7 @@ fn carnet(s: &Etat, t: &Theme) -> El {
         let (id, doc, page) = (p.id, p.doc_id, p.page);
         let redige = s.rech.redige.as_ref().filter(|r| r.passage == id);
         let mut e = col().key(format!("note{id}")).w_full().px(10.).py(10.).gap(5.).border_sides([0., 0., 1., 0.], t.trait_)
-            .child(row().w_full().gap(10.).child(el().w(3.).self_stretch().radius(1.5).fill(t.surligneur)).child(mot(p.text.clone(), theme::CITATION, t.encre).wrap().grow(1.).min_w(0.).selectable(true)))
+            .child(row().w_full().gap(10.).child(el().w(3.).self_stretch().radius(1.5).fill(t.surligneur)).child(mot(if crate::tex::formules(&p.text).is_empty() { p.text.clone() } else { crate::tex::sans_tex(&p.text) }, theme::CITATION, t.encre).wrap().grow(1.).min_w(0.).selectable(true)))
             .child(row().w_full().gap(10.).justify_between().items_center()
                 .child(row().key(format!("va{id}")).role("button").focusable(true).grow(1.).min_w(0.).radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer)
                     .child(mot(p.reference.display_title(), theme::PETIT, t.doux).truncate().shrink().min_w(0.))

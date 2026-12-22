@@ -65,6 +65,10 @@ A recording or a video plays above its transcript: ▶ starts it, the bar moves 
 on a time plays from there. The paragraph you hear is marked. What Fouine cannot play opens in your
 player, at the same moment.
 
+A web page (HTML) is laid out: headings, lists, tables, drawings, and its formulas as in a book. Its
+pictures show too when they are stored in the page or next to it: Fouine fetches nothing from the web.
+**Open** shows it in your browser.
+
 Drop a folder that Fouine already reads on the window: the search narrows to it. Drop a folder it
 does not read: Fouine asks before reading it.
 

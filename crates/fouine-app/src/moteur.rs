@@ -21,7 +21,8 @@ pub enum Mise { Code, /// Une ligne, un paragraphe.
     Paragraphes, /// Du Markdown, mis en forme.
     Markdown, /// Une parole mise par écrit : des paragraphes qui s'ouvrent sur leur moment.
     Transcription, /// Une feuille de calcul.
-    Tableau, /// Lignes coupées à la largeur d'une page.
+    Tableau, /// Une page web, dont on relit la mise en page.
+    Toile, /// Lignes coupées à la largeur d'une page.
     Coupee }
 pub struct Doc {
     pub id: i64, pub titre: String, pub ext: String, pub chemin: Option<PathBuf>, pub n: u32,
@@ -31,6 +32,8 @@ pub struct Doc {
     /// Ouvert sans dire où : ni page demandée, ni page trouvée.
     pub sans_page: bool,
     pub reference: Reference, pub contenu: Contenu, pub duree: bool, pub tableaux: Vec<crate::tableau::Feuille>,
+    /// La mise en page d'une page web.
+    pub toile: Option<crate::toile::Toile>,
     /// La première page transcrite : celle des balises, s'il y en a une, la précède.
     pub premiere: u32,
     /// Pourquoi cette page est dans la liste : ailleurs dans le document, la phrase ne vaut plus.
@@ -108,6 +111,8 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     Diagnostic(String),
     /// Les occurrences par page touchée d'un document ouvert.
     Densite { doc: i64, comptes: Densite },
+    /// Un dessin d'une page web, rempli à la finesse demandée ; rien s'il ne se dessine pas.
+    Figure { tour: u64, cle: (usize, usize), cote: u32, faite: Option<crate::toile::Fait> },
     /// Toutes les pages d'un document qui répondent à cette requête, pour les déplier dans la liste.
     Pages { doc: i64, faite: Arc<SearchQuery>, pages: Vec<Touche> } }
 
@@ -115,7 +120,10 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
 pub struct Moteur { base: PathBuf, diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>,
     /// De quoi arrêter la recherche en cours quand une autre la dépasse.
     arret: Arc<OnceLock<ReadInterrupt>>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>, pages: Boite<(i64, Arc<SearchQuery>, Termes)>,
-    dehors: std::sync::mpsc::Sender<Dehors> }
+    dehors: std::sync::mpsc::Sender<Dehors>, figures: std::sync::mpsc::Sender<Figure> }
+
+/// Un dessin à remplir, et le tour du document où il se trouve.
+pub struct Figure { pub tour: u64, pub cle: (usize, usize), pub source: crate::toile::Source, pub cote: u32 }
 
 /// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
 pub struct Dehors { pub chemin: PathBuf, pub page: Option<u32>, pub dossier: bool,
@@ -215,8 +223,9 @@ impl Moteur {
     fn lit(base: PathBuf, envoie: impl Fn(Nouvelle) + Send + Clone + 'static) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         let (dehors, sortants) = std::sync::mpsc::channel::<Dehors>();
+        let (figures, dessins) = std::sync::mpsc::channel::<Figure>();
         let (calques, voulus) = std::sync::mpsc::channel::<(i64, u32)>();
-        let m = Self { base: base.clone(), diagnostic: std::sync::mpsc::channel().0, recherche: Boite::new(), arret: Arc::default(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), pages: Boite::new(), dehors };
+        let m = Self { base: base.clone(), diagnostic: std::sync::mpsc::channel().0, recherche: Boite::new(), arret: Arc::default(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), pages: Boite::new(), dehors, figures };
         let e = envoie.clone();
         fil("dehors", move || for x in sortants {
             // Demander au bureau quel lecteur ouvre ce type prend un instant : pas dans la fenêtre.
@@ -233,6 +242,11 @@ impl Moteur {
                 Err(x) => e(Nouvelle::Erreur(t!("It does not open: {error}", error = x))),
             }
         });
+        let e = envoie.clone();
+        fil("figures", move || for f in dessins {
+            let faite = f.source.remplit(f.cote);
+            e(Nouvelle::Figure { tour: f.tour, cle: f.cle, cote: f.cote, faite });
+        });
         let (e, d) = (envoie.clone(), base.clone());
         fil("calques", move || {
             let mut store = None;
@@ -247,10 +261,10 @@ impl Moteur {
             while let Some(o) = b.attend() {
                 match lecteur(&mut store, &d).and_then(|s| document(s, &o)) {
                     Ok((doc, page)) => {
-                        let (id, touches, formes) = (doc.id, doc.touches.clone(), doc.formes.clone());
+                        let (id, touches, formes, toile) = (doc.id, doc.touches.clone(), doc.formes.clone(), doc.toile.is_some());
                         e(Nouvelle::Doc(Box::new(doc), page));
                         // Un autre document demandé entre-temps : son compte ne servirait à rien.
-                        if !b.perimee() && let Ok(comptes) = lecteur(&mut store, &d).and_then(|s| densite(s, id, &touches, &formes)) { e(Nouvelle::Densite { doc: id, comptes }); }
+                        if !b.perimee() && let Ok(comptes) = lecteur(&mut store, &d).and_then(|s| densite(s, id, &touches, &formes, toile)) { e(Nouvelle::Densite { doc: id, comptes }); }
                     }
                     Err(x) => e(Nouvelle::Erreur(dit(&x))),
                 }
@@ -295,6 +309,7 @@ impl Moteur {
     pub fn dehors(&self, d: Dehors) { let _ = self.dehors.send(d); }
     pub fn diagnostic(&self) { let _ = self.diagnostic.send(()); }
     pub fn calque(&self, doc: i64, page: u32) { let _ = self.calques.send((doc, page)); }
+    pub fn figure(&self, f: Figure) { let _ = self.figures.send(f); }
     pub fn carnet(&self, c: Carnet) { let _ = self.carnet.send(c); }
 }
 
@@ -359,11 +374,13 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     let ecoutees: Vec<u32> = sources.iter().filter(|m| m.1.source == fouine_core::PageSource::Transcript).map(|m| (m.0 % fouine_core::schema::PAGES_PER_DOC) as u32).collect();
     let duree = Place::of(1, &d.ext, None).phrase().is_none() && !ecoutees.is_empty();
     let premiere = ecoutees.iter().copied().min().unwrap_or(1);
-    let contenu = if dessine { Contenu::Attente } else {
+    let mut contenu = if dessine { Contenu::Attente } else {
         let pages = s.page_texts(o.doc, 1, 20_000)?.into_iter().map(|(p, t)| (p, Arc::from(t))).collect();
         Contenu::Texte { pages, mise: mise(&d.ext, duree) }
     };
-    let chapitres = s.chapters(o.doc)?;
+    let mut chapitres = s.chapters(o.doc)?;
+    let toile = match &mut contenu { Contenu::Texte { pages, mise: Mise::Toile } => Some(crate::toile::Toile::de(chemin.as_deref(), pages)), _ => None };
+    if toile.is_some() { for c in &mut chapitres { c.title = crate::tex::sans_tex(&c.title); } }
     let tableaux = match &contenu {
         // Le texte lu dans une image du classeur n'a pas de colonnes.
         Contenu::Texte { pages, mise: Mise::Tableau } => { let base = o.doc * fouine_core::schema::PAGES_PER_DOC; crate::tableau::Feuille::toutes(pages, &chapitres, |p| sources.get(&(base + i64::from(p))).is_some_and(|m| m.source == fouine_core::PageSource::Ocr)) }
@@ -371,7 +388,7 @@ fn document(s: &Store, o: &Ouvre) -> fouine_core::Result<(Doc, u32)> {
     };
     Ok((Doc {
         cle: format!("{}:{}", d.vol_uuid, d.rel_path), sans_page: o.page.is_none() && touches.is_empty(),
-        id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres, tableaux, touches, formes: Formes::new(formes, Termes::new(&o.tape, o.requete.as_deref())),
+        id: o.doc, titre: titre(&d.rel_path), ext: d.ext.clone(), n, chapitres, tableaux, toile, touches, formes: Formes::new(formes, Termes::new(&o.tape, o.requete.as_deref())),
         etiquettes: s.page_labels(&cles)?.into_iter().map(|(k, v)| (k.1, v)).collect(),
         reference: s.references(&[o.doc])?.into_iter().next().unwrap_or_default(), contenu, duree, premiere, pourquoi: pourquoi(s, o, page, &d.rel_path)?.map(|p| (page, p)),
         illisible: crate::resultats::etat(d.state, d.err.as_deref()), densite: HashMap::new(),
@@ -386,12 +403,12 @@ pub type Parts = Vec<(usize, u32)>;
 pub type Densite = HashMap<u32, Parts>;
 /// Les mots surlignés de chaque page touchée, comptés comme la page les montre. Une page touchée
 /// où aucune forme n'est retrouvée (un titre, une faute tolérée) compte pour un.
-fn densite(s: &Store, doc: i64, touches: &[u32], formes: &Formes) -> fouine_core::Result<Densite> {
+fn densite(s: &Store, doc: i64, touches: &[u32], formes: &Formes, toile: bool) -> fouine_core::Result<Densite> {
     let mut comptes: Densite = touches.iter().map(|p| (*p, vec![(0, 1)])).collect();
     let Some(derniere) = touches.last() else { return Ok(comptes) };
     for (p, texte) in s.page_texts(doc, touches[0], (derniere - touches[0] + 1) as usize)? {
         let Some(c) = comptes.get_mut(&p) else { continue };
-        let termes: Vec<usize> = formes.marques(&texte).into_iter().map(|m| m.1).collect();
+        let termes: Vec<usize> = if toile { crate::tex::marques(formes, &texte) } else { formes.marques(&texte) }.into_iter().map(|m| m.1).collect();
         if !termes.is_empty() { *c = crate::occurrences::comptes(&termes, None).into_iter().map(|(t, n, _)| (t, n as u32)).collect(); }
     }
     Ok(comptes)
@@ -413,11 +430,15 @@ fn mise(ext: &str, duree: bool) -> Mise {
     let e = e.as_str();
     if duree { Mise::Transcription } else if MARKDOWN.contains(&e) { Mise::Markdown } else if TABLEAUX.contains(&e) { Mise::Tableau }
     else if CODE.contains(&e) || crate::code::Langage::de(e).is_some() { Mise::Code }
+    else if TOILES.contains(&e) { Mise::Toile }
     else if PARAGRAPHES.contains(&e) { Mise::Paragraphes } else { Mise::Coupee }
 }
+/// Une page web : ses formules sont en TeX dans l'index.
+pub fn toile(ext: &str) -> bool { TOILES.contains(&ext.to_lowercase().as_str()) }
 pub fn markdown(ext: &str) -> bool { MARKDOWN.contains(&ext.to_lowercase().as_str()) }
 const MARKDOWN: [&str; 4] = ["md", "markdown", "mkd", "mdx"];
-const PARAGRAPHES: [&str; 11] = ["docx", "doc", "odt", "rtf", "epub", "html", "htm", "pptx", "ppt", "odp", "ipynb"];
+const TOILES: [&str; 2] = ["html", "htm"];
+const PARAGRAPHES: [&str; 9] = ["docx", "doc", "odt", "rtf", "epub", "pptx", "ppt", "odp", "ipynb"];
 const TABLEAUX: [&str; 5] = ["xlsx", "xls", "ods", "csv", "tsv"];
 
 /// Les mots tapés, pour surligner même ce que le moteur n'a pas marqué (titre, faute tolérée).
@@ -433,7 +454,8 @@ mod tests {
         for e in ["swift", "py", "yaml", "tex", "json", "sh", "RS"] { assert!(matches!(mise(e, false), Mise::Code), "{e}"); }
         for e in ["md", "MD", "markdown"] { assert!(matches!(mise(e, false), Mise::Markdown), "{e}"); }
         for e in ["xlsx", "CSV", "ods"] { assert!(matches!(mise(e, false), Mise::Tableau), "{e}"); }
-        for e in ["epub", "docx", "html"] { assert!(matches!(mise(e, false), Mise::Paragraphes), "{e}"); }
+        for e in ["html", "HTM"] { assert!(matches!(mise(e, false), Mise::Toile), "{e}"); }
+        for e in ["epub", "docx"] { assert!(matches!(mise(e, false), Mise::Paragraphes), "{e}"); }
         assert!(matches!(mise("txt", false), Mise::Coupee));
         // Une parole mise par écrit, quelle que soit l'extension.
         assert!(matches!(mise("m4a", true), Mise::Transcription));

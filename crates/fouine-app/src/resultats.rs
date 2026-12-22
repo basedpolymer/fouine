@@ -419,10 +419,11 @@ fn touches(s: &Store, hits: &[Hit], infos: &HashMap<i64, InfoDoc>, termes: &Term
             _ if h.page == 1 && crate::transcription::enregistrement(&infos[&h.doc_id].ext) => t!("description").into(),
             _ => cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), None),
         };
-        if let Some(c) = chapitres.get(&cle) { lieu = format!("{c}, {lieu}"); }
-        // Un extrait de Markdown se lit sans son balisage.
+        let toile = crate::moteur::toile(&infos[&h.doc_id].ext);
+        if let Some(c) = chapitres.get(&cle) { lieu = if toile { format!("{}, {lieu}", crate::tex::sans_tex(c)) } else { format!("{c}, {lieu}") }; }
+        // Un extrait de Markdown se lit sans son balisage, celui d'une page web sans son TeX.
         let md = infos.get(&h.doc_id).is_some_and(|i| crate::moteur::markdown(&i.ext));
-        let brut = if md { std::borrow::Cow::Owned(crate::markdown::en_clair(&h.snippet)) } else { std::borrow::Cow::Borrowed(h.snippet.as_str()) };
+        let brut = if toile { std::borrow::Cow::Owned(crate::tex::sans_tex(&h.snippet)) } else if md { std::borrow::Cow::Owned(crate::markdown::en_clair(&h.snippet)) } else { std::borrow::Cow::Borrowed(h.snippet.as_str()) };
         let (extrait, marques) = extrait(&brut, '\u{1}', '\u{2}');
         let (extrait, marques) = if h.source == PageSource::Transcript { crate::transcription::sans_reperes(&extrait, &marques) } else { (extrait, marques) };
         let marques = marques.into_iter().map(|m| { let terme = termes.terme(&extrait[m.clone()]); (m, terme) }).collect();

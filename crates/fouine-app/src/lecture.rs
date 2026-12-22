@@ -101,6 +101,8 @@ pub struct Lecture {
     pub pages: Rc<RefCell<Pages>>, a_ecrire: Option<f64>,
     /// Les images des pages sorties de l'écran, à reprendre.
     reserve: Vec<Pixels>,
+    /// Les dessins de la page web ouverte.
+    pub figures: RefCell<crate::toile::Figures>,
     /// L'enregistrement qu'on écoute, et les formats que cet ordinateur ne lit pas dans Fouine.
     pub lecteur: Option<Lecteur>, pub sourds: HashSet<String>,
 }
@@ -117,6 +119,8 @@ const REPIT: f64 = 3.;
 const RESERVE: usize = 8;
 
 impl Lecture {
+    /// Ce qui distingue le document ouvert de celui d'avant, même rouvert.
+    pub fn tour(&self) -> u64 { self.tour }
     fn oublie(&mut self, garde: impl Fn(u32) -> bool) {
         let parties: Vec<u32> = self.feuilles.keys().copied().filter(|p| !garde(*p)).collect();
         for p in parties {
@@ -134,7 +138,7 @@ impl Default for Lecture {
     fn default() -> Self {
         Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], moment: None, page: 1, zoom: 1., haut: 0., zone: [800., 700.], corps: 700.,
                echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None, reserve: vec![],
-               retour: vec![], avance: vec![], lu: false, lien: None, cible: None, pages: Rc::new(RefCell::new(Pages::lues())), a_ecrire: None, lecteur: None, sourds: HashSet::new() }
+               retour: vec![], avance: vec![], lu: false, lien: None, cible: None, pages: Rc::new(RefCell::new(Pages::lues())), a_ecrire: None, lecteur: None, sourds: HashSet::new(), figures: RefCell::default() }
     }
 }
 
@@ -206,6 +210,7 @@ impl Etat {
             self.lect.tour += 1;
             self.lect.oublie(|_| false);
             self.lect.demandees.clear();
+            self.lect.figures.borrow_mut().oublie();
             match (&d.contenu, &d.chemin) { (Contenu::Attente, Some(c)) => self.dessins.ouvre(c.clone(), d.ext.clone(), self.lect.tour), _ => self.dessins.ferme(self.lect.tour) }
             self.lect.doc = Some(d);
             self.lect.haut = 0.;
@@ -221,6 +226,7 @@ impl Etat {
         self.lect.tour += 1;
         self.lect.oublie(|_| false);
         self.lect.demandees.clear();
+        self.lect.figures.borrow_mut().oublie();
         self.dessins.ferme(self.lect.tour);
         self.panneau = self.panneau.filter(|p| *p != Panneau::Citer);
     }
@@ -359,7 +365,7 @@ impl Etat {
                 let dit = self.lect.moment.filter(|m| passage && *mise == Mise::Transcription && (m.0, m.1) == (d.id, self.lect.page))
                     .and_then(|m| crate::enregistrement::paragraphe(d, f64::from(m.2))).filter(|p| p.0 == self.lect.page && p.1 > 0);
                 if let Some((_, j)) = dit { return tx.scroll_key_to(format!("p{i}/s{i}-{j}"), (self.lect.zone[1] * 0.3).round()) }
-                let loin = passage && pages.get(i).is_some_and(|(_, t)| self.hauteur_avant(t, *mise, &d.formes) > self.lect.zone[1] * 0.75);
+                let loin = passage && pages.get(i).is_some_and(|(_, t)| self.hauteur_avant(i, t, *mise, d) > self.lect.zone[1] * 0.75);
                 if loin { tx.scroll_key_to(format!("p{i}/o{i}-0"), (self.lect.zone[1] * 0.3).round()) } else { tx.scroll_key_to(format!("p{i}"), 0.) }
                 if passage { self.de_cote(i, 0, tx); }
             }
@@ -380,11 +386,12 @@ impl Etat {
         self.demande();
     }
     /// Estimation : assez pour savoir si un mot est sous le bas de l'écran.
-    fn hauteur_avant(&self, texte: &str, mise: Mise, formes: &Formes) -> f32 {
-        let Some(m) = formes.dans(texte).into_iter().next() else { return 0. };
+    fn hauteur_avant(&self, i: usize, texte: &str, mise: Mise, d: &Doc) -> f32 {
+        let Some(m) = d.formes.dans(texte).into_iter().next() else { return 0. };
         if mise == Mise::Tableau { return texte[..m.start].matches('\n').count() as f32 * 27. * self.lect.zoom }
         let (ligne, car) = if mise == Mise::Code { (22., 8.8) } else { (30., 8.6) };
         let par_ligne = (self.largeur() * 0.8 / (car * self.lect.zoom)).max(10.);
+        if let Some(blocs) = d.toile.as_ref().and_then(|t| t.pages.get(i)) { return crate::toile::hauteur_avant(texte, blocs, &d.formes, par_ligne, ligne * self.lect.zoom, self.lect.zoom) }
         texte[..m.start].split('\n').map(|l| (l.chars().count() as f32 / par_ligne).ceil().max(0.4) * ligne * self.lect.zoom).sum()
     }
     /// Une page de texte passe sous la ligne de lecture.
@@ -413,6 +420,7 @@ impl Etat {
                 // Compté comme c'est dessiné : sans les adresses des liens ni les marques.
                 Mise::Markdown => crate::markdown::blocs(&p.1).iter().flat_map(|b| crate::markdown::morceaux(b).into_iter().flat_map(termes).collect::<Vec<_>>()).collect(),
                 Mise::Tableau => crate::tableau::lignes(&p.1, &d.formes).iter().flat_map(|l| termes(l)).collect(),
+                Mise::Toile => d.toile.as_ref().and_then(|t| t.pages.get(self.rang(page))).map_or_else(Vec::new, |b| crate::toile::termes(&p.1, b, &d.formes)),
                 Mise::Transcription => crate::transcription::blocs(&p.1).iter().flat_map(|b| termes(&b.1)).collect(),
                 _ => termes(&p.1),
             }),

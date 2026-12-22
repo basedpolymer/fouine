@@ -66,6 +66,10 @@ Un enregistrement ou une vidéo se lit au-dessus de sa transcription : ▶ le la
 et un clic sur un moment lit à partir de là. Le paragraphe que tu entends est marqué. Ce que Fouine ne
 sait pas lire s’ouvre dans ton lecteur, au même moment.
 
+Une page web (HTML) s’affiche mise en forme : titres, listes, tableaux, dessins, et ses formules comme dans
+un livre. Ses images aussi, si elles sont dans la page ou rangées à côté d’elle : Fouine ne va rien
+chercher sur le web. **Ouvrir** la montre dans ton navigateur.
+
 Dépose sur la fenêtre un dossier que Fouine lit déjà : la recherche s’y restreint. Un dossier qu’il ne
 lit pas : Fouine demande avant de le lire.
 

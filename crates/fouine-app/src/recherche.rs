@@ -357,6 +357,7 @@ impl Etat {
             }
             Nouvelle::Erreur(e) => self.dire(e, tx),
             Nouvelle::Calque { doc, page, lignes } => self.calque(doc, page, &lignes, tx),
+            Nouvelle::Figure { tour, cle, cote, faite } => if tour == self.lect.tour() { tx.instant(); self.lect.figures.borrow_mut().recoit(cle, cote, faite); },
             Nouvelle::Densite { doc, comptes } => if let Some(d) = self.lect.doc.as_mut().filter(|d| d.id == doc) { d.densite = comptes; },
             Nouvelle::Pages { doc, faite, pages } => self.recoit_pages(doc, &faite, pages),
             Nouvelle::Diagnostic(d) => { self.rech.panne.en_cours = false; self.rech.panne.diagnostic = Some(d) }

@@ -90,6 +90,7 @@ covers. Generated from `Cargo.lock` and `Packaging/linux/install.sh` by `Tools/r
 | exr | 1.74.3 | BSD-3-Clause |
 | fallible-iterator | 0.3.0 | MIT/Apache-2.0 |
 | fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 |
+| fastrand | 2.5.0 | Apache-2.0 OR MIT |
 | fax | 0.2.7 | MIT |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 |
@@ -200,6 +201,10 @@ covers. Generated from `Cargo.lock` and `Packaging/linux/install.sh` by `Tools/r
 | pdfium-render | 0.9.7 | MIT OR Apache-2.0 |
 | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
+| phf | 0.13.1 | MIT |
+| phf_generator | 0.13.1 | MIT |
+| phf_macros | 0.13.1 | MIT |
+| phf_shared | 0.13.1 | MIT |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT |
 | piston-float | 1.0.1 | MIT |
 | plist | 1.10.5 | MIT |
@@ -223,6 +228,12 @@ covers. Generated from `Cargo.lock` and `Packaging/linux/install.sh` by `Tools/r
 | rand_core | 0.10.1 | MIT OR Apache-2.0 |
 | rand_core | 0.9.5 | MIT OR Apache-2.0 |
 | rand_distr | 0.6.0 | MIT OR Apache-2.0 |
+| ratex-font | 0.1.16 | MIT |
+| ratex-katex-fonts | 0.1.16 | MIT |
+| ratex-layout | 0.1.16 | MIT |
+| ratex-lexer | 0.1.16 | MIT |
+| ratex-parser | 0.1.16 | MIT |
+| ratex-types | 0.1.16 | MIT |
 | rav1e | 0.8.1 | BSD-2-Clause |
 | ravif | 0.13.0 | BSD-3-Clause |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib |
@@ -232,6 +243,7 @@ covers. Generated from `Cargo.lock` and `Packaging/linux/install.sh` by `Tools/r
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 |
 | regex | 1.13.2 | MIT OR Apache-2.0 |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
+| regex-lite | 0.1.9 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | rgb | 0.8.53 | MIT |
 | rune | 0.0.1 | MIT |
@@ -307,6 +319,7 @@ covers. Generated from `Cargo.lock` and `Packaging/linux/install.sh` by `Tools/r
 | simd-adler32 | 0.3.10 | MIT |
 | simd_helpers | 0.1.1 | MIT |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 |
+| siphasher | 1.0.5 | MIT OR Apache-2.0 |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 |
 | spm_precompiled | 0.1.4 | Apache-2.0 |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 |
@@ -317,7 +330,9 @@ covers. Generated from `Cargo.lock` and `Packaging/linux/install.sh` by `Tools/r
 | syn | 3.0.10 | MIT OR Apache-2.0 |
 | target-features | 0.1.6 | MIT OR Apache-2.0 |
 | terminal_size | 0.4.4 | MIT OR Apache-2.0 |
+| thiserror | 1.0.69 | MIT OR Apache-2.0 |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 |
+| thiserror-impl | 1.0.69 | MIT OR Apache-2.0 |
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 |
 | tiff | 0.11.3 | MIT |
 | time | 0.3.55 | MIT OR Apache-2.0 |
@@ -391,7 +406,7 @@ covers. Generated from `Cargo.lock` and `Packaging/linux/install.sh` by `Tools/r
 
 ## Licence texts
 
-### ab_glyph 0.2.33, ab_glyph_rasterizer 0.1.10, allocator-api2 0.2.22, anyhow 1.0.105, constant_time_eq 0.6.2, daachorse 3.0.3, dary_heap 0.3.9, fdeflate 0.3.7, half 2.7.1, image 0.25.10, image-webp 0.2.5, itoa 1.0.19, libc 0.2.191, miniz_oxide 0.8.9, miniz_oxide 0.9.1, monostate 0.1.18, monostate-impl 0.1.18, num-conv 0.2.2, owned_ttf_parser 0.25.3, paste 1.0.15, pastey 0.1.1, pastey 0.2.3, pin-project-lite 0.2.19, portable-atomic 1.15.0, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, rustversion 1.0.23, ryu 1.0.23, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, simdutf8 0.1.5, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, thiserror-impl 2.0.21, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, typed-path 0.13.0, unicode-ident 1.0.27, utf8-zero 0.8.1, utf8parse 0.2.2
+### ab_glyph 0.2.33, ab_glyph_rasterizer 0.1.10, allocator-api2 0.2.22, anyhow 1.0.105, constant_time_eq 0.6.2, daachorse 3.0.3, dary_heap 0.3.9, fdeflate 0.3.7, half 2.7.1, image 0.25.10, image-webp 0.2.5, itoa 1.0.19, libc 0.2.191, miniz_oxide 0.8.9, miniz_oxide 0.9.1, monostate 0.1.18, monostate-impl 0.1.18, num-conv 0.2.2, owned_ttf_parser 0.25.3, paste 1.0.15, pastey 0.1.1, pastey 0.2.3, pin-project-lite 0.2.19, portable-atomic 1.15.0, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, rustversion 1.0.23, ryu 1.0.23, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, simdutf8 0.1.5, syn 2.0.119, syn 3.0.10, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, typed-path 0.13.0, unicode-ident 1.0.27, utf8-zero 0.8.1, utf8parse 0.2.2
 
 ```
 Apache License
@@ -795,7 +810,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, daachorse 3.0.3, dary_heap 0.3.9, glam 0.30.10, glam 0.31.1, glam 0.32.1, glam 0.33.12, itoa 1.0.19, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, monostate 0.1.18, monostate-impl 0.1.18, once_cell 1.21.4, paste 1.0.15, pastey 0.1.1, pastey 0.2.3, pin-project-lite 0.2.19, portable-atomic 1.15.0, proc-macro2 1.0.107, quote 1.0.47, rustix 1.1.6, rustversion 1.0.23, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, thiserror-impl 2.0.21, tinyvec 1.13.3, typed-path 0.13.0, unicode-ident 1.0.27, utf8-zero 0.8.1, zmij 1.0.23
+### adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, daachorse 3.0.3, dary_heap 0.3.9, fastrand 2.5.0, glam 0.30.10, glam 0.31.1, glam 0.32.1, glam 0.33.12, itoa 1.0.19, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, monostate 0.1.18, monostate-impl 0.1.18, once_cell 1.21.4, paste 1.0.15, pastey 0.1.1, pastey 0.2.3, pin-project-lite 0.2.19, portable-atomic 1.15.0, proc-macro2 1.0.107, quote 1.0.47, rustix 1.1.6, rustversion 1.0.23, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, siphasher 1.0.5, syn 2.0.119, syn 3.0.10, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, tinyvec 1.13.3, typed-path 0.13.0, unicode-ident 1.0.27, utf8-zero 0.8.1, zmij 1.0.23
 
 ```
 Permission is hereby granted, free of charge, to any
@@ -823,7 +838,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### ahash 0.8.17, aligned 0.4.3, approx 0.5.1, arrayvec 0.7.9, as-slice 0.2.1, base64 0.13.1, base64 0.23.1, base64ct 1.8.3, bitflags 2.13.2, bitstream-io 4.10.0, block-buffer 0.12.2, bumpalo 3.20.4, bytemuck 1.25.2, cfg-if 1.0.5, chacha20 0.10.2, chardetng 1.0.0, cld2 1.0.2, cld2-sys 1.0.2, const-oid 0.10.3, core_detect 1.0.0, cpufeatures 0.3.2, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.2.2, der 0.8.3, digest 0.11.3, either 1.19.0, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, esaxx-rs 0.1.10, flate2 1.1.11, fnv 1.0.7, gif 0.14.2, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.12.3, heck 0.5.0, httparse 1.10.1, hybrid-array 0.4.16, imgref 1.12.3, indexmap 2.15.0, itertools 0.14.0, itertools 0.16.0, linux-raw-sys 0.12.1, log 0.4.35, matrixmultiply 0.3.11, minimal-lexical 0.2.1, multiversion 0.8.1, multiversion 0.9.2, multiversion-macros 0.8.1, multiversion-macros 0.9.2, multiversion_no_op 1.0.0, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-derive 0.4.2, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, openssl-probe 0.2.2, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, pem-rfc7468 1.0.0, percent-encoding 2.3.2, png 0.18.1, primal-check 0.3.4, qoi 0.4.1, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustix 1.1.6, scopeguard 1.2.0, sha2 0.11.3, signal-hook 0.4.6, signal-hook-registry 1.4.9, smallvec 1.16.6, spm_precompiled 0.1.4, stable_deref_trait 1.2.1, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, tokenizers 0.23.2, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, ureq 3.6.0, ureq-proto 0.7.2, utf16string 0.2.0, wasm-bindgen 0.2.130, wasm-bindgen-macro 0.2.130, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, weezl 0.1.12, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.5, zune-inflate 0.2.55, zune-jpeg 0.5.17
+### ahash 0.8.17, aligned 0.4.3, approx 0.5.1, arrayvec 0.7.9, as-slice 0.2.1, base64 0.13.1, base64 0.23.1, base64ct 1.8.3, bitflags 2.13.2, bitstream-io 4.10.0, block-buffer 0.12.2, bumpalo 3.20.4, bytemuck 1.25.2, cfg-if 1.0.5, chacha20 0.10.2, chardetng 1.0.0, cld2 1.0.2, cld2-sys 1.0.2, const-oid 0.10.3, core_detect 1.0.0, cpufeatures 0.3.2, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.2.2, der 0.8.3, digest 0.11.3, either 1.19.0, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, esaxx-rs 0.1.10, fastrand 2.5.0, flate2 1.1.11, fnv 1.0.7, gif 0.14.2, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.12.3, heck 0.5.0, httparse 1.10.1, hybrid-array 0.4.16, imgref 1.12.3, indexmap 2.15.0, itertools 0.14.0, itertools 0.16.0, linux-raw-sys 0.12.1, log 0.4.35, matrixmultiply 0.3.11, minimal-lexical 0.2.1, multiversion 0.8.1, multiversion 0.9.2, multiversion-macros 0.8.1, multiversion-macros 0.9.2, multiversion_no_op 1.0.0, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-derive 0.4.2, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, openssl-probe 0.2.2, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, pem-rfc7468 1.0.0, percent-encoding 2.3.2, png 0.18.1, primal-check 0.3.4, qoi 0.4.1, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, rustix 1.1.6, scopeguard 1.2.0, sha2 0.11.3, signal-hook 0.4.6, signal-hook-registry 1.4.9, siphasher 1.0.5, smallvec 1.16.6, spm_precompiled 0.1.4, stable_deref_trait 1.2.1, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, tokenizers 0.23.2, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, ureq 3.6.0, ureq-proto 0.7.2, utf16string 0.2.0, wasm-bindgen 0.2.130, wasm-bindgen-macro 0.2.130, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, weezl 0.1.12, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.5, zune-inflate 0.2.55, zune-jpeg 0.5.17
 
 ```
 Apache License
@@ -1899,7 +1914,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### bitflags 2.13.2, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-derive 0.4.2, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12
+### bitflags 2.13.2, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-derive 0.4.2, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12
 
 ```
 Copyright (c) 2014 The Rust Project Developers
@@ -7607,6 +7622,31 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
+### phf 0.13.1, phf_generator 0.13.1, phf_macros 0.13.1, phf_shared 0.13.1
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ### plist 1.10.5
 
 ```
@@ -8884,6 +8924,113 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
+### ratex-katex-fonts 0.1.16, rune-kit-core 0.0.1
+
+```
+KaTeX font files (KaTeX_*.ttf)
+================================
+
+These TrueType fonts are taken from the KaTeX project:
+  https://github.com/KaTeX/KaTeX
+
+They are licensed under the SIL Open Font License, Version 1.1. The full
+license text is in OFL.txt in this directory.
+
+KaTeX's own MIT license applies to its software, not to the font binaries;
+font licensing follows OFL as described in KaTeX's documentation and
+upstream repository.
+```
+
+### ratex-katex-fonts 0.1.16, rune-kit-core 0.0.1
+
+```
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
 ### rav1e 0.8.1
 
 ```
@@ -9359,113 +9506,6 @@ open-source projects:
   Copyright 2018 The kurbo Authors.
   Licensed under the Apache License, Version 2.0 or the MIT License, at your option.
   <https://github.com/linebender/kurbo>
-```
-
-### rune-kit-core 0.0.1
-
-```
-KaTeX font files (KaTeX_*.ttf)
-================================
-
-These TrueType fonts are taken from the KaTeX project:
-  https://github.com/KaTeX/KaTeX
-
-They are licensed under the SIL Open Font License, Version 1.1. The full
-license text is in OFL.txt in this directory.
-
-KaTeX's own MIT license applies to its software, not to the font binaries;
-font licensing follows OFL as described in KaTeX's documentation and
-upstream repository.
-```
-
-### rune-kit-core 0.0.1
-
-```
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
------------------------------------------------------------
-
-PREAMBLE
-The goals of the Open Font License (OFL) are to stimulate worldwide
-development of collaborative font projects, to support the font creation
-efforts of academic and linguistic communities, and to provide a free and
-open framework in which fonts may be shared and improved in partnership
-with others.
-
-The OFL allows the licensed fonts to be used, studied, modified and
-redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded, 
-redistributed and/or sold with any software provided that any reserved
-names are not used by derivative works. The fonts and derivatives,
-however, cannot be released under any other type of license. The
-requirement for fonts to remain under this license does not apply
-to any document created using the fonts or their derivatives.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this license and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Reserved Font Name" refers to any names specified as such after the
-copyright statement(s).
-
-"Original Version" refers to the collection of Font Software components as
-distributed by the Copyright Holder(s).
-
-"Modified Version" refers to any derivative made by adding to, deleting,
-or substituting -- in part or in whole -- any of the components of the
-Original Version, by changing formats or by porting the Font Software to a
-new environment.
-
-"Author" refers to any designer, engineer, programmer, technical
-writer or other person who contributed to the Font Software.
-
-PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed, modify,
-redistribute, and sell modified and unmodified copies of the Font
-Software, subject to the following conditions:
-
-1) Neither the Font Software nor any of its individual components,
-in Original or Modified Versions, may be sold by itself.
-
-2) Original or Modified Versions of the Font Software may be bundled,
-redistributed and/or sold with any software, provided that each copy
-contains the above copyright notice and this license. These can be
-included either as stand-alone text files, human-readable headers or
-in the appropriate machine-readable metadata fields within text or
-binary files as long as those fields can be easily viewed by the user.
-
-3) No Modified Version of the Font Software may use the Reserved Font
-Name(s) unless explicit written permission is granted by the corresponding
-Copyright Holder. This restriction only applies to the primary font name as
-presented to the users.
-
-4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to promote, endorse or advertise any
-Modified Version, except to acknowledge the contribution(s) of the
-Copyright Holder(s) and the Author(s) or with their explicit written
-permission.
-
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed entirely under this license, and must not be
-distributed under any other license. The requirement for fonts to
-remain under this license does not apply to any document created
-using the Font Software.
-
-TERMINATION
-This license becomes null and void if any of the above conditions are
-not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
 ### rune-svg 0.0.1
@@ -10016,6 +10056,18 @@ not redistributed as part of the published archive, and none of their code is
 emitted into or linked into downstream crates. Their licenses are reproduced in
 their respective crates; no additional attribution is required for code
 generated by `simd_helpers`.
+```
+
+### siphasher 1.0.5
+
+```
+Copyright 2012-2016 The Rust Project Developers.
+Copyright 2016-2026 Frank Denis.
+
+Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
+option.
 ```
 
 ### smallvec 1.16.6
@@ -21277,4 +21329,9 @@ Their licence is the one declared above, in its standard text.
 - oar-ocr-derive 0.11.2 (Apache-2.0)
 - profiling 1.0.18 (MIT OR Apache-2.0)
 - profiling-procmacros 1.0.18 (MIT OR Apache-2.0)
+- ratex-font 0.1.16 (MIT)
+- ratex-layout 0.1.16 (MIT)
+- ratex-lexer 0.1.16 (MIT)
+- ratex-parser 0.1.16 (MIT)
+- ratex-types 0.1.16 (MIT)
 - whatlang 0.18.0 (MIT)

@@ -244,8 +244,8 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     }.key(format!("f{i}"));
     // Chaque mot touché porte une clé : c'est là que mènent un saut vers cette page et Ctrl G.
     let (mut k, ici) = (0, s.occurrences_page(n).1);
-    let mut surligne = |b: &str| {
-        let mut m = encres(&d.formes.marques(b), t, Some(t.sur));
+    let mut habille = |v: Vec<crate::surligne::Marque>| {
+        let mut m = encres(&v, t, Some(t.sur));
         for h in &mut m {
             h.key = Some(format!("o{i}-{k}"));
             if ici == Some(k) { h.ring = Some((t.encre, 2.)); }
@@ -253,9 +253,12 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
         }
         m
     };
+    let mut surligne = |b: &str| habille(d.formes.marques(b));
     let lisible = |e: El, j: usize| e.key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32));
     if let Some(x) = tableau {
         f = f.child(x.page(i, texte, &d.formes, t, s.lect.zoom, surligne));
+    } else if let Some(x) = &d.toile {
+        f = f.children(crate::toile::page(s, i, texte, x, &d.formes, police, t, l - 2. * marge, &mut habille));
     } else if *mise == Mise::Transcription {
         // Chaque paragraphe s'ouvre sur son moment : un clic l'écoute. Celui qu'on entend a son trait.
         let blocs = crate::transcription::blocs(texte);
@@ -365,7 +368,7 @@ fn blocs(texte: &str, mise: Mise) -> Vec<String> {
     match mise {
         Mise::Code | Mise::Markdown | Mise::Transcription => return vec![texte.trim_end().to_owned()],
         // D'un classeur, il ne vient ici que le texte de ses images.
-        Mise::Paragraphes | Mise::Tableau => return texte.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
+        Mise::Paragraphes | Mise::Tableau | Mise::Toile => return texte.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
         Mise::Coupee => {}
     }
     let mut out: Vec<String> = vec![];

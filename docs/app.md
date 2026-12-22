@@ -12,6 +12,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `lecture.rs`, `page.rs`, `occurrences.rs` | la grande page, le plan, d'un mot trouvé au suivant |
 | `markdown.rs`, `code.rs`, `transcription.rs` | Markdown mis en forme, code en nuances d'encre, moments des enregistrements |
 | `tableau.rs` | une feuille de calcul ou un csv, en colonnes |
+| `toile.rs`, `tex.rs`, `formule.rs`, `figure.rs` | une page web mise en forme ; ses formules trouvées, composées ; ses dessins |
 | `aide.rs`, `export.rs`, `memoire.rs` | l'aide à la requête et ce qui se dit à voix haute, l'export, ce qui est retenu |
 | `ouverture.rs`, `illisibles.rs` | l'index qui ne s'ouvre pas ; pourquoi un document n'a pas pu être lu |
 | `enregistrement.rs` | un enregistrement ou une vidéo lus dans la page |
@@ -101,6 +102,17 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   de rangée viennent au-delà de 40 rangées, les lettres quand il n'y a pas de titres. La valeur entière d'un
   nombre arrondi ne se montre que si c'est elle qu'on a cherchée. Une rangée est un seul texte, ses
   tabulations étirées : cellule par cellule, le défilement saccadait, et la copie rend la rangée telle quelle.
+- **Pages web** (`html`, `htm`) : `fouine_extract::layout_of` relit le fichier et rend, page par page, le texte de
+  l'index découpé en blocs (titres, listes, encadrés, tableaux, figures, images). Une page dont le texte n'est
+  plus celui de l'index (fichier changé, pas encore relu) redevient une suite de paragraphes. La comparaison passe
+  par `plain_letters`, comme l'index. L'index garde le TeX tel quel : la copie, le carnet et le serveur MCP le rendent
+  exact ; la liste et le plan en montrent une version lisible (`tex::sans_tex`).
+- **Formules** : composées par RaTeX avec les polices de KaTeX, remplies ici en image à l'encre du thème, gardées
+  (3 000). Une formule refusée (macro, plus de 4 096 octets, 48 niveaux) reste en source. Un mot trouvé dedans la
+  colore d'un bloc ; le nom d'une commande (`\sum`) n'est pas un mot. La ponctuation qui suit entre dans l'image.
+- **Dessins et images** : remplis sur un fil à part, 24 gardés, toujours sur fond blanc. Le moteur SVG n'a qu'une police
+  par texte : `figure::signes` change de police pour les indices et les flèches. Une image `data:` ou posée à
+  côté du fichier s'affiche ; une image du web ne se demande jamais, et une image absente ne laisse rien.
 - **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`, qui a la place de chaque
   mot à un tiers de lettre près. `scan.rs` la remet sur l'encre à l'affichage : sans la marge du détecteur, et
   suivant la pente d'une page scannée de travers, dont chaque ligne n'a qu'un rectangle droit. Les 3 % de

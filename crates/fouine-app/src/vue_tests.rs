@@ -48,7 +48,7 @@ fn tranche(generation: u64) -> Tranche {
 fn document() -> Doc {
     Doc { id: 1, cle: "V:a.md".into(), sans_page: false, titre: LONG.into(), ext: "md".into(), chemin: None, n: 12, touches: vec![3, 7], formes: Default::default(), etiquettes: HashMap::new(),
           chapitres: (1..=3).map(|i| Chapter { title: format!("{i}. {LONG}"), level: 1, page: i * 3 }).collect(),
-          reference: Default::default(), tableaux: vec![], duree: false, premiere: 1, pourquoi: Some((3, LONG.into())), illisible: None, dossier: LONG.into(), date: Some(1.6e9),
+          reference: Default::default(), tableaux: vec![], toile: None, duree: false, premiere: 1, pourquoi: Some((3, LONG.into())), illisible: None, dossier: LONG.into(), date: Some(1.6e9),
           anki: None, densite: HashMap::new(),
           // Une suite sans espace (une clé, un encodage) se coupe à la largeur de la page (le Swift : TextSoftBreaks).
           contenu: Contenu::Texte { pages: (1..=12).map(|p| (p, Arc::from(format!("{LONG}\n\n{}\n\n{LONG}", "x7Qz".repeat(400))))).collect(), mise: Mise::Paragraphes } }
