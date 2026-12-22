@@ -21,6 +21,13 @@ impl Etat {
         self.rech.saisie.focused = false;
         tx.focus_next_in("panneau", false);
     }
+    /// Le clic droit sur la page ouverte : le même menu, pour elle.
+    pub fn menu_page(&mut self, point: PointerPress, tx: &mut Tx) {
+        let Some(d) = &self.lect.doc else { return };
+        let ligne = self.rech.reponse.groupes.iter().find(|g| g.doc == d.id).map_or_else(|| "q".into(), crate::recherche::cle_ligne);
+        let c = Cible { doc: d.id, page: Some(self.lect.page), titre: d.titre.clone(), chemin: d.chemin.clone().filter(|p| p.exists()), point, ligne };
+        self.menu(c, tx);
+    }
     fn du_menu(&mut self) -> Option<Cible> { self.panneau = None; self.cible.take() }
     fn dehors(&mut self, dossier: bool, tx: &mut Tx) {
         let Some(c) = self.du_menu() else { return };
