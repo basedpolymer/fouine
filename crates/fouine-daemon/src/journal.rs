@@ -1,5 +1,7 @@
-//! Le journal de `fouined` : `$XDG_STATE_HOME/fouine/fouine.log` (ou `FOUINE_AGENT_LOG`), en 0600,
-//! remplacé à 10 Mio par un `.1`. Chaque ligne passe aussi sur la sortie d'erreur, que systemd garde.
+//! Le journal de `fouined` : `$XDG_STATE_HOME/fouine/fouine.log`, sur le Mac
+//! `~/Library/Logs/io.github.basedpolymer.fouine/fouine.log` (ou `FOUINE_AGENT_LOG`), en 0600,
+//! remplacé à 10 Mio par un `.1`. Chaque ligne passe aussi sur la sortie d'erreur, que systemd garde (launchd la jette : le fichier
+//! seul, sur le Mac).
 //! Ni chemin ni nom de document : une ligne se colle dans un rapport de bogue.
 use std::fs::{File, OpenOptions};
 use std::io::Write;

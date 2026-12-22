@@ -85,13 +85,17 @@ pub struct Status {
     pub names: Option<NamesState>,
     /// Pages qui attendent une reconnaissance.
     pub ocr_queue: i64,
+    /// Les racines montées que le démon n'a pas le droit de lire, par étiquette : sur le Mac, ses
+    /// autorisations ne sont pas celles du terminal.
+    #[serde(default)]
+    pub unreadable: Vec<String>,
     /// On a demandé de les lire maintenant ([`Request::ReadScans`]).
     #[serde(default)]
     pub reading_now: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Watch { pub folders: usize, /// Faux : le noyau refuse d'en surveiller plus, des passes régulières compensent.
+pub struct Watch { pub folders: usize, /// Faux : le système refuse d'en surveiller plus, des passes régulières compensent.
     pub complete: bool }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

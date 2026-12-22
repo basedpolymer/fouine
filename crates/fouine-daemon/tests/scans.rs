@@ -46,7 +46,7 @@ fn la_file_attend_son_modele_et_le_journal_le_dit() {
     let told = store.agent_status().unwrap().unwrap();
     assert_eq!((told.phase, told.total), (fouine_core::AgentPhase::Waiting, 2));
 
-    let log = root.join("home/.local/state/fouine/fouine.log");
+    let log = root.join(if cfg!(target_os = "macos") { "home/Library/Logs/io.github.basedpolymer.fouine/fouine.log" } else { "home/.local/state/fouine/fouine.log" });
     assert_eq!(fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
     let text = fs::read_to_string(&log).unwrap();
     for line in ["started (pid", "OCR conditions TURNED OFF by the settings", "OCR conditions: AC power", "settings forced by the environment",

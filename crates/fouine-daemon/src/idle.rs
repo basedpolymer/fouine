@@ -8,7 +8,9 @@ use crate::protocol::Phase;
 use crate::state::Daemon;
 use fouine_core::settings::{self, Settings};
 use fouine_core::{AgentPhase, AgentStatus, LockRole, OcrFilter, Result, is_busy, volumes};
-use fouine_engine::machine::{Machine, busctl};
+use fouine_engine::machine::Machine;
+#[cfg(not(target_os = "macos"))]
+use fouine_engine::machine::busctl;
 use fouine_engine::{Speech, models};
 use fouine_extract::{MEDIA_EXTENSIONS, WorkerPool};
 use fouine_index::{Reading, Recognition, RecognitionEvent, RecognitionOptions, RecognitionSummary};
@@ -203,11 +205,23 @@ fn unreadable(d: &Daemon) -> Vec<String> {
     }).map(|r| r.label).collect()
 }
 
+const DRAINED: [&str; 2] = ["Fouine — text recognition finished", "Every scanned page has been read: all your scanned documents are searchable now."];
+
+/// La notification de fin. `UNUserNotificationCenter` abat un programme qui n'est pas l'exécutable
+/// principal d'un paquet : `osascript` la montre à sa place, sous le nom de l'Éditeur de script.
+#[cfg(target_os = "macos")]
+fn notify_queue_drained() {
+    let script = format!("display notification \"{}\" with title \"{}\"", DRAINED[1], DRAINED[0]);
+    let sent = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    if !sent.is_ok_and(|s| s.success()) { journal::warn("the notification could not be sent"); }
+}
+
 /// La notification de fin, par le service de notifications du bureau.
+#[cfg(not(target_os = "macos"))]
 fn notify_queue_drained() {
     let sent = busctl(&["--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
-                        "susssasa{sv}i", "Fouine", "0", "io.github.basedpolymer.fouine", "Fouine — text recognition finished",
-                        "Every scanned page has been read: all your scanned documents are searchable now.", "0", "0", "-1"]);
+                        "susssasa{sv}i", "Fouine", "0", "io.github.basedpolymer.fouine", DRAINED[0], DRAINED[1], "0", "0", "-1"]);
     if sent.is_none() { journal::warn("the notification could not be sent: no notification service answers"); }
 }
 

@@ -107,6 +107,8 @@ impl Memory {
             path: volumes::absolute(&root.vol_uuid, &root.rel_path).ok().filter(|p| p.is_dir()), rules: rules.get(&root.id).cloned(), root,
         }).collect();
         self.tell_unreachable(&places);
+        let refused = places.iter().filter(|p| p.path.as_ref().is_some_and(|p| std::fs::read_dir(p).is_err())).map(|p| p.root.label.clone()).collect();
+        d.update(|s| s.unreadable = refused);
         let extensions = Reading::load(&d.store, &settings::AGENT_EXTRACT_JOBS).extensions;
         let elsewhere = Names::places_to_watch();
         if self.watcher.is_some() && (&self.places, &self.extensions, &self.elsewhere) == (&places, &extensions, &elsewhere) { return Ok(()) }
@@ -128,7 +130,7 @@ impl Memory {
         // Tout ce qui a pu bouger pendant que personne n'écoutait.
         let moved: Vec<i64> = here.iter().map(|r| r.id).collect();
         let watch = Watch { folders: watcher.dirs(), complete: watcher.is_complete() };
-        if !watch.complete { log("the system refuses to watch more folders (fs.inotify.max_user_watches): regular passes make up for it"); }
+        if !watch.complete { log(&format!("{}: regular passes make up for it", crate::PARTLY_WATCHED)); }
         d.update(|s| s.watch = watch);
         d.wake(|t| { t.moved.extend(moved); t.watching = true; });
         self.watcher = Some(watcher);
