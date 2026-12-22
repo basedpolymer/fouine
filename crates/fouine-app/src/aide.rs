@@ -74,7 +74,7 @@ impl Comptes {
             Self::Chargees(n) => tn!(n, "{n} p. loaded", "{n} p. loaded"),
             Self::Toutes(n) => format!("{} p.", nombre(n)),
             Self::Partie { chargees, touchees } => format!("{} / {} p.", nombre(chargees), nombre(touchees)),
-            Self::Geste { chargees, touchees } => t!("{loaded} of {total} pages · See them all", loaded = nombre(chargees), total = nombre(touchees)),
+            Self::Geste { chargees, touchees } => t!("{loaded} of {total} pages · See all", loaded = nombre(chargees), total = nombre(touchees)),
         }
     }
     pub fn aide(self) -> String {
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(Comptes::decide(3, Some(2), false), Comptes::Toutes(3));
         assert!(Comptes::decide(3, Some(40), false).est_geste());
         assert_eq!(Comptes::decide(3, Some(40), true), Comptes::Partie { chargees: 3, touchees: 40 });
-        assert_eq!(Comptes::decide(3, Some(1200), false).nom(), t!("{loaded} of {total} pages · See them all", loaded = 3, total = nombre(1200)));
+        assert_eq!(Comptes::decide(3, Some(1200), false).nom(), t!("{loaded} of {total} pages · See all", loaded = 3, total = nombre(1200)));
         assert_eq!(Comptes::decide(1, None, false).nom(), tn!(1, "{n} p. loaded", "{n} p. loaded"));
         assert_eq!(noms_trouves(2, "plan"), tn!(2, "{n} document whose name contains “{query}”", "{n} documents whose name contains “{query}”", query = "plan"));
     }

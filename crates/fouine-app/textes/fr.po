@@ -995,8 +995,8 @@ msgid_plural "{n} p. loaded"
 msgstr[0] "{n} p. chargée"
 msgstr[1] "{n} p. chargées"
 
-msgid "{loaded} of {total} pages · See them all"
-msgstr "{loaded} sur {total} pages · Toutes les voir"
+msgid "{loaded} of {total} pages · See all"
+msgstr "{loaded} sur {total} pages · Tout voir"
 
 msgid "Pages loaded for this document. The number of pages found appears once the filters are loaded."
 msgstr "Pages chargées pour ce document. Le nombre de pages trouvées paraît une fois les filtres chargés."
