@@ -32,14 +32,16 @@ pub fn diagnostic(tape: &str) -> Option<String> {
 
 /// Un geste de la liste vide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Geste { Fautes, Filtres }
+pub enum Geste { Fautes, Partout, Filtres }
 impl Geste {
-    pub fn nom(self) -> &'static str { match self { Self::Fautes => t!("Tolerate typos"), Self::Filtres => t!("Remove the filters") } }
+    pub fn nom(self) -> &'static str { match self { Self::Fautes => t!("Tolerate typos"), Self::Partout => t!("Search everywhere"), Self::Filtres => t!("Remove the filters") } }
 }
 /// Ce que la liste vide propose, dans cet ordre : la faute de frappe est la cause la plus fréquente,
 /// le filtre oublié la plus facile à défaire. Hors « jamais », le moteur a déjà toléré les fautes.
-pub fn gestes(fautes: FuzzyMode, filtres: bool) -> Vec<Geste> {
+pub fn gestes(fautes: FuzzyMode, portee: bool, filtres: bool) -> Vec<Geste> {
     let mut v = vec![];
+    // Dans un seul document, c'est là que le mot n'est pas : ailleurs, peut-être.
+    if portee { v.push(Geste::Partout); }
     if fautes == FuzzyMode::Off { v.push(Geste::Fautes); }
     if filtres { v.push(Geste::Filtres); }
     v
@@ -52,40 +54,21 @@ pub fn noms_trouves(n: usize, requete: &str) -> String {
     tn!(n, "{n} document whose name contains “{query}”", "{n} documents whose name contains “{query}”", query = requete)
 }
 
-/// Le compte de pages d'un document de la liste. La liste montre d'abord les meilleures pages de
-/// chaque document : quand il en a plus, le compte devient un geste qui les montre toutes.
+/// Le compte de pages d'un document de la liste. Tant que l'index compte encore, « 3+ » : au moins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Comptes {
-    /// Les pages touchées ne sont pas encore comptées.
-    Chargees(i64),
-    Toutes(i64),
-    /// Déjà limité à ce document : le compte seul.
-    Partie { chargees: i64, touchees: i64 },
-    Geste { chargees: i64, touchees: i64 },
-}
+pub enum Comptes { AuMoins(i64), Toutes(i64) }
 impl Comptes {
-    pub fn decide(chargees: i64, touchees: Option<i64>, ce_document_seul: bool) -> Self {
-        let Some(touchees) = touchees else { return Self::Chargees(chargees) };
-        if touchees <= chargees { return Self::Toutes(chargees) }
-        if ce_document_seul { Self::Partie { chargees, touchees } } else { Self::Geste { chargees, touchees } }
+    /// `suite` : des pages trouvées ne sont pas chargées, ce document en a peut-être.
+    pub fn decide(chargees: i64, touchees: Option<i64>, suite: bool) -> Self {
+        match touchees { Some(n) => Self::Toutes(n.max(chargees)), None if suite => Self::AuMoins(chargees), None => Self::Toutes(chargees) }
     }
-    pub fn nom(self) -> String {
-        match self {
-            Self::Chargees(n) => tn!(n, "{n} p. loaded", "{n} p. loaded"),
-            Self::Toutes(n) => format!("{} p.", nombre(n)),
-            Self::Partie { chargees, touchees } => format!("{} / {} p.", nombre(chargees), nombre(touchees)),
-            Self::Geste { chargees, touchees } => t!("{loaded} of {total} pages · See all", loaded = nombre(chargees), total = nombre(touchees)),
-        }
-    }
+    pub fn nom(self) -> String { match self { Self::AuMoins(n) => format!("{}+ p.", nombre(n)), Self::Toutes(n) => format!("{} p.", nombre(n)) } }
     pub fn aide(self) -> String {
         match self {
-            Self::Chargees(_) => t!("Pages loaded for this document. The number of pages found appears once the filters are loaded.").into(),
-            Self::Toutes(_) => t!("Pages found in this document.").into(),
-            Self::Partie { chargees, touchees } => t!("{loaded} loaded out of {total} found in this document.", loaded = nombre(chargees), total = nombre(touchees)),
-            Self::Geste { .. } => t!("Fouine shows the best pages of each document first, so that one document does not fill the list. Click to see all the pages of this one.").into(),
+            Self::AuMoins(_) => t!("At least that many pages found in this document: Fouine is still counting.").into(),
+            Self::Toutes(_) => t!("Pages found in this document. Click the document to see them.").into(),
         }
     }
-    pub fn est_geste(self) -> bool { matches!(self, Self::Geste { .. }) }
 }
 
 /// « a », « b » et « c ».
@@ -94,19 +77,19 @@ fn liste(mots: &[String]) -> String {
     match v.split_last() { Some((d, [])) => d.clone(), Some((d, tete)) => t!("{list} and {last}", list = tete.join(", "), last = d), None => String::new() }
 }
 
-/// Pourquoi cette page est dans la liste, en une phrase.
-pub fn pourquoi(e: &Explanation) -> String {
-    let contient = |m: &[String]| t!("Found because this page contains {words}.", words = liste(m));
-    match e {
-        Explanation::Exact { terms } => contient(terms),
-        Explanation::Partial { found, missing } if missing.is_empty() => contient(found),
+/// Pourquoi cette page est dans la liste, en une phrase, quand ça ne se voit pas : un mot trouvé tel quel
+/// est surligné dans l'extrait, le redire prendrait deux lignes pour rien.
+pub fn pourquoi(e: &Explanation) -> Option<String> {
+    Some(match e {
+        // La traduction est dite sous le champ, « Aussi cherché ».
+        Explanation::Exact { .. } | Explanation::Translated { .. } => return None,
+        Explanation::Partial { missing, .. } if missing.is_empty() => return None,
         Explanation::Partial { found, missing } if missing.len() == 1 =>
             t!("Found because this page contains {found}; {missing} is not on it.", found = liste(found), missing = liste(missing)),
         Explanation::Partial { found, missing } =>
             t!("Found because this page contains {found}; {missing} are not on it.", found = liste(found), missing = liste(missing)),
         Explanation::Fuzzy { typed, found, .. } => t!("Found by a close spelling: “{typed}” → “{found}”.", typed = typed, found = found),
-        Explanation::Translated { terms, .. } => t!("Found in the other language: “{typed}” → “{found}”.", typed = terms.iter().map(|t| t.typed.as_str()).collect::<Vec<_>>().join(", "), found = e.found_words()),
-    }
+    })
 }
 
 /// Ce que lit un lecteur d'écran (le Swift : AccessibilityText). Un nombre dit à voix haute ne
@@ -157,14 +140,14 @@ mod tests {
     fn la_phrase_du_pourquoi() {
         let v = |m: &[&str]| m.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let q = |m: &str| t!("“{word}”", word = m);
-        let deux = t!("{list} and {last}", list = q("azote"), last = q("urée"));
-        assert_eq!(pourquoi(&Explanation::Exact { terms: v(&["azote", "urée"]) }), t!("Found because this page contains {words}.", words = deux));
+        // Un mot trouvé tel quel est surligné dans l'extrait : rien à dire.
+        assert_eq!(pourquoi(&Explanation::Exact { terms: v(&["azote", "urée"]) }), None);
+        assert_eq!(pourquoi(&Explanation::Partial { found: v(&["a"]), missing: vec![] }), None);
         let trois = t!("{list} and {last}", list = format!("{}, {}", q("a"), q("b")), last = q("c"));
         assert_eq!(pourquoi(&Explanation::Partial { found: v(&["a", "b", "c"]), missing: v(&["d"]) }),
-                   t!("Found because this page contains {found}; {missing} is not on it.", found = trois, missing = q("d")));
-        assert!(pourquoi(&Explanation::Partial { found: v(&["a"]), missing: v(&["d", "e"]) }).contains(&t!("{list} and {last}", list = q("d"), last = q("e"))));
-        assert_eq!(pourquoi(&Explanation::Partial { found: v(&["a"]), missing: vec![] }), t!("Found because this page contains {words}.", words = q("a")));
-        assert_eq!(pourquoi(&Explanation::Fuzzy { typed: "azot".into(), found: "azote".into(), distance: 1 }), t!("Found by a close spelling: “{typed}” → “{found}”.", typed = "azot", found = "azote"));
+                   Some(t!("Found because this page contains {found}; {missing} is not on it.", found = trois, missing = q("d"))));
+        assert!(pourquoi(&Explanation::Partial { found: v(&["a"]), missing: v(&["d", "e"]) }).unwrap().contains(&t!("{list} and {last}", list = q("d"), last = q("e"))));
+        assert_eq!(pourquoi(&Explanation::Fuzzy { typed: "azot".into(), found: "azote".into(), distance: 1 }), Some(t!("Found by a close spelling: “{typed}” → “{found}”.", typed = "azot", found = "azote")));
     }
 
     #[test]
@@ -186,21 +169,20 @@ mod tests {
 
     #[test]
     fn les_gestes_de_la_liste_vide() {
-        assert_eq!(gestes(FuzzyMode::Off, true), [Geste::Fautes, Geste::Filtres]);
-        assert!(gestes(FuzzyMode::Auto, false).is_empty() && gestes(FuzzyMode::On, false).is_empty());
-        assert_eq!(gestes(FuzzyMode::On, true), [Geste::Filtres]);
+        assert_eq!(gestes(FuzzyMode::Off, false, true), [Geste::Fautes, Geste::Filtres]);
+        assert!(gestes(FuzzyMode::Auto, false, false).is_empty() && gestes(FuzzyMode::On, false, false).is_empty());
+        // Dans un seul document : chercher partout d'abord, sans toucher aux filtres.
+        assert_eq!(gestes(FuzzyMode::On, true, true), [Geste::Partout, Geste::Filtres]);
         assert!(!CONSEIL.is_empty());
     }
 
     #[test]
     fn le_compte_devient_un_geste_quand_il_manque_des_pages() {
-        assert_eq!(Comptes::decide(3, None, false), Comptes::Chargees(3));
-        assert_eq!(Comptes::decide(3, Some(3), false), Comptes::Toutes(3));
-        assert_eq!(Comptes::decide(3, Some(2), false), Comptes::Toutes(3));
-        assert!(Comptes::decide(3, Some(40), false).est_geste());
-        assert_eq!(Comptes::decide(3, Some(40), true), Comptes::Partie { chargees: 3, touchees: 40 });
-        assert_eq!(Comptes::decide(3, Some(1200), false).nom(), t!("{loaded} of {total} pages · See all", loaded = 3, total = nombre(1200)));
-        assert_eq!(Comptes::decide(1, None, false).nom(), tn!(1, "{n} p. loaded", "{n} p. loaded"));
+        // Rien ne reste à charger : le compte est le bon, même avant que l'index ait compté.
+        assert_eq!(Comptes::decide(3, None, false), Comptes::Toutes(3));
+        assert_eq!(Comptes::decide(3, None, true).nom(), "3+ p.");
+        assert_eq!(Comptes::decide(3, Some(1200), true), Comptes::Toutes(1200));
+        assert_eq!(Comptes::decide(3, Some(2), true), Comptes::Toutes(3));
         assert_eq!(noms_trouves(2, "plan"), tn!(2, "{n} document whose name contains “{query}”", "{n} documents whose name contains “{query}”", query = "plan"));
     }
 }

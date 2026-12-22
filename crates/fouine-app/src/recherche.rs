@@ -3,10 +3,13 @@ use crate::etat::{Etat, Panneau};
 use crate::export::{self, Format};
 use crate::memoire::{Memoire, Session};
 use crate::moteur::{Ailleurs, Carnet, Contenu, Dehors, Doc, Moteur, Nouvelle, Ouvre, mots_tapes};
-use crate::resultats::{Demande, Filtre, Genre, Groupe, PLAFOND_TRI, PREMIERE, Parcours, Portee, Reponse, TRANCHE, Tranche, Tri, reference};
+use crate::resultats::{Demande, Filtre, Genre, Groupe, PLAFOND_TRI, PREMIERE, Parcours, Portee, Reponse, TRANCHE, Touche, Tranche, Tri, reference};
 use fouine_core::{FuzzyMode, Passage};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Colonne { Resultats, Carnet }
@@ -23,7 +26,23 @@ impl Sujet {
     fn garde(&self, p: &Passage) -> bool { match self { Self::Tous => true, Self::Sans => p.topic.is_none(), Self::Un(t) => p.topic.as_ref() == Some(t) } }
 }
 
+/// Au plus autant de pages dépliées sous un document, avant qu'on les demande toutes.
+pub const DEPLIEES: usize = 6;
+
+/// Les pages trouvées du document choisi, sous sa ligne. Le choix les déplie, pas la frappe : la liste
+/// ne bouge pas pendant qu'on tape.
+pub struct Deplie {
+    pub doc: i64, pub pages: Vec<Touche>, pub tout: bool,
+    /// La première montrée : la fenêtre ne glisse que si la page lue en sort.
+    debut: Cell<usize>,
+}
+
+/// Une ligne de la liste.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rang { Document(usize), Page(usize), Suite }
+
 pub struct Recherche {
+    pub deplie: Option<Deplie>,
     pub saisie: TextEdit, tape: String, pub filtres: Vec<Filtre>, pub reponse: Reponse,
     pub colonne: Colonne, pub copies: HashSet<i64>, pub passages: Vec<Passage>,
     pub sujet: Sujet, pub redige: Option<Redaction>,
@@ -58,7 +77,7 @@ impl Recherche {
     pub fn new(moteur: &Moteur, depart: &str) -> Self {
         let memoire = Memoire::lue();
         let mut r = Self {
-            saisie: TextEdit::new(depart), tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats,
+            deplie: None, saisie: TextEdit::new(depart), tape: depart.into(), filtres: vec![], reponse: Reponse::default(), colonne: Colonne::Resultats,
             copies: HashSet::new(), passages: vec![], sujet: Sujet::Tous, redige: None, ailleurs: vec![], ailleurs_deplie: false, rafraichi: 0., generation: 1,
             tri: memoire.tri.as_deref().map(Tri::de_cle).unwrap_or_default(),
             fautes: match memoire.fautes.as_deref() { Some("off") => FuzzyMode::Off, Some("on") => FuzzyMode::On, _ => FuzzyMode::Auto },
@@ -84,7 +103,6 @@ impl Recherche {
                   parcours: self.parcours, illisibles: self.illisibles,
                   deux_langues: self.deux_langues && !self.une_langue() }
     }
-    pub fn a_des_filtres(&self) -> bool { !self.filtres.is_empty() || self.portee != Portee::Tout }
     /// Les sujets du carnet et leur nombre de passages, dans l'ordre alphabétique.
     pub fn sujets(&self) -> Vec<(String, i64)> {
         let mut v: Vec<(String, i64)> = vec![];
@@ -104,6 +122,9 @@ impl Recherche {
 
 /// L'élément qui prend le focus pour ce document : avec des copies identiques, la ligne est dans un cadre.
 pub fn cle_ligne(g: &Groupe) -> String { if g.copies.is_empty() { format!("g{}", g.doc) } else { format!("g{}-doc", g.doc) } }
+
+/// La ligne d'une page dépliée.
+pub fn cle_page(doc: i64, page: u32) -> String { format!("h{doc}-{page}") }
 
 /// Le document de la ligne de liste qui a le focus.
 fn ligne(focus: Option<&str>) -> Option<i64> { focus?.strip_prefix('g')?.trim_end_matches("-doc").parse().ok() }
@@ -173,13 +194,72 @@ impl Etat {
         self.relance();
     }
 
+    // Les pages d'un document
+
+    /// Déplie les pages trouvées de ce document, dès qu'elles arrivent.
+    pub fn deplie(&mut self, doc: i64) {
+        let r = &mut self.rech;
+        let Some(faite) = r.reponse.requete.clone().filter(|_| !r.reponse.vide) else { r.deplie = None; return };
+        if r.deplie.as_ref().is_some_and(|d| d.doc == doc) { return }
+        r.deplie = Some(Deplie { doc, pages: vec![], tout: matches!(r.portee, Portee::Document(..)), debut: Cell::new(0) });
+        self.moteur.pages(doc, faite, r.reponse.termes.clone());
+    }
+    fn recoit_pages(&mut self, doc: i64, faite: &Arc<fouine_core::SearchQuery>, pages: Vec<Touche>) {
+        let r = &mut self.rech;
+        // Celles d'une recherche dépassée ne se montrent pas.
+        if !r.reponse.requete.as_ref().is_some_and(|q| Arc::ptr_eq(q, faite)) { return }
+        if let Some(d) = r.deplie.as_mut().filter(|d| d.doc == doc) { d.pages = pages; }
+    }
+    /// Où se déplient les pages (le rang du document), et lesquelles.
+    pub fn depliees(&self) -> Option<(usize, Range<usize>)> {
+        let d = self.rech.deplie.as_ref()?;
+        let i = self.rech.reponse.groupes.iter().position(|g| g.doc == d.doc)?;
+        let n = d.pages.len();
+        if n == 0 { return None }
+        // Une seule page : la ligne du document la montre déjà.
+        if n == 1 && !d.tout { return Some((i, 0..0)) }
+        if d.tout || n <= DEPLIEES { return Some((i, 0..n)) }
+        let mut a = d.debut.get().min(n - DEPLIEES);
+        if self.lect.doc.as_ref().is_some_and(|x| x.id == d.doc) {
+            let ici = d.pages.partition_point(|h| h.page < self.lect.page).min(n - 1);
+            a = a.clamp((ici + 1).saturating_sub(DEPLIEES), ici).min(n - DEPLIEES);
+        }
+        d.debut.set(a);
+        Some((i, a..a + DEPLIEES))
+    }
+    /// Ce que dessine la ligne `i` de la liste, et combien il y en a.
+    pub fn a_la_ligne(&self, i: usize) -> Rang {
+        match self.depliees() {
+            Some((d, r)) if i > d => match i - d - 1 { k if k < r.len() => Rang::Page(r.start + k), k if k == r.len() => Rang::Suite, k => Rang::Document(d + k - r.len()) },
+            _ => Rang::Document(i),
+        }
+    }
+    pub fn rangs(&self) -> usize { self.rech.reponse.groupes.len() + self.depliees().map_or(0, |(_, r)| r.len() + 1) }
+    pub fn toutes_les_pages(&mut self, tout: bool) { if let Some(d) = &mut self.rech.deplie { d.tout = tout; } }
+    /// La ligne de la page lue reste à l'écran quand on va de passage en passage.
+    fn suit_page(&mut self, tx: &mut Tx) {
+        let Some(d) = self.lect.doc.as_ref().map(|d| d.id) else { return };
+        self.deplie(d);
+        if self.rech.deplie.as_ref().is_some_and(|x| x.pages.iter().any(|h| h.page == self.lect.page)) { tx.scroll_into_view(cle_page(d, self.lect.page)); }
+    }
+    pub fn va_page(&mut self, doc: i64, page: u32, tx: &mut Tx) {
+        self.valide();
+        if self.lect.doc.as_ref().is_some_and(|d| d.id == doc) { self.quitte(true); self.va(page, tx); } else { self.choisit(doc, Some(page)); }
+    }
+
     // La portée
 
-    /// Déjà limitée à ce document, la recherche ne repart pas.
-    pub fn dans_document(&mut self, id: i64, nom: String) {
-        if matches!(&self.rech.portee, Portee::Document(d, _) if *d == id) { return }
+    /// Chercher dans ce document : les mots restent, choisis, prêts à être remplacés.
+    pub fn dans_document(&mut self, id: i64, nom: String, tx: &mut Tx) {
         self.rech.portee = Portee::Document(id, nom);
+        self.rech.saisie.anchor = 0;
         self.relance();
+        self.focus_recherche(tx);
+    }
+    /// Maj Ctrl F : dans le document ouvert, puis de nouveau partout.
+    pub fn bascule_portee(&mut self, tx: &mut Tx) {
+        if matches!(self.rech.portee, Portee::Document(..)) { self.sans_portee(); return self.focus_recherche(tx) }
+        if let Some((id, nom)) = self.lect.doc.as_ref().map(|d| (d.id, d.titre.clone())) { self.dans_document(id, nom, tx); }
     }
     pub fn dans_resultats(&mut self, tx: &mut Tx) {
         let ids: Vec<i64> = self.rech.reponse.groupes.iter().map(|g| g.doc).collect();
@@ -224,7 +304,12 @@ impl Etat {
             Nouvelle::Tranche(mut t) if t.suite => {
                 self.garde_comptes(&mut t);
                 // Une erreur passagère ne remplace pas une liste qu'on lit.
-                if t.erreur.is_none() { self.rech.reponse = Reponse::de(t); self.regroupe(); }
+                if t.erreur.is_none() {
+                    self.rech.reponse = Reponse::de(t);
+                    self.regroupe();
+                    // Ses pages sont peut-être plus nombreuses ; celles qu'on voit restent jusque-là.
+                    if let Some((doc, faite)) = self.rech.deplie.as_ref().map(|d| d.doc).zip(self.rech.reponse.requete.clone()) { self.moteur.pages(doc, faite, self.rech.reponse.termes.clone()); }
+                }
                 // Ouvert avant d'être lu : son texte est peut-être arrivé.
                 if let Some(Doc { id, contenu: Contenu::Texte { pages, .. }, .. }) = &self.lect.doc && pages.is_empty() { self.ouvre(*id, None); }
                 if self.lect.doc.is_none() && let Some(g) = self.rech.reponse.groupes.first() { let id = g.doc; self.montre(id); }
@@ -235,6 +320,8 @@ impl Etat {
                 // Une première tranche pleine : le moteur cherche déjà la suite.
                 self.rech.reponse.en_route = self.rech.reponse.bruts == PREMIERE;
                 self.regroupe();
+                self.rech.deplie = None;
+                if let Portee::Document(id, _) = self.rech.portee { self.deplie(id); }
                 tx.scroll_to_instant("liste", 0., 0.);
                 // Rien trouvé : la page d'une recherche passée, surlignée de ses mots, tromperait.
                 let r = &self.rech.reponse;
@@ -260,6 +347,7 @@ impl Etat {
             Nouvelle::Erreur(e) => self.dire(e, tx),
             Nouvelle::Calque { doc, page, lignes } => self.calque(doc, page, &lignes, tx),
             Nouvelle::Densite { doc, comptes } => if let Some(d) = self.lect.doc.as_mut().filter(|d| d.id == doc) { d.densite = comptes; },
+            Nouvelle::Pages { doc, faite, pages } => self.recoit_pages(doc, &faite, pages),
             Nouvelle::Diagnostic(d) => { self.rech.panne.en_cours = false; self.rech.panne.diagnostic = Some(d) }
             Nouvelle::Ailleurs(mots, v) => if mots == self.rech.tape || v.is_empty() { self.rech.ailleurs = v },
         }
@@ -314,7 +402,7 @@ impl Etat {
         self.choisit(doc, (!self.rech.reponse.vide).then_some(page));
     }
     /// Un document choisi dans la liste : la recherche a servi, elle est retenue.
-    pub fn choisit(&mut self, doc: i64, page: Option<u32>) { self.valide(); self.quitte(true); self.ouvre(doc, page); }
+    pub fn choisit(&mut self, doc: i64, page: Option<u32>) { self.valide(); self.quitte(true); self.deplie(doc); self.ouvre(doc, page); }
     /// Le document choisi : celui qu'on a demandé, sinon celui qui est ouvert.
     pub fn choisi(&self) -> Option<i64> { self.rech.vise.or(self.lect.doc.as_ref().map(|d| d.id)) }
     /// Le document voisin dans la liste.
@@ -328,6 +416,7 @@ impl Etat {
             let id = x.doc;
             tx.scroll_into_view(format!("g{id}"));
             if suit { tx.focus(cle_ligne(x), true); }
+            self.deplie(id);
             self.montre(id);
         }
     }
@@ -456,10 +545,16 @@ impl Etat {
     // Le clavier
 
     pub fn touche_recherche(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        // Dans un menu, les flèches vont d'une ligne à l'autre.
+        if self.panneau.is_some() && matches!(e.key, Key::Up | Key::Down) {
+            if e.key == Key::Up { tx.focus_previous_in("panneau", true) } else { tx.focus_next_in("panneau", true) }
+            return true
+        }
         let (r, l) = (&self.rech, &self.lect);
         match (&e.key, e.mods.cmd, e.mods.shift) {
             (Key::Command('d'), ..) => self.garde(tx),
             (Key::Command('b'), ..) => self.rech.colonne = if r.colonne == Colonne::Carnet { Colonne::Resultats } else { Colonne::Carnet },
+            (Key::Command('f' | 'F'), _, true) => self.bascule_portee(tx),
             (Key::Command('f' | 'l' | 'k'), ..) => { self.rech.saisie.anchor = 0; self.focus_recherche(tx); }
             (Key::Command('g'), _, false) => self.occurrence(1, tx),
             (Key::Command('G' | 'g'), _, true) => self.occurrence(-1, tx),
@@ -474,10 +569,10 @@ impl Etat {
             (Key::Enter, false, _) if tx.focused() == Some("q") && self.rien_trouve() && !r.ailleurs.is_empty() => self.ouvre_ailleurs(0, false),
             // Sans recherche pendant la frappe, Entrée cherche ce qui est tapé ; ensuite, va au passage suivant.
             (Key::Enter, false, _) if tx.focused() == Some("q") && *r.saisie.text != *r.tape => self.relance(),
-            (Key::Enter, false, s) if tx.focused() == Some("q") => { self.valide(); self.saute(if s { -1 } else { 1 }, tx) }
+            (Key::Enter, false, s) if tx.focused() == Some("q") => { self.valide(); self.saute(if s { -1 } else { 1 }, tx); self.suit_page(tx) }
             // Après un clic le focus reste sur la ligne : Entrée y avance dans la page, comme le dit la barre
             // du bas, au lieu de rouvrir le même document. Sans mots cherchés, il n'y a pas de passage.
-            (Key::Enter, false, s) if !r.reponse.vide && ligne(tx.focused()).is_some_and(|d| l.doc.as_ref().is_some_and(|o| o.id == d)) => self.saute(if s { -1 } else { 1 }, tx),
+            (Key::Enter, false, s) if !r.reponse.vide && ligne(tx.focused()).is_some_and(|d| l.doc.as_ref().is_some_and(|o| o.id == d)) => { self.saute(if s { -1 } else { 1 }, tx); self.suit_page(tx) }
             (Key::Left | Key::Right, ..) if e.mods.alt => self.revient(e.key == Key::Right, tx),
             (Key::PageDown, false, _) => self.feuillette(1, tx),
             (Key::PageUp, false, _) => self.feuillette(-1, tx),
@@ -490,7 +585,10 @@ impl Etat {
                 // Le champ déjà vide : Échap retire aussi les filtres.
                 let filtres = r.saisie.text.is_empty() && (!r.filtres.is_empty() || r.portee != Portee::Tout);
                 if self.rech.nom.take().is_some() || self.rech.redige.take().is_some() { return true }
-                if self.panneau.take().is_some() { return true }
+                if self.panneau.take().is_some() {
+                    if let Some(c) = self.cible.take() { tx.return_focus(c.ligne, true); }
+                    return true
+                }
                 if filtres {
                     (self.rech.filtres, self.rech.portee) = (vec![], Portee::Tout);
                     self.relance();

@@ -4,13 +4,14 @@ use crate::aide::{self, Comptes, Geste};
 use crate::etat::{Etat, Panneau};
 use crate::moteur::Carnet;
 use crate::planche::Signe;
-use crate::recherche::{Champ, Colonne, Redaction, Sujet};
+use crate::recherche::{Champ, Colonne, DEPLIEES, Rang, Redaction, Sujet, cle_page};
 use crate::resultats::{DEPUIS, Genre, Groupe, Parcours, Portee, SCANS, Tri, VALEURS};
 use crate::theme::{self, Theme};
 use crate::textes::{nombre, texte};
-use crate::vue::{bouton, defilant, lien, marques, message, mot};
+use crate::surligne::serre;
+use crate::vue::{bouton, defilant, encres, entree, lien, message, mot};
 use fouine_core::{FuzzyMode, PageSource, cite};
-use rune::{Align, Cursor, El, GrowthSpec, IntersectionSpec, Side, Tx, col, el, row, text_input};
+use rune::{Align, Cursor, El, GrowthSpec, IntersectionSpec, PointerPress, Side, Span, Tx, col, el, rich, row, text_input};
 
 /// Une étiquette posée dans le champ ; la croix la retire.
 fn puce(cle: String, nom: String, t: &Theme) -> El {
@@ -140,7 +141,9 @@ pub fn gauche(s: &Etat, t: &Theme, l: f32) -> El {
     let r = &s.rech.reponse;
     let nom = if r.vide && r.erreur.is_none() && s.rech.illisibles { t!("Unreadable {count}", count = nombre(r.docs)) }
         else if r.vide && r.erreur.is_none() { t!("Documents {count}", count = nombre(r.docs)) }
-        else if r.vide { t!("Documents").into() } else if r.erreur.is_some() { t!("Results").into() } else { t!("Results {count}", count = nombre(r.groupes.len() as i64)) };
+        else if r.vide { t!("Documents").into() } else if r.erreur.is_some() { t!("Results").into() }
+        // Dans un seul document, on compte ses pages.
+        else if matches!(s.rech.portee, Portee::Document(..)) { t!("Pages {count}", count = nombre(r.pages)) } else { t!("Results {count}", count = nombre(r.groupes.len() as i64)) };
     let corps = if s.rech.colonne == Colonne::Carnet { carnet(s, t) } else { resultats(s, t) };
     col().key("gauche").w(l).h_full().fill(t.panneau).border_sides([0., 1., 0., 0.], t.trait_)
         .child(row().role("tablist").px(18.).pt(12.).gap(18.).child(onglet("o-res", nom, Colonne::Resultats)).child(onglet("o-car", t!("Notebook {count}", count = nombre(s.rech.passages.len() as i64)), Colonne::Carnet).shortcut_hint("Ctrl+B").help(t!("The passages you kept (Ctrl B)"))))
@@ -174,7 +177,8 @@ fn note(cle: &str, texte: String, t: &Theme) -> El { mot(texte, theme::PETIT, t.
 
 fn resultats(s: &Etat, t: &Theme) -> El {
     let (rech, r) = (&s.rech, &s.rech.reponse);
-    if let Some(e) = &r.erreur { return message(t, t!("The search failed."), e, None) }
+    // Sous le champ, `aide::diagnostic` dit déjà la faute de syntaxe, et la traduit.
+    if let Some(e) = &r.erreur { return message(t, t!("The search failed."), if aide::diagnostic(&rech.saisie.text).is_some() { "" } else { e }, None) }
     let rien = r.groupes.is_empty() && r.noms.is_empty();
     if rien && s.reg.avancement.is_some() {
         return message(t, t!("Nothing yet."), t!("Fouine is reading your documents, the smallest first. The list fills up as it goes."), None)
@@ -208,8 +212,11 @@ fn resultats(s: &Etat, t: &Theme) -> El {
     // des centaines de textes à mettre en forme, d'un coup, à chaque frappe.
     let n = r.groupes.len();
     rangs = rangs.child(col().key("groupes").role("list").label(t!("Documents found")).w_full().growth(GrowthSpec::default())
-        .virtual_rows(n, 110., |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(|| format!("x{i}"), |g| format!("g{}", g.doc)).into(),
-            move |s: &Etat, i| s.rech.reponse.groupes.get(i).map_or_else(el, |g| groupe(s, g, i, arret(s, i), &th).position_in_set(i + 1, n))));
+        .virtual_rows(s.rangs(), 96., |s: &Etat, i| cle_rang(s, i).into(), move |s: &Etat, i| match s.a_la_ligne(i) {
+            Rang::Document(i) => s.rech.reponse.groupes.get(i).map_or_else(el, |g| groupe(s, g, i, arret(s, i), &th).position_in_set(i + 1, n)),
+            Rang::Page(k) => page_depliee(s, k, &th),
+            Rang::Suite => suite(s, &th),
+        }));
     if r.plus() {
         let auto = r.auto;
         let suite = IntersectionSpec::new().root("liste").root_margin([0., 0., 300., 0.]);
@@ -254,8 +261,8 @@ fn parcours(s: &Etat, t: &Theme) -> El {
 
 /// Rien trouvé : ce qui a été cherché, les gestes qui changent encore quelque chose, un conseil.
 fn vide(s: &Etat, t: &Theme) -> El {
-    let gestes = aide::gestes(s.rech.fautes, s.rech.a_des_filtres()).into_iter().map(|g| {
-        lien(format!("geste-{g:?}"), g.nom(), t).on_press(move |s: &mut Etat| match g { Geste::Fautes => s.fautes(FuzzyMode::On), Geste::Filtres => s.sans_filtres() })
+    let gestes = aide::gestes(s.rech.fautes, s.rech.portee != Portee::Tout, !s.rech.filtres.is_empty()).into_iter().map(|g| {
+        lien(format!("geste-{g:?}"), g.nom(), t).on_press(move |s: &mut Etat| match g { Geste::Fautes => s.fautes(FuzzyMode::On), Geste::Partout => s.sans_portee(), Geste::Filtres => s.sans_filtres() })
     });
     col().key("vide").w_full().grow(1.).px(18.).py(16.).gap(8.)
         .child(mot(t!("No result for “{query}”", query = s.rech.faite().trim()), theme::FORT, t.encre).wrap().w_full())
@@ -264,7 +271,7 @@ fn vide(s: &Etat, t: &Theme) -> El {
 }
 
 fn rang(cle: String, ici: bool, t: &Theme) -> El {
-    let e = col().key(cle).role("button").focusable(true).w_full().px(10.).py(9.).gap(2.).radius(5.).cursor(Cursor::Pointer).border(1., if ici { t.encre } else { t.encre.alpha(0.) });
+    let e = col().key(cle).role("button").focusable(true).w_full().px(10.).py(7.).gap(1.).radius(5.).cursor(Cursor::Pointer).border(1., if ici { t.encre } else { t.encre.alpha(0.) });
     if ici { e.fill(t.choix) } else { e.hover(t.choix.alpha(0.55)) }
 }
 
@@ -278,57 +285,66 @@ fn arret(s: &Etat, i: usize) -> bool {
     match s.choisi().and_then(|d| g.iter().position(|x| x.doc == d)) { Some(c) => c == i, None => i == 0 }
 }
 
+/// « main.tex » : le nom, son extension en gris. C'est elle qui dit ce qu'est le fichier.
+fn nom_de_fichier(titre: &str, ext: &str, t: &Theme) -> El {
+    // Un nom sans extension, ou qui n'est pas celui d'un fichier de ce type, se lit tel quel.
+    let entier = if ext.is_empty() { titre.to_owned() } else { format!("{titre}.{ext}") };
+    let gris = Span::new(titre.len(), entier.len()).color(t.doux).weight(400.);
+    rich(entier, vec![gris]).font(theme::FORT).color(t.encre).max_lines(2).w_full()
+}
+
 fn groupe(s: &Etat, g: &Groupe, i: usize, arret: bool, t: &Theme) -> El {
     let (id, page, ici) = (g.doc, g.page, s.lect.doc.as_ref().is_some_and(|d| d.id == g.doc));
-    let ce_doc = matches!(&s.rech.portee, Portee::Document(d, _) if *d == id);
-    let mut long = false;
-    let compte: El = if s.rech.reponse.vide {
-        mot(if g.n_pages > 1 { tn!(g.n_pages, "{n} page", "{n} pages") } else { g.ext.to_uppercase() }, theme::PETIT, t.doux)
-    } else {
-        let c = Comptes::decide(g.chargees, g.touchees, ce_doc);
-        let nom = c.nom();
-        if c.est_geste() {
-            long = true;
-            let titre = g.titre.clone();
-            // Le lecteur d'écran entend le geste et le document, pas deux nombres.
-            lien(format!("tout{id}"), nom, t).label(t!("See all the pages of {name}", name = titre)).focusable(arret).help(c.aide())
-                .on_press(move |s: &mut Etat| s.dans_document(id, titre.clone()))
-        } else { mot(nom, theme::PETIT, t.doux).help(c.aide()) }
-    };
+    let vide = s.rech.reponse.vide;
+    let deplie = s.depliees().is_some_and(|(d, r)| d == i && !r.is_empty());
+    let (compte, aide) = if vide { (if g.n_pages > 1 { tn!(g.n_pages, "{n} page", "{n} pages") } else { String::new() }, None) }
+        else { let c = Comptes::decide(g.chargees, g.touchees, s.rech.reponse.plus()); (c.nom(), Some(c.aide())) };
     // La page d'abord, le chapitre ensuite : c'est lui que la troncature mange, pas le numéro.
-    let (chapitre, page_dite) = g.lieu.rsplit_once(", ").map_or((None, g.lieu.as_str()), |(c, p)| (Some(c), p));
-    let lieu = if g.source == PageSource::Ocr { t!("{place} · scanned", place = page_dite) } else { page_dite.to_owned() };
-    // Le dossier, tant que la liste en mêle plusieurs ; sans mots, le lieu le dit déjà.
-    let mele = !s.rech.reponse.vide && s.rech.reponse.dossiers.len() > 1 && s.rech.filtres.iter().filter(|f| f.0 == Genre::Dossier).count() != 1;
-    let lieu = if mele { format!("{lieu} · {}", g.racine) } else { lieu };
-    let lieu = match chapitre { Some(c) => format!("{lieu} · {c}"), None => lieu };
-    // Un long chapitre et « 137 sur 312 pages · Tout voir » ne tiennent pas côte à côte : ce
-    // compte-là passe dessous ; « 1 p. » reste à droite et le chapitre se tronque.
-    let ligne = row().w_full().gap(6.).justify_between();
-    let ligne = if long { ligne.flex_wrap() } else { ligne };
-    let mut ligne = ligne.child(mot(lieu, theme::PETIT, t.doux).truncate().shrink().min_w(0.));
+    // Sans mots, il n'y a que le dossier : `g.lieu` est son chemin entier, dont la troncature mangerait la fin.
+    let (chapitre, page_dite) = if vide { (None, "") } else { g.lieu.rsplit_once(", ").map_or((None, g.lieu.as_str()), |(c, p)| (Some(c), p)) };
+    let mut lieu = if !vide && g.source == PageSource::Ocr { t!("{place} · scanned", place = page_dite) } else { page_dite.to_owned() };
+    // Le dossier choisi, tant que la liste en mêle plusieurs, puis celui du fichier.
+    let mele = s.rech.reponse.dossiers.len() > 1 && s.rech.filtres.iter().filter(|f| f.0 == Genre::Dossier).count() != 1;
+    let ou = match (mele, g.ou.as_str()) { (true, "") => g.racine.clone(), (true, o) => format!("{} › {o}", g.racine), (false, o) => o.to_owned() };
+    if !ou.is_empty() { lieu = if lieu.is_empty() { ou.clone() } else { format!("{lieu} · {ou}") }; }
+    if let Some(c) = chapitre { lieu = format!("{lieu} · {c}"); }
+    let mut lieu = mot(lieu, theme::PETIT, t.doux).truncate().shrink().min_w(0.);
+    // Le chemin entier au survol, comme l'écrivait la liste du Mac.
+    if let Some(p) = s.rech.reponse.infos.get(&id).and_then(|i| i.absolu.as_deref()) { lieu = lieu.help(fouine_crawl::policy::display(p)); }
+    let mut ligne = row().w_full().gap(6.).justify_between().child(lieu);
     if g.distance > 0 {
         ligne = ligne.child(mot(format!("≈{}", g.distance), theme::PETIT, t.doux).help(tn!(g.distance, "Close spelling: {n} letter away from your search", "Close spelling: {n} letters away from your search")));
     }
-    let origine = (!s.rech.reponse.vide).then(|| crate::resultats::origine(fouine_core::query::place::source_label(g.source)));
+    if !compte.is_empty() {
+        let c = mot(compte, theme::PETIT, t.doux).shrink_by(0.);
+        ligne = ligne.child(match aide { Some(a) => c.help(a), None => c });
+    }
+    let origine = (!vide).then(|| crate::resultats::origine(fouine_core::query::place::source_label(g.source)));
     // Le nom dit d'un coup la ligne entière ; Rune n'a pas de « valeur » où mettre l'extrait.
     let pourquoi = s.lect.doc.as_ref().filter(|_| ici).and_then(|d| d.pourquoi.clone()).filter(|p| p.0 == s.lect.page).map(|p| p.1);
-    let place = if mele { format!("{}, {}", g.lieu, g.racine) } else { g.lieu.clone() };
-    let mut dit = crate::aide::ligne_dite(&g.titre, &place, origine, g.distance);
+    let nom = if g.ext.is_empty() { g.titre.clone() } else { format!("{}.{}", g.titre, g.ext) };
+    let place = if ou.is_empty() { g.lieu.clone() } else { format!("{}, {ou}", g.lieu) };
+    let mut dit = crate::aide::ligne_dite(&nom, &place, origine, g.distance);
     if !g.extrait.is_empty() { dit = format!("{dit}, {}", crate::aide::extrait_dit(&g.extrait)); }
     // Le lecteur d'écran entend pourquoi la page est là, avec son extrait.
     if let Some(p) = &pourquoi { dit = format!("{dit}. {p}"); }
-    let mut e = rang(format!("g{id}"), ici, t).label(if s.rech.reponse.vide { crate::aide::a_voix_haute(&format!("{}, {}", g.titre, g.lieu)) } else { dit })
+    let menu = s.cible.as_ref().is_some_and(|c| c.doc == id);
+    let e = rang(format!("g{id}"), ici, t);
+    // Le document visé par le menu se voit, sans passer pour celui qu'on lit.
+    let mut e = if menu && !ici { e.fill(t.encre.alpha(0.06)) } else { e }.label(if vide { crate::aide::a_voix_haute(&format!("{nom}, {}", g.lieu)) } else { dit })
         .on_press(move |s: &mut Etat, tx: &mut Tx| s.clique(id, page, tx)).focusable(arret)
-        .child(mot(g.titre.clone(), theme::FORT, t.encre).max_lines(2).w_full())
-        .child(ligne.child(compte));
+        .on_double_press(move |s: &mut Etat, tx: &mut Tx| s.ouvre_fenetre(id, (!s.rech.reponse.vide).then_some(page), tx))
+        .on_secondary_press(move |s: &mut Etat, p: PointerPress, tx: &mut Tx| s.menu_ligne(id, (!s.rech.reponse.vide).then_some(page), p, tx))
+        .child(nom_de_fichier(&g.titre, &g.ext, t)).child(ligne);
+    e = crate::menu::glisse(e, id);
     // Les résultats se numérotent comme des références ; la liste de tous les documents, non.
-    if !s.rech.reponse.vide {
-        e = e.pl(10. + marge_numero(s.rech.reponse.groupes.len())).child(mot(format!("[{}]", i + 1), theme::PETIT_CODE, t.accent).absolute(9., 11.).inert());
+    if !vide {
+        e = e.pl(10. + marge_numero(s.rech.reponse.groupes.len())).child(mot(format!("[{}]", i + 1), theme::PETIT_CODE, t.accent).absolute(9., 9.).inert());
     }
     if let Some(etat) = &g.etat { e = e.child(mot(etat.clone(), theme::PETIT, t.doux).key(format!("etat{id}")).max_lines(3).w_full()); }
-    if !g.extrait.is_empty() {
-        e = e.child(mot(g.extrait.clone(), theme::EXTRAIT, t.encre).max_lines(2).w_full().pt(2.).text_highlights(marques(&g.marques, t.surligneur, Some(t.sur))));
+    // Ses pages dépliées dessous portent chacune leur extrait.
+    if !g.extrait.is_empty() && !deplie {
+        e = e.child(mot(g.extrait.clone(), theme::EXTRAIT, t.encre).max_lines(2).w_full().pt(1.).text_highlights(encres(&g.marques, t, Some(t.sur))));
     }
     if let Some(p) = pourquoi {
         e = e.child(mot(p, theme::PETIT, t.doux).key("pourquoi").wrap().w_full().pt(2.));
@@ -341,6 +357,61 @@ fn groupe(s: &Etat, g: &Groupe, i: usize, arret: bool, t: &Theme) -> El {
         .focusable(arret).self_start().on_press(move |s: &mut Etat| if !s.rech.copies.remove(&id) { s.rech.copies.insert(id); }));
     if s.rech.copies.contains(&id) { c = c.children(g.copies.iter().map(|p| mot(p.clone(), theme::PETIT_CODE, t.doux).wrap().w_full())); }
     col().w_full().child(e).child(c)
+}
+
+fn cle_rang(s: &Etat, i: usize) -> String {
+    match s.a_la_ligne(i) {
+        Rang::Document(i) => s.rech.reponse.groupes.get(i).map_or_else(|| format!("x{i}"), |g| format!("g{}", g.doc)),
+        Rang::Page(k) => s.rech.deplie.as_ref().and_then(|d| Some(cle_page(d.doc, d.pages.get(k)?.page))).unwrap_or_else(|| format!("y{k}")),
+        Rang::Suite => "suite".into(),
+    }
+}
+
+/// Une page trouvée du document choisi : son numéro, et les mots autour de ce qu'on cherche.
+fn page_depliee(s: &Etat, k: usize, t: &Theme) -> El {
+    let Some((d, h)) = s.rech.deplie.as_ref().and_then(|d| Some((d, d.pages.get(k)?))) else { return el() };
+    let (doc, page) = (d.doc, h.page);
+    let ici = s.lect.doc.as_ref().is_some_and(|x| x.id == doc) && s.lect.page == page;
+    let (chapitre, lieu) = h.lieu.rsplit_once(", ").map_or((None, h.lieu.as_str()), |(c, p)| (Some(c), p));
+    // Le plus long numéro de la suite fait la colonne : les extraits s'alignent.
+    let colonne = d.pages.iter().map(|h| h.lieu.rsplit_once(", ").map_or(h.lieu.as_str(), |x| x.1).chars().count()).max().unwrap_or(0);
+    let (extrait, m) = serre(&h.extrait, &h.marques);
+    // Dans un seul document, la place est à ses pages.
+    let lignes = if matches!(s.rech.portee, Portee::Document(..)) { 2 } else { 1 };
+    let numero = mot(lieu, if ici { theme::PETIT_FORT } else { theme::PETIT }, if ici { t.encre } else { t.doux }).w((colonne as f32 * 7.4).clamp(36., 84.)).shrink_by(0.);
+    let texte = mot(extrait, theme::EXTRAIT, t.encre).max_lines(lignes).grow(1.).min_w(0.).text_highlights(encres(&m, t, Some(t.sur)));
+    let mut e = row().key(cle_page(doc, page)).role("button").focusable(false).label(crate::aide::a_voix_haute(&format!("{}, {}", h.lieu, crate::aide::extrait_dit(&h.extrait)))).checked(ici)
+        .w_full().pl(10. + marge_numero(s.rech.reponse.groupes.len())).pr(10.).py(2.).gap(6.).radius(5.).cursor(Cursor::Pointer)
+        .on_press(move |s: &mut Etat, tx: &mut Tx| s.va_page(doc, page, tx))
+        .on_double_press(move |s: &mut Etat, tx: &mut Tx| s.ouvre_fenetre(doc, Some(page), tx))
+        .on_secondary_press(move |s: &mut Etat, p: PointerPress, tx: &mut Tx| s.menu_ligne(doc, Some(page), p, tx))
+        .child(numero).child(texte);
+    if let Some(c) = chapitre { e = e.help(c.to_owned()); }
+    if ici { e.fill(t.choix) } else { e.hover(t.choix.alpha(0.55)) }
+}
+
+/// Sous les pages dépliées : les autres, et chercher dans ce document seulement.
+fn suite(s: &Etat, t: &Theme) -> El {
+    let Some(d) = &s.rech.deplie else { return el() };
+    let (doc, n) = (d.doc, d.pages.len());
+    // Déjà limité à ce document : l'étiquette du champ dit comment en sortir.
+    if matches!(s.rech.portee, Portee::Document(..)) { return el().h(4.) }
+    let titre = s.rech.reponse.groupes.iter().find(|g| g.doc == doc).map(|g| g.titre.clone()).unwrap_or_default();
+    let toutes = (n > DEPLIEES).then(|| {
+        let (nom, tout) = if d.tout { (t!("Fewer pages").to_owned(), false) } else { (tn!(n as i64, "All {n} page", "All {n} pages"), true) };
+        lien("toutes".into(), nom, t).on_press(move |s: &mut Etat| s.toutes_les_pages(tout))
+    });
+    row().w_full().pl(10. + marge_numero(s.rech.reponse.groupes.len())).pr(10.).pb(4.).gap(14.)
+        .children(toutes).child(lien("dedans".into(), t!("Search inside"), t).help(t!("Search in this document")).shortcut_hint("Ctrl+Shift+F").on_press(move |s: &mut Etat, tx: &mut Tx| s.dans_document(doc, titre.clone(), tx)))
+}
+
+impl Etat {
+    fn menu_ligne(&mut self, doc: i64, page: Option<u32>, point: PointerPress, tx: &mut Tx) {
+        let Some(g) = self.rech.reponse.groupes.iter().find(|g| g.doc == doc) else { return };
+        let (titre, ligne) = (g.titre.clone(), crate::recherche::cle_ligne(g));
+        let chemin = self.rech.reponse.infos.get(&doc).and_then(|i| i.absolu.clone()).filter(|p| p.exists());
+        self.menu(crate::menu::Cible { doc, page, titre, chemin, point, ligne }, tx);
+    }
 }
 
 fn carnet(s: &Etat, t: &Theme) -> El {
@@ -425,7 +496,7 @@ fn choix(cle: String, nom: String, n: Option<i64>, ici: bool, t: &Theme) -> El {
 
 /// Les filtres en un clic, puis les valeurs de chaque filtre avec leur nombre de pages, puis la
 /// tolérance aux fautes. Un filtre posé ne cache pas les autres valeurs de son genre.
-pub fn filtres(s: &Etat, t: &Theme, boite: El) -> El {
+pub fn filtres(s: &Etat, t: &Theme, boite: El, haut: f32) -> El {
     let r = &s.rech;
     let a = |g: Genre, v: &str| r.filtres.iter().any(|f| f.0 == g && f.1 == v);
     let rapide = |cle: &str, nom: &str, f: (Genre, String)| {
@@ -440,7 +511,7 @@ pub fn filtres(s: &Etat, t: &Theme, boite: El) -> El {
         .child(rapide("cinq", t!("Modified in the last 5 years"), (Genre::Depuis, DEPUIS[1].into())))
         .child(rapide("pdf", t!("PDF only"), (Genre::Type, "pdf".into())))
         .child(rapide("scans", t!("Scans only"), (Genre::Origine, SCANS.into())));
-    let mut colonnes = row().w_full().gap(24.).flex_wrap();
+    let mut colonnes = row().w_full().gap(16.).flex_wrap();
     for (g, valeurs, total) in &r.reponse.facettes {
         let g = *g;
         // Une seule langue ne trie rien.
@@ -450,7 +521,7 @@ pub fn filtres(s: &Etat, t: &Theme, boite: El) -> El {
         colonnes = colonnes.child(col().max_w(260.).child(titre).children(valeurs.iter().map(|(v, n)| {
             let f = (g, v.clone());
             choix(format!("f-{}-{v}", g.cle()), g.valeur(v), (*n > 0).then_some(*n), a(g, v), t).checked(a(g, v)).on_press(move |s: &mut Etat, tx: &mut Tx| s.filtre(f.clone(), tx))
-        })).children((*total > VALEURS).then(|| mot(t!("Only the first {count} are shown", count = VALEURS), theme::PETIT, t.doux).px(8.).pt(4.))));
+        })).children((*total > VALEURS).then(|| mot(t!("The first {count}", count = VALEURS), theme::PETIT, t.doux).px(8.).pt(4.))));
     }
     let mode = |m: FuzzyMode, nom: &str| {
         let ici = r.fautes == m;
@@ -462,8 +533,9 @@ pub fn filtres(s: &Etat, t: &Theme, boite: El) -> El {
         .child(mot(t!("Typos"), theme::PETIT, t.doux).pr(6.).help(t!("Auto: typos are tolerated only when a word gives no result.")))
         .child(mode(FuzzyMode::Off, t!("never"))).child(mode(FuzzyMode::Auto, t!("auto"))).child(mode(FuzzyMode::On, t!("always")));
     let effacer = (!r.filtres.is_empty()).then(|| lien("tout-effacer".into(), t!("Clear all"), t).on_press(|s: &mut Etat| s.sans_filtres()));
-    boite.w(640.).max_w_frac(0.95).gap(14.).anchored_fit("filtrer", Side::Bottom, Align::End, 12.)
-        .child(vite).child(colonnes).child(row().w_full().justify_between().items_center().gap(10.).flex_wrap().child(options).children(effacer))
+    boite.w(690.).max_w_frac(0.95).gap(14.).anchored_fit("filtrer", Side::Bottom, Align::End, 12.)
+        .child(vite).child(crate::vue::barre(col().key("valeurs").scroll(rune::ScrollSpec { stick_bottom: false }).w_full().max_h((haut - 250.).max(120.)).child(colonnes), t).w_full())
+        .child(row().w_full().justify_between().items_center().gap(10.).flex_wrap().child(options).children(effacer))
 }
 
 /// Les recherches enregistrées et les dernières faites, chacune à un clic.
@@ -500,15 +572,12 @@ pub fn recherches(s: &Etat, t: &Theme, boite: El) -> El {
 
 /// Ce qu'on fait des résultats : exporter, copier les références, chercher dedans.
 pub fn actions(s: &Etat, t: &Theme, boite: El) -> El {
-    let ligne = |cle: &str, nom: String, touche: Option<&str>| row().key(cle.to_owned()).role("menuitem").label(nom.clone()).focusable(true).w_full().px(8.).py(6.).gap(22.)
-        .justify_between().radius(5.).hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer)
-        .child(mot(nom, theme::CORPS, t.encre)).children(touche.map(|k| mot(k.to_owned(), theme::PETIT, t.doux)));
     boite.w(300.).gap(2.).anchored_fit("actions", Side::Bottom, Align::End, 6.).role("menu")
-        .child(ligne("exporter", t!("Export…").into(), Some("Ctrl E")).shortcut_hint("Ctrl+E").help(t!("Saves the loaded results as CSV, JSON or Markdown (Ctrl E)"))
+        .child(entree("exporter", t!("Export…"), Some("Ctrl E"), t).shortcut_hint("Ctrl+E").help(t!("Saves the loaded results as CSV, JSON or Markdown (Ctrl E)"))
             .on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; s.exporte(tx) }))
-        .child(ligne("references", t!("Copy the references").into(), None).help(t!("One reference and its link for each loaded page"))
+        .child(entree("references", t!("Copy the references"), None, t).help(t!("One reference and its link for each loaded page"))
             .on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; let r = s.references(); s.copie(r, t!("References copied."), tx); }))
-        .children((!matches!(s.rech.portee, Portee::Resultats(_))).then(|| ligne("dans-resultats", t!("Search within these results").into(), None)
+        .children((!matches!(s.rech.portee, Portee::Resultats(_))).then(|| entree("dans-resultats", t!("Search within these results"), None, t)
             .help(t!("Limits the next searches to the documents in the list")).on_press(|s: &mut Etat, tx: &mut Tx| { s.panneau = None; s.dans_resultats(tx) })))
 }
 

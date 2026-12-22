@@ -28,6 +28,7 @@ each passage is; the page itself opens on the right, with the words highlighted.
 | Ctrl O | open the document at this page in its application |
 | Ctrl E | export the results |
 | Ctrl F | back to the search field |
+| Shift Ctrl F | search in the open document only; again, search everywhere |
 | Ctrl + , Ctrl - , Ctrl 0 | zoom in, out, back to normal |
 | Esc | clear the search; on an empty field, remove the filters |
 | Ctrl , | settings |
@@ -36,6 +37,13 @@ each passage is; the page itself opens on the right, with the words highlighted.
 | F1 | this guide |
 
 Fouine searches as you type; in General, it can wait for Return instead.
+
+Choose a document in the list and the pages that answer unfold under it; a click opens one, and **All …
+pages** shows the rest. **Search inside** keeps the search to that document until you close the label in
+the field. Each word of the search has its own colour, in the list and on the page.
+
+Right-click a result, or press the Menu key on it, to open it in its application, show it in its folder,
+search inside it, or copy its link or its path. You can also drag a result to another application.
 
 Under the field, each folder shows what it holds for this search: a click keeps only that folder, a
 second click brings the others back.

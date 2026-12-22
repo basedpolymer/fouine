@@ -8,6 +8,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 | `dossiers.rs` | le seul fil qui écrit : dossiers, exclusions, passe |
 | `pdf.rs` | le dessin, dans un processus à part, et le calque des scans |
 | `recherche.rs`, `resultats.rs`, `liste.rs` | le champ et ses filtres, les résultats par tranches, la colonne de gauche |
+| `menu.rs` | le clic droit sur un document : l'ouvrir, le montrer, chercher dedans, copier son lien ; le glisser ailleurs |
 | `lecture.rs`, `page.rs`, `occurrences.rs` | la grande page, le plan, d'un mot trouvé au suivant |
 | `markdown.rs`, `code.rs`, `transcription.rs` | Markdown mis en forme, code en nuances d'encre, moments des enregistrements |
 | `aide.rs`, `export.rs`, `memoire.rs` | l'aide à la requête et ce qui se dit à voix haute, l'export, ce qui est retenu |
@@ -36,12 +37,23 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Ouvrir** : `fouine_core::open`, partagé avec `fouine open`. Un enregistrement s'ouvre au moment du
   paragraphe où est le mot trouvé (mpv, VLC, Celluloid) ; chaque paragraphe transcrit commence par son
   moment, qu'un clic fait écouter.
-- **Clavier** : Ctrl F (ou L, K) le champ ; ↑ ↓ un document ; Entrée le passage suivant ; Alt ← et Alt → (ou les
+- **Clavier** : Ctrl F (ou L, K) le champ ; Maj Ctrl F dans le seul document ouvert ; ↑ ↓ un document ; Entrée le passage suivant ; Alt ← et Alt → (ou les
   boutons de côté de la souris) le lieu d'avant et d'après ; Ctrl G, Maj
   Ctrl G le mot suivant ou précédent dans la page ; Ctrl D garder ; Ctrl B le carnet ; Ctrl I citer ;
   Ctrl O ouvrir ; Ctrl E exporter ; Ctrl + − 0 la taille du texte ; Échap efface. La liste des
   documents est un seul arrêt de Tab (le document choisi) ; les flèches y emportent le focus. Chaque
   bouton dit sa touche au survol et au lecteur d'écran (`shortcut_hint`).
+- **Pages dépliées** : le document choisi (clic, flèches, Entrée ; pas la frappe) montre sous lui les pages
+  qui répondent, six autour de celle qu'on lit, puis toutes (`Moteur::pages`, un fil à part : 40 à 350 ms sur
+  le grand index). Une réponse à une recherche dépassée est jetée. Les lignes de la liste se comptent donc par
+  `Etat::a_la_ligne`, qui dit si c'est un document, une page ou la suite.
+- **Un seul document** : Maj Ctrl F (`Etat::bascule_portee`), « Chercher dedans » ou le clic droit posent
+  `Portee::Document` ; rien trouvé, la liste propose de chercher partout.
+- **Où est le fichier** : le dossier qui le contient, ou le premier qui le distingue de ses homonymes de la
+  liste (`resultats::ou`) ; le chemin entier au survol.
+- **Une couleur par mot** : `surligne::Termes` dit de quel mot tapé vient un passage, traduction et faute
+  comprises ; `Theme::surligneur_de` en donne la couleur. Le premier garde l'or. Le calcul se fait sur le
+  fil du moteur, jamais au dessin.
 - **Dossiers sous le champ** : `Reponse::dossiers`, tous les dossiers lus dans l'ordre où ils ont été
   choisis, avec leurs pages (sans mots, leurs documents) comptées sans le filtre de dossier. Huit au plus.
   Les comptes arrivent après les pages ; d'ici là, les précédents restent. Un clic n'en garde qu'un ; le
@@ -120,7 +132,7 @@ presse-papiers est alors en mémoire, « Ouvrir » écrit la commande au lieu de
 
 ## Identité « Planche »
 
-Celle de `~/Projects/fouine-identite` (`INTEGRATION.md`) : gris neutres, noir, une seule encre (l'or). `Theme::accent`
+Celle de `~/Projects/fouine-identite` (`INTEGRATION.md`) : gris neutres, noir, une seule encre (l'or), sauf les mots surlignés : une couleur chacun. `Theme::accent`
 est l'encre en petit texte : le signe, les numéros `[1]` des résultats, la seconde couche des dessins.
 - **Polices** : New Computer Modern 8.1.1 en graisse Book (GUST Font License), le dessin de Latin Modern au trait plus
   épais. `Tools/polices.py` en tire les OTF de `polices/`, réduits et renommés « Fouine Modern », avec licence et

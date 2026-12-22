@@ -4,7 +4,7 @@ use fouine_core::{cite::{self, Reference}, open};
 use fouine_daemon::{Client, Request};
 use fouine_names::{Names, answer, path_for};
 use serde_json::Value;
-use crate::resultats::{self, Comptes, Demande, Tranche};
+use crate::resultats::{self, Comptes, Demande, Touche, Tranche};
 use fouine_core::query::{explain, place::Place, worth_marking};
 use fouine_core::{Chapter, FouineError, OcrLine, Passage, ReadInterrupt, SearchQuery, Store, volumes::Mounts};
 use std::sync::OnceLock;
@@ -98,12 +98,14 @@ pub enum Nouvelle { Tranche(Tranche), Comptes(Comptes), Doc(Box<Doc>, u32), Carn
     /// Ce que répond `fouine doctor`.
     Diagnostic(String),
     /// Les occurrences par page touchée d'un document ouvert.
-    Densite { doc: i64, comptes: HashMap<u32, u32> } }
+    Densite { doc: i64, comptes: HashMap<u32, u32> },
+    /// Toutes les pages d'un document qui répondent à cette requête, pour les déplier dans la liste.
+    Pages { doc: i64, faite: Arc<SearchQuery>, pages: Vec<Touche> } }
 
 #[derive(Clone)]
 pub struct Moteur { diagnostic: std::sync::mpsc::Sender<()>, recherche: Boite<Demande>,
     /// De quoi arrêter la recherche en cours quand une autre la dépasse.
-    arret: Arc<OnceLock<ReadInterrupt>>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>,
+    arret: Arc<OnceLock<ReadInterrupt>>, vocabulaire: Arc<OnceLock<Vec<(String, usize)>>>, ouvre: Boite<Ouvre>, carnet: std::sync::mpsc::Sender<Carnet>, calques: std::sync::mpsc::Sender<(i64, u32)>, noms: Boite<String>, pages: Boite<(i64, Arc<SearchQuery>, Termes)>,
     dehors: std::sync::mpsc::Sender<Dehors> }
 
 /// Un document à montrer dans son application, ou dans le gestionnaire de fichiers.
@@ -129,7 +131,7 @@ impl Moteur {
             };
             e(Nouvelle::Diagnostic(dit));
         });
-        let m = Self { diagnostic, recherche: Boite::new(), arret: Arc::default(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), dehors };
+        let m = Self { diagnostic, recherche: Boite::new(), arret: Arc::default(), vocabulaire: Arc::default(), ouvre: Boite::new(), carnet: tx, calques, noms: Boite::new(), pages: Boite::new(), dehors };
         let (b, e, d) = (m.noms.clone(), envoie.clone(), base.clone());
         fil("noms", move || {
             let mut noms = Noms::default();
@@ -213,6 +215,18 @@ impl Moteur {
             rangs.sort();
             let _ = v.set(rangs);
         });
+        let (b, e, d) = (m.pages.clone(), envoie.clone(), base.clone());
+        fil("pages", move || {
+            let mut store = None;
+            loop {
+                let (doc, faite, termes) = b.attend();
+                match lecteur(&mut store, &d).and_then(|s| resultats::pages(s, &faite, &termes, doc)) {
+                    Ok(pages) => if !b.perimee() { e(Nouvelle::Pages { doc, faite, pages }) },
+                    // La liste garde sa ligne : le document se lit quand même.
+                    Err(x) => e(Nouvelle::Erreur(dit(&x))),
+                }
+            }
+        });
         let (b, e, d) = (m.ouvre.clone(), envoie.clone(), base.clone());
         fil("document", move || {
             let mut store = None;
@@ -261,6 +275,7 @@ impl Moteur {
         trouves.into_iter().take(8).map(|m| m.0.clone()).collect()
     }
     pub fn ouvre(&self, o: Ouvre) { self.ouvre.pose(o); }
+    pub fn pages(&self, doc: i64, faite: Arc<SearchQuery>, termes: Termes) { self.pages.pose((doc, faite, termes)); }
     pub fn noms(&self, mots: &str) { self.noms.pose(mots.into()); }
     pub fn dehors(&self, d: Dehors) { let _ = self.dehors.send(d); }
     pub fn diagnostic(&self) { let _ = self.diagnostic.send(()); }
@@ -360,7 +375,7 @@ fn pourquoi(s: &Store, o: &Ouvre, page: u32, chemin: &str) -> fouine_core::Resul
     let mots = explain::words_of(&o.tape);
     let Some((_, texte)) = s.page_texts(o.doc, page, 1)?.into_iter().find(|p| p.0 == page) else { return Ok(None) };
     let Some(q) = o.requete.as_deref() else { return Ok(None) };
-    Ok(explain::explain_in(q, &mots, &texte, o.distance, explain::Evidence::WholePage, None).map(|e| crate::aide::pourquoi(&e.with_name(chemin))))
+    Ok(explain::explain_in(q, &mots, &texte, o.distance, explain::Evidence::WholePage, None).and_then(|e| crate::aide::pourquoi(&e.with_name(chemin))))
 }
 
 const CODE: [&str; 34] = ["py", "rs", "c", "h", "cpp", "hpp", "js", "ts", "tsx", "jsx", "java", "kt", "swift", "go", "rb", "sh", "fish", "zsh", "bash", "lua", "r", "jl",

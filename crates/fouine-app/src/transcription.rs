@@ -88,6 +88,9 @@ pub fn couvre(texte: &str, secondes: u32) -> bool {
     reperes(texte).first().is_some_and(|(debut, _)| secondes >= *debut && secondes < debut + FENETRE)
 }
 
+/// Un son ou une vidéo : ce qui précède sa parole n'a pas de moment.
+pub fn enregistrement(ext: &str) -> bool { fouine_extract::MEDIA_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) }
+
 /// Le moment écrit comme dans la transcription : « 00:41 », « 1:02:40 ».
 pub fn moment(s: u32) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }

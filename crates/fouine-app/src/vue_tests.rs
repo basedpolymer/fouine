@@ -38,7 +38,7 @@ fn tranche(generation: u64) -> Tranche {
     let mut infos = HashMap::new();
     let touches = (1..=4).map(|id| {
         infos.insert(id, InfoDoc { rel: format!("{LONG}/{LONG} {id}.pdf"), titre: format!("{LONG} {id}"), ext: "pdf".into(), racine: LONG.into(), n_pages: 1_412, ..Default::default() });
-        Touche { doc: id, page: 3, score: 1., extrait: format!("{LONG} {LONG}"), marques: std::iter::once(0..7).collect(), distance: 1, source: PageSource::Ocr, lieu: format!("{LONG}, p. 3") }
+        Touche { doc: id, page: 3, score: 1., extrait: format!("{LONG} {LONG}"), marques: vec![(0..7, 0)], distance: 1, source: PageSource::Ocr, lieu: format!("{LONG}, p. 3") }
     }).collect();
     Tranche { generation, touches, infos, bruts: 4, pages: 1_203_456, docs: 4, environ: true, flou: true, quorum: true, ms: 12.,
               requete: Some(Arc::new(fouine_core::query("relevés").unwrap())), ..Default::default() }
@@ -503,4 +503,50 @@ fn ce_qui_a_aussi_ete_cherche_se_dit_et_s_eteint() {
     rt.update(|s, _| { s.remplace("transition vitreuse mesure"); assert!(!s.rech.une_langue(), "d'autres mots la rallument"); s.rech.deux_langues = false; });
     recoit(&mut rt, vec!["glass transition".into()], 3.);
     assert_eq!(dit(&rt), None);
+}
+
+/// Le document choisi déplie ses pages sous lui ; la page lue y est marquée, un clic y mène, et la
+/// fenêtre de six ne glisse que quand la page lue en sort.
+#[test]
+fn les_pages_se_deplient_sous_le_document_choisi() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(dir.path(), PETITE);
+    let cles = |rt: &Runtime<Etat>| rt.elements().iter().filter_map(|e| e.key.clone()).filter(|k| k.starts_with("h1-")).map(|k| k.as_str().to_owned()).collect::<Vec<_>>();
+    let page = |p: u32| Touche { doc: 1, page: p, score: 1., extrait: format!("{LONG} {p}"), marques: vec![(0..7, 0)], distance: 0, source: PageSource::Native, lieu: format!("{LONG}, p. {p}") };
+    rt.update(|s, tx| {
+        assert_eq!((s.rangs(), s.depliees()), (4, None), "la frappe ne déplie rien");
+        s.deplie(1);
+        let faite = s.rech.reponse.requete.clone().unwrap();
+        // Les pages d'une recherche dépassée ne se montrent pas.
+        s.recoit(Nouvelle::Pages { doc: 1, faite: Arc::new(fouine_core::query("autre").unwrap()), pages: vec![page(9)] }, tx);
+        assert_eq!(s.depliees(), None);
+        s.recoit(Nouvelle::Pages { doc: 1, faite, pages: (1..=12).map(page).collect() }, tx);
+        assert_eq!((s.depliees(), s.rangs()), (Some((0, 0..6)), 4 + 7));
+        s.lect.page = 9;
+        assert_eq!(s.depliees(), Some((0, 3..9)), "la page 9 entre par le bas");
+        s.lect.page = 5;
+        assert_eq!(s.depliees(), Some((0, 3..9)), "elle y est déjà : rien ne bouge");
+        s.lect.page = 2;
+        assert_eq!(s.depliees(), Some((0, 1..7)));
+    });
+    for i in 10..16 { rt.frame(f64::from(i) / 60.); }
+    assert_eq!(debordements(&rt, PETITE), Vec::<String>::new());
+    assert!(!cles(&rt).is_empty());
+    rt.update(|s, _| { s.toutes_les_pages(true); assert_eq!((s.depliees(), s.a_la_ligne(12), s.a_la_ligne(13), s.a_la_ligne(14)), (Some((0, 0..12)), crate::recherche::Rang::Page(11), crate::recherche::Rang::Suite, crate::recherche::Rang::Document(1))); });
+}
+
+/// Le clic droit ouvre le menu du document sous la souris, sans changer de page ; Échap le ferme.
+#[test]
+fn le_clic_droit_vise_un_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = fenetre(dir.path(), PETITE);
+    rt.update(|s, tx| s.menu(crate::menu::Cible { doc: 2, page: Some(3), titre: LONG.into(), chemin: Some("/tmp/a.pdf".into()), point: rune::PointerPress { x: 600., y: 380. }, ligne: "g2".into() }, tx));
+    for i in 10..16 { rt.frame(f64::from(i) / 60.); }
+    let menu = rect(&rt, "panneau");
+    assert!(menu[0] >= 0. && menu[1] >= 0. && menu[0] + menu[2] <= PETITE.0 && menu[1] + menu[3] <= PETITE.1, "{menu:?}");
+    for k in ["m-ouvrir", "m-fenetre", "m-dossier", "m-dedans", "m-lien", "m-chemin"] { assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(k)), "{k}"); }
+    rt.update(|s, tx| {
+        assert_eq!(s.lect.doc.as_ref().map(|d| d.id), Some(1));
+        assert!(s.touche(&rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() }, tx) && s.panneau.is_none() && s.cible.is_none());
+    });
 }

@@ -28,6 +28,7 @@ passage ; la page elle-même s’ouvre à droite, les mots surlignés.
 | Ctrl O | ouvrir le document à cette page dans son application |
 | Ctrl E | exporter les résultats |
 | Ctrl F | revenir au champ de recherche |
+| Maj Ctrl F | chercher dans le document ouvert seulement ; encore, chercher partout |
 | Ctrl + , Ctrl - , Ctrl 0 | agrandir, réduire, revenir à la taille normale |
 | Échap | effacer la recherche ; sur un champ vide, retirer les filtres |
 | Ctrl , | réglages |
@@ -36,6 +37,13 @@ passage ; la page elle-même s’ouvre à droite, les mots surlignés.
 | F1 | ce guide |
 
 Fouine cherche pendant que tu tapes ; dans Général, il peut attendre Entrée.
+
+Choisis un document dans la liste : les pages qui répondent se déplient dessous. Un clic en ouvre une, et
+**Les … pages** montre les autres. **Chercher dedans** limite la recherche à ce document, jusqu’à ce que
+tu fermes l’étiquette posée dans le champ. Chaque mot cherché a sa couleur, dans la liste et sur la page.
+
+Clic droit sur un résultat, ou touche Menu quand il a le focus : l’ouvrir dans son application, le montrer dans son dossier,
+chercher dedans, copier son lien ou son chemin. Un résultat se glisse aussi vers une autre application.
 
 Sous le champ, chaque dossier dit ce qu’il donne pour cette recherche : un clic ne garde que lui, un
 second ramène les autres.

@@ -993,34 +993,11 @@ msgid_plural "{n} documents whose name contains “{query}”"
 msgstr[0] "{n} document dont le nom contient « {query} »"
 msgstr[1] "{n} documents dont le nom contient « {query} »"
 
-msgid "{n} p. loaded"
-msgid_plural "{n} p. loaded"
-msgstr[0] "{n} p. chargée"
-msgstr[1] "{n} p. chargées"
-
-msgid "{loaded} of {total} pages · See all"
-msgstr "{loaded} sur {total} pages · Tout voir"
-
-msgid "Pages loaded for this document. The number of pages found appears once the filters are loaded."
-msgstr "Pages chargées pour ce document. Le nombre de pages trouvées paraît une fois les filtres chargés."
-
-msgid "Pages found in this document."
-msgstr "Pages trouvées dans ce document."
-
-msgid "{loaded} loaded out of {total} found in this document."
-msgstr "{loaded} chargées sur {total} trouvées dans ce document."
-
-msgid "Fouine shows the best pages of each document first, so that one document does not fill the list. Click to see all the pages of this one."
-msgstr "Fouine montre d’abord les meilleures pages de chaque document, pour qu’un seul ne remplisse pas la liste. Clique pour voir toutes celles de ce document."
-
 msgid "“{word}”"
 msgstr "« {word} »"
 
 msgid "{list} and {last}"
 msgstr "{list} et {last}"
-
-msgid "Found because this page contains {words}."
-msgstr "Trouvé parce que cette page contient {words}."
 
 msgid "Found because this page contains {found}; {missing} is not on it."
 msgstr "Trouvé parce que cette page contient {found} ; {missing} n’y figure pas."
@@ -1030,9 +1007,6 @@ msgstr "Trouvé parce que cette page contient {found} ; {missing} n’y figure
 
 msgid "Found by a close spelling: “{typed}” → “{found}”."
 msgstr "Trouvé par une orthographe proche : « {typed} » → « {found} »."
-
-msgid "Found in the other language: “{typed}” → “{found}”."
-msgstr "Trouvé dans l’autre langue : « {typed} » → « {found} »."
 
 msgid "found by exact search"
 msgstr "trouvé par recherche exacte"
@@ -1236,8 +1210,8 @@ msgstr "PDF seulement"
 msgid "Scans only"
 msgstr "Scans seulement"
 
-msgid "Only the first {count} are shown"
-msgstr "Seules les {count} premières sont affichées"
+msgid "The first {count}"
+msgstr "Les {count} premières"
 
 msgid "Typos"
 msgstr "Fautes de frappe"
@@ -1389,7 +1363,7 @@ msgid "Breton"
 msgstr "Breton"
 
 msgid "undetermined language"
-msgstr "langue non déterminée"
+msgstr "non déterminée"
 
 msgid "Relevance"
 msgstr "Pertinence"
@@ -1843,9 +1817,6 @@ msgstr "lecture refusée"
 msgid "Folder {name}"
 msgstr "Dossier {name}"
 
-msgid "See all the pages of {name}"
-msgstr "Voir toutes les pages de {name}"
-
 msgid "Opens the document in its application (Ctrl O)"
 msgstr "Ouvre le document dans son application (Ctrl O)"
 
@@ -1998,3 +1969,61 @@ msgstr "Chercher aussi dans l’autre langue"
 
 msgid "“transition vitreuse” also finds “glass transition”, and the other way round. Only French and English, and only the terms Fouine knows."
 msgstr "« transition vitreuse » trouve aussi « glass transition », et l’inverse. Seulement le français et l’anglais, et les termes que Fouine connaît."
+
+# liste.rs, menu.rs, aide.rs : les pages d'un document dans la liste, le clic droit
+
+msgid "Search everywhere"
+msgstr "Chercher partout"
+
+msgid "Search in this document"
+msgstr "Chercher dans ce document"
+
+msgid "Pages {count}"
+msgstr "Pages {count}"
+
+msgid "Search inside"
+msgstr "Chercher dedans"
+
+msgid "All {n} page"
+msgid_plural "All {n} pages"
+msgstr[0] "La {n} page"
+msgstr[1] "Les {n} pages"
+
+msgid "Fewer pages"
+msgstr "Moins de pages"
+
+msgid "At least that many pages found in this document: Fouine is still counting."
+msgstr "Au moins autant de pages trouvées dans ce document : Fouine compte encore."
+
+msgid "Pages found in this document. Click the document to see them."
+msgstr "Pages trouvées dans ce document. Clique sur le document pour les voir."
+
+msgid "Open in its application"
+msgstr "Ouvrir dans son application"
+
+msgid "Open in another window"
+msgstr "Ouvrir dans une autre fenêtre"
+
+msgid "Show in its folder"
+msgstr "Montrer dans son dossier"
+
+msgid "Copy the link to this page"
+msgstr "Copier le lien vers cette page"
+
+msgid "Copy the link"
+msgstr "Copier le lien"
+
+msgid "Copy the path"
+msgstr "Copier le chemin"
+
+msgid "Link copied."
+msgstr "Lien copié."
+
+msgid "Path copied."
+msgstr "Chemin copié."
+
+msgid "Shift Ctrl F"
+msgstr "Maj Ctrl F"
+
+msgid "Ctrl Return"
+msgstr "Ctrl Entrée"

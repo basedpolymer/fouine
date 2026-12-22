@@ -3,6 +3,7 @@
 use crate::etat::{Etat, Panneau};
 use crate::{liste, page, reglages};
 use crate::planche::Signe;
+use crate::surligne::Marque;
 use crate::theme::{self, Theme};
 use rune::tok::TextStyle;
 use rune::{Color, PointerButton, Cursor, Cx, El, ScrollSpec, TextHighlight, Transition, Tx, col, el, row, text};
@@ -13,6 +14,10 @@ pub fn marques(r: &[Range<usize>], c: Color, sur: Option<Color>) -> Vec<TextHigh
     r.iter().map(|r| { let mut h = TextHighlight::new(r.clone(), c).radius(3.); h.fg = sur; h }).collect()
 }
 pub fn mot(s: impl Into<String>, f: TextStyle, c: Color) -> El { text(s.into()).font(f).color(c) }
+/// Chaque mot trouvé dans la couleur de son terme.
+pub fn encres(m: &[Marque], t: &Theme, sur: Option<Color>) -> Vec<TextHighlight> {
+    m.iter().flat_map(|(r, terme)| marques(std::slice::from_ref(r), t.surligneur_de(*terme), sur)).collect()
+}
 pub fn bouton(cle: &str, nom: &str, t: &Theme) -> El {
     row().key(cle).role("button").label(nom).focusable(true).h(32.).px(11.).center().radius(6.).fill(t.papier).border(1., t.trait_).hover(t.encre.alpha(0.06))
         .cursor(Cursor::Pointer).child(mot(nom, theme::CORPS, t.encre))
@@ -21,6 +26,11 @@ pub fn lien(cle: String, nom: impl Into<String>, t: &Theme) -> El {
     let nom = nom.into();
     // 24 points de haut au moins : une cible qu'on touche sans viser.
     row().key(cle).role("button").focusable(true).min_h(24.).items_center().radius(4.).hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).child(mot(nom, theme::PETIT, t.doux))
+}
+/// Une ligne de menu, et sa touche.
+pub fn entree(cle: &str, nom: &str, touche: Option<&str>, t: &Theme) -> El {
+    row().key(cle.to_owned()).role("menuitem").label(nom.to_owned()).focusable(true).w_full().px(8.).py(6.).gap(22.).justify_between().radius(5.).hover(t.encre.alpha(0.06)).cursor(Cursor::Pointer)
+        .child(mot(nom, theme::CORPS, t.encre)).children(touche.map(|k| mot(k, theme::PETIT, t.doux)))
 }
 pub fn barre(e: El, t: &Theme) -> El {
     let k = rune_kit_core::Kit::neutral(t.sombre);
@@ -78,7 +88,8 @@ trait Huit { fn p8(self) -> Self; }
 impl Huit for El { fn p8(self) -> Self { self.px(8.).py(8.) } }
 
 pub fn message(t: &Theme, titre: &str, suite: &str, action: Option<El>) -> El {
-    col().w_full().grow(1.).px(18.).py(16.).gap(4.).child(mot(titre, theme::FORT, t.encre).wrap().w_full()).child(mot(suite, theme::CORPS, t.doux).wrap().w_full())
+    col().w_full().grow(1.).px(18.).py(16.).gap(4.).child(mot(titre, theme::FORT, t.encre).wrap().w_full())
+        .children((!suite.is_empty()).then(|| mot(suite, theme::CORPS, t.doux).wrap().w_full()))
         .children(action.map(|a| a.self_start()))
 }
 
@@ -106,12 +117,13 @@ fn bas(s: &Etat, t: &Theme, l: f32) -> El {
 fn panneau(s: &Etat, p: Panneau, t: &Theme, fenetre: (f32, f32)) -> El {
     let boite = |e: El| e.key("panneau").radius(9.).padding(14.).fill(t.papier).border(1., t.trait_).shadow(8., 28., Color::BLACK.alpha(if t.sombre { 0.5 } else { 0.18 }));
     match p {
-        Panneau::Filtres => liste::filtres(s, t, boite(col())),
+        Panneau::Filtres => liste::filtres(s, t, boite(col()), fenetre.1),
         Panneau::Citer => page::citer(s, t, boite(col())),
         Panneau::Reglages => reglages::panneau(s, t, boite(col()).padding(0.), fenetre),
         Panneau::Recherches => liste::recherches(s, t, boite(col())),
         Panneau::Tri => liste::tri(s, t, boite(col())),
         Panneau::Actions => liste::actions(s, t, boite(col())),
+        Panneau::Document => crate::menu::vue(s, t, boite(col())),
     }
 }
 #[cfg(test)]

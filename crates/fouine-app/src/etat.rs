@@ -10,12 +10,14 @@ use crate::reglages::Reglages;
 use rune::{KeyEvent, Tx};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panneau { Filtres, Citer, Reglages, Recherches, Tri, Actions }
+pub enum Panneau { Filtres, Citer, Reglages, Recherches, Tri, Actions, Document }
 
 pub struct Etat {
     pub moteur: Moteur, pub dessins: File,
     /// Ce qui s'ouvre par-dessus la page.
     pub panneau: Option<Panneau>,
+    /// Le document du clic droit.
+    pub cible: Option<crate::menu::Cible>,
     /// Ce que Fouine répond à un geste, et jusqu'à quand.
     pub dit: Option<(String, f64)>,
     /// Ce qui vient d'être dit accompagne une page emportée : une copie, un export.
@@ -28,7 +30,7 @@ pub struct Etat {
 impl Etat {
     pub fn new(moteur: Moteur, dessins: File, ecrit: Dossiers, depart: &str) -> Self {
         let rech = Recherche::new(&moteur, depart);
-        Self { moteur, dessins, panneau: None, dit: None, emporte: false, rech, lect: Lecture::default(), reg: Reglages::new(ecrit) }
+        Self { moteur, dessins, panneau: None, cible: None, dit: None, emporte: false, rech, lect: Lecture::default(), reg: Reglages::new(ecrit) }
     }
 
     pub fn copie(&mut self, texte: String, dit: &str, tx: &mut Tx) { tx.copy(texte); self.emporter(dit.into(), tx); }

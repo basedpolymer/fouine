@@ -3,11 +3,11 @@
 use crate::moteur::titre;
 use crate::surligne::extrait;
 use crate::export::{Ligne, extrait_brut};
-use fouine_core::query::{dates, parser, place};
+use crate::surligne::{Marque, Termes};
+use fouine_core::query::{Hit, dates, parser, place};
 use fouine_core::{DocState, DocumentFilter, DocumentListing, DocumentOrder, FacetKey, FouineError, FuzzyMode, PageSource, SearchQuery, Store, cite, volumes::Mounts};
 use fouine_core::deeplink::DeepLink;
 use std::collections::HashMap;
-use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -139,14 +139,16 @@ pub struct Demande {
 /// Une page trouvée.
 #[derive(Debug, Clone)]
 pub struct Touche {
-    pub doc: i64, pub page: u32, pub score: f64, pub extrait: String, pub marques: Vec<Range<usize>>,
+    pub doc: i64, pub page: u32, pub score: f64, pub extrait: String, pub marques: Vec<Marque>,
     /// 0 : le mot tapé ou sa déclinaison.
     pub distance: u32, pub source: PageSource, pub lieu: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct InfoDoc {
-    pub rel: String, pub titre: String, pub ext: String, pub racine: String, pub mtime: f64, pub date: Option<f64>,
+    pub rel: String, pub titre: String,
+    /// Les dossiers entre celui qu'on a choisi et le fichier : « M1/Rhéologie ».
+    pub dedans: String, pub ext: String, pub racine: String, pub mtime: f64, pub date: Option<f64>,
     pub n_pages: i64, pub absolu: Option<PathBuf>,
     /// Les copies identiques, repliées sous ce document.
     pub copies: Vec<String>,
@@ -160,7 +162,7 @@ pub struct Tranche {
     /// Pages rendues par le moteur avant le repli des copies : le départ de la tranche suivante.
     pub bruts: usize,
     pub pages: i64, pub docs: i64, pub environ: bool, pub flou: bool, pub quorum: bool, pub ms: f64,
-    pub noms: Vec<(DocumentListing, String)>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
+    pub noms: Vec<(DocumentListing, String)>, pub requete: Option<Arc<SearchQuery>>, pub termes: Termes, pub exclus: Vec<String>, pub erreur: Option<String>,
     /// Liste des documents récents, sans requête.
     pub vide: bool, pub facettes: Vec<(Genre, Vec<(String, i64)>)>,
     /// L'erreur vient de l'ouverture de l'index, pas de la requête.
@@ -188,9 +190,11 @@ pub type Facette = (Genre, Vec<(String, i64)>, usize);
 /// Une ligne de la liste : un document et sa meilleure page.
 #[derive(Debug, Clone)]
 pub struct Groupe {
-    pub doc: i64, pub titre: String, pub ext: String, pub page: u32, pub lieu: String, pub extrait: String, pub marques: Vec<Range<usize>>,
+    pub doc: i64, pub titre: String, pub ext: String, pub page: u32, pub lieu: String, pub extrait: String, pub marques: Vec<Marque>,
     pub distance: u32, pub chargees: i64, pub touchees: Option<i64>, pub copies: Vec<String>, pub n_pages: i64, pub source: PageSource,
     pub etat: Option<String>, pub racine: String,
+    /// Le dossier du fichier, ou ce qui le distingue de ses homonymes dans la liste.
+    pub ou: String,
 }
 
 /// La liste telle que la fenêtre la tient : les tranches reçues, et ce qu'on en montre.
@@ -198,7 +202,7 @@ pub struct Groupe {
 pub struct Reponse {
     pub touches: Vec<Touche>, pub infos: HashMap<i64, InfoDoc>, pub groupes: Vec<Groupe>, pub bruts: usize,
     pub pages: i64, pub docs: i64, pub environ: bool, pub flou: bool, pub quorum: bool, pub ms: f64,
-    pub noms: Vec<(DocumentListing, String)>, pub requete: Option<Arc<SearchQuery>>, pub exclus: Vec<String>, pub erreur: Option<String>,
+    pub noms: Vec<(DocumentListing, String)>, pub requete: Option<Arc<SearchQuery>>, pub termes: Termes, pub exclus: Vec<String>, pub erreur: Option<String>,
     pub vide: bool, pub panne: bool, pub occupe: bool, pub illisibles: i64,
     /// Valeurs de chaque filtre, et combien il y en a en tout.
     pub facettes: Vec<Facette>,
@@ -218,7 +222,7 @@ impl Reponse {
     pub fn de(t: Tranche) -> Self {
         let facettes = t.facettes.into_iter().map(|(g, v)| { let n = v.len(); (g, v.into_iter().take(VALEURS).collect(), n) }).collect();
         Self { touches: t.touches, infos: t.infos, bruts: t.bruts, pages: t.pages, docs: t.docs, environ: t.environ, flou: t.flou,
-               quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne, occupe: t.occupe, illisibles: t.illisibles,
+               quorum: t.quorum, ms: t.ms, noms: t.noms, requete: t.requete, termes: t.termes, exclus: t.exclus, erreur: t.erreur, vide: t.vide, panne: t.panne, occupe: t.occupe, illisibles: t.illisibles,
                facettes, dossiers: t.dossiers, traductions: t.traductions, ..Default::default() }
     }
     /// Le tri autre que par pertinence s'est arrêté au plafond : il ne range qu'une partie des pages.
@@ -261,12 +265,14 @@ impl Reponse {
             if !self.infos.get(&h.doc).is_some_and(garde) { continue }
             par_doc.entry(h.doc).and_modify(|e| e.1 += 1).or_insert_with(|| { ordre.push(h.doc); (n, 1) });
         }
+        let ids = ordre.clone();
         let mut groupes: Vec<Groupe> = ordre.into_iter().map(|id| {
             let (n, chargees) = par_doc[&id];
             let (h, i) = (&self.touches[n], &self.infos[&id]);
             Groupe { doc: id, titre: i.titre.clone(), ext: i.ext.clone(), page: h.page, lieu: h.lieu.clone(), extrait: h.extrait.clone(), marques: h.marques.clone(),
-                     distance: h.distance, chargees, touchees: self.touchees.get(&id).copied(), copies: i.copies.clone(), n_pages: i.n_pages, source: h.source, etat: i.etat.clone(), racine: i.racine.clone() }
+                     distance: h.distance, chargees, touchees: self.touchees.get(&id).copied(), copies: i.copies.clone(), n_pages: i.n_pages, source: h.source, etat: i.etat.clone(), racine: i.racine.clone(), ou: String::new() }
         }).collect();
+        for (g, ou) in groupes.iter_mut().zip(ou(&self.infos, &ids)) { g.ou = ou; }
         let info = |g: &Groupe| &self.infos[&g.doc];
         // Sans mots, l'ordre est celui de l'index, choisi à part.
         match if self.vide { Tri::Pertinence } else { tri } {
@@ -302,6 +308,22 @@ pub fn reference(nom: &str, lieu: &str, lien: &str) -> String { format!("{nom}, 
 
 fn annee_locale(t: f64) -> String {
     jiff::Timestamp::from_second(t.floor() as i64).map(|t| t.to_zoned(jiff::tz::TimeZone::system()).year().to_string()).unwrap_or_default()
+}
+
+/// Où est chaque fichier : son dossier. Entre homonymes (« main.tex », « README.md »), le premier
+/// dossier, en remontant, que les autres n'ont pas : « TP2/…/rapport » contre « TP3/…/rapport ».
+fn ou(infos: &HashMap<i64, InfoDoc>, ids: &[i64]) -> Vec<String> {
+    let nom = |id: &i64| { let i = &infos[id]; (fouine_core::text::fold(&i.titre), i.ext.to_lowercase()) };
+    let mut homonymes: HashMap<_, Vec<Vec<&str>>> = HashMap::new();
+    let dossiers = |id: &i64| infos[id].dedans.rsplit('/').filter(|d| !d.is_empty()).collect::<Vec<_>>();
+    for id in ids { homonymes.entry(nom(id)).or_default().push(dossiers(id)); }
+    ids.iter().map(|id| {
+        let (moi, tous) = (dossiers(id), &homonymes[&nom(id)]);
+        let Some(dernier) = moi.first() else { return String::new() };
+        // Les copies d'un même chemin sous deux racines ne se départagent pas ici : la racine le dit.
+        let k = (1..=moi.len()).find(|k| tous.iter().filter(|x| x.get(..*k) == Some(&moi[..*k])).count() == 1).unwrap_or(1);
+        match k { 1 => (*dernier).to_owned(), 2 => format!("{}/{dernier}", moi[1]), _ => format!("{}/…/{dernier}", moi[k - 1]) }
+    }).collect()
 }
 
 /// Comparer « doc 9 » et « doc 10 » comme on les lit.
@@ -340,10 +362,62 @@ fn requete(d: &Demande, sans: Option<Genre>) -> fouine_core::Result<SearchQuery>
     Ok(q)
 }
 
-fn info(d: fouine_core::DocRow, m: &Mounts) -> InfoDoc {
+fn info(d: fouine_core::DocRow, m: &Mounts, racines: &[(String, String)]) -> InfoDoc {
     let r = d.record;
-    InfoDoc { titre: titre(&r.rel_path), absolu: m.absolute(&r.vol_uuid, &r.rel_path), ext: r.ext, racine: r.top_folder, mtime: r.mtime, date: r.doc_date,
+    InfoDoc { dedans: dedans(racines, &r.vol_uuid, &r.rel_path).into(), titre: titre(&r.rel_path), absolu: m.absolute(&r.vol_uuid, &r.rel_path), ext: r.ext, racine: r.top_folder, mtime: r.mtime, date: r.doc_date,
               n_pages: r.n_pages, rel: r.rel_path, copies: vec![], etat: None }
+}
+
+/// Au plus autant de pages dépliées sous un document.
+pub const PAGES_DOC: usize = 1_000;
+
+/// Toutes les pages d'un document qui répondent à la requête faite, dans l'ordre où on les lit.
+pub fn pages(s: &Store, faite: &SearchQuery, termes: &Termes, doc: i64) -> fouine_core::Result<Vec<Touche>> {
+    let Some(row) = s.doc_row(doc)? else { return Ok(vec![]) };
+    let q = SearchQuery { in_doc_ids: vec![doc], limit: PAGES_DOC, offset: 0, ..faite.clone() };
+    let infos = HashMap::from([(doc, info(row, &Mounts::now(), &[]))]);
+    let mut v = touches(s, &s.search(&q)?.hits, &infos, termes)?;
+    v.sort_by_key(|h| h.page);
+    v.dedup_by_key(|h| h.page);
+    Ok(v)
+}
+
+/// Les pages trouvées telles que la liste les montre : leur lieu, leur extrait et ses mots.
+fn touches(s: &Store, hits: &[Hit], infos: &HashMap<i64, InfoDoc>, termes: &Termes) -> fouine_core::Result<Vec<Touche>> {
+    let cles: Vec<(i64, u32)> = hits.iter().map(|h| (h.doc_id, h.page)).collect();
+    let (chapitres, etiquettes) = (s.chapter_titles(&cles)?, s.page_labels(&cles)?);
+    Ok(hits.iter().filter(|h| infos.contains_key(&h.doc_id)).map(|h| {
+        let cle = (h.doc_id, h.page);
+        // Le moment s'écrit comme dans la transcription, « 00:41 ».
+        let mut lieu = match h.source {
+            PageSource::Transcript => crate::transcription::moment(place::time_in_snippet(&h.snippet, "\u{1}").unwrap_or_else(|| moment(s, h))),
+            _ if h.page == 1 && crate::transcription::enregistrement(&infos[&h.doc_id].ext) => t!("description").into(),
+            _ => cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), None),
+        };
+        if let Some(c) = chapitres.get(&cle) { lieu = format!("{c}, {lieu}"); }
+        // Un extrait de Markdown se lit sans son balisage.
+        let md = infos.get(&h.doc_id).is_some_and(|i| crate::moteur::markdown(&i.ext));
+        let brut = if md { std::borrow::Cow::Owned(crate::markdown::en_clair(&h.snippet)) } else { std::borrow::Cow::Borrowed(h.snippet.as_str()) };
+        let (extrait, marques) = extrait(&brut, '\u{1}', '\u{2}');
+        let (extrait, marques) = if h.source == PageSource::Transcript { crate::transcription::sans_reperes(&extrait, &marques) } else { (extrait, marques) };
+        let marques = marques.into_iter().map(|m| { let terme = termes.terme(&extrait[m.clone()]); (m, terme) }).collect();
+        Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu }
+    }).collect())
+}
+
+/// Le moment d'une page entendue dont l'extrait commence après son repère : celui du paragraphe qui
+/// porte le mot, sinon le premier de la page.
+fn moment(s: &Store, h: &Hit) -> u32 {
+    let texte = s.page_texts(h.doc_id, h.page, 1).ok().and_then(|v| v.into_iter().find(|p| p.0 == h.page)).map_or_else(String::new, |p| p.1);
+    crate::transcription::tete(&texte, passage(&texte, &h.snippet), crate::transcription::debut(h.page, 1))
+}
+
+/// Où, dans la page, est le premier mot marqué de l'extrait : avec ce qui le suit, car le même mot a
+/// souvent été dit plus tôt.
+fn passage(texte: &str, extrait: &str) -> Option<usize> {
+    let suite: String = extrait.split_once('\u{1}')?.1.chars().filter(|c| !matches!(c, '\u{1}' | '\u{2}')).take(40).collect();
+    let mot = extrait.split_once('\u{1}')?.1.split('\u{2}').next()?;
+    texte.find(suite.trim_end_matches('…').trim_end()).or_else(|| texte.find(mot))
 }
 
 /// `None` : une demande plus récente attend, celle-ci ne sert plus.
@@ -355,37 +429,23 @@ pub fn cherche(s: &Store, d: &Demande, perimee: &dyn Fn() -> bool) -> fouine_cor
     let q = r.widened.take().map_or(q, |w| *w);
     let bruts = r.hits.len();
     let copies = s.fold_copies(&mut r.hits)?;
-    let m = Mounts::now();
+    let (m, racines) = (Mounts::now(), racines(s)?);
     let mut infos = HashMap::new();
     for h in &r.hits {
-        if !infos.contains_key(&h.doc_id) && let Some(row) = s.doc_row(h.doc_id)? { infos.insert(h.doc_id, info(row, &m)); }
+        if !infos.contains_key(&h.doc_id) && let Some(row) = s.doc_row(h.doc_id)? { infos.insert(h.doc_id, info(row, &m, &racines)); }
     }
     for (id, v) in &copies {
         let chemins = v.iter().filter_map(|c| s.doc_row(*c).ok().flatten())
             .map(|c| m.absolute(&c.record.vol_uuid, &c.record.rel_path).map_or(c.record.rel_path, |p| fouine_crawl::policy::display(&p))).collect();
         if let Some(i) = infos.get_mut(id) { i.copies = chemins; }
     }
-    let cles: Vec<(i64, u32)> = r.hits.iter().map(|h| (h.doc_id, h.page)).collect();
-    let (chapitres, etiquettes) = (s.chapter_titles(&cles)?, s.page_labels(&cles)?);
-    let touches = r.hits.iter().filter(|h| infos.contains_key(&h.doc_id)).map(|h| {
-        let cle = (h.doc_id, h.page);
-        let seconde = if h.source == PageSource::Transcript { place::time_in_snippet(&h.snippet, "\u{1}") } else { None };
-        // Le moment s'écrit comme dans la transcription, « 00:41 ».
-        let mut lieu = seconde.map_or_else(|| cite::locator(h.page, etiquettes.get(&cle).map(String::as_str), None), crate::transcription::moment);
-        if let Some(c) = chapitres.get(&cle) { lieu = format!("{c}, {lieu}"); }
-        // Un extrait de Markdown se lit sans son balisage.
-        let md = infos.get(&h.doc_id).is_some_and(|i| crate::moteur::markdown(&i.ext));
-        let brut = if md { std::borrow::Cow::Owned(crate::markdown::en_clair(&h.snippet)) } else { std::borrow::Cow::Borrowed(h.snippet.as_str()) };
-        let (extrait, marques) = extrait(&brut, '\u{1}', '\u{2}');
-        let (extrait, marques) = if h.source == PageSource::Transcript { crate::transcription::sans_reperes(&extrait, &marques) } else { (extrait, marques) };
-        Touche { doc: h.doc_id, page: h.page, score: h.score, extrait, marques, distance: h.fuzzy_distance, source: h.source, lieu }
-    }).collect();
+    let termes = Termes::new(&d.texte, Some(&q));
+    let touches = touches(s, &r.hits, &infos, &termes)?;
     let exclus = parser::parse(&d.texte).map(|p| p.nodes.into_iter().filter_map(|n| match n { parser::Node::Not(t) => Some(t), _ => None }).collect()).unwrap_or_default();
-    let racines = racines(s)?;
     let noms = std::mem::take(&mut r.name_matches).into_iter().map(|l| { let lieu = lieu(&racines, &l); (l, lieu) }).collect();
     Ok(Some(Tranche {
         generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, pages: r.total_pages, docs: r.total_docs, environ: r.totals_approximate,
-        flou: r.fuzzy_fallback, quorum: r.quorum, ms: r.elapsed_ms, noms, requete: Some(Arc::new(q)), exclus,
+        flou: r.fuzzy_fallback, quorum: r.quorum, ms: r.elapsed_ms, noms, requete: Some(Arc::new(q)), termes, exclus,
         dossiers: dossiers(s)?.into_iter().map(|d| (d, None)).collect(), traductions: r.translations.into_iter().flat_map(|t| t.also).collect(), ..Default::default()
     }))
 }
@@ -425,9 +485,14 @@ fn racines(s: &Store) -> fouine_core::Result<Vec<(String, String)>> { Ok(s.roots
 
 /// Le dossier lu, puis le chemin sous lui : le chemin depuis la racine du disque ne dit rien.
 fn lieu(racines: &[(String, String)], l: &DocumentListing) -> String {
-    let dedans = racines.iter().filter(|r| r.0 == l.vol_uuid && (r.1.is_empty() || l.rel_path.starts_with(&format!("{}/", r.1))))
-        .max_by_key(|r| r.1.len()).map_or(l.rel_path.as_str(), |r| l.rel_path[r.1.len()..].trim_start_matches('/'));
-    match dedans.rsplit_once('/') { Some((d, _)) => format!("{} › {}", l.top_folder, d.replace('/', " › ")), None => l.top_folder.clone() }
+    match dedans(racines, &l.vol_uuid, &l.rel_path) { "" => l.top_folder.clone(), d => format!("{} › {}", l.top_folder, d.replace('/', " › ")) }
+}
+
+/// Les dossiers entre le dossier lu et le fichier ; vide s'il est directement dedans.
+fn dedans<'a>(racines: &[(String, String)], volume: &str, chemin: &'a str) -> &'a str {
+    let sous = racines.iter().filter(|r| r.0 == volume && (r.1.is_empty() || chemin.starts_with(&format!("{}/", r.1))))
+        .max_by_key(|r| r.1.len()).map_or("", |r| chemin[r.1.len()..].trim_start_matches('/'));
+    sous.rsplit_once('/').map_or("", |x| x.0)
 }
 
 /// Sans mots : tous les documents que Fouine connaît, lus ou non, par tranches de l'index (son
@@ -437,12 +502,14 @@ fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
     let f = DocumentFilter { folder: un(Genre::Dossier), ext: un(Genre::Type), unreadable: d.illisibles, ..Default::default() };
     let m = Mounts::now();
     let mut infos = HashMap::new();
+    // Limitée à des documents, la liste les montre, eux et rien d'autre.
+    if !d.portee.is_empty() { return portee_seule(s, d) }
     let liste = s.list_documents(&f, d.parcours.ordre(), d.limite, d.depart)?;
     let racines = racines(s)?;
     let bruts = liste.len();
     let touches = liste.into_iter().map(|l| {
         let lieu = lieu(&racines, &l);
-        infos.insert(l.id, InfoDoc { titre: titre(&l.rel_path), absolu: m.absolute(&l.vol_uuid, &l.rel_path), ext: l.ext, racine: l.top_folder, mtime: l.mtime,
+        infos.insert(l.id, InfoDoc { dedans: dedans(&racines, &l.vol_uuid, &l.rel_path).into(), titre: titre(&l.rel_path), absolu: m.absolute(&l.vol_uuid, &l.rel_path), ext: l.ext, racine: l.top_folder, mtime: l.mtime,
                                      date: l.doc_date, n_pages: l.n_pages, rel: l.rel_path, copies: vec![], etat: etat(l.state, l.err.as_deref()) });
         Touche { doc: l.id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu }
     }).collect();
@@ -453,6 +520,20 @@ fn recents(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
                         (Genre::Type, s.document_extensions(&[], VALEURS)?.into_iter().map(|e| (e, 0)).collect())];
     Ok(Tranche { generation: d.generation, depart: d.depart, suite: d.suite, touches, infos, bruts, docs: s.count_documents(&f)?, vide: true, facettes, dossiers,
                  illisibles: st.docs_unreadable(), ..Default::default() })
+}
+
+fn portee_seule(s: &Store, d: &Demande) -> fouine_core::Result<Tranche> {
+    let (m, racines) = (Mounts::now(), racines(s)?);
+    let (mut infos, mut touches) = (HashMap::new(), vec![]);
+    for id in d.portee.iter().skip(d.depart).take(d.limite) {
+        let Some(row) = s.doc_row(*id)? else { continue };
+        let i = info(row, &m, &racines);
+        let lieu = if i.dedans.is_empty() { i.racine.clone() } else { format!("{} › {}", i.racine, i.dedans.replace('/', " › ")) };
+        touches.push(Touche { doc: *id, page: 1, score: 0., extrait: String::new(), marques: vec![], distance: 0, source: PageSource::Native, lieu });
+        infos.insert(*id, i);
+    }
+    Ok(Tranche { generation: d.generation, depart: d.depart, suite: d.suite, bruts: touches.len(), touches, infos, docs: d.portee.len() as i64, vide: true,
+                 dossiers: dossiers(s)?.into_iter().map(|d| (d, None)).collect(), ..Default::default() })
 }
 
 /// « Pas encore lu » n'est pas un échec ; un échec dit pourquoi.
@@ -483,6 +564,29 @@ mod tests {
         assert_eq!(Tri::de_cle("title"), Tri::Nom);
         assert_eq!(Tri::de_cle("?"), Tri::Pertinence);
         assert_eq!(Portee::Resultats(vec![1, 2]).etiquette(), Some(tn!(2, "in the {n} document found", "in the {n} documents found")));
+    }
+
+    #[test]
+    fn le_moment_est_celui_du_passage_montre() {
+        let page = "[00:00] deux polymères presque identiques\n\n[00:52] un solvant et un polymère. ou deux polymères";
+        let extrait = "un solvant et un \u{1}polymère\u{2}. ou deux \u{1}polymères\u{2}";
+        assert_eq!(crate::transcription::tete(page, passage(page, extrait), 0), 52);
+        // Un extrait remanié : le mot seul.
+        assert_eq!(passage(page, "x \u{1}solvant\u{2} y…"), page.find("solvant"));
+        assert_eq!(passage(page, "rien de marqué"), None);
+    }
+
+    /// Deux « main.tex » ne se confondent plus : chacun dit le dossier que l'autre n'a pas.
+    #[test]
+    fn les_homonymes_se_distinguent_par_leur_dossier() {
+        let i = |titre: &str, ext: &str, dedans: &str| InfoDoc { titre: titre.into(), ext: ext.into(), dedans: dedans.into(), ..Default::default() };
+        let infos: HashMap<i64, InfoDoc> = [(1, i("main", "tex", "TP2/rapport")), (2, i("main", "tex", "TP3/rapport")), (3, i("main", "tex", "TP3/annexe")), (4, i("main", "tex", "S8/TP3/x/annexe")),
+            (5, i("Rhéologie", "pdf", "M1/Polymères")), (6, i("notes", "md", "")), (7, i("notes", "md", ""))].into();
+        assert_eq!(ou(&infos, &[1, 2, 3, 4, 5, 6, 7]), ["TP2/rapport", "TP3/rapport", "TP3/annexe", "x/annexe", "Polymères", "", ""]);
+        // Seul de son nom dans la liste, son dossier suffit.
+        assert_eq!(ou(&infos, &[1, 5]), ["rapport", "Polymères"]);
+        let racines = [("V".to_owned(), "home/a/Cours".to_owned()), ("V".to_owned(), String::new())];
+        assert_eq!((dedans(&racines, "V", "home/a/Cours/M1/TP/x.tex"), dedans(&racines, "V", "home/a/Cours/x.tex"), dedans(&racines, "W", "a/x.tex")), ("M1/TP", "", ""));
     }
 
     #[test]
@@ -530,6 +634,13 @@ mod tests {
         // Dans un seul document.
         let un = cherche(s, &Demande { portee: vec![ids[0]], ..demande("alpha") }, &|| false).unwrap().unwrap();
         assert!(un.touches.iter().all(|h| h.doc == ids[0]));
+        // Toutes ses pages, dans l'ordre où on les lit, à partir de la recherche faite partout.
+        let p = pages(s, r.requete.as_deref().unwrap(), &r.termes, ids[1]).unwrap();
+        assert_eq!(p.iter().map(|h| (h.doc, h.page)).collect::<Vec<_>>(), [(ids[1], 1), (ids[1], 2)]);
+        assert!(p.iter().all(|h| !h.marques.is_empty()));
+        // Sans mots, une liste limitée à un document ne montre que lui.
+        let seul = cherche(s, &Demande { portee: vec![ids[2]], ..demande("") }, &|| false).unwrap().unwrap();
+        assert_eq!((seul.docs, seul.touches.iter().map(|h| h.doc).collect::<Vec<_>>()), (1, vec![ids[2]]));
         assert_eq!(cherche(s, &demande("alpha -encore"), &|| false).unwrap().unwrap().exclus, ["encore"]);
     }
 

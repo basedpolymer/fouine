@@ -130,6 +130,16 @@ pub fn extrait(brut: &str, ouvre: char, ferme: char) -> (String, Vec<Range<usize
     (format!("{tete}{}", &s[coupe..]), marques.into_iter().map(|m| m.start - coupe + tete.len()..m.end - coupe + tete.len()).collect())
 }
 
+/// Sur une seule ligne, le premier mot trouvé doit se voir : l'extrait commence juste avant lui.
+pub fn serre(extrait: &str, marques: &[Marque]) -> (String, Vec<Marque>) {
+    let premier = marques.first().map_or(0, |m| m.0.start);
+    if premier <= 14 { return (extrait.to_owned(), marques.to_vec()) }
+    let vise = (premier - 12..=premier).find(|i| extrait.is_char_boundary(*i)).unwrap_or(premier);
+    let coupe = extrait[vise..premier].find(' ').map_or(premier, |i| vise + i + 1);
+    let tete = "…";
+    (format!("{tete}{}", &extrait[coupe..]), marques.iter().map(|(m, terme)| (m.start - coupe + tete.len()..m.end - coupe + tete.len(), *terme)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +184,18 @@ mod tests {
         assert_eq!(f.marques(s).into_iter().map(|(r, n)| (&s[r], n)).collect::<Vec<_>>(), [("module", 0), ("élastique", 1), ("modules", 0)]);
     }
 
+    #[test]
+    fn sur_une_ligne_le_mot_se_voit() {
+        let brut = "la contrainte appliquée produit un «fluage» lent, puis le «fluage» s'arrête";
+        let (e, m) = extrait(brut, '«', '»');
+        let m: Vec<Marque> = m.into_iter().enumerate().map(|(i, r)| (r, i)).collect();
+        let (s, m) = serre(&e, &m);
+        assert_eq!((m[0].1, m[1].1), (0, 1), "chacun garde son terme");
+        assert_eq!((s.as_str(), &s[m[0].0.clone()], &s[m[1].0.clone()]), ("…produit un fluage lent, puis le fluage s'arrête", "fluage", "fluage"));
+        assert_eq!(serre("fluage lent", &[(0..6, 0)]), ("fluage lent".into(), vec![(0..6, 0)]));
+        // Une coupe entre deux octets d'une même lettre ne casse rien.
+        assert!(serre("éééééééééééé mot", &[(25..28, 0)]).0.ends_with("mot"));
+    }
     #[test]
     fn extrait_pres_du_mot() {
         let (s, m) = extrait("un «mot» ici", '«', '»');

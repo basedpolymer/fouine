@@ -16,6 +16,7 @@ mod lecture;
 mod markdown;
 mod liste;
 mod memoire;
+mod menu;
 mod moteur;
 mod occurrences;
 mod ouverture;
