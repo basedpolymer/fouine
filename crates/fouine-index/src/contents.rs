@@ -14,7 +14,7 @@ use std::sync::mpsc::sync_channel;
 use std::sync::LazyLock;
 
 /// À augmenter quand la méthode change assez pour revoir les livres déjà cherchés.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// Un document plus court se parcourt sans table des matières.
 const LEAST_PAGES: u32 = 40;
 /// Livres rangés en une transaction : rien ne s'écrit pendant qu'on cherche.
@@ -76,13 +76,19 @@ pattern!(WORDED, r"^(?i:chapter|chapitre|part|partie|appendix|annexe|lecture|kap
 pattern!(TWO_COLUMNS, r"\s([0-9]{1,4}|[ivxl]{1,6})\s+([0-9]{1,2}(?:[.-][0-9]{1,2})+\.?\s+\p{L})");
 // « 1 Le premier 1 2 Le deuxième 17 3 … » : tout le sommaire sur une ligne.
 pattern!(INLINE, r"\s([0-9]{1,4})\s+([0-9]{1,2}\s+\p{Lu}\p{L}+)");
-// Des noms : « J. H. Block », « By Paul Emmett », « Elijah MacCarthy, D. Perry, and Dukka B. KC ».
+// Des noms : « J. H. Bourdel », « By Paul Vernois », « Elie MacTavel, D. Perrin, and Doukas B. KC ».
 pattern!(PEOPLE, r"^(?:(?i:by|von|par|with|and|et)\s+)?(?:(?:\p{Lu}[\p{L}’'-]*\.?|de|van|von|der|la|den|and|et|und|&|\*|†|[0-9])[\s,;.*]*)+$");
 // Deux colonnes lues ensemble : « 1.2 Un titre 13 4.3 Un autre ».
 pattern!(MIXED, r"\p{L}\W*\s[0-9]{1,4}\s+(?:(?i:box|chapter|table)\s)?(?:[0-9]{1,2}[.-][0-9]{1,2}|\p{Lu}\p{L}*)\s");
 pattern!(INITIAL, r"(?:^|[\s.-])\p{Lu}\.");
-// « A. GONZÁLEZ, J. LLUCH / Monte Carlo… »
+// « A. GARMENDIA, J. LLORET / Monte Carlo… »
 pattern!(BEFORE_SLASH, r"^([^/]{4,80})\s/\s+(\p{Lu}.*)$");
+
+// « (With 34 Figures) », « With contributions by… » n'a jamais été un titre.
+pattern!(WITH_FIGURES, r"\s*[(\[]?\s*(?i:with)\s+(?:[0-9]{1,4}|[Oo]ne)\s+(?i:figures?|tables?|plates?|fig)\b.*$");
+pattern!(RUNNING, r"^(?:[ivxlIVXL0-9]{1,6}\s+)?(?:TABLE OF CONTENTS|CONTENTS|TABLE DES MATI[EÈ]RES)\s+");
+// « (232). 21. Method… » : plusieurs titres sur une ligne.
+pattern!(CROWDED, r"\([0-9]{1,4}\)\.?\s+[0-9]{1,3}\.\s");
 
 /// Lettres et chiffres seuls, sans casse ni accents : une reconnaissance coupe « Spine l » et les
 /// ligatures « fi » n'importe où.
@@ -92,7 +98,7 @@ fn squash(s: &str) -> String {
     s
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Mark { None, Part, Chapter, Appendix, /// « 3 », « 3.1 » : le nombre de rangs.
     Digits(u8), /// « 1. », quand « 1 » nu numérote autre chose.
     Point, Roman, Letter }
@@ -146,7 +152,8 @@ impl Row<'_> {
 struct Leaf<'a> { page: u32, lines: Vec<&'a str>, rows: Vec<Row<'a>> }
 
 /// `heads` : les lignes qui peuvent ouvrir un titre, par leurs premières lettres.
-struct Book<'a> { leaves: Vec<Leaf<'a>>, heads: HashMap<u64, Vec<(u32, u32)>>, count: u32 }
+struct Book<'a> { leaves: Vec<Leaf<'a>>, heads: HashMap<u64, Vec<(u32, u32)>>, count: u32, /// Les mots écrits en minuscules quelque part.
+    common: OnceCell<HashSet<&'a str>> }
 
 fn hash(letters: impl Iterator<Item = char>) -> u64 {
     letters.fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3))
@@ -177,7 +184,73 @@ impl<'a> Book<'a> {
             }).collect();
             Leaf { page: *page, lines, rows }
         }).collect();
-        Self { leaves, heads, count }
+        Self { leaves, heads, count, common: OnceCell::new() }
+    }
+
+    /// Ce mot s'écrit-il en minuscules dans le livre ? Un nom de personne, jamais.
+    fn common(&self, word: &str) -> bool {
+        let words = self.common.get_or_init(|| self.leaves.iter().flat_map(|l| &l.lines).flat_map(|l| l.split_whitespace())
+            // Une adresse écrit les noms en minuscules.
+            .filter(|w| !w.contains('@') && !w.contains("www.") && !w.contains("://")).flat_map(|w| w.split(|c: char| !c.is_alphabetic()))
+            .filter(|w| w.starts_with(char::is_lowercase)).collect());
+        words.contains(word.to_lowercase().as_str())
+    }
+
+    /// Le nombre de mots de tête qui sont des noms (« J. Dane and H.-G. Bosse »), et s'ils portent une
+    /// initiale. Zéro s'il n'y a pas là un nom entier. `told` : annoncés par « By », « J. Marsh » en est un
+    /// même si « marsh » est un mot.
+    fn names(&self, words: &[&str], told: bool) -> (usize, bool) {
+        let (mut full, mut initial, mut end, mut parts, mut mixed, mut after, mut people) = (0, false, 0, 0, false, 0, 0);
+        for (n, w) in words.iter().enumerate() {
+            let bare = w.trim_matches(|c: char| !c.is_alphabetic());
+            let link = matches!(bare.to_lowercase().as_str(), "" | "and" | "et" | "und" | "y") && w.chars().count() <= 3;
+            if link { if parts == 1 { break } parts = 0; continue }
+            if matches!(bare, "de" | "van" | "von" | "der" | "den" | "la" | "di" | "du" | "ten" | "Jr") { continue }
+            // « J. », « H.-G. », « J.H. »
+            let short = w.contains('.') && w.split(['.', '-', ',']).all(|p| p.chars().count() <= 1 && p.chars().all(char::is_uppercase));
+            let lower = bare.chars().skip(1).any(char::is_lowercase);
+            let glued = !short && w.split_once('.').is_some_and(|(a, b)| a.chars().count() == 1 && b.chars().count() > 2);
+            if short { initial = true; }
+            else if !bare.starts_with(char::is_uppercase) || bare.chars().count() < 2 || !((told || full > 0) && (glued || after > 0) || after > 1 && words[n - 2..n] != ["U.", "S."]) && bare.split(['.', '-', '\'', '’']).any(|p| p.chars().count() > 2 && self.common(p))
+                // Des noms en capitales ont une initiale, et ne suivent pas « Andrieu » : « AB INITIO ».
+                || !lower && (!initial && !glued || mixed) { break }
+            mixed |= !short && bare.chars().filter(|c| c.is_lowercase()).count() * 2 > bare.chars().count();
+            after = if short { after + 1 } else { 0 };
+            initial |= glued;
+            full += usize::from(!short);
+            parts += if glued { 2 } else { 1 };
+            if !short && parts >= 2 { end = n + 1; people += 1; }
+            // Une liste coupée après un prénom : « Lin Wei, Hana Yoshi, and Jun ».
+            if people > 1 && parts == 1 && n + 1 == words.len() { end = n + 1; }
+            if w.ends_with([',', ';']) { parts = 0; }
+        }
+        if full == 0 { (0, false) } else { (end, initial) }
+    }
+
+    /// La suite d'un titre qui s'arrête sur « of », lue sous lui dans la page.
+    fn whole(&self, page: u32, title: String) -> String {
+        let cut = |t: &str| t.split_whitespace().next_back().is_some_and(|w| JOINING.contains(&w.to_lowercase().as_str()));
+        if !cut(&title) { return title }
+        let key = squash(numbering(&title).2);
+        let Some(at) = self.at(page) else { return title };
+        let leaf = &self.leaves[at];
+        let Some(mut next) = (0..leaf.rows.len()).find_map(|r| self.title_at(at, r, &key).map(|n| r + n)) else { return title };
+        let capitals = !numbering(&title).2.chars().any(char::is_lowercase);
+        let mut whole = title.clone();
+        while cut(&whole) && let Some(l) = leaf.lines.get(next) && l.len() < if capitals { 100 } else { 45 } && l.chars().any(char::is_lowercase) != capitals && numbering(l).0 == Mark::None && !self.only_names(l, true) {
+            whole = format!("{whole} {l}");
+            next += 1;
+        }
+        if cut(&whole) || whole.len() > MAX_TITLE { title } else { whole }
+    }
+
+    /// Une ligne faite de noms seuls. Sans initiale, « Monte Carlo » en serait une aussi : elle doit
+    /// alors compter deux personnes, ou suivre un titre (`under`).
+    fn only_names(&self, line: &str, under: bool) -> bool {
+        let words: Vec<&str> = line.split_whitespace().skip_while(|w| matches!(w.to_lowercase().as_str(), "by" | "by:" | "par" | "von" | "and" | "&") || ROMANS.contains(w)).collect();
+        let by = line.get(..3).is_some_and(|b| b.eq_ignore_ascii_case("by "));
+        let (n, initial) = self.names(&words, by);
+        n > 0 && n == words.len() && (initial || under || by || words.contains(&"and"))
     }
 
     /// `key` occupe-t-elle des lignes entières de cette page à partir de `row` ? Un numéro de page à la
@@ -283,16 +356,19 @@ enum Printed { Arabic(u32), Roman(u32) }
 /// Une ligne d'auteurs, qu'un titre ne doit pas absorber.
 fn people(line: &str) -> bool {
     let named = |l: &str| l.split_whitespace().next().is_some_and(|w| matches!(w.to_lowercase().as_str(), "by" | "par"));
-    // « Walter Doerfler, Inge Kruczek, and Doris Renz » : trois noms ne font pas un titre.
+    // « Werner Dorfal, Irma Krucek, and Dora Rentz » : trois noms ne font pas un titre.
     let several = || {
         let line = line.replace(" and ", ", ").replace(" et ", ", ").replace(" & ", ", ");
         let names: Vec<&str> = line.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
         names.len() >= 3 && names.iter().all(|n| (2..=3).contains(&n.split_whitespace().count()))
     };
+    let line = &WITH_FIGURES.replace(line, "");
+    // « Mixed Oxides. By W. L. Warden » : le titre est devant.
+    if line.get(3..).is_some_and(|l| l.contains(" By ") || l.contains(" by ")) { return false }
     PEOPLE.is_match(line) && (INITIAL.is_match(line) || named(line) || several()) && numbering(line).2.split([' ', '.']).filter(|w| !w.is_empty()).count() >= 2
 }
 
-/// Peut-être un nom sans initiale : « Joel Stavans ». Seul, rien ne le distingue d'un titre court.
+/// Peut-être un nom sans initiale : « Joël Stavin ». Seul, rien ne le distingue d'un titre court.
 fn maybe_name(line: &str) -> bool {
     let w: Vec<&str> = line.split_whitespace().collect();
     (2..=4).contains(&w.len()) && w.iter().all(|w| w.chars().all(char::is_alphabetic) && w.starts_with(char::is_uppercase) && w.chars().skip(1).any(char::is_lowercase))
@@ -452,7 +528,12 @@ fn hits(book: &Book, run: &std::ops::Range<usize>, items: &[Item], item: usize, 
         || i == from + 1 && numbering(&items[i].text).0 != Mark::None && !squash(numbering(&items[from].text).2).is_empty();
     if long < 3 || (from + 1..=to).any(other) || people(&title) { return }
     let mut before: Option<u32> = None;
-    for (at, row) in book.find(&key, run) {
+    let mut found = book.find(&key, run);
+    if found.is_empty() {
+        let once = undouble(rest);
+        if once.len() < rest.len() { found = book.find(&squash(&once), run); }
+    }
+    for (at, row) in found {
         let page = book.leaves[at].page;
         // Un titre courant revient toutes les pages ou toutes les deux : seule la première ouvre.
         let opens = before.is_none_or(|b| b == page || page > b + 8);
@@ -539,7 +620,7 @@ fn numbered(book: &Book, run: &std::ops::Range<usize>, items: &[Item], labels: &
     let listed = items.iter().enumerate().filter(|(n, i)| (first..=last).contains(n) && matches!(i.printed, Some(Printed::Arabic(_)))).count();
     let seen = entries.iter().filter(|e| e.seen).count();
     between(book, run, items, &mut entries);
-    judge(book, run, entries, seen, listed, true)
+    judge(book, run, items, entries, seen, listed, true)
 }
 
 /// Le titre d'une ligne qui n'a pas été retrouvée : on ne remonte aux lignes d'avant que si elles
@@ -557,6 +638,145 @@ fn whole_title(items: &[Item], start: usize, n: usize) -> (usize, usize) {
         from -= 1;
     }
     (from, n)
+}
+
+/// Un mot que la coupure d'une ligne a doublé : « superacids superacids », « quantum- chemical
+/// quantumchemical ».
+fn undouble(title: &str) -> String {
+    let mut out: Vec<&str> = vec![];
+    for w in title.split_whitespace() {
+        let k = squash(w);
+        let double = k.chars().count() >= 4 && k.chars().all(char::is_alphabetic) && (out.last().is_some_and(|b| squash(b) == k)
+            || out.len() >= 2 && squash(&out[out.len() - 2..].concat()) == k);
+        // « Légumes, légumes secs » est voulu.
+        if !double || out.last().is_some_and(|b| b.ends_with([',', ';', ':', '.', ')'])) { out.push(w); } else if out.last().is_some_and(|b| squash(b) == k) {
+            out.pop();
+            out.push(w);
+        } else if let [.., a, b] = out[..] && squash(b) != k {
+            // Le mot entier remplace ses deux morceaux.
+            if a.ends_with('-') || b.len() < 4 { out.truncate(out.len() - 2); out.push(w); }
+        }
+    }
+    out.join(" ")
+}
+
+const ROMANS: &[&str] = &["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"];
+/// Un titre ne commence pas par eux, et ne finit pas dessus.
+const JOINING: &[&str] = &["of", "the", "and", "in", "for", "to", "on", "with", "by", "from", "et", "de", "des", "du", "la", "les", "le", "en", "dans"];
+
+/// Un mot-repère sans rien d'autre : l'en-tête d'une colonne du sommaire.
+fn bare_label(title: &str) -> bool {
+    matches!(squash(title).as_str(), "chapter" | "chapters" | "chapitre" | "chapitres" | "part" | "partie" | "contents" | "page" | "pages" | "section" | "sections"
+        | "sommaire" | "tabledesmatieres" | "tableofcontents" | "figure" | "figures" | "table" | "tables" | "title" | "author" | "authors" | "lecture" | "kapitel" | "seite")
+}
+
+/// Des titres propres : ni auteurs, ni mots-repères, ni mots doublés ; un chapitre à la page où il commence.
+fn polish(book: &Book, items: &[Item], entries: &mut Vec<Entry>) {
+    // Le numéro de la page, écrit devant chaque titre.
+    let paged = |e: &Entry| e.mark == Mark::Digits(1) && numbering(&e.title).1.parse() == Ok(e.page);
+    let paged_too = entries.iter().filter(|e| paged(e)).count() >= 4;
+    // Les numéros que le précédent annonce.
+    let before: HashSet<(Mark, String)> = entries.iter().filter(|e| !book.only_names(&e.title, false)).filter_map(|e| {
+        let (_, n, _) = numbering(&e.title);
+        match e.mark {
+            Mark::Letter => n.chars().next().and_then(|c| char::from_u32(c as u32 + 1)).map(|c| c.to_string()),
+            Mark::Roman => roman(&n.to_lowercase()).and_then(|v| ROMANS.get(v as usize)).map(|r| (*r).to_owned()),
+            _ => None,
+        }.map(|n| (e.mark, n))
+    }).chain([(Mark::Roman, "I".to_owned())]).collect();
+    let mut kept: Vec<Entry> = vec![];
+    for mut e in std::mem::take(entries) {
+        // « l. Carbon » : un 1 mal lu. « VI TABLE OF CONTENTS … » : l'en-tête pris avec le titre.
+        if let Some(t) = e.title.strip_prefix("l. ") { e.title = format!("1. {t}"); e.mark = Mark::Point; }
+        e.title = RUNNING.replace(&e.title, "").into_owned();
+        if paged_too && paged(&e) { e.title = numbering(&e.title).2.to_owned(); e.mark = numbering(&e.title).0; }
+        e.title = undouble(&WITH_FIGURES.replace(&e.title, ""));
+        if bare_label(&e.title) || CROWDED.is_match(&e.title) || !e.title.chars().any(char::is_alphabetic) { continue }
+        // La fin d'un titre coupé en deux.
+        let cut = |t: &str| t.split_whitespace().next_back().is_some_and(|w| JOINING.contains(&w.to_lowercase().as_str()));
+        let continues = e.mark == Mark::None && e.title.split_whitespace().next().is_some_and(|w| JOINING.contains(&w));
+        if let Some(b) = kept.last_mut() && b.to + 1 == e.from && e.page <= b.page + 1 && e.mark == Mark::None && (continues || cut(&b.title)) {
+            b.title = format!("{} {}", b.title, e.title);
+            b.to = e.to;
+            continue;
+        }
+        if continues { continue }
+        // « V. Summary » après « IV. » est numéroté, « V. Aquilone » non.
+        let (_, number, _) = numbering(&e.title);
+        let counted = before.contains(&(e.mark, number));
+        let under = kept.last().is_some_and(|b: &Entry| b.to < e.from && e.mark == Mark::None);
+        if !counted && book.only_names(&e.title, under) { continue }
+        e.title = without_authors(book, items, &e);
+        e.title = book.whole(e.page, mend(book, &e));
+        if e.mark == Mark::None { e.mark = numbering(&e.title).0; }
+        if kept.last().is_some_and(|b| b.page == e.page && squash(&b.title) == squash(&e.title)) { continue }
+        kept.push(e);
+    }
+    // Un chapitre ne commence pas bien avant sa première section.
+    for n in 0..kept.len() {
+        if !matches!(kept[n].mark, Mark::Digits(1) | Mark::Point | Mark::Chapter) { continue }
+        let first = format!("{}.1", numbering(&kept[n].title).1);
+        let Some(section) = kept[n + 1..].iter().take_while(|e| !matches!(e.mark, Mark::Digits(1) | Mark::Point | Mark::Chapter))
+            .find(|e| numbering(&e.title).1 == first).map(|e| e.page) else { continue };
+        if section <= kept[n].page + 9 { continue }
+        let key = squash(numbering(&kept[n].title).2);
+        let on = |p: u32| book.at(p).is_some_and(|at| (0..book.leaves[at].rows.len()).any(|r| book.title_at(at, r, &key).is_some()));
+        // Présent aussi sur les pages d'avant, c'est un titre courant.
+        let opens = [section, section - 1].into_iter().find(|p| on(*p)).filter(|_| !(section - 4..section - 1).any(on));
+        let own = book.at(kept[n].page).is_some_and(|at| (0..book.leaves[at].rows.len())
+            .any(|r| book.title_at(at, r, &key).is_some() && book.number_of(at, r).1 == numbering(&kept[n].title).1));
+        if let Some(p) = opens.or((!own && section > kept[n].page + 20).then_some(section)) { kept[n].page = p; }
+    }
+    kept.sort_by_key(|e| e.page);
+    *entries = kept;
+}
+
+/// Coupe les auteurs collés au titre, quand le début de leur nom se voit : une initiale, le début d'une
+/// ligne dans le sommaire ou sur la page, ou la fin des capitales.
+fn without_authors(book: &Book, items: &[Item], e: &Entry) -> String {
+    let words: Vec<&str> = e.title.split_whitespace().collect();
+    // « MARGOT RINALDI / Swelling of… »
+    if let Some((names, title)) = e.title.split_once('/') && title.split_whitespace().count() > 1 && names.split_whitespace().count() > 1 && PEOPLE.is_match(names)
+        && !names.contains(|c: char| c.is_ascii_digit())
+        && (INITIAL.is_match(names) && names.ends_with(' ') || !INITIAL.is_match(names) && !names.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() > 2 && !w.eq_ignore_ascii_case("and") && book.common(w))) { return title.trim().to_owned() }
+    // Devant : « H. EISENMANN; Shape of Polymers », « J. Dane and H.-G. Bosse Boundary Layers ».
+    if words.len() > 3 && let (n, true) = book.names(&words, false) && (1..words.len() - 1).contains(&n) {
+        let bar = words[n].trim() == "/" || words[n] == "|";
+        if bar || words[n - 1].ends_with([';', ':', '/']) || words[..n].contains(&"and") { return words[n + usize::from(bar)..].join(" ") }
+    }
+    for n in 2..words.len().saturating_sub(1) {
+        let before = words[n - 1];
+        let by = matches!(before, "By" | "by" | "BY");
+        if !by && (before.ends_with(['-', '–', '(', '/']) || before.chars().count() <= 4 && before.chars().all(|c| c.is_lowercase() || c == '.')) || words[n].starts_with('(') { continue }
+        let (count, initial) = book.names(&words[n..], by);
+        if count == 0 || n + count != words.len() { continue }
+        // « … Bittmar, and Edmond B. Sung » : le début des noms n'a pas été reconnu, ne pas les couper au milieu.
+        if !by && initial && before.chars().skip(1).any(char::is_lowercase) && before.starts_with(char::is_uppercase) && !before.ends_with([':', '.', ',']) && !book.common(before.trim_matches(|c: char| !c.is_alphabetic())) { return e.title.clone() }
+        let title = words[..n - usize::from(by)].join(" ");
+        if numbering(&title).2.chars().filter(|c| c.is_alphabetic()).count() < 5 { return e.title.clone() }
+        let names = squash(&words[n..].concat());
+        let line = |l: &str| names.starts_with(&squash(l)) && squash(l).chars().count() >= 5 || squash(l) == names;
+        let capitals = |t: &str| !t.chars().any(char::is_lowercase);
+        if by || initial || items[e.from + 1..=e.to.max(e.from + 1).min(items.len() - 1)].iter().any(|i| line(&i.text)) && e.to > e.from
+            || capitals(numbering(&title).2) && !capitals(&words[n..].concat()) || book.at(e.page).is_some_and(|at| book.leaves[at].rows.iter().take(12).any(|r| line(r.rest))) { return title }
+        return e.title.clone();
+    }
+    e.title.clone()
+}
+
+/// Recolle un mot que la lecture a coupé (« Conducti f »), si la page le porte entier.
+fn mend(book: &Book, e: &Entry) -> String {
+    let words: Vec<&str> = e.title.split_whitespace().collect();
+    let bit = |w: &str| w.chars().count() == 1 && w.chars().all(char::is_lowercase);
+    if !words.iter().any(|w| bit(w)) { return e.title.clone() }
+    let near: HashSet<String> = [e.page, e.page + 1].iter().filter_map(|p| book.at(*p)).flat_map(|at| &book.leaves[at].lines)
+        .flat_map(|l| l.split(|c: char| !c.is_alphanumeric())).map(str::to_lowercase).collect();
+    let mut out: Vec<String> = vec![];
+    for w in words {
+        if bit(w) && let Some(b) = out.last_mut() && b.chars().count() >= 4 && b.chars().all(char::is_alphabetic) && (near.contains(&format!("{b}{w}").to_lowercase()) || book.common(&format!("{b}{w}"))) { *b += w; }
+        else { out.push(w.to_owned()); }
+    }
+    out.join(" ")
 }
 
 fn entry(book: &Book, h: &Hit, title: String) -> Entry {
@@ -585,7 +805,7 @@ fn between(book: &Book, run: &std::ops::Range<usize>, items: &[Item], entries: &
                 let t = join(&items[from..=to]);
                 let (_, _, rest) = numbering(&t);
                 let key = squash(rest);
-                if key.chars().count() < 6 || matches!(key.as_str(), "chapter" | "chapitre" | "section" | "partie" | "appendix") || people(&t) { return None }
+                if key.chars().count() < 6 || matches!(key.as_str(), "chapter" | "chapitre" | "section" | "partie" | "appendix") || people(&t) || bare_label(&t) { return None }
                 // En haut de sa page, ou numéroté : au milieu, une ligne pareille peut être une phrase.
                 let hit = book.find(&key, run).into_iter().find(|(at, row)| {
                     let p = book.leaves[*at].page;
@@ -652,10 +872,10 @@ fn unnumbered(book: &Book, run: &std::ops::Range<usize>, items: &[Item]) -> Opti
     let bare = items[first..=last].iter().filter(|i| i.text.chars().filter(|c| c.is_alphabetic()).count() < 3 || people(&i.text)).count();
     let seen = entries.len();
     let listed = seen + (last + 1 - first).saturating_sub(used + bare);
-    judge(book, run, entries, seen, listed, false)
+    judge(book, run, items, entries, seen, listed, false)
 }
 
-fn judge(book: &Book, run: &std::ops::Range<usize>, mut entries: Vec<Entry>, seen: usize, listed: usize, numbered: bool) -> Option<Contents> {
+fn judge(book: &Book, run: &std::ops::Range<usize>, items: &[Item], mut entries: Vec<Entry>, seen: usize, listed: usize, numbered: bool) -> Option<Contents> {
     // Peu de titres : ils doivent presque tous se retrouver.
     let (few, share) = if numbered { (4, if seen < 6 { 0.8 } else if seen < 12 { 0.65 } else if seen < 25 { 0.5 } else { 0.33 }) } else { (8, 0.5) };
     if seen < few || (seen as f64) < share * listed as f64 { return None }
@@ -670,6 +890,7 @@ fn judge(book: &Book, run: &std::ops::Range<usize>, mut entries: Vec<Entry>, see
     let sorted = keys.windows(2).filter(|w| w[0].chars().next() <= w[1].chars().next()).count();
     if keys.len() >= 4 && sorted * 100 >= 85 * (keys.len() - 1) && keys[0].chars().next() != keys[keys.len() - 1].chars().next() { return None }
     if entries.iter().filter(|e| MIXED.is_match(numbering(&e.title).2)).count() * 5 > entries.len() { return None }
+    polish(book, items, &mut entries);
     let levels = levels(&entries);
     let chapters: Vec<Chapter> = entries.iter().zip(levels).map(|(e, level)| Chapter { page: e.page, level, title: tidy(&e.title) }).collect();
     let proven = entries.iter().map(|e| e.seen).collect();
@@ -702,14 +923,20 @@ fn levels(entries: &[Entry]) -> Vec<u8> {
     let parts = count(|m| *m == Mark::Part) >= 2
         || dotted && count(|m| *m == Mark::Roman) >= 2 && roman < rows.iter().position(|m| matches!(m, Mark::Digits(1) | Mark::Chapter));
     let base = u8::from(parts);
+    // « A. » qui recommence sous « 1.1 » le divise ; une seule suite de lettres est faite d'annexes.
+    let nested = dotted && entries.iter().filter(|e| e.mark == Mark::Letter && numbering(&e.title).1 == "A").count() >= 2;
+    let mut last_digits = base + 1;
     let numbered = |e: &Entry| e.mark != Mark::None;
     let first = entries.iter().position(numbered);
     let last = entries.iter().rposition(numbered);
     // Sans rangs écrits (« I. », « A. », « 1. »), l'ordre où les genres apparaissent.
     let mut order: Vec<Mark> = vec![];
     if !dotted {
+        // Ce qui recommence (« I. » dans chaque chapitre) est dessous ce qui ne recommence pas (« 2 », « 3 »).
+        let first = |m: Mark| entries.iter().zip(&rows).filter(|(e, r)| **r == m && matches!(numbering(&e.title).1.as_str(), "1" | "I" | "A")).count();
         if count(|m| *m == Mark::Chapter) > 0 { order.push(Mark::Chapter); }
         for m in &rows { if !matches!(m, Mark::None | Mark::Part | Mark::Appendix) && !order.contains(m) { order.push(*m); } }
+        order.sort_by_key(|m| first(*m) >= 2);
     }
     let mut out: Vec<u8> = vec![];
     let mut around = 1;
@@ -721,9 +948,11 @@ fn levels(entries: &[Entry]) -> Vec<u8> {
             Mark::None => (around + 1).min(base + 3),
             Mark::Digits(d) if dotted => base + d,
             Mark::Roman if dotted => 1,
+            Mark::Letter if nested => last_digits + 1,
             Mark::Letter if dotted => base + 1,
             m => base + 1 + order.iter().position(|o| *o == m).unwrap_or(0) as u8,
         };
+        if matches!(rows[n], Mark::Digits(_)) { last_digits = level; }
         if numbered(e) { around = level; }
         out.push(level.min(out.last().map_or(1, |l| l + 1)).max(1));
     }
@@ -791,7 +1020,7 @@ mod tests {
         assert_eq!(n("II KERNELS").0, Mark::Roman);
         assert_eq!(n("A model of gels").0, Mark::None);
         assert_eq!(n("1-Ethyl-3-methyl").0, Mark::None);
-        assert!(people("J. H. Block and P. Emmett") && people("By Paul Emmett") && !people("Angle de contact") && !people("X-Ray Sources"));
+        assert!(people("J. H. Bourdel and P. Vernois") && people("By Paul Vernois") && !people("Angle de contact") && !people("X-Ray Sources"));
     }
 
     #[test]
@@ -827,5 +1056,51 @@ mod tests {
         file("d.pdf", vec![], false);
         assert_eq!(catch_up(&store, 2, &|| true, |f| store.file_contents(f)).unwrap(), (0, 0));
         assert_eq!(run(), (1, 1));
+    }
+
+    /// Un recueil : auteurs sous les titres ou collés à eux, en-tête de colonne, mots doublés.
+    #[test]
+    fn des_titres_sans_auteurs_ni_reperes() {
+        let plan: &[(&str, &str, u32)] = &[("1 Forces et suspensions", "By B.F. Tremblor and S. Quillonec (With 2 Figures)", 1), ("2 Mouillage des surfaces", "R. J. Gavrillon", 13),
+            ("3 Gels et réseaux aqueux", "S. De Bonnefoi, M. Dilombre, and C. Gorsic (With 34 Figures)", 25), ("4 Transport dans les pores", "Ernesto Vallombre", 37), ("5 Mesures optiques", "H. Zéphirin", 49)];
+        let contents = format!("Contents\nChapter\n{}", plan.iter().map(|(t, a, p)| match p {
+            13 | 49 => format!("{t} {a} {p}"),
+            25 => format!("3 Gels et réseaux aqueux aqueux\n{a} {p}"),
+            _ => format!("{t} {p}\n{a}"),
+        }).collect::<Vec<_>>().join("\n"));
+        let mut pages = vec![(1, "Un recueil".to_owned()), (2, contents)];
+        for n in 1..=58u32 {
+            let head = plan.iter().find(|x| x.2 == n).map_or(String::new(), |(t, a, _)| format!("{t}\n{a}\n"));
+            pages.push((n + 2, format!("{head}Le texte va son chemin, des forces aux mesures, sans nommer personne.\n{n}")));
+        }
+        let got = rebuild(&pages, 60, &HashMap::new()).unwrap().chapters;
+        assert_eq!(got.iter().map(|c| (c.page, c.title.as_str())).collect::<Vec<_>>(), plan.iter().map(|x| (x.2 + 2, x.0)).collect::<Vec<_>>());
+    }
+    #[test]
+    fn mots_doubles() {
+        for (from, to) in [("acids and superacids superacids", "acids and superacids"), ("quantum- chemical quantumchemical methods", "quantumchemical methods"),
+                           ("Fruits, légumes, légumes secs", "Fruits, légumes, légumes secs"), ("a a priori", "a a priori"), ("Renormalized Renormalized, extended", "Renormalized, extended")] {
+            assert_eq!(undouble(from), to);
+        }
+    }
+    #[test]
+    fn des_noms_et_des_titres() {
+        let pages = vec![(1, "electrode surfaces band marsh summary\ncapitan@exemple.fr".to_owned())];
+        let b = Book::new(&pages, 1);
+        for l in ["By P. Marsh", "S. De Benoît, M. Dilombre, and C. Gorsic", "Ivan Shalimov and Boris Tarkhanov", "D. Capitan"] { assert!(b.only_names(l, false), "{l}"); }
+        for l in ["B. Summary", "Electrode Surfaces", "Monte Carlo", "By Electrode", "Surfaces of J. Gibbon"] { assert!(!b.only_names(l, false), "{l}"); }
+        assert!(b.only_names("Lina Wong", true) && !b.only_names("Band Surfaces", true));
+    }
+    /// Annoncé au milieu du chapitre d'avant, il commence avec sa première section.
+    #[test]
+    fn un_chapitre_commence_avec_sa_premiere_section() {
+        let mut pages = book("");
+        pages[14].1 += "\nGels et réseaux";
+        for n in 0..12 { let p = &mut pages[34 - n].1; *p = p.replace("3 Gels et réseaux", ""); }
+        let b = Book::new(&pages, 60);
+        let e = |title: &str, page| Entry { from: 0, to: 0, title: title.into(), mark: numbering(title).0, page, seen: true };
+        let mut entries = vec![e("2 Mouillage des surfaces", 14), e("3 Gels et réseaux", 15), e("3.1 Seuil de percolation", 38)];
+        polish(&b, &[Item { text: String::new(), printed: None }], &mut entries);
+        assert_eq!(entries.iter().map(|e| e.page).collect::<Vec<_>>(), [14, 38, 38]);
     }
 }
