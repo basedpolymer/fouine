@@ -3,7 +3,7 @@ use crate::etat::{Etat, Panneau};
 use crate::moteur::{Carnet, Contenu, Dehors, Doc, Mise};
 use crate::dessin::{Rendu, Texte, calque};
 use crate::occurrences::{Occurrence, ordre_de_lecture, pas};
-use crate::surligne::Formes;
+use crate::surligne::{Formes, Marque};
 use crate::memoire::Pages;
 use fouine_core::{OcrLine, cite};
 use rune::{Pixels, PositionedText, Tx};
@@ -14,20 +14,20 @@ use std::ops::Range;
 pub const ECART: f32 = 18.;
 const LARGEUR: f32 = 860.;
 
-pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub marques: Vec<Range<usize>>,
+pub struct Feuille { pub image: Pixels, pub texte: Option<PositionedText>, pub marques: Vec<Marque>,
     /// L'octet où commence chaque caractère visible, et sa boîte en points depuis le haut à gauche.
     boites: Vec<(u32, [f32; 4])> }
 
 impl Feuille {
     fn pose(&mut self, (s, boites): Texte, taille: (f32, f32), formes: &Formes) {
         if s.is_empty() { return }
-        self.marques = formes.dans(&s);
+        self.marques = formes.marques(&s);
         self.boites = s.char_indices().zip(&boites).filter(|(_, b)| b[3] > 0.).map(|((i, _), b)| (i as u32, *b)).collect();
         self.texte = Some(PositionedText::new(s, boites).view_box(taille.0, taille.1));
     }
     /// Les mots surlignés dans l'ordre où on les lit : leur rang dans `marques`, et leur haut.
     pub fn occurrences(&self) -> Vec<(usize, f32)> {
-        let v = self.marques.iter().enumerate().filter_map(|(n, m)| {
+        let v = self.marques.iter().enumerate().filter_map(|(n, (m, _))| {
             let b: Vec<&[f32; 4]> = self.boites.iter().filter(|(i, _)| m.contains(&(*i as usize))).map(|x| &x.1).collect();
             let (x0, y0) = (b.iter().map(|b| b[0]).reduce(f32::min)?, b.iter().map(|b| b[1]).reduce(f32::min)?);
             let (x1, y1) = (b.iter().map(|b| b[0] + b[2]).fold(x0, f32::max), b.iter().map(|b| b[1] + b[3]).fold(y0, f32::max));
@@ -164,7 +164,7 @@ impl Etat {
         if meme {
             // Une nouvelle requête sur le document déjà ouvert : seuls les mots changent.
             let Some(Doc { contenu, .. }) = self.lect.doc.take() else { return };
-            for f in self.lect.feuilles.values_mut() { if let Some(t) = &f.texte { f.marques = d.formes.dans(t.text()); } }
+            for f in self.lect.feuilles.values_mut() { if let Some(t) = &f.texte { f.marques = d.formes.marques(t.text()); } }
             self.lect.doc = Some(Doc { contenu, ..d });
         } else {
             self.lect.tour += 1;
@@ -324,7 +324,7 @@ impl Etat {
         let Some(f) = self.lect.feuilles.get(&page) else { return };
         let Some(t) = &f.texte else { return };
         self.lect.attendu = None;
-        let Some(m) = premiere(t.text(), &f.marques) else { return };
+        let Some(m) = premiere(t.text(), f.marques.iter().map(|m| &m.0)) else { return };
         let Some(points) = f.boites.iter().find(|(i, _)| *i as usize >= m.start).map(|x| x.1[1]) else { return };
         let Some(Doc { contenu: Contenu::Dessin { tailles }, .. }) = &self.lect.doc else { return };
         let y = points * self.largeur() / tailles[page as usize - 1].0.max(1.);
@@ -414,7 +414,7 @@ impl Etat {
             Contenu::Texte { pages, mise } => (&pages.get(self.rang(self.lect.page))?.1, *mise == Mise::Coupee),
             _ => (self.lect.feuilles.get(&self.lect.page)?.texte.as_ref()?.text(), true),
         };
-        phrase(page, premiere(page, &d.formes.dans(page))?, coupee)
+        phrase(page, premiere(page, d.formes.dans(page).iter())?, coupee)
     }
     pub fn citation(&self) -> Option<String> {
         let d = self.lect.doc.as_ref()?;
@@ -471,9 +471,9 @@ fn fin_entete(page: &str) -> usize {
     if mots > 0 && mots < 14 && (majuscules || chiffre(l.split_whitespace().next()) || chiffre(l.split_whitespace().last())) { fin } else { 0 }
 }
 /// Le premier mot touché, celui de l'en-tête courant en dernier recours.
-fn premiere(page: &str, marques: &[Range<usize>]) -> Option<Range<usize>> {
+fn premiere<'a>(page: &str, marques: impl Iterator<Item = &'a Range<usize>> + Clone) -> Option<Range<usize>> {
     let fin = fin_entete(page);
-    marques.iter().find(|m| m.start >= fin).or(marques.first()).cloned()
+    marques.clone().find(|m| m.start >= fin).or(marques.clone().next()).cloned()
 }
 
 /// La phrase qui contient `r`, sur une ligne, 400 caractères au plus. `coupee` : les retours à la
@@ -519,7 +519,7 @@ mod tests {
         let mots = "Des homo-\ntopies en 2-\ndimension ici.";
         assert_eq!(super::phrase(mots, 0..3, true).unwrap(), "Des homotopies en 2-dimension ici.");
         let livre = "58 CHAPTER 2. DIFFUSION\nsuite de la diffusion. Fin";
-        let m = super::premiere(livre, &[14..23, 36..45]).unwrap();
+        let m = super::premiere(livre, [14..23, 36..45].iter()).unwrap();
         assert_eq!(super::phrase(livre, m, true).unwrap(), "suite de la diffusion.");
         assert_eq!(super::phrase(p, i..i + 9, true).unwrap(), "La valeur 3.14 de la diffusion est connue.");
         assert_eq!(super::phrase(p, i..i + 9, false).unwrap(), "diffusion est connue.");

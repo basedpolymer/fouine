@@ -6,13 +6,14 @@ use crate::markdown;
 use crate::moteur::{Contenu, Doc, Mise};
 use crate::planche;
 use crate::sante::Statut;
+use crate::surligne::Marque;
 use crate::theme::{self, Theme};
 use crate::textes::nombre;
 use crate::vue::{barre, bouton, marques, message, mot};
 use std::collections::HashMap;
 use std::ops::Range;
 use rune::tok::TextStyle;
-use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Span, Tx, col, el, positioned_text, rich, row};
+use rune::{Align, BlendMode, Color, Cursor, El, GrowthSpec, IntersectionSpec, ScrollSpec, Side, Span, TextHighlight, Tx, col, el, positioned_text, rich, row};
 
 const NOMS: f32 = 168.;
 
@@ -32,6 +33,11 @@ fn teintes(morceaux: &[(Range<usize>, Genre)], ligne: Range<usize>, t: &Theme) -
             Genre::Nombre => s.color(t.encre.mix(t.doux, 0.3)),
         }
     }).collect()
+}
+
+/// Chaque mot dans la couleur de son terme.
+fn encres(m: &[Marque], t: &Theme, sur: Option<Color>) -> Vec<TextHighlight> {
+    m.iter().flat_map(|(r, terme)| marques(std::slice::from_ref(r), t.surligneur_de(*terme), sur)).collect()
 }
 
 pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
@@ -157,7 +163,7 @@ fn page_dessin(s: &Etat, i: usize, t: &Theme) -> El {
     if let Some(f) = s.lect.feuilles.get(&(i as u32 + 1)) {
         p = p.pixels(&f.image);
         if let Some(x) = &f.texte {
-            let mut m = marques(&f.marques, t.surligneur, None);
+            let mut m = encres(&f.marques, t, None);
             if let Some(k) = s.occurrences_page(i as u32 + 1).1 && let Some(o) = f.occurrences().get(k) && let Some(h) = m.get_mut(o.0) { h.ring = Some((Color::BLACK, 2.)); }
             p = p.child(positioned_text(x).key(format!("t{i}")).w_full().h_full().selection_color(Color::srgb(0x3f7fbf).alpha(0.32)).text_highlights(m)
                 // Comme un feutre : l'encre reste noire sous la couleur.
@@ -181,7 +187,7 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     // Chaque mot touché porte une clé : c'est là que mènent un saut vers cette page et Ctrl G.
     let (mut k, ici) = (0, s.occurrences_page(n).1);
     let mut surligne = |b: &str| {
-        let mut m = marques(&d.formes.dans(b), t.surligneur, Some(t.sur));
+        let mut m = encres(&d.formes.marques(b), t, Some(t.sur));
         for h in &mut m {
             h.key = Some(format!("o{i}-{k}"));
             if ici == Some(k) { h.ring = Some((t.encre, 2.)); }
