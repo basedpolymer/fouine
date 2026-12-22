@@ -122,7 +122,7 @@ fn words(input: &str) -> String {
 // ── Codages ──────────────────────────────────────────────────────────────────
 
 /// Tolérant : ce qui n'est pas de l'alphabet est sauté.
-fn base64(data: &[u8]) -> Vec<u8> {
+pub fn base64(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() / 4 * 3);
     let (mut bits, mut count) = (0u32, 0);
     for b in data {

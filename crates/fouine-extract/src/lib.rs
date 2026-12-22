@@ -46,6 +46,7 @@ pub use plain::copied;
 pub use media::{EXTENSIONS as MEDIA_EXTENSIONS, Media, WINDOW, timestamp, windows};
 pub use paginate::{fold_typography, rejoin};
 pub use render::{Raster, render};
+pub use html::{Block, Drawing, Kind, Laid, Style, Web, attribute, drawing, layout, layout_of, unescape};
 pub use sheet::{BREAK, HIDDEN, SKIPPED};
 pub use viewer::Viewer;
 pub use worker::{WORKER_ARG, WorkerPool, worker_main};
@@ -65,6 +66,8 @@ pub const READER_MARKS: &[(&str, u32)] = &[
     ("doc", 2), ("docx", 3), ("odt", 2), ("ppt", 3), ("pptx", 3),
     // Le même jour : des nombres lisibles, chaque cellule à sa colonne.
     ("csv", 1), ("ods", 1), ("tsv", 1), ("xls", 1), ("xlsx", 1),
+    // Puis les pages web : titres des encadrés, numéro séparé du titre, une formule de KaTeX une seule fois.
+    ("htm", 1), ("html", 1),
 ];
 
 /// Ce que les réglages allument.

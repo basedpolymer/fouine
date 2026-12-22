@@ -101,6 +101,9 @@ pub fn decode(mut data: Vec<u8>, nth: usize, side: u32) -> Result<Raster> {
 /// Une image déjà décodée par un outil (PPM).
 pub fn decoded(data: &[u8]) -> Result<Raster> { load(data).map(|i| raster(i, MAX_SIDE)) }
 
+/// Une image courante, son grand côté réduit à `side` : aucun outil n'est lancé pour elle.
+pub fn shown(data: &[u8], side: u32) -> Result<Raster> { load(data).map(|i| raster(i, side)) }
+
 /// Les dimensions d'une image telle qu'elle se montre, d'après son début.
 pub fn size(data: &[u8]) -> Option<(u32, u32)> {
     let known = || {

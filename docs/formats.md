@@ -70,7 +70,7 @@ the file does carry is never touched.
 
 | Extension | What Fouine reads |
 |---|---|
-| `.html`, `.htm` | the text of the page, without the markup. |
+| `.html`, `.htm` | the text of the page, without the markup. Formulas stay as they are written (`\(T_g\)`), so they can be searched and copied; the app draws them, with the headings, lists, tables, drawings and the pictures stored in the page or next to it. |
 | `.webarchive` | the same, from Safari's own archive format. |
 
 A web page saved under another extension, `.pdf` for instance, is read as the
