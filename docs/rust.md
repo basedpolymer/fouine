@@ -102,7 +102,8 @@ compatibilité, ni l'architecture, ni les contournements propres à macOS.
   Mesure : exemple `langues` de `fouine-index`.
 - **Une page de PDF part aux scans** sous 100 caractères écrits, comme dans le Swift, et sous 200 quand une image en couvre
   la moitié : un livre scanné porte souvent en vrai texte son titre courant et la ligne de l'imprimeur, que PDFium rend
-  un peu plus longs que PDFKit. Sur un index réel, 209 pages sur 1 108 lues autrement que par le Swift ne donnaient plus que cela.
+  un peu plus longs que PDFKit. Le peu qui est écrit reste cherchable jusqu'à la lecture, et après si elle rend moins.
+  Sur un index réel, 209 pages sur 1 108 lues autrement que par le Swift ne donnaient plus que cela.
 - `docs.err` porte les phrases du Swift : `extraction: …` pour un échec, le motif seul pour un refus,
   `file too large (N B)`, `unsupported format`.
 - Écarts voulus : un plist ne montre plus `Optional(85)` ; OpenDocument ignore le texte supprimé du

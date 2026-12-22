@@ -203,6 +203,25 @@ fn page_reconnue_trop_courte() {
     assert_eq!(db.ocr_layout(id, 1).unwrap().unwrap()[0].text, "court");
 }
 
+/// Un scan qui porte son titre courant en vrai texte : le titre se cherche en attendant, la lecture le
+/// remplace si elle rend davantage, et une relecture du fichier ne la perd pas.
+#[test]
+fn le_peu_de_texte_ecrit_sert_en_attendant_la_reconnaissance() {
+    let db = db();
+    let id = db.upsert_doc(&record("scan.pdf")).unwrap();
+    let read = Extraction { pages: vec![page(1, "Titre courant 285"), page(2, "Titre courant 286")], page_count: 2, ocr_candidates: vec![1, 2], meta: DocMeta::default() };
+    db.store_extraction(id, &read, 2).unwrap();
+    assert_eq!((db.ints("SELECT rowid % 10 FROM page_fts WHERE page_fts MATCH 'courant' ORDER BY rowid"), db.ints("SELECT page FROM ocr_queue ORDER BY page")), (vec![1, 2], vec![1, 2]));
+    db.complete_ocr(id, 1, &ocr_page("Titre courant 285 et tout le corps de la page", 0.9)).unwrap();
+    db.complete_ocr(id, 2, &ocr_page("Titre", 0.4)).unwrap();
+    let after = || (db.ints("SELECT src FROM page_src ORDER BY page"), db.ints("SELECT count(*) FROM page_fts WHERE page_fts MATCH 'corps'"), db.ints("SELECT count(*) FROM page_fts WHERE page_fts MATCH '286'"));
+    assert_eq!(after(), (vec![2, 0], vec![1], vec![1]), "la page 2 garde ce qui est écrit");
+    assert_eq!(db.doc_row(id).unwrap().unwrap().record.ocr_state, OcrState::Done);
+    db.store_extraction(id, &read, 2).unwrap();
+    assert_eq!(after(), (vec![2, 0], vec![1], vec![1]));
+    assert_eq!((db.ints("SELECT page FROM ocr_queue"), db.ocr_layout(id, 1).unwrap().is_some()), (vec![2], true));
+}
+
 #[test]
 fn trois_echecs_et_abandon() {
     let db = db();

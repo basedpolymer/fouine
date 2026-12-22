@@ -289,6 +289,10 @@ struct Recognized<'a> { text: &'a str, source: PageSource, engine: OcrEngineId, 
 
 fn complete(c: &Connection, doc_id: i64, page: u32, r: &Recognized) -> Result<()> {
     let rowid = schema::rowid(doc_id, page);
+    // Une page au peu de texte écrit attendait d'être lue comme une image : moins lu qu'écrit, l'écrit reste.
+    let written: Option<i64> = c.prepare_cached("SELECT nchars FROM page_src WHERE doc_id = ? AND page = ? AND src = ?")?
+        .query_row((doc_id, page, PageSource::Native.code()), |r| r.get(0)).optional()?;
+    if written.is_some_and(|n| n > text::char_count(r.text) as i64) { return done(c, doc_id, page) }
     c.prepare_cached("DELETE FROM page_fts WHERE rowid = ?")?.execute([rowid])?;
     if !r.text.is_empty() {
         c.prepare_cached("INSERT INTO page_fts(rowid, body, doc_id, page) VALUES (?,?,?,?)")?
@@ -300,6 +304,11 @@ fn complete(c: &Connection, doc_id: i64, page: u32, r: &Recognized) -> Result<()
                       VALUES (?,?,?,?,?,?,?)")?
         .execute(params![doc_id, page, r.source.code(), text::char_count(r.text) as i64, r.engine.code(), r.revision, r.confidence])?;
     c.prepare_cached("INSERT OR REPLACE INTO ocr_layout(rowid, blob) VALUES (?,?)")?.execute((rowid, &r.layout))?;
+    done(c, doc_id, page)
+}
+
+/// La page quitte la file.
+fn done(c: &Connection, doc_id: i64, page: u32) -> Result<()> {
     c.prepare_cached("DELETE FROM ocr_queue WHERE doc_id = ? AND page = ?")?.execute((doc_id, page))?;
     let state = if remaining(c, doc_id)? == 0 { OcrState::Done } else { OcrState::Partial };
     c.prepare_cached("UPDATE docs SET ocr_state = ?, indexed_at = ? WHERE id = ?")?

@@ -41,7 +41,7 @@ fn un_scan_au_titre_courant_ecrit_part_aux_scans() {
     let d = tmp();
     let heading = ["LIVRE17.fm Page 285 Vendredi 6 aout 2004 7:33".to_string(), "Un titre courant assez long pour passer le seuil des cent caracteres, 285".into()];
     let sent = |name: &str, bytes: Vec<u8>| { let r = read(&write(d.path(), name, &bytes)).unwrap(); (r.pages.len(), r.ocr_candidates) };
-    assert_eq!(sent("scan.pdf", with_picture(&heading, 600, 800)), (0, vec![1]));
+    assert_eq!(sent("scan.pdf", with_picture(&heading, 600, 800)), (1, vec![1]), "ce qui est écrit reste cherchable en attendant");
     assert_eq!(sent("logo.pdf", with_picture(&heading, 150, 100)), (1, vec![]));
     let written: Vec<String> = (0..6).map(|i| format!("Une page de diapositive {i} avec son image de fond et de vraies phrases.")).collect();
     assert_eq!(sent("fond.pdf", with_picture(&written, 600, 800)), (1, vec![]));

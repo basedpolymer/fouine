@@ -66,7 +66,7 @@ fn replace_pages_purges_the_ocr_queue_and_layout_of_vanished_pages() {
     let doc = add(&db, "Users/alice/Livres/repagine.pdf");
     db.replace_pages(doc, &texts(1..=5, |n| format!("page {n} azote"))).unwrap();
     db.enqueue_ocr(doc, &[1, 2, 3, 4, 5], 2).unwrap();
-    for p in 1..=5 { db.complete_ocr(doc, p, &ocr_page(&format!("page {p} reconnue"), 0.9)).unwrap(); }
+    for p in 1..=5 { db.complete_ocr(doc, p, &ocr_page(&format!("page {p} reconnue de bout en bout"), 0.9)).unwrap(); }
     db.enqueue_ocr(doc, &[1, 2, 3, 4, 5], 2).unwrap();
     assert_eq!(one(&db, &format!("SELECT count(*) FROM ocr_queue WHERE doc_id = {doc}")), 5);
     assert_eq!(layout_rows(&db, doc).len(), 5);
@@ -87,7 +87,7 @@ fn replace_pages_leaves_the_neighbour_document_alone() {
     for doc in [first, second] {
         db.replace_pages(doc, &texts(1..=3, |n| format!("page {n}"))).unwrap();
         db.enqueue_ocr(doc, &[1, 2, 3], 2).unwrap();
-        db.complete_ocr(doc, 3, &ocr_page("reconnue", 0.9)).unwrap();
+        db.complete_ocr(doc, 3, &ocr_page("page 3 reconnue de bout en bout", 0.9)).unwrap();
         db.enqueue_ocr(doc, &[3], 2).unwrap();
     }
     set_pages(&db, first, &[(1, "réécrite")]);

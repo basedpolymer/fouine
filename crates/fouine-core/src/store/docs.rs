@@ -156,12 +156,11 @@ fn still_recognized(c: &Connection, id: i64, e: &Extraction) -> Result<Vec<u32>>
     if e.ocr_candidates.is_empty() || before.is_none_or(|(ocr, pages)| ocr == OcrState::NotNeeded.code() || pages != e.page_count) {
         return Ok(vec![])
     }
-    let native: HashSet<u32> = e.pages.iter().map(|p| p.page).collect();
     let wanted: HashSet<u32> = e.ocr_candidates.iter().copied().collect();
     let pages = c.prepare_cached("SELECT page FROM page_src WHERE doc_id = ? AND src IN (?, ?) ORDER BY page")?
         .query_map((id, PageSource::Ocr.code(), PageSource::Transcript.code()), |r| r.get::<_, u32>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(pages.into_iter().filter(|p| wanted.contains(p) && !native.contains(p)).collect())
+    Ok(pages.into_iter().filter(|p| wanted.contains(p)).collect())
 }
 
 pub(super) const DOC_COLUMNS: &str = "id, vol_uuid, rel_path, ext, top_folder, size, mtime, n_pages, state, \
@@ -249,7 +248,7 @@ fn replace_pages_keeping(c: &Connection, id: i64, pages: &[PageText], recognized
         let rowids = serde_json::to_string(&recognized.iter().map(|p| schema::rowid(id, *p)).collect::<Vec<_>>()).expect("des nombres");
         c.prepare_cached("DELETE FROM page_fts WHERE rowid BETWEEN ?1 AND ?2 AND rowid NOT IN (SELECT value FROM json_each(?3))")?.execute((lo, hi, &rowids))?;
     }
-    for p in pages {
+    for p in pages.iter().filter(|p| !recognized.contains(&p.page)) {
         c.prepare_cached("INSERT INTO page_fts(rowid, body, doc_id, page) VALUES (?,?,?,?)")?
             .execute((schema::rowid(id, p.page), &p.text, id, p.page))?;
         c.prepare_cached("INSERT INTO page_src(doc_id, page, src, nchars, engine, engine_rev, conf)

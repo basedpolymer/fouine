@@ -34,7 +34,7 @@ pub struct Extraction {
     pub pages: Vec<PageText>,
     /// Total du document (≥ `pages.len()`).
     pub page_count: u32,
-    /// Pages sous le seuil de caractères, à reconnaître.
+    /// Pages à reconnaître. L'une d'elles peut aussi être dans `pages` : son peu de texte sert en attendant.
     pub ocr_candidates: Vec<u32>,
     pub meta: DocMeta,
 }

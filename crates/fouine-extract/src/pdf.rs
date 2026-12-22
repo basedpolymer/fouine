@@ -135,7 +135,9 @@ fn extract<'a>(open: &dyn Fn() -> std::result::Result<PdfDocument<'a>, PdfiumErr
         if let Some(label) = page.as_ref().ok().and_then(|p| printed(p, number)) { labels.push((number, label)); }
         let raw = page.as_ref().ok().and_then(|p| p.text().ok()).map(|t| page_text(&t)).unwrap_or_default();
         let (written, few) = (raw.trim().chars().count(), o.limits.ocr_threshold_chars);
-        if written < few || written < 2 * few && page.as_ref().is_ok_and(is_picture) { out.ocr_candidates.push(number); continue; }
+        if written < few { out.ocr_candidates.push(number); continue; }
+        // Ce peu de texte reste cherchable, avant la reconnaissance et sans elle.
+        if written < 2 * few && page.as_ref().is_ok_and(is_picture) { out.ocr_candidates.push(number); }
         let text = budget.take(paginate::rejoin(&raw));
         if !text.trim().is_empty() { out.pages.push(PageText { page: number, text, source: PageSource::Native }); }
         if budget.cut { paginate::add_note(&mut out.meta, &format!("text cut at page {number} of {count}")); break; }

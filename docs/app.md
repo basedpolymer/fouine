@@ -114,7 +114,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
 - **Dessins et images** : remplis sur un fil à part, 24 gardés, toujours sur fond blanc. Le moteur SVG n'a qu'une police
   par texte : `figure::signes` change de police pour les indices et les flèches. Une image `data:` ou posée à
   côté du fichier s'affiche ; une image du web ne se demande jamais, et une image absente ne laisse rien.
-- **Scans** : sous 100 caractères écrits, une page se surligne d'après `ocr_layout`, qui a la place de chaque
+- **Scans** : sous 200 caractères écrits, une page se surligne d'après `ocr_layout`, qui a la place de chaque
   mot à un tiers de lettre près. `scan.rs` la remet sur l'encre à l'affichage : sans la marge du détecteur, et
   suivant la pente d'une page scannée de travers, dont chaque ligne n'a qu'un rectangle droit. Les 3 % de
   lignes sans boîtes de mots (debout, surtout) n'ont que la leur. Un scan venu avec son propre texte se surligne

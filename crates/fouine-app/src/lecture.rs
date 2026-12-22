@@ -67,8 +67,8 @@ impl Feuille {
 const PAGINES: [&str; 6] = ["pdf", "ai", "djvu", "cbz", "cbr", "cb7"];
 /// Son application sait l'ouvrir à une page : les nôtres, pour un texte, ne sont pas les siennes.
 pub fn pagine(ext: &str) -> bool { PAGINES.contains(&ext.to_lowercase().as_str()) }
-/// Le seuil de caractères sous lequel la lecture envoie une page à la reconnaissance.
-const SCAN: usize = 100;
+/// Sous ce nombre de caractères écrits, une page a pu être lue comme une image (`fouine-extract/pdf.rs`).
+const SCAN: usize = 200;
 
 pub struct Lecture {
     pub doc: Option<Doc>, pub feuilles: HashMap<u32, Feuille>, tour: u64, demandees: Vec<(u32, u32)>,
