@@ -162,6 +162,19 @@ impl Store {
         })
     }
 
+    /// Remet en file les pages de ce document abandonnées après trois échecs : celles dont l'index n'a rien.
+    /// Le programme, le modèle ou le fichier ont pu changer depuis. Rend leur nombre.
+    pub fn retry_given_up(&self, doc_id: i64) -> Result<usize> {
+        self.write(|c| {
+            let n = c.execute(&format!("WITH RECURSIVE pages(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM pages WHERE n < (SELECT n_pages FROM docs WHERE id = ?1))
+                INSERT OR IGNORE INTO ocr_queue(doc_id, page, prio, attempts)
+                SELECT d.id, n, {REQUEUE_PRIORITY}, 0 FROM docs d, pages WHERE d.id = ?1 AND d.n_pages > 0 AND d.err LIKE 'OCR gave up after %'
+                AND NOT EXISTS (SELECT 1 FROM page_src s WHERE s.doc_id = ?1 AND s.page = n)"), [doc_id])?;
+            if n > 0 { c.execute("UPDATE docs SET ocr_state = ?, err = NULL WHERE id = ?", (OcrState::Queued.code(), doc_id))?; }
+            Ok(n)
+        })
+    }
+
     /// Accorde la file au réglage de la transcription (`max_minutes` nul : éteinte). Les enregistrements
     /// lus quand elle l'était, ou jugés trop longs pour une autre limite, redeviennent à lire ; éteinte,
     /// ceux qui attendaient sortent de la file. Ce qui est déjà écrit reste. Rend le nombre de

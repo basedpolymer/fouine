@@ -215,6 +215,23 @@ fn trois_echecs_et_abandon() {
     assert_eq!(db.doc_row(id).unwrap().unwrap().record.ocr_state, OcrState::Failed);
 }
 
+/// Une page abandonnée se retente à la demande ; celles qui ont été lues ne se relisent pas.
+#[test]
+fn une_page_abandonnee_se_retente() {
+    let db = db();
+    let id = db.upsert_doc(&record("e.mp4")).unwrap();
+    db.store_extraction(id, &Extraction { pages: vec![], page_count: 3, ocr_candidates: vec![1, 2, 3], meta: DocMeta::default() }, 4).unwrap();
+    for p in [1, 3] { db.complete_transcript(id, p, "[00:01] Bonjour", &[1.0], "m").unwrap(); }
+    assert_eq!(db.retry_given_up(id).unwrap(), 0, "elle attend encore son tour");
+    for _ in 0..3 { db.fail_ocr(id, 2, "why").unwrap(); }
+    assert_eq!(db.retry_given_up(id).unwrap(), 1);
+    assert_eq!(db.ints("SELECT page FROM ocr_queue"), [2]);
+    let d = db.doc_row(id).unwrap().unwrap().record;
+    assert_eq!((d.ocr_state, d.err), (OcrState::Queued, None));
+    db.complete_transcript(id, 2, "[10:00] Suite", &[600.0], "m").unwrap();
+    assert_eq!((db.doc_row(id).unwrap().unwrap().record.ocr_state, db.retry_given_up(id).unwrap()), (OcrState::Done, 0));
+}
+
 #[test]
 fn un_enregistrement_se_range_par_morceaux() {
     let db = db();

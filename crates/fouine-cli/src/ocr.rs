@@ -25,7 +25,8 @@ pub struct OcrArgs {
     #[arg(long)] budget_minutes: Option<u64>,
     /// Start with one folder, by identifier or label
     #[arg(long)] prio_folder: Option<String>,
-    /// A single document, by absolute path or by path relative to its volume
+    /// A single document, by absolute path or by path relative to its volume; also retries the
+    /// pages given up earlier
     #[arg(long)] only: Option<String>,
 }
 
@@ -65,6 +66,7 @@ pub fn ocr(a: OcrArgs) -> Result<()> {
             let store = Store::open(&paths::database())?;
             store.on_lock_log(out::warn);
             let only = a.only.as_deref().map(|p| document(&store, p)).transpose()?;
+            if let Some(n) = only.map(|id| store.retry_given_up(id)).transpose()?.filter(|n| *n > 0) { say!("{n} page(s) given up earlier, tried again"); }
             let first = a.prio_folder.as_deref().map(|f| roots::find(&store, f)).transpose()?.map(|r| r.label);
             run(&store, a.jobs, a.budget_minutes, first, only)
         }

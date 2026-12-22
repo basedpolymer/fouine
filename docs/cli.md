@@ -380,7 +380,8 @@ Without `--jobs`, the number of pages prepared at the same time comes from
 first. Ctrl-C stops at once and loses only the page being read.
 
 A page that fails is tried three times, then leaves the queue and its document
-says why (`fouine why <path>`). Without its model, a page stays in the
+says why (`fouine why <path>`). `--only <doc>` tries the pages given up that way once
+more, for a file repaired since, or a Fouine that reads it better. Without its model, a page stays in the
 queue and nothing counts as a failure: exit 1 if nothing could be done, a
 warning if the rest of the queue was.
 
