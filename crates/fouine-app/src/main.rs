@@ -29,6 +29,7 @@ mod recherche;
 mod resultats;
 mod reglages;
 mod sante;
+mod scan;
 mod service;
 mod systeme;
 mod surligne;
