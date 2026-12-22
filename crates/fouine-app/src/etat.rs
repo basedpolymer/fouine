@@ -43,6 +43,7 @@ impl Etat {
 
     pub fn touche(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         if let Some(pris) = self.touche_reglages(e, tx) { return pris }
+        if let Some(pris) = self.touche_page(e, tx) { return pris }
         self.touche_recherche(e, tx)
     }
     pub fn bascule(&mut self, p: Panneau) {

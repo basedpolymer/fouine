@@ -10,6 +10,7 @@ mod dessin;
 mod dossiers;
 mod etat;
 mod export;
+mod fenetre;
 mod guide;
 mod lecture;
 mod markdown;
