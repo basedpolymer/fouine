@@ -19,6 +19,9 @@ rustix.workspace = true
 jiff.workspace = true
 flate2.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true

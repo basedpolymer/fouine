@@ -69,6 +69,8 @@ impl Place {
     pub fn presence(&self) -> Presence {
         match self.source {
             Source::Anki => anki::presence(&self.store),
+            // Un refus de macOS porte aussi sur le dossier : ne pas voir la base n'est pas son absence.
+            _ if self.store.metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) => Presence::Denied,
             _ if !self.store.is_file() => Presence::Absent,
             _ => match apple::open(&self.store, self.source) { Ok(_) => Presence::Ready, Err(_) => Presence::Denied },
         }

@@ -1,11 +1,10 @@
 //! Le parcours : plusieurs fils, une pile de dossiers partagée, un `stat` par document seulement.
 use crate::exclusions::{self, Markers, Rule};
 use crate::ignore::IgnoreRules;
-use fouine_core::{FouineError, Result, relpath};
+use fouine_core::{FouineError, READ_DENIED, ROOT_MISSING, Result, local::{self, LocalOnly}, relpath, volumes};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -34,8 +33,8 @@ pub struct Found {
     pub size: i64,
     pub mtime: f64,
     pub inode: i64,
-    /// Aucun bloc sur le disque pour un fichier qui a une taille : un fichier « en ligne
-    /// seulement » laissé par un client de synchronisation.
+    /// Son contenu n'est pas sur le disque : le Mac le dit ; ailleurs, aucun bloc pour un fichier
+    /// qui a une taille, « en ligne seulement » pour un client de synchronisation.
     pub hollow: bool,
 }
 
@@ -83,8 +82,8 @@ impl Scan<'_> {
     pub(crate) fn probe(&self, files: bool) -> Result<()> {
         let refuse = |e: std::io::Error| {
             let reason = match e.kind() {
-                ErrorKind::PermissionDenied => "read denied (file permissions)".into(),
-                ErrorKind::NotFound => "folder not found (moved, renamed or deleted)".into(),
+                ErrorKind::PermissionDenied => READ_DENIED.into(),
+                ErrorKind::NotFound => ROOT_MISSING.into(),
                 _ => e.to_string(),
             };
             FouineError::RootUnreadable { path: self.root.display().to_string(), reason }
@@ -160,33 +159,46 @@ impl Scan<'_> {
             let Ok(m) = e.metadata() else { continue };
             out.files.push(Found { sub: join(sub, &name), ext: ext.to_owned(), size: m.len() as i64,
                 mtime: m.mtime() as f64 + m.mtime_nsec() as f64 / 1e9, inode: m.ino() as i64,
-                hollow: m.blocks() == 0 && m.len() >= HOLLOW_FROM });
+                hollow: is_hollow(&m) });
         }
         children
     }
 
     /// Le seul endroit qui décide : le parcours, la surveillance et `fouine why` passent ici.
     pub(crate) fn judge(&self, dir: &Dir, name: &str, lower: &str, kind: std::fs::FileType) -> Option<Rule> {
-        let is_dir = kind.is_dir();
-        if let Some(rule) = exclusions::by_name(lower, is_dir, dir.lower) { return Some(rule) }
+        if kind.is_dir() { return self.judge_folder(dir, name, lower) }
+        if let Some(rule) = exclusions::by_name(lower, false, dir.lower) { return Some(rule) }
         if kind.is_symlink() { return Some(Rule::Link) }
-        if !self.ignore.is_empty() && self.ignore.matches(&join(dir.sub, name), is_dir).is_some() { return Some(Rule::User) }
+        if !self.ignore.is_empty() && self.ignore.matches(&join(dir.sub, name), false).is_some() { return Some(Rule::User) }
         let ext = exclusions::ext(lower);
-        if is_dir {
-            if dir.markers.is_build(lower) { return Some(Rule::Build) }
-            if exclusions::is_package(ext) {
-                let document = exclusions::is_document_package(ext) && self.extensions.contains(ext);
-                return (!document).then_some(Rule::Package);
-            }
-            let path = dir.path.join(name);
-            if self.other_roots.contains(&path) { return Some(Rule::OtherRoot) }
-            if self.mounts.contains(&path) { return Some(Rule::Mount) }
-            let home = path.strip_prefix(self.home).ok().and_then(Path::to_str);
-            return home.is_some_and(exclusions::is_home_dependency).then_some(Rule::Dependency);
-        }
         if !kind.is_file() || !self.extensions.contains(ext) { return Some(Rule::Format) }
-        (ext == "key" && exclusions::is_private_key_file(&dir.path.join(name))).then_some(Rule::Secret)
+        // Resté dans un nuage, il ne s'ouvre pas : il est noté comme tel, et jugé une fois arrivé.
+        (ext == "key" && {
+            let path = dir.path.join(name);
+            !path.symlink_metadata().is_ok_and(|m| local::is_dataless(&m)) && exclusions::is_private_key_file(&path)
+        }).then_some(Rule::Secret)
     }
+
+    /// Le même verdict pour un dossier, qui peut avoir disparu depuis : la surveillance du Mac en juge aussi.
+    pub(crate) fn judge_folder(&self, dir: &Dir, name: &str, lower: &str) -> Option<Rule> {
+        if let Some(rule) = exclusions::by_name(lower, true, dir.lower) { return Some(rule) }
+        if !self.ignore.is_empty() && self.ignore.matches(&join(dir.sub, name), true).is_some() { return Some(Rule::User) }
+        let ext = exclusions::ext(lower);
+        if dir.markers.is_build(lower) { return Some(Rule::Build) }
+        if exclusions::is_package(ext) {
+            let document = exclusions::is_document_package(ext) && self.extensions.contains(ext);
+            return (!document).then_some(Rule::Package);
+        }
+        let path = dir.path.join(name);
+        if self.other_roots.contains(&path) { return Some(Rule::OtherRoot) }
+        if self.mounts.contains(&path) { return Some(Rule::Mount) }
+        let home = path.strip_prefix(self.home).ok().and_then(Path::to_str);
+        home.is_some_and(exclusions::is_home_dependency).then_some(Rule::Dependency)
+    }
+}
+
+fn is_hollow(m: &std::fs::Metadata) -> bool {
+    local::is_dataless(m) || m.is_file() && m.blocks() == 0 && m.len() >= HOLLOW_FROM && !local::is_compressed(m)
 }
 
 /// Visite `start` et tout ce que `visit` en tire, sur plusieurs fils. Chacun remplit son `T`.
@@ -195,6 +207,8 @@ pub fn spread<J: Send, T: Default + Send>(start: Vec<J>, threads: usize, visit: 
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(MAX_THREADS).min(threads.max(1));
     std::thread::scope(|s| {
         let work = || {
+            // Lister un dossier resté dans un nuage le ferait venir.
+            let _local = LocalOnly::thread();
             let mut mine = T::default();
             while let Some(job) = queue.take() {
                 let _done = Done(&queue);
@@ -240,18 +254,5 @@ impl<J> Drop for Done<'_, J> {
 
 /// Points de montage sous `root`, tous systèmes de fichiers confondus.
 pub fn mounts_below(root: &Path) -> HashSet<PathBuf> {
-    let text = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
-    text.split(|b| *b == b'\n').filter_map(|l| l.split(|b| *b == b' ').nth(4)).map(octal)
-        .filter(|p| p != root && p.starts_with(root)).collect()
-}
-
-/// `\040` → espace.
-fn octal(field: &[u8]) -> PathBuf {
-    let (mut out, mut i) = (Vec::with_capacity(field.len()), 0);
-    while i < field.len() {
-        let code = (field[i] == b'\\').then(|| field.get(i + 1..i + 4)).flatten()
-            .and_then(|d| u8::from_str_radix(std::str::from_utf8(d).ok()?, 8).ok());
-        match code { Some(c) => { out.push(c); i += 4 } None => { out.push(field[i]); i += 1 } }
-    }
-    PathBuf::from(std::ffi::OsStr::from_bytes(&out))
+    volumes::mounts().into_iter().map(|m| m.mount).filter(|p| p != root && p.starts_with(root)).collect()
 }

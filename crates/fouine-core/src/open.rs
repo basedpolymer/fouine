@@ -2,6 +2,10 @@
 //!
 //! L'application est celle que l'utilisateur a choisie pour ce type (`xdg-mime`), lancée comme son
 //! fichier `.desktop` le dit : un lecteur installé par Flatpak reçoit la page aussi.
+//!
+//! Sur le Mac, c'est celle que donne LaunchServices, qui efface le `#page=` d'une adresse de fichier : la page
+//! ne passe que par la ligne de commande du lecteur, ou son propre schéma d'adresse. Aperçu n'a ni l'une ni
+//! l'autre : il ouvre le document à son début. Pas d'événements Apple : ils demandent une autorisation.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -9,6 +13,11 @@ use std::process::{Child, Command, Stdio};
 /// La commande qui ouvre ce document à cet endroit, ou simplement l'ouvre.
 pub fn command(path: &Path, page: Option<u32>, time: Option<u32>) -> Vec<OsString> {
     let placed = page.is_some() || time.is_some();
+    #[cfg(target_os = "macos")]
+    if placed && let Some(app) = crate::macos::default_application(path) {
+        let running = crate::macos::is_running(&app.program);
+        return mac_at_place(&app, running, path, page, time).unwrap_or_else(|| plain(path));
+    }
     placed.then(|| default_program(path)).flatten().and_then(|id| at_place(&id, path, page, time)).unwrap_or_else(|| plain(path))
 }
 
@@ -28,6 +37,47 @@ pub fn file_url(path: &Path) -> String {
 
 fn plain(path: &Path) -> Vec<OsString> {
     vec![if cfg!(target_os = "macos") { "open" } else { "xdg-open" }.into(), path.into()]
+}
+
+/// Les navigateurs qui lisent un PDF à `#page=` et prennent une adresse en argument. Safari ne la prend pas.
+#[cfg(target_os = "macos")]
+const MAC_BROWSERS: &[&str] = &["com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary",
+    "org.chromium.Chromium", "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.brave.Browser", "com.brave.Browser.beta",
+    "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "com.operasoftware.OperaGX", "company.thebrowser.Browser", "org.mozilla.firefox",
+    "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly"];
+
+/// La commande qui place le document dans cette application du Mac. `None` : elle ne sait pas.
+#[cfg(target_os = "macos")]
+fn mac_at_place(app: &crate::macos::Application, running: bool, path: &Path, page: Option<u32>, time: Option<u32>) -> Option<Vec<OsString>> {
+    // Éteinte, elle se lance par LaunchServices : fille de Fouine, ses demandes d'accès porteraient son nom.
+    // En route, elle n'écoute plus que son programme, qui lui passe la main.
+    let with = |args: Vec<OsString>, another: bool| {
+        if running && !another { return std::iter::once(app.program.clone().into()).chain(args).collect() }
+        let open = if running { "-na" } else { "-a" };
+        ["open".into(), open.into(), app.bundle.clone().into(), "--args".into()].into_iter().chain(args).collect::<Vec<OsString>>()
+    };
+    if let Some(t) = time {
+        return match app.id.as_str() {
+            // Son outil parle à la fenêtre ouverte, ou l'ouvre.
+            "com.colliderli.iina" => {
+                let cli = app.bundle.join("Contents/MacOS/iina-cli");
+                cli.is_file().then(|| vec![cli.into(), "--no-stdin".into(), format!("--mpv-start={t}").into(), path.into()])
+            }
+            // Une fenêtre de plus : celle qui est ouverte ne lirait pas l'instant.
+            "org.videolan.vlc" => Some(with(vec![format!("--start-time={t}").into(), path.into()], true)),
+            "io.mpv" => Some(with(vec![format!("--start={t}").into(), path.into()], true)),
+            _ => None,
+        };
+    }
+    // Hors du PDF, la page de Fouine ne veut rien dire pour un autre.
+    let page = page.filter(|_| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))?;
+    let url = format!("{}#page={page}", file_url(path));
+    match app.id.as_str() {
+        // Son schéma à elle garde la page, que `open` efface d'une adresse `file:`.
+        "net.sourceforge.skim-app.skim" => Some(vec!["open".into(), format!("skim{}", url.strip_prefix("file")?).into()]),
+        id if MAC_BROWSERS.contains(&id) => Some(with(vec![url.into()], false)),
+        _ => None,
+    }
 }
 
 /// Le gestionnaire de fichiers, ce document choisi : `org.freedesktop.FileManager1.ShowItems`, que
@@ -177,6 +227,27 @@ const BROWSERS: &[&str] = &["google-chrome-stable", "google-chrome", "chromium",
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_la_page_dans_une_application_du_mac() {
+        let app = |id: &str| crate::macos::Application { id: id.into(), bundle: "/Applications/L.app".into(), program: "/Applications/L.app/Contents/MacOS/L".into() };
+        let said = |id: &str, running, path: &str, page, time| mac_at_place(&app(id), running, Path::new(path), page, time)
+            .map(|c| c.into_iter().map(|w| w.into_string().unwrap()).collect::<Vec<_>>());
+        let url = "file:///d/l%27%C3%A9t%C3%A9.pdf#page=3";
+        assert_eq!(said("com.google.Chrome", false, "/d/l'été.pdf", Some(3), None).unwrap(), ["open", "-a", "/Applications/L.app", "--args", url]);
+        assert_eq!(said("com.google.Chrome", true, "/d/l'été.pdf", Some(3), None).unwrap(), ["/Applications/L.app/Contents/MacOS/L", url]);
+        assert_eq!(said("net.sourceforge.skim-app.skim", true, "/d/a.PDF", Some(3), None).unwrap(), ["open", "skim:///d/a.PDF#page=3"]);
+        assert_eq!(said("org.videolan.vlc", true, "/d/a.mp3", None, Some(90)).unwrap(),
+                   ["open", "-na", "/Applications/L.app", "--args", "--start-time=90", "/d/a.mp3"]);
+        // Aperçu, Safari, un livre EPUB, un iina sans son outil : le document s'ouvre, sans plus.
+        for (id, path) in [("com.apple.Preview", "/d/a.pdf"), ("com.apple.Safari", "/d/a.pdf"), ("com.google.Chrome", "/d/a.epub")] {
+            assert_eq!(said(id, false, path, Some(3), None), None, "{id}");
+        }
+        assert_eq!(said("com.colliderli.iina", false, "/d/a.mp3", None, Some(90)), None);
+        assert_eq!(reveal(Path::new("/d/a.pdf")), ["open", "-R", "/d/a.pdf"]);
+        assert_eq!(command(Path::new("/d/a.pdf"), None, None), ["open", "/d/a.pdf"]);
+    }
 
     #[test]
     fn la_ligne_exec_se_remplit() {

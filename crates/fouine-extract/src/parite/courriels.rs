@@ -118,8 +118,11 @@ fn attachments(e: &Extraction) -> usize { e.meta.chapters.len() }
 fn skipped(e: &Extraction) -> Option<&str> { e.meta.note.as_deref().and_then(|n| n.strip_prefix("attachments not read: ")) }
 
 /// Rien n'est déposé sur le disque : la pièce passe par un fichier en mémoire.
-fn scratch_count() -> usize {
-    std::fs::read_dir(std::env::temp_dir()).map_or(0, |d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("fouine")).count())
+/// Les essais voisins, qui tournent en même temps, en ont un le temps de leur lecture.
+fn no_scratch() -> bool {
+    let ours = format!("fouine-{}-", std::process::id());
+    let count = || std::fs::read_dir(std::env::temp_dir()).map_or(0, |d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&ours)).count());
+    (0..500).any(|_| count() == 0 || { std::thread::sleep(std::time::Duration::from_millis(20)); false })
 }
 
 #[test]
@@ -203,16 +206,15 @@ fn un_courriel_joint_se_lit_sur_un_niveau() {
 #[test]
 fn une_piece_illisible_laisse_le_corps_et_aucun_brouillon() {
     let d = tmp();
-    let before = scratch_count();
     let r = eml(d.path(), "pdf-casse.eml", &mail("Actinométrie du jeudi.", &[attached_part("application/pdf", "casse.pdf", "ceci n'est pas un PDF".as_bytes())]));
     assert_eq!(r.page_count, 1);
     assert!(r.pages[0].text.contains("Actinométrie"));
     assert_eq!(attachments(&r), 0);
     assert!(skipped(&r).is_some_and(|s| s.starts_with("casse.pdf (")), "{:?}", r.meta.note);
-    assert_eq!(scratch_count(), before, "dossier temporaire laissé derrière");
+    assert!(no_scratch(), "dossier temporaire laissé derrière");
     let r = eml(d.path(), "propre.eml", &mail("Corps.", &[attached_text("note.txt", "Spectrométrie.")]));
     assert_eq!(attachments(&r), 1);
-    assert_eq!(scratch_count(), before);
+    assert!(no_scratch());
 }
 
 #[test]

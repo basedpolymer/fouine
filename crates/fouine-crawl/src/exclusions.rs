@@ -73,7 +73,9 @@ pub fn by_name(lower: &str, is_dir: bool, parent: &str) -> Option<Rule> {
 
 const BROWSERS: &[&str] = &["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "bravesoftware",
     "vivaldi", "opera", "opera-beta", "microsoft-edge", "microsoft-edge-dev", "thorium", "net.imput.helium", "firefox",
-    "google", "arc", "bitwarden", "bitwarden cli", "1password", "keepassxc", "enpass", "gcloud", "gh", "rclone", "op", "signal", "signal-desktop"];
+    "google", "arc", "bitwarden", "bitwarden cli", "1password", "keepassxc", "enpass", "gcloud", "gh", "rclone", "op", "signal", "signal-desktop",
+    // Leurs dossiers sur le Mac, dans la sauvegarde d'un `~/Library` comme dans le vrai.
+    "microsoft edge", "com.operasoftware.opera", "com.operasoftware.operagx", "zen", "librewolf", "thunderbird", "com.apple.tcc"];
 
 fn is_secret(lower: &str, is_dir: bool, parent: &str) -> bool {
     if matches!(lower, ".ssh" | ".gnupg" | ".password-store" | "password-store" | ".pki" | ".aws" | ".azure" | ".kube"
@@ -98,7 +100,7 @@ fn is_secret(lower: &str, is_dir: bool, parent: &str) -> bool {
     }) { return true }
     if matches!(lower, "credentials" | ".netrc" | "_netrc" | ".pgpass" | "pgpass.conf" | ".git-credentials" | ".npmrc"
         | ".pypirc" | ".htpasswd" | "htpasswd" | "kubeconfig" | "wallet.dat" | "logins.json" | "key3.db" | "key4.db"
-        | "login data" | "cookies" | "cookies.sqlite" | "cookies.txt" | "cookies.json" | "master.key" | "shadow"
+        | "login data" | "cookies" | "cookies.sqlite" | "cookies.binarycookies" | "cookies.txt" | "cookies.json" | "master.key" | "shadow"
         | "gshadow" | "authorized_keys" | "known_hosts" | "auth.json" | ".vault-token" | "terraform.tfstate.backup"
         | "application_default_credentials.json" | "rclone.conf" | ".my.cnf" | ".boto" | ".s3cfg") { return true }
     let data = matches!(ext, "json" | "yaml" | "yml" | "toml" | "ini" | "csv" | "xml" | "txt" | "conf" | "cfg" | "properties");

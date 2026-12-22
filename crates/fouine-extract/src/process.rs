@@ -49,7 +49,12 @@ pub fn serve<Q: DeserializeOwned, A: Serialize>(max_memory: Option<u64>, mut ans
     let mut out = File::from(rustix::io::fcntl_dupfd_cloexec(rustix::stdio::stdout(), 3)?);
     rustix::stdio::dup2_stdout(File::options().write(true).open("/dev/null")?)?;
     let limit = |n| sys::Rlimit { current: Some(n), maximum: Some(n) };
+    // Ce que ce processus lit est à l'utilisateur, et sur son disque : rien ne se télécharge pour lui.
+    fouine_core::local::LocalOnly::process();
+    #[cfg(not(target_os = "macos"))]
     if let Some(n) = max_memory { sys::setrlimit(sys::Resource::Data, limit(n))?; }
+    #[cfg(target_os = "macos")]
+    let sentry = max_memory.map(sentry::start).transpose()?;
     sys::setrlimit(sys::Resource::Core, limit(0))?;
 
     // L'entrée fermée veut dire que le parent est mort, même au milieu d'une lecture. (Le
@@ -58,15 +63,66 @@ pub fn serve<Q: DeserializeOwned, A: Serialize>(max_memory: Option<u64>, mut ans
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
         while let Ok(frame) = read_frame(&mut input) { let _ = send.send(frame); }
+        crate::guard::sweep(std::process::id());
         // Lancé à la main, l'enfant est dans le groupe de quelqu'un d'autre.
         if sys::getpgrp() == sys::getpid() { let _ = sys::kill_current_process_group(sys::Signal::KILL); }
         std::process::exit(0)
     });
     for (body, bytes) in requests {
+        #[cfg(target_os = "macos")]
+        let _watched = sentry.as_ref().map(sentry::Sentry::watch);
         let (value, bytes) = answer(serde_json::from_slice(&body)?, bytes);
         write_frame(&mut out, &value, &bytes)?;
     }
     Ok(())
+}
+
+/// L'état de sortie d'un processus qui a dépassé sa mémoire (`ENOMEM`).
+const OUT_OF_MEMORY: i32 = 12;
+
+/// macOS accepte `RLIMIT_DATA` et n'en fait rien : un fil relève la mémoire pendant chaque demande, et
+/// arrête le processus au plafond. Au repos, il dort.
+#[cfg(target_os = "macos")]
+mod sentry {
+    use fouine_core::macos::{children, footprint};
+    use std::{io, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread::Thread, time::Duration};
+
+    /// Un gibioctet se remplit en un quart de seconde au plus vite.
+    const EVERY: Duration = Duration::from_millis(20);
+
+    pub struct Sentry { busy: Arc<AtomicBool>, thread: Thread }
+    pub struct Watched<'a>(&'a Sentry);
+
+    pub fn start(max: u64) -> io::Result<Sentry> {
+        let busy = Arc::new(AtomicBool::new(false));
+        let seen = busy.clone();
+        let thread = std::thread::Builder::new().name("fouine-memory".into()).spawn(move || loop {
+            if !seen.load(Ordering::Acquire) { std::thread::park(); continue }
+            if footprint(std::process::id()).is_some_and(|used| used > max) {
+                crate::guard::sweep(std::process::id());
+                // SAFETY: `_exit` ne revient pas et ne lance aucun destructeur, dont un pourrait attendre
+                // le fil fautif. Pas `abort` : le Mac en ferait un rapport de plantage à l'écran.
+                unsafe { libc::_exit(super::OUT_OF_MEMORY) }
+            }
+            // Un outil a le même plafond, et sa mort n'emporte que lui.
+            for tool in children() {
+                if footprint(tool).is_some_and(|used| used > max) && let Some(pid) = rustix::process::Pid::from_raw(tool as i32) {
+                    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                }
+            }
+            std::thread::sleep(EVERY);
+        })?.thread().clone();
+        Ok(Sentry { busy, thread })
+    }
+
+    impl Sentry {
+        pub fn watch(&self) -> Watched<'_> {
+            self.busy.store(true, Ordering::Release);
+            self.thread.unpark();
+            Watched(self)
+        }
+    }
+    impl Drop for Watched<'_> { fn drop(&mut self) { self.0.busy.store(false, Ordering::Release); } }
 }
 
 #[derive(Debug)]
@@ -142,7 +198,10 @@ impl Process {
         self.kill();
         // Une fois ramassé, son numéro peut servir à un autre : ne plus jamais le tuer.
         self.reaped = true;
-        Failure::Died(match self.child.wait() {
+        let ended = self.child.wait();
+        crate::guard::sweep(self.child.id());
+        Failure::Died(match ended {
+            Ok(status) if status.code() == Some(OUT_OF_MEMORY) => "out of memory".into(),
             Ok(status) => status.signal().map_or_else(|| status.to_string(), |s| format!("signal {s}")),
             Err(e) => e.to_string(),
         })
@@ -154,5 +213,6 @@ impl Drop for Process {
         if self.reaped { return; }
         self.kill();
         let _ = self.child.wait();
+        crate::guard::sweep(self.child.id());
     }
 }

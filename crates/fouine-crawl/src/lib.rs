@@ -7,7 +7,7 @@ mod walk;
 mod watch;
 mod why;
 
-pub use crawl::{Crawler, RootCrawl, owner};
+pub use crawl::{Crawler, NOT_ALLOWED, NOT_DOWNLOADED, RootCrawl, owner};
 pub use exclusions::Rule;
 pub use ignore::{IgnoreRules, RuleSource, StoredRules};
 pub use walk::{Counts, Found, Scan, Walked, mounts_below, spread};

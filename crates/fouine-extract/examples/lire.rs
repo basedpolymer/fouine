@@ -4,9 +4,37 @@ use fouine_core::FouineError;
 use fouine_extract::{ExtractOptions, WORKER_ARG, WorkerPool, worker_main};
 use std::{io::Write, path::PathBuf, sync::{Mutex, atomic::{AtomicUsize, Ordering}}, time::Instant};
 
+/// Un auxiliaire plafonné à 256 Mo, à qui l'essai demande d'en prendre plus, lui ou un outil.
+fn greedy() -> ! {
+    let _ = fouine_extract::process::serve(Some(256 << 20), |wanted: String, _| {
+        let took = match wanted.as_str() {
+            "sobre" => vec![1u8; 64 << 20].len(),
+            "outil" => {
+                let status = std::process::Command::new("/usr/bin/perl").args(["-e", "$x = 'a' x (600 << 20); sleep 30"]).status().unwrap();
+                usize::from(!status.success())
+            }
+            // Ce qu'il reste, en Mo, de 128 Mo pris en petits morceaux puis libérés.
+            #[cfg(target_os = "macos")]
+            "rendu" => {
+                let used = || fouine_core::macos::footprint(std::process::id()).unwrap();
+                let before = used();
+                let held: Vec<Vec<u8>> = (0..1024).map(|_| vec![1; 128 << 10]).collect();
+                assert!(used() > before + (100 << 20));
+                drop(held);
+                fouine_core::macos::give_memory_back();
+                (used().saturating_sub(before) >> 20) as usize
+            }
+            _ => { let held: Vec<Vec<u8>> = (0..).map(|_| { std::thread::sleep(std::time::Duration::from_millis(1)); vec![1u8; 4 << 20] }).take(1024).collect(); held.len() }
+        };
+        (took, vec![])
+    });
+    std::process::exit(1)
+}
+
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == WORKER_ARG) { worker_main(); }
+    if args.peek().is_some_and(|a| a == "__gourmand") { greedy(); }
     let (mut options, mut json, mut jobs, mut files, mut direct) = (ExtractOptions::default(), false, 4, Vec::<PathBuf>::new(), false);
     while let Some(a) = args.next() {
         match a.to_str() {

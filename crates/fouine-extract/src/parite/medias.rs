@@ -11,7 +11,7 @@ fn listening(minutes: u32) -> crate::ExtractOptions { crate::ExtractOptions { tr
 /// Un enregistrement fabriqué par ffmpeg, sans balise ; `None` si l'outil manque.
 fn made(d: &Path, name: &str, input: &[&str]) -> Option<PathBuf> {
     let path = d.join(name);
-    let ok = Command::new("/usr/bin/ffmpeg").args(["-v", "error", "-nostdin", "-f", "lavfi"]).args(input).args(["-map_metadata", "-1", "-fflags", "+bitexact", "-y"]).arg(&path).status().is_ok_and(|s| s.success());
+    let ok = Command::new(crate::tool::find("ffmpeg")?).args(["-v", "error", "-nostdin", "-f", "lavfi"]).args(input).args(["-map_metadata", "-1", "-fflags", "+bitexact", "-y"]).arg(&path).status().is_ok_and(|s| s.success());
     ok.then_some(path)
 }
 

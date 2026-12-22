@@ -6,7 +6,7 @@ use crate::exclusions::is_secret_path;
 use crate::ignore::{IgnoreRules, StoredRules};
 use crate::walk::{Counts, Found, Scan, Walked, mounts_below};
 use fouine_core::{CrawlSummary, DocRecord, DocRelocation, DocRow, DocState, FouineError, OcrState, Result, RootRecord,
-    Store, paths, relpath, tool, volumes};
+    Store, local::LocalOnly, paths, relpath, tool, volumes};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -34,15 +34,32 @@ pub(crate) struct Place { pub root: RootRecord, pub path: PathBuf, pub stable_in
 /// ferait télécharger (Swift : `FileResidency`).
 pub const NOT_DOWNLOADED: &str = "not downloaded (no data on the disk yet) — it will be indexed once present";
 
+/// Le motif d'un fichier que le Mac laisse voir sans le laisser lire : un réglage, pas un défaut du
+/// document. Il se relit dès que le réglage change, ce que ni sa taille ni sa date ne disent.
+pub const NOT_ALLOWED: &str = "macOS does not let Fouine read this file (privacy settings or file permissions) — it will be indexed once allowed";
+
 fn online_only(service: &str) -> String {
     format!("online only ({service}): Fouine does not download files — keep a local copy to index it")
 }
 
 fn is_offline_reason(why: &str) -> bool { why == NOT_DOWNLOADED || why.starts_with("online only (") }
 
+/// Le chemin tel que le disque l'écrit. Le Mac ouvre « Études » écrit autrement (casse, accents en deux
+/// signes), mais FSEvents et le parcours disent le vrai nom : comparés à un autre, rien ne se ressemblerait.
+pub(crate) fn on_disk(path: PathBuf) -> PathBuf {
+    if cfg!(target_os = "macos") { volumes::real(&path).unwrap_or(path) } else { path }
+}
+
 /// Le service d'un montage qui télécharge à la lecture : rclone, onedriver, Google Drive de GNOME…
 /// Un partage de réseau local (NFS, SMB, SSH) se lit, comme un disque réseau sur le Mac.
 pub fn cloud_mount(fstype: &str, mount: &Path) -> Option<String> {
+    // Sur le Mac, un montage ne dit pas quel programme le tient, son nom seulement. Les services d'aujourd'hui
+    // passent par le système, qui marque chaque fichier absent (`local::is_dataless`).
+    if matches!(fstype, "macfuse" | "osxfuse" | "fuse-t" | "pcloudfs") {
+        let name = mount.file_name()?.to_string_lossy().to_lowercase();
+        return ["google drive", "googledrive", "gdrive", "pcloud", "onedrive", "dropbox", "mega", "rclone"].into_iter()
+            .find(|s| name.starts_with(s)).map(str::to_owned);
+    }
     let service = fstype.strip_prefix("fuse.")?;
     let known = ["rclone", "onedriver", "seadrive", "pcloud", "pcloudfs", "gcsfuse", "s3fs", "goofys", "google-drive-ocamlfuse",
                  "megafuse", "mega-fuse", "dropbox", "insync", "geesefs"];
@@ -78,14 +95,14 @@ fn identity(inode: i64, size: i64, mtime: f64) -> Identity { (inode, size, mtime
 impl<'a> Crawler<'a> {
     pub fn new(store: &'a Store, extensions: &'a BTreeSet<&'static str>) -> Self {
         let home = paths::home();
-        Self { store, extensions, home: home.canonicalize().unwrap_or(home) }
+        Self { store, extensions, home: volumes::real(&home).unwrap_or(home) }
     }
 
     pub(crate) fn place(&self, root: &RootRecord, all: &[RootRecord]) -> Result<(Place, Vec<String>)> {
         let volume = volumes::mounted().into_iter().filter(|v| v.uuid == root.vol_uuid)
             .min_by_key(|v| v.mount.as_os_str().len())
             .ok_or_else(|| FouineError::VolumeNotMounted { uuid: root.vol_uuid.clone() })?;
-        let path = volumes::absolute(&root.vol_uuid, &root.rel_path)?;
+        let path = on_disk(volumes::absolute(&root.vol_uuid, &root.rel_path)?);
         if is_secret_path(&path, true) {
             return Err(FouineError::RootUnreadable { path: path.display().to_string(),
                 reason: "this folder holds keys, passwords or a browser profile: Fouine never reads those".into() });
@@ -95,7 +112,7 @@ impl<'a> Crawler<'a> {
         let ignore = IgnoreRules::load(&path, &stored);
         warnings.extend(ignore.warnings.iter().cloned());
         let others = all.iter().filter(|o| o.enabled && o.id != root.id)
-            .filter_map(|o| volumes::absolute(&o.vol_uuid, &o.rel_path).ok())
+            .filter_map(|o| volumes::absolute(&o.vol_uuid, &o.rel_path).ok()).map(on_disk)
             .filter(|p| *p != path && p.starts_with(&path)).collect();
         // Sous GNOME, chaque service est un dossier de `gvfs` : c'est le chemin de la racine qui le nomme.
         let online = cloud_mount(&volume.fstype, &volume.mount)
@@ -105,6 +122,7 @@ impl<'a> Crawler<'a> {
 
     /// Cette racine se lit-elle vraiment ?
     pub fn probe(&self, root: &RootRecord) -> Result<()> {
+        let _local = LocalOnly::thread();
         let place = self.place(root, &self.store.roots()?)?.0;
         place.scan(&self.home, self.extensions).probe(place.online.is_none())
     }
@@ -130,6 +148,7 @@ impl<'a> Crawler<'a> {
 
     fn crawl_from(&self, roots: &[RootRecord], below: Option<&Path>, stop: &(dyn Fn() -> bool + Sync), starting: &mut dyn FnMut(&RootRecord))
         -> Result<Vec<RootCrawl>> {
+        let _local = LocalOnly::thread();
         let all = self.store.roots()?;
         let mut out = vec![];
         let mut walked: Vec<(usize, Place, Walked)> = vec![];
@@ -217,7 +236,7 @@ impl<'a> Crawler<'a> {
                         if old.record.inode != new.inode || old.record.top_folder != new.top_folder {
                             moves.push(relocation(old.id, &new));
                         }
-                        if self.worth_retrying(&old.record) { requeue.push(old.id); sum.updated += 1; }
+                        if self.worth_retrying(&old.record, || std::fs::File::open(relpath::resolve(&place.path, &f.sub)).is_ok()) { requeue.push(old.id); sum.updated += 1; }
                     }
                     None if new.inode != 0 && by_identity
                         .contains_key(&(new.vol_uuid.clone(), identity(new.inode, new.size, new.mtime))) => candidates.push((*n, new)),
@@ -273,11 +292,12 @@ impl<'a> Crawler<'a> {
     /// Sauté pour une cause EXTÉRIEURE au fichier, qui a pu disparaître sans qu'il bouge : un
     /// format que cette version a appris, un outil installé depuis. Lu à moitié faute d'un outil
     /// (les pages sans texte d'un DjVu sans `ddjvu`) : relu aussi quand il arrive.
-    fn worth_retrying(&self, old: &DocRecord) -> bool {
+    fn worth_retrying(&self, old: &DocRecord, opens: impl Fn() -> bool) -> bool {
         if !self.extensions.contains(old.ext.as_str()) { return false }
         let Some(why) = old.err.as_deref() else { return false };
         if old.state == DocState::Extracted { return tool::missing_in(why).is_some_and(tool::is_installed) }
         if old.state != DocState::Skipped { return false }
+        if why == NOT_ALLOWED { return opens() }
         // Redevenu présent : le contenu est arrivé sans que la taille ni la date bougent.
         if why.to_lowercase().starts_with("unsupported") || is_offline_reason(why) { return true }
         // Là où la lecture le cherchera : un outil du seul `PATH` ferait relire en boucle.

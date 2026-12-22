@@ -8,9 +8,9 @@ pub mod sources;
 pub use recognize::{Recognition, RecognitionCounters, RecognitionEvent, RecognitionOptions, RecognitionSummary};
 
 use fouine_core::settings::{self, Spec};
-use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, Filing, FouineError, LockRole, Result, RootRecord, Settings, Store, relpath,
-    volumes};
-use fouine_crawl::{Crawler, exclusions, owner};
+use fouine_core::{CrawlSummary, DocRecord, DocState, Extraction, Filing, FouineError, LockRole, Result, RootRecord, Settings, Store,
+    local::{self, LocalOnly}, relpath, volumes};
+use fouine_crawl::{Crawler, NOT_ALLOWED, NOT_DOWNLOADED, exclusions, owner};
 use fouine_extract::{ExtractOptions, WorkerPool, supported_extensions};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
@@ -339,6 +339,9 @@ impl Pass<'_> {
         if matches!(read, Err(FouineError::Extraction(_))) && volumes::mount_point(&t.record.vol_uuid).is_none() {
             return Err(FouineError::VolumeNotMounted { uuid: t.record.vol_uuid.clone() });
         }
+        if cfg!(target_os = "macos") && matches!(read, Err(FouineError::Extraction(_))) && let Some(why) = withheld(&path) {
+            return Err(FouineError::Skipped(why.into()));
+        }
         read
     }
 
@@ -393,6 +396,16 @@ const QUEUE_BYTES: usize = 64 << 20;
 
 fn text_bytes(read: &Result<Extraction>) -> usize { read.as_ref().map_or(0, |e| e.pages.iter().map(|p| p.text.len()).sum()) }
 
+/// Sur le Mac, un fichier là mais que le système retient : parti dans un nuage depuis le parcours, ou
+/// interdit par un réglage. Ce n'est pas un défaut du document, et il se relira.
+fn withheld(path: &Path) -> Option<&'static str> {
+    let m = path.symlink_metadata().ok()?;
+    if local::is_dataless(&m) { return Some(NOT_DOWNLOADED) }
+    let _local = LocalOnly::thread();
+    let tried = if m.is_dir() { std::fs::read_dir(path).map(drop) } else { std::fs::File::open(path).map(drop) };
+    tried.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied).then_some(NOT_ALLOWED)
+}
+
 fn gone(t: &Target) -> bool {
     relpath::resolve(&t.mount, &t.record.rel_path).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
@@ -418,6 +431,7 @@ const SECRET: &str = "private key or password file: never read";
 
 /// Le dernier contrôle avant d'ouvrir un fichier.
 fn allowed(path: &Path) -> Result<()> {
+    let _local = LocalOnly::thread();
     if exclusions::is_secret_path(path, false) { return Err(FouineError::Skipped(SECRET.into())) }
     match head(path) {
         Ok(h) if exclusions::starts_like_private_key(&h) => Err(FouineError::Skipped(SECRET.into())),

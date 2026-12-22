@@ -116,6 +116,14 @@ impl Store {
         })
     }
 
+    /// Un dossier dont il ne reste que le nom était-il celui de documents de l'index ?
+    pub fn has_docs_below(&self, vol_uuid: &str, rel_path: &str) -> Result<bool> {
+        // « / » + 1 = « 0 » : tout ce qui commence par « dossier/ », pris dans l'ordre de l'index.
+        let rel = relpath::normalized(rel_path);
+        self.read(|c| Ok(c.prepare_cached("SELECT 1 FROM docs WHERE vol_uuid = ? AND rel_path > ? AND rel_path < ? LIMIT 1")?
+            .exists((vol_uuid, format!("{rel}/"), format!("{rel}0")))?))
+    }
+
     pub fn docs_under_root(&self, root_id: i64) -> Result<Vec<DocRow>> {
         self.read(|c| {
             let Some((vol, rel)) = root_place(c, root_id)? else { return Ok(vec![]) };
@@ -179,7 +187,11 @@ fn unique_label(c: &Connection, wanted: &str, vol: &str, rel: &str) -> Result<St
 }
 
 /// Motif d'une racine que les droits refusent : le seul qui appelle un geste sur les droits.
-pub const READ_DENIED: &str = "read denied (file permissions)";
+/// Sur le Mac, le refus vient presque toujours des réglages de confidentialité.
+pub const READ_DENIED: &str = if cfg!(target_os = "macos") { "read denied (privacy settings or file permissions)" } else { "read denied (file permissions)" };
+/// Le geste qui lève ce refus sur le Mac, à dire après lui et jamais après un dossier disparu.
+pub const PRIVACY_GUIDANCE: &str = "System Settings ▸ Privacy & Security ▸ Files and Folders ▸ Fouine: allow the folder concerned \
+    (or “Full Disk Access”, which covers all of them). A command typed in a terminal has the permissions of that terminal.";
 /// Motif d'une racine disparue : pas question d'envoyer l'utilisateur régler des droits.
 pub const ROOT_MISSING: &str = "folder not found (moved, renamed or deleted)";
 
