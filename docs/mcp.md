@@ -37,7 +37,7 @@ edit; restart the client afterwards.
 | Claude Code | runs `claude mcp add --scope user fouine -- <path> mcp --stdio` when `claude` is on the `PATH`. A user entry that points elsewhere, or serves other folders, is replaced |
 | Cursor | writes `~/.cursor/mcp.json` (`mcpServers`) |
 | Codex (CLI, app, VS Code extension) | adds a `[mcp_servers.fouine]` table to `$CODEX_HOME/config.toml` (`~/.codex` by default), replacing it if it is there and leaving every other line untouched |
-| Antigravity (2.0, IDE, CLI) | writes `~/.gemini/config/mcp_config.json`, or `~/.gemini/antigravity/mcp_config.json` when only that folder exists |
+| Antigravity (2.0, IDE, CLI) | writes `~/.gemini/config/mcp_config.json` |
 | Claude Desktop | has no official Linux version: looked for in `~/.config/Claude`, where unofficial builds keep `claude_desktop_config.json`, and usually reported as not installed. When it is there, the entry carries `--links` |
 
 A client whose folder does not exist is reported as skipped ("Codex is not

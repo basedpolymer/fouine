@@ -150,13 +150,9 @@ fn codex_ne_touche_que_sa_table() {
 }
 
 #[test]
-fn antigravity_prend_le_dossier_partage_puis_l_ancien() {
+fn antigravity_garde_l_entree_desactivee() {
     let h = Home::new();
-    assert_eq!(h.places().antigravity(), h.path(".gemini/config"));
-    h.mkdir(".gemini/antigravity");
-    assert_eq!(h.places().antigravity(), h.path(".gemini/antigravity"));
     h.mkdir(".gemini/config");
-    assert_eq!(h.places().antigravity(), h.path(".gemini/config"));
     // L'entrée garde le `disabled` qu'Antigravity écrit lui-même.
     h.put(".gemini/config/mcp_config.json", r#"{"mcpServers": {"fouine": {"command": "/x", "args": [], "disabled": false}}}"#);
     let all = install(None, &h.places(), "/bin/fouine", only(&[]), false);

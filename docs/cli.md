@@ -1569,8 +1569,7 @@ then survives updates), and the path of the program itself otherwise.
   leaving every other line, sub-tables of `fouine` included, untouched. An
   `mcp_servers` written as an inline table is refused with a message, since TOML
   cannot extend it.
-- Antigravity: configures `~/.gemini/config/mcp_config.json`, or
-  `~/.gemini/antigravity/mcp_config.json` when only that folder exists.
+- Antigravity: configures `~/.gemini/config/mcp_config.json`.
 - Claude Desktop has no official Linux version: it is looked for in
   `~/.config/Claude`, and usually skipped. When it is there, its
   `claude_desktop_config.json` gets the entry with `--links`, after a backup as

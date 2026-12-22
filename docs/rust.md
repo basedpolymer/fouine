@@ -277,7 +277,7 @@ L'essai complet : `cargo test --release -p fouine-cli --test commande -- --ignor
   un dossier renommé se dit, au lieu de rendre zéro.
 - Clients sous Linux : Claude Code (`claude mcp`, une entrée périmée est remplacée, le Swift la
   gardait), Cursor (`~/.cursor/mcp.json`), Codex (`$CODEX_HOME`, sinon `~/.codex`), Antigravity
-  (`~/.gemini/config`, sinon `~/.gemini/antigravity`). Claude Desktop n'a pas de version Linux
+  (`~/.gemini/config`). Claude Desktop n'a pas de version Linux
   officielle : `~/.config/Claude` absent, il est sauté. Un fichier de configuration qui est un lien
   symbolique est suivi ; ses droits sont gardés.
 - Le programme inscrit : le `fouine` du `PATH` quand c'est celui-ci (il survit aux mises à jour),

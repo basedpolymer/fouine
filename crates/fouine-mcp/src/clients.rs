@@ -3,7 +3,7 @@
 //!
 //! Sous Linux : Claude Code par sa commande `claude mcp` ; Cursor dans `~/.cursor/mcp.json` ;
 //! Codex dans `$CODEX_HOME/config.toml` (`~/.codex`) ; Antigravity dans
-//! `~/.gemini/config/mcp_config.json` (ou `~/.gemini/antigravity`, avant sa migration). Claude
+//! `~/.gemini/config/mcp_config.json`. Claude
 //! Desktop n'a pas de version Linux officielle : son dossier (`~/.config/Claude`, celui des
 //! portages) n'existe pas, et il est sauté comme tout client absent.
 //!
@@ -86,11 +86,8 @@ impl Places {
     }
     fn claude_desktop(&self) -> PathBuf { self.config.join("Claude") }
     fn cursor(&self) -> PathBuf { self.home.join(".cursor") }
-    /// Le dossier partagé par Antigravity 2.0, l'IDE et sa commande ; l'ancien chez qui n'a pas migré.
-    fn antigravity(&self) -> PathBuf {
-        let gemini = self.home.join(".gemini");
-        ["config", "antigravity"].iter().map(|n| gemini.join(n)).find(|d| d.is_dir()).unwrap_or_else(|| gemini.join("config"))
-    }
+    /// Le dossier partagé par Antigravity, l'IDE et sa commande.
+    fn antigravity(&self) -> PathBuf { self.home.join(".gemini/config") }
 }
 
 /// Le premier exécutable de ce nom dans le `PATH` ; les dossiers relatifs ne comptent pas.
