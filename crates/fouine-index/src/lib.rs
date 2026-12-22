@@ -2,6 +2,7 @@
 //!
 //! Plusieurs fils attendent les processus lecteurs ; un seul, celui de l'appelant, écrit et
 //! raconte. L'observateur n'a donc jamais à craindre deux appels à la fois.
+pub mod contents;
 mod recognize;
 pub mod sources;
 pub use recognize::{Recognition, RecognitionCounters, RecognitionEvent, RecognitionOptions, RecognitionSummary};
@@ -178,7 +179,10 @@ impl Pass<'_> {
             sum.counters.total = targets.len();
             observe(Event::ExtractionStarts { total: targets.len() });
             if !targets.is_empty() { self.read_all(&targets, options, &mut sum, observe)?; }
-            if !sum.cancelled && sum.counters.left == 0 && !(self.stop)() { self.languages(&mut sum, observe); }
+            if !sum.cancelled && sum.counters.left == 0 && !(self.stop)() {
+                self.languages(&mut sum, observe);
+                if below.is_none() || sum.counters.extracted > 0 { self.contents(options.jobs, observe); }
+            }
         }
         let rows = self.store.settings_rows()?;
         let pending = rows.get(PENDING).map(|p| p.parse().unwrap_or(CONSOLIDATE_FROM));
@@ -203,6 +207,15 @@ impl Pass<'_> {
             }
             Ok(_) => {}
             Err(e) => observe(Event::Note(&format!("language backfill skipped: {}", reason(&e)))),
+        }
+    }
+
+    /// Les tables des matières des livres qui n'en ont pas, cherchées dans leur texte. Un confort aussi.
+    fn contents(&self, jobs: usize, observe: &mut dyn FnMut(Event)) {
+        match contents::catch_up(self.store, jobs, self.stop, |found| self.store.file_contents(found)) {
+            Ok((0, _)) => {}
+            Ok((seen, won)) => observe(Event::Note(&format!("table of contents searched in {seen} document(s), found in {won}"))),
+            Err(e) => observe(Event::Note(&format!("table of contents search skipped: {}", reason(&e)))),
         }
     }
 

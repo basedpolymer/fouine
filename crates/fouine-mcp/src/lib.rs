@@ -1,12 +1,14 @@
 //! Le serveur MCP de Fouine : l'index servi à un assistant (Claude Code, Cursor, Codex,
 //! Antigravity…), en lecture seule, sur l'entrée et la sortie standard. Contrat : docs/mcp.md.
 //!
-//! `protocol` et `wire` ne savent rien de Fouine ; le reste branche l'index sur quatre outils.
+//! `protocol` et `wire` ne savent rien de Fouine ; le reste branche l'index sur les outils.
 //! `clients` écrit la configuration des clients (`fouine mcp install`).
 pub mod budget;
+mod chapters;
 pub mod clients;
 mod index;
 mod pages;
+mod picture;
 pub mod protocol;
 mod search;
 mod server;

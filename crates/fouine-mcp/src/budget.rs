@@ -29,6 +29,13 @@ pub fn fit<T>(chars: usize, count: usize, mut render: impl FnMut(Option<usize>, 
     unreachable!()
 }
 
+/// Le base64 du protocole, avec son remplissage.
+pub fn base64(bytes: &[u8]) -> String {
+    let mut out = cursor::base64url(bytes).replace('-', "+").replace('_', "/");
+    while out.len() % 4 != 0 { out.push('='); }
+    out
+}
+
 /// `{"f":<24 hexa>,"o":<décalage>,"v":1}` en base64url : l'empreinte est un SHA-256 tronqué des
 /// arguments, curseur exclu. Il ne s'agit pas de résister à un adversaire mais d'attraper une
 /// reprise accidentelle.
@@ -123,6 +130,10 @@ pub mod cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn le_base64_du_protocole() {
+        assert_eq!([&b""[..], b"f", b"fo", b"foo", b"\xfb\xff\xfe"].map(base64), ["", "Zg==", "Zm8=", "Zm9v", "+//+"]);
+    }
     #[test]
     fn les_extraits_tombent_avant_les_elements() {
         let mut seen = vec![];

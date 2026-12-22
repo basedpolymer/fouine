@@ -32,7 +32,7 @@ impl Server {
         let reading = match self.index.read_page(id, page, chars, offset, context) {
             Ok(Some(r)) => r,
             // Hors périmètre, mot pour mot le refus d'un identifiant inconnu.
-            Ok(None) => return ToolResult::failure(format!("no document {id} in this index — use fouine_list_documents to see what is indexed")),
+            Ok(None) => return crate::chapters::unknown(id),
             Err(FouineError::Usage(m)) => return ToolResult::failure(m),
             Err(e) => return ToolResult::failure(format!("cannot read this page: {}", describe(&e))),
         };
