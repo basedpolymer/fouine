@@ -12,7 +12,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// 2 : le sujet. Un carnet ne se refait pas : une version neuve ajoute sa colonne à celui qui existe.
+/// Un carnet d'une autre version est refusé, et laissé intact.
 const VERSION: i64 = 2;
 const DDL: &str = "
 CREATE TABLE IF NOT EXISTS passages(
@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS passages(
 CREATE INDEX IF NOT EXISTS idx_passages_place ON passages(vol_uuid, rel_path);
 CREATE INDEX IF NOT EXISTS idx_passages_fingerprint ON passages(fingerprint) WHERE fingerprint IS NOT NULL;
 PRAGMA user_version = 2;";
-const ADD_TOPIC: &str = "ALTER TABLE passages ADD COLUMN topic TEXT; PRAGMA user_version = 2;";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Passage {
@@ -59,21 +58,15 @@ impl Store {
         let c = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
             .map_err(|e| fail(e.to_string()))?;
         c.busy_timeout(Duration::from_secs(5))?;
-        let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| fail(e.to_string()))?;
-        if version > VERSION { return Err(fail("written by a newer version of Fouine — update it".into())) }
-        // Un carnet plus ancien se lit tel quel : sa colonne ne s'ajoute qu'à la première écriture.
-        if version == VERSION || version > 0 && !create { return Ok(Some(c)) }
-        if !create { return Ok(None) }
-        let mut c = c;
-        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Relue sous le verrou : un autre programme a pu faire le même pas entre-temps.
-        match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-            0 => tx.execute_batch(DDL)?,
-            1 => tx.execute_batch(ADD_TOPIC)?,
-            _ => {}
+        match c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| fail(e.to_string()))? {
+            VERSION => Ok(Some(c)),
+            0 if !create => Ok(None),
+            0 => {
+                c.execute_batch(&format!("BEGIN IMMEDIATE; {DDL} COMMIT;"))?;
+                Ok(Some(c))
+            }
+            _ => Err(fail("written by another version of Fouine — move it elsewhere to start a new one".into())),
         }
-        tx.commit()?;
-        Ok(Some(c))
     }
 
     /// Garde un passage, avec de quoi le citer même si le document disparaît.
@@ -99,10 +92,9 @@ impl Store {
             let Some(d) = self.doc_row(id)? else { return Ok(vec![]) };
             filter = (Some(d.record.vol_uuid), Some(d.record.rel_path), self.doc_info(id)?.fingerprint);
         }
-        let topic = if c.prepare("SELECT topic FROM passages").is_ok() { "topic" } else { "NULL" };
-        let mut st = c.prepare(&format!("SELECT id, fingerprint, vol_uuid, rel_path, page, page_label, chapter, text, note,
-                                       title, author, doi, isbn, doc_date, created_at, {topic} FROM passages
-            WHERE ?1 IS NULL OR vol_uuid = ?1 AND rel_path = ?2 OR fingerprint = ?3 ORDER BY created_at DESC, id DESC"))?;
+        let mut st = c.prepare("SELECT id, fingerprint, vol_uuid, rel_path, page, page_label, chapter, text, note,
+                                       title, author, doi, isbn, doc_date, created_at, topic FROM passages
+            WHERE ?1 IS NULL OR vol_uuid = ?1 AND rel_path = ?2 OR fingerprint = ?3 ORDER BY created_at DESC, id DESC")?;
         let rows = st.query_map(filter, |r| Ok((r.get::<_, Option<String>>(1)?, Passage {
             id: r.get(0)?, doc_id: None, vol_uuid: r.get(2)?, rel_path: r.get(3)?, page: r.get(4)?, page_label: r.get(5)?,
             chapter: r.get(6)?, text: r.get(7)?, note: r.get(8)?, created_at: r.get(14)?, topic: r.get(15)?,

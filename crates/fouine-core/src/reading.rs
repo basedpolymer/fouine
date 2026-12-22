@@ -127,7 +127,7 @@ impl Page {
     /// « p. xii », « p. 12 », « 12:40 ».
     pub fn locator(&self) -> String { locator(self.number, self.label.as_deref(), self.place.time_seconds) }
 
-    fn json(&self, missing: &str) -> Value {
+    pub fn json(&self, missing: &str) -> Value {
         let mut out = json!({"page": self.number, "text": self.text});
         if let Some(l) = &self.label { out["page_label"] = l.as_str().into(); }
         if !self.chapters.is_empty() { out["chapters"] = json!(self.chapters); }
@@ -139,7 +139,8 @@ impl Page {
         out
     }
 
-    fn header(&self, page_count: u32) -> String {
+    /// `page_count` à zéro : le nombre de pages est déjà dit.
+    pub fn header(&self, page_count: u32) -> String {
         let mut parts = vec![if page_count > 0 { format!("p.{}/{page_count}", self.number) } else { format!("p.{}", self.number) }];
         parts.extend(self.label.as_ref().map(|l| format!("printed \"{l}\"")));
         parts.extend(self.place.phrase());

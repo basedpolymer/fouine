@@ -74,7 +74,6 @@ pub(crate) fn run(d: &Arc<Daemon>) {
                 Rest::Waiting => {}
                 Rest::Idle => m.rest(d),
             }
-            journal::enforce_rotation();
             // Un repos fini n'abrège plus rien : il ferait tourner ce fil sans fin.
             let left = m.rest_until.map(|t| t.saturating_duration_since(Instant::now())).filter(|l| !l.is_zero());
             let resting = left.is_some();

@@ -301,7 +301,7 @@ fn groupe(s: &Etat, g: &Groupe, i: usize, arret: bool, t: &Theme) -> El {
     let mele = !s.rech.reponse.vide && s.rech.reponse.dossiers.len() > 1 && s.rech.filtres.iter().filter(|f| f.0 == Genre::Dossier).count() != 1;
     let lieu = if mele { format!("{lieu} · {}", g.racine) } else { lieu };
     let lieu = match chapitre { Some(c) => format!("{lieu} · {c}"), None => lieu };
-    // Un long chapitre et « 137 sur 312 pages · Toutes les voir » ne tiennent pas côte à côte : ce
+    // Un long chapitre et « 137 sur 312 pages · Tout voir » ne tiennent pas côte à côte : ce
     // compte-là passe dessous ; « 1 p. » reste à droite et le chapitre se tronque.
     let ligne = row().w_full().gap(6.).justify_between();
     let ligne = if long { ligne.flex_wrap() } else { ligne };

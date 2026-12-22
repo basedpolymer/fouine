@@ -6,7 +6,7 @@
 //!
 //! Le verrou d'écriture n'est pris que le temps de ranger une page : la lire prend cent fois plus
 //! longtemps, et l'indexation passe pendant ce temps. Une seule passe de reconnaissance par index.
-use crate::allowed;
+use crate::{allowed, contents};
 use fouine_core::store::{OcrFilter, PendingOcr};
 use fouine_core::volumes::{self, Mounts};
 use fouine_core::{FouineError, LockHolder, LockRole, LockStatus, MIN_INDEXED_CHARS, OcrPage, Result, Store, is_busy, paths, relpath};
@@ -137,6 +137,11 @@ impl Recognition<'_> {
         if !words.texts.is_empty() { self.turn(options.role, observe, || words.flush(self.store))?; }
         if sum.counters.pages + sum.counters.recordings > 0 && !sum.cancelled && !sum.out_of_time {
             self.turn(options.role, observe, || self.store.backfill_languages(LANGUAGES, SAMPLE_CHARS, |pages| Some(detect_language(pages))))?;
+            // Un livre scanné a maintenant un sommaire lisible.
+            match contents::catch_up(self.store, options.jobs, self.stop, |found| self.turn(options.role, observe, || self.store.file_contents(found))) {
+                Err(e) if e.is_fatal() => return Err(e),
+                _ => {}
+            }
         }
         sum.left = self.store.ocr_queue_length()?.max(0) as usize;
         Ok(sum)

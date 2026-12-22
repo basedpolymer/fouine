@@ -180,6 +180,10 @@ impl Store {
                     if !form.is_empty() && !out.contains(&form) { out.push(form); }
                 }
             }
+            // « de » et « dans » noirciraient la page ; le dernier mot reste : « vitamine D ».
+            let last = q.terms.last().map(|t| morphology::fold(t));
+            let dull = |f: &String| parser::is_linking(f) && last.as_ref() != Some(f);
+            if !out.iter().all(dull) { out.retain(|f| !dull(f)); }
             Ok(out)
         })
     }

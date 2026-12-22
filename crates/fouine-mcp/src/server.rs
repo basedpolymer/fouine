@@ -23,6 +23,8 @@ pub struct Options {
     pub folders: Vec<String>,
     /// Un lien `fouine://` par document, pour un client qui l'affiche cliquable.
     pub links: bool,
+    /// Le programme qui dessine une page (`fouine __read`) ; `None` : l'outil de l'image n'existe pas.
+    pub page_images: Option<PathBuf>,
     /// Le service systemd de `fouined`, s'il est installé là ; `None` : ne pas regarder.
     pub service_unit: Option<PathBuf>,
     pub version: String,
@@ -30,7 +32,7 @@ pub struct Options {
 
 impl Options {
     pub fn new(database: PathBuf) -> Self {
-        Self { database, log: Level::Info, ttl: Duration::from_secs(60), folders: vec![], links: false, service_unit: None,
+        Self { database, log: Level::Info, ttl: Duration::from_secs(60), folders: vec![], links: false, page_images: None, service_unit: None,
                version: env!("CARGO_PKG_VERSION").into() }
     }
 }
@@ -59,6 +61,7 @@ impl Server {
         let mut fields = vec!["start".to_owned(), format!("fouine/{}", self.opts.version), self.opts.database.to_string_lossy().into_owned()];
         if !self.opts.folders.is_empty() { fields.push(format!("folders={}", self.opts.folders.join(","))); }
         if self.opts.links { fields.push("links".into()); }
+        if self.images() { fields.push("page-images".into()); }
         match self.index.store().and_then(|s| s.schema_version()) {
             Ok(v) => fields.push(format!("schema=v{}", v.map_or("?".into(), |v| v.to_string()))),
             Err(e) => { fields.push("schema=?".into()); fields.push(describe(&e)); }
@@ -147,13 +150,13 @@ impl Server {
                 // Une révision inconnue retombe sur la préférée : refuser rendrait le serveur invisible.
                 let served = if protocol::LEGACY.contains(&asked) { asked } else { protocol::PREFERRED_LEGACY };
                 self.era = Some(Era::Legacy(served.into()));
-                ok(protocol::initialize(served, &self.info, tools::INSTRUCTIONS))
+                ok(protocol::initialize(served, &self.info, &tools::instructions(self.images())))
             }
-            "server/discover" => ok(protocol::discover(&self.info, tools::INSTRUCTIONS)),
+            "server/discover" => ok(protocol::discover(&self.info, &tools::instructions(self.images()))),
             "ping" if era == Era::Modern => Some(protocol::failure(id, &RpcError::method_not_found("ping",
                 Some(&format!("ping was removed in {}", protocol::MODERN))))),
             "ping" => ok(Value::Object(Map::new())),
-            "tools/list" => ok(protocol::list("tools", tools::descriptors(self.opts.links), &era, &self.info)),
+            "tools/list" => ok(protocol::list("tools", tools::descriptors(self.opts.links, self.images()), &era, &self.info)),
             // Une liste vide plutôt que -32601 : des clients stricts avertiraient d'un protocole incomplet.
             "resources/list" => ok(protocol::list("resources", vec![], &era, &self.info)),
             "prompts/list" => ok(protocol::list("prompts", vec![], &era, &self.info)),
@@ -165,6 +168,8 @@ impl Server {
         }
     }
 
+    fn images(&self) -> bool { self.opts.page_images.is_some() }
+
     fn call(&mut self, r: &Request) -> Result<ToolResult, RpcError> {
         let Some(name) = r.params.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()) else {
             return Err(RpcError::invalid_params("tools/call requires a tool name"));
@@ -175,8 +180,8 @@ impl Server {
             Some(Value::Object(a)) => a,
             Some(_) => return Err(RpcError::invalid_params("tools/call arguments must be an object")),
         };
-        let Some(schema) = tools::input_schema(name) else {
-            return Err(RpcError::invalid_params(&format!("unknown tool \"{name}\" — this server exposes: {}", tools::NAMES.join(", "))));
+        let Some(schema) = tools::input_schema(name).filter(|_| tools::names(self.images()).contains(&name)) else {
+            return Err(RpcError::invalid_params(&format!("unknown tool \"{name}\" — this server exposes: {}", tools::names(self.images()).join(", "))));
         };
         // Un index illisible, d'un autre schéma ou hors périmètre se dit par une erreur d'OUTIL :
         // `initialize` et `tools/list` continuent de répondre, et le modèle lit le geste à faire.
@@ -186,6 +191,9 @@ impl Server {
         let called = protocol::validate(args, &schema, name).and_then(|args| match name {
             tools::SEARCH => self.search(&args),
             tools::READ_PAGE => Ok(self.read_page(&args)),
+            tools::CONTENTS => self.table_of_contents(&args),
+            tools::READ_PAGES => self.read_pages(&args),
+            tools::PAGE_IMAGE => Ok(self.page_image(&args)),
             tools::LIST_DOCUMENTS => self.list_documents(&args),
             _ => Ok(self.status_tool(&args)),
         });

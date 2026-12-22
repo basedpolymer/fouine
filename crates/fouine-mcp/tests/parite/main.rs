@@ -6,6 +6,7 @@
 mod support;
 
 mod budget;
+mod chapters;
 mod citation_fields;
 mod cursor;
 mod fallback;

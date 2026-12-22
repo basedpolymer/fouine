@@ -9,6 +9,21 @@ use std::{ffi::OsStr, io::Cursor, path::Path};
 pub struct Raster { pub width: u32, pub height: u32, pub pixels: Vec<u8> }
 
 impl Raster {
+    /// Réduite pour que son grand côté tienne dans `side` pixels.
+    pub fn within(self, side: u32) -> Result<Self> {
+        if self.width.max(self.height) <= side { return Ok(self) }
+        let image = RgbImage::from_raw(self.width, self.height, self.pixels).ok_or_else(|| bad("not an image"))?;
+        Ok(raster(DynamicImage::ImageRgb8(image).resize(side, side, FilterType::CatmullRom)))
+    }
+
+    /// Sans perte.
+    pub fn webp(&self) -> Result<Vec<u8>> {
+        let image = RgbImage::from_raw(self.width, self.height, self.pixels.clone()).ok_or_else(|| bad("not an image"))?;
+        let mut out = Vec::new();
+        image.write_with_encoder(image::codecs::webp::WebPEncoder::new_lossless(&mut out)).map_err(bad)?;
+        Ok(out)
+    }
+
     pub fn png(self) -> Result<Vec<u8>> {
         let image = RgbImage::from_raw(self.width, self.height, self.pixels).ok_or_else(|| bad("not an image"))?;
         let mut out = Cursor::new(Vec::new());

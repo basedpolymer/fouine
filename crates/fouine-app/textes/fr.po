@@ -811,6 +811,9 @@ msgstr "Licence à source disponible : tu peux lire, compiler et modifier Foui
 msgid "The assistant only reads: it never changes the index. It receives the text of the passages it finds, never your files; an online assistant sends that text to its provider."
 msgstr "L’assistant ne fait que lire : il ne modifie jamais l’index. Il reçoit le texte des passages qu’il trouve, jamais tes fichiers ; un assistant en ligne envoie ce texte à son fournisseur."
 
+msgid "It cannot see your pages, unless you add `--page-images` to the command: the picture of a page it asks for then goes to its provider too."
+msgstr "Il ne voit pas tes pages, sauf si tu ajoutes `--page-images` à la commande : l’image d’une page qu’il demande part alors aussi chez son fournisseur."
+
 msgid "The command “fouine licenses --full” prints every text."
 msgstr "La commande « fouine licenses --full » en affiche tous les textes."
 
@@ -992,8 +995,8 @@ msgid_plural "{n} p. loaded"
 msgstr[0] "{n} p. chargée"
 msgstr[1] "{n} p. chargées"
 
-msgid "{loaded} of {total} pages · See them all"
-msgstr "{loaded} sur {total} pages · Toutes les voir"
+msgid "{loaded} of {total} pages · See all"
+msgstr "{loaded} sur {total} pages · Tout voir"
 
 msgid "Pages loaded for this document. The number of pages found appears once the filters are loaded."
 msgstr "Pages chargées pour ce document. Le nombre de pages trouvées paraît une fois les filtres chargés."

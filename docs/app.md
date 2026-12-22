@@ -51,8 +51,7 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   pas fait défiler.
 - **Reprise** : `<base>.pages.json`, la dernière page lue des 500 derniers documents, par volume et
   chemin. Elle ne sert que sans page demandée ni trouvée. Écrite trois secondes après, et en quittant.
-- **Carnet** : une note et un sujet par passage (`carnet.db`, version 2 ; un carnet de la version 1 se lit
-  tel quel et reçoit sa colonne à la première écriture). Les copies suivent le sujet montré.
+- **Carnet** : une note et un sujet par passage (`carnet.db`). Les copies suivent le sujet montré.
 - **Lire les scans maintenant** : `Request::ReadScans`, offert quand le service répond, que le modèle est
   là et que les documents sont lus. Demandée, la lecture se montre et s'arrête ; d'elle-même, elle se tait.
 - **Autre langue** : `SearchQuery::bilingual`, allumé d'office ; la ligne « Aussi cherché » l'éteint pour les

@@ -135,8 +135,8 @@ fn an_unknown_scope_refuses_every_tool_without_killing_the_server() {
 #[test]
 fn the_scope_is_written_into_the_client_arguments() {
     use fouine_mcp::clients::server_args;
-    assert_eq!(server_args(&[], false), ["mcp", "--stdio"]);
-    assert_eq!(server_args(&["Livres".into(), "M2SU".into()], false), ["mcp", "--stdio", "--folders", "Livres,M2SU"]);
+    assert_eq!(server_args(&[], false, false), ["mcp", "--stdio"]);
+    assert_eq!(server_args(&["Livres".into(), "M2SU".into()], false, false), ["mcp", "--stdio", "--folders", "Livres,M2SU"]);
 }
 
 #[test]

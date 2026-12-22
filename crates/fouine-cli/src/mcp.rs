@@ -22,6 +22,8 @@ Claude Code, by hand:
 --folders restricts the server to some of the indexed roots: anything else is invisible to it, including by doc_id. To keep \
 a folder out of the index altogether, use `fouine root ignore add` or a .fouineignore file at the top of the root.
 
+The assistant receives text only, unless the server runs with --page-images.
+
 The log goes to standard error only; FOUINE_MCP_LOG=quiet|info|debug sets how much of it. See docs/mcp.md.";
 
 #[derive(Args)]
@@ -37,6 +39,9 @@ pub struct McpArgs {
     #[arg(long, value_name = "LABELS", num_args = 1..)] folders: Vec<String>,
     /// Give each document its fouine:// link, for an app that shows links as clickable (Claude Desktop)
     #[arg(long)] links: bool,
+    /// Add the fouine_page_image tool: the picture of one page, for a figure or a formula. An online assistant sends that
+    /// picture to its provider
+    #[arg(long)] page_images: bool,
 }
 
 #[derive(Subcommand)]
@@ -68,6 +73,11 @@ struct InstallArgs {
     /// Write --folders into each client configuration, so the server only ever serves these roots. Without it, a scope already
     /// written in a configuration is kept
     #[arg(long, value_name = "LABELS", num_args = 1..)] folders: Vec<String>,
+    /// Write --page-images into each client configuration: the assistant may then ask for the picture of a page, which an
+    /// online assistant sends to its provider. Without it, what a configuration already says is kept
+    #[arg(long, overrides_with = "no_page_images")] page_images: bool,
+    /// Take --page-images back out of each client configuration
+    #[arg(long)] no_page_images: bool,
     /// Show what would be written without modifying any file
     #[arg(long)] dry_run: bool,
     /// Print the server entry (command and arguments) for a client that is not listed, and write nothing. With --json, a single
@@ -100,7 +110,8 @@ fn serve(a: McpArgs) -> Result<()> {
     // Une étiquette mal écrite, sur un index lisible MAINTENANT, est une faute d'usage : le
     // serveur ne servirait rien. Index illisible : chaque outil dira la phrase, plus tard.
     if let Some(refusal) = fouine_mcp::scope_refusal(&database, &folders) { return usage(refusal) }
-    let opts = Options { log: wire::Level::from_env(), folders, links: a.links, service_unit: service_unit(), ..Options::new(database) };
+    let opts = Options { log: wire::Level::from_env(), folders, links: a.links, page_images: a.page_images.then(crate::index::this_program).transpose()?,
+                         service_unit: service_unit(), ..Options::new(database) };
     fouine_mcp::run(opts).map_err(|e| fouine_core::FouineError::Database(format!("the assistant server stopped: {e}")))
 }
 
@@ -115,9 +126,10 @@ fn install(a: InstallArgs) -> Result<()> {
     let folders = folder_labels(&a.folders);
     let here = std::env::current_exe().map_err(|e| fouine_core::FouineError::Usage(format!("cannot find the fouine program: {e}")))?;
     let binary = clients::resolve_binary(&here, std::env::var_os("PATH").as_deref());
+    let images = match (a.page_images, a.no_page_images) { (true, _) => Some(true), (_, true) => Some(false), _ => None };
     if a.print {
         // Pour un client que la commande ne connaît pas : rien n'est écrit, aucun client requis.
-        let args = clients::server_args(&folders, false);
+        let args = clients::server_args(&folders, false, images == Some(true));
         if a.json {
             out::json(&json!({"command": binary.path, "args": args}));
             return Ok(());
@@ -134,7 +146,7 @@ fn install(a: InstallArgs) -> Result<()> {
         Target::All => None, Target::ClaudeDesktop => Some(Client::ClaudeDesktop), Target::ClaudeCode => Some(Client::ClaudeCode),
         Target::Cursor => Some(Client::Cursor), Target::Codex => Some(Client::Codex), Target::Antigravity => Some(Client::Antigravity),
     };
-    let reports = clients::install(only, &Places::from_env(), &binary.path, &folders, a.dry_run);
+    let reports = clients::install(only, &Places::from_env(), &binary.path, clients::Wanted { folders: &folders, images }, a.dry_run);
     if a.json {
         out::json(&reports.iter().map(clients::Report::json).collect());
     } else {
@@ -144,7 +156,7 @@ fn install(a: InstallArgs) -> Result<()> {
                 Outcome::Skipped => {
                     say!("{}: skipped ({})", r.client, r.reason);
                     if r.client == Client::ClaudeCode.name() {
-                        say!("  To configure manually, run:\n  claude mcp add --scope user fouine -- {}", shown(&binary.path, &clients::server_args(&folders, false)));
+                        say!("  To configure manually, run:\n  claude mcp add --scope user fouine -- {}", shown(&binary.path, &clients::server_args(&folders, false, images == Some(true))));
                     }
                 }
                 Outcome::Failed => say!("{}: failed ({})", r.client, r.reason),

@@ -92,7 +92,7 @@ fn une_seance_sur_le_corpus() {
     assert_eq!(code, Some(0), "{log}");
     assert_eq!(r.len(), 17, "une réponse par requête, rien pour la notification");
     assert_eq!(by_id(&r, 1)["result"]["serverInfo"], json!({"name": "fouine", "title": "Fouine", "version": env!("CARGO_PKG_VERSION")}));
-    assert_eq!(by_id(&r, 2)["result"]["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(by_id(&r, 2)["result"]["tools"].as_array().unwrap().len(), 6);
     let search = &by_id(&r, 3)["result"];
     assert!(search["structuredContent"]["hits"].as_array().unwrap().len() == 2 && search["structuredContent"]["next_cursor"].is_string());
     let text = search["content"][0]["text"].as_str().unwrap();
@@ -128,6 +128,33 @@ fn une_seance_sur_le_corpus() {
     assert!(!log.contains("polymere") && !log.contains("corpus/"), "{log}");
     // Et l'index n'a pas bougé d'un octet.
     assert!(fs::read(b.db()).unwrap() == before);
+}
+
+/// Le fichier s'ouvre dans un lecteur à part, lancé par ce même binaire.
+#[test]
+fn l_image_d_une_page() {
+    let b = Bench::new();
+    let dir = b.home().join("Images");
+    fs::create_dir_all(&dir).unwrap();
+    // Un BMP de 2 000 × 10 points, écrit sans outil.
+    let head: Vec<u8> = [54 + 60_000, 0, 54, 40, 2_000, 10, 1 | 24 << 16, 0, 60_000, 0, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes).collect();
+    fs::write(dir.join("schéma.bmp"), [b"BM".to_vec(), head, (0..60_000u32).map(|n| (n % 251) as u8).collect()].concat()).unwrap();
+    fs::write(dir.join("note.txt"), "Une note sans image.").unwrap();
+    b.ok(&["root", "add", dir.to_str().unwrap()]);
+    b.ok(&["index"]);
+    let listed: Value = serde_json::from_str(&b.ok(&["list", "--json"])).unwrap();
+    let id = |end: &str| listed["documents"].as_array().unwrap().iter().find(|d| d["path"].as_str().unwrap().ends_with(end)).unwrap()["doc_id"].clone();
+    let ask = [tool(1, "fouine_page_image", json!({"doc_id": id(".bmp"), "page": 1})), tool(2, "fouine_page_image", json!({"doc_id": id(".txt"), "page": 1}))];
+    let (r, log, _) = b.session(&["mcp", "--stdio", "--page-images"], &ask);
+    let content = &by_id(&r, 1)["result"]["content"];
+    assert_eq!((&content[1]["type"], &content[1]["mimeType"]), (&json!("image"), &json!("image/webp")), "{r:?}");
+    assert!(content[1]["data"].as_str().unwrap().starts_with("UklGR"), "« RIFF » en base64");
+    let shown = &by_id(&r, 1)["result"]["structuredContent"];
+    assert_eq!((&shown["width"], &shown["height"]), (&json!(1_568), &json!(8)));
+    assert!(by_id(&r, 2)["result"]["content"][0]["text"].as_str().unwrap().contains("has no picture of its pages"), "{r:?}");
+    assert!(log.contains(" page-images ") && !log.contains("schéma"), "{log}");
+    let (r, _, _) = b.session(&["mcp", "--stdio"], &ask[..1]);
+    assert_eq!(r[0]["error"]["code"], -32602, "sans l'option, l'outil n'existe pas");
 }
 
 #[test]
@@ -186,6 +213,9 @@ fn installer_et_voir_les_clients() {
     assert_eq!(cursor["mcpServers"]["fouine"]["args"], json!(["mcp", "--stdio", "--folders", "Livres,M2SU"]));
     let status = b.ok(&["mcp", "status"]);
     assert!(status.contains("cursor: configured (") && status.contains("mcp --stdio --folders Livres,M2SU)") && status.contains("antigravity: not installed"), "{status}");
+    b.ok(&["mcp", "install", "--client", "cursor", "--page-images"]);
+    let cursor: Value = serde_json::from_slice(&fs::read(b.home().join(".cursor/mcp.json")).unwrap()).unwrap();
+    assert_eq!(cursor["mcpServers"]["fouine"]["args"], json!(["mcp", "--stdio", "--folders", "Livres,M2SU", "--page-images"]));
     let printed: Value = serde_json::from_str(&b.ok(&["mcp", "install", "--print", "--json"])).unwrap();
     assert_eq!(printed["args"], json!(["mcp", "--stdio"]));
     assert!(b.ok(&["mcp", "install", "--print"]).contains("table for a TOML configuration (Codex):\n[mcp_servers.fouine]\n"));
