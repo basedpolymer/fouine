@@ -319,8 +319,8 @@ fn xlsx_la_valeur_affichee_et_la_valeur_rangee() {
     let workbook = xml("<workbook xmlns=\"s\"><workbookPr/></workbook>");
     let r = read(&zip(d.path(), "echeancier.xlsx", &[("xl/workbook.xml", workbook.as_bytes()), ("xl/styles.xml", styles.as_bytes()), ("xl/worksheets/sheet1.xml", sheet.as_bytes())])).unwrap();
     let rows: Vec<&str> = r.pages[0].text.split('\n').collect();
-    assert_eq!(rows[0], "05/01/2026 46027\t1 512,50 1512.5\t775");
-    assert_eq!(rows.get(1).copied(), Some("05/03/2026 46086\t775,00 775"));
+    assert_eq!(rows[0], "05/01/2026\t1 512,50 €\u{205F}(1512,5)\t775");
+    assert_eq!(rows.get(1).copied(), Some("05/03/2026\t775,00 €"));
 }
 
 #[test]

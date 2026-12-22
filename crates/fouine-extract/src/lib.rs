@@ -61,6 +61,8 @@ pub const READER_MARKS: &[(&str, u32)] = &[
     ("key", 1),
     // 22/12/2026 : les signes des polices Symbol et Wingdings (Δ, η, →) au lieu de carrés.
     ("doc", 1), ("docx", 2), ("odt", 1), ("ppt", 2), ("pptx", 2),
+    // Le même jour : des nombres lisibles, chaque cellule à sa colonne.
+    ("csv", 1), ("ods", 1), ("tsv", 1), ("xls", 1), ("xlsx", 1),
 ];
 
 /// Ce que les réglages allument.

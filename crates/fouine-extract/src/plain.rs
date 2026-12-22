@@ -1,5 +1,5 @@
 //! Texte brut, Markdown et code source.
-use crate::{ExtractOptions, decode, guard, html, paginate::{self, Heading}};
+use crate::{ExtractOptions, decode, guard, html, paginate::{self, Heading, Pager}, sheet};
 use fouine_core::{DocMeta, Extraction, FouineError, Result};
 use std::path::Path;
 
@@ -81,7 +81,10 @@ pub fn load(path: &Path, o: &ExtractOptions) -> Result<(String, bool)> {
 }
 
 fn finish(text: String, headings: &[Heading], more: bool, o: &ExtractOptions) -> Extraction {
-    let mut out = paginate::from_text(text, headings, DocMeta::default(), &o.limits);
+    noted(paginate::from_text(text, headings, DocMeta::default(), &o.limits), more)
+}
+
+fn noted(mut out: Extraction, more: bool) -> Extraction {
     if more && out.meta.note.is_none() { paginate::add_note(&mut out.meta, "end of the file not read (file too long)"); }
     out
 }
@@ -89,6 +92,7 @@ fn finish(text: String, headings: &[Heading], more: bool, o: &ExtractOptions) ->
 pub fn read_document(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extraction> {
     let (mut text, more) = load(path, o)?;
     if copied::is_copied(&text) { return Ok(copied::pages(&text, o)) }
+    if matches!(ext, "csv" | "tsv") && let Some(table) = sheet::from_csv(&text) { text = table; }
     let run = decode::longest_run(&text);
     // Un export JSON compacté est une syntaxe, pas un vidage de données.
     if run >= MAX_RUN && !(text.len() <= JSON_PROBE && serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok()) {
@@ -99,6 +103,11 @@ pub fn read_document(path: &Path, ext: &str, o: &ExtractOptions) -> Result<Extra
             return Err(FouineError::Skipped(format!("no readable text: {run}-character run without a space — data dump?")));
         }
         text = kept;
+    }
+    if matches!(ext, "csv" | "tsv") {
+        let mut pager = Pager::new(&o.limits, DocMeta::default());
+        pager.sheet(text, "");
+        return Ok(noted(pager.finish(), more));
     }
     let headings = match ext {
         "md" | "markdown" | "mkd" | "mdx" => { text = without_data_uris(text); markdown_headings(&text, 0) }
