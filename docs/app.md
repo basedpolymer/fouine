@@ -35,7 +35,13 @@ Rune, figé à un commit ; tout ce qui en dépend reste dans cette caisse.
   laissé, sinon rien. Un filtre posé les cache.
 - **Ouvrir** : `fouine_core::open`, partagé avec `fouine open`. Un enregistrement s'ouvre au moment du
   paragraphe où est le mot trouvé (mpv, VLC, Celluloid) ; chaque paragraphe transcrit commence par son
-  moment, qu'un clic fait écouter.
+  moment, qu'un clic fait écouter ici.
+- **Écouter** (`enregistrement.rs`) : le `Player` de Rune, donc GStreamer, créé au premier ▶ seulement.
+  Il lui faut `gst-plugins-good` (mp3, m4a, mp4, mkv) et `gst-plugins-base` (ogg, opus) ; sans eux il
+  échoue, ou se tait sans erreur (mp3) : après 8 s l'enregistrement s'ouvre dehors, et ce format y va
+  d'office jusqu'à la fermeture de Fouine.
+  Le paragraphe entendu est marqué et la page le suit ; défiler soi-même arrête le suivi. Un autre
+  document, ou la fenêtre fermée ou cachée, arrête le son.
 - **Clavier** : Ctrl F (ou L, K) le champ ; ↑ ↓ un document ; Entrée le passage suivant ; Alt ← et Alt → (ou les
   boutons de côté de la souris) le lieu d'avant et d'après ; Ctrl G, Maj
   Ctrl G le mot suivant ou précédent dans la page ; Ctrl D garder ; Ctrl B le carnet ; Ctrl I citer ;

@@ -1473,8 +1473,8 @@ msgstr "Fouine n’a pas trouvé de texte dans ce document. « Ouvrir » le 
 msgid "Listen from {time}"
 msgstr "Écouter depuis {time}"
 
-msgid "Opens the recording at this moment"
-msgstr "Ouvre l’enregistrement à ce moment"
+msgid "Plays the recording from this moment"
+msgstr "Écoute l’enregistrement à partir de ce moment"
 
 msgid "Copy the reference"
 msgstr "Copier la référence"
@@ -2021,3 +2021,27 @@ msgstr "Lien copié."
 
 msgid "Reference and link copied."
 msgstr "Référence et lien copiés."
+
+msgid "Fouine cannot play this recording here: it opens in its player."
+msgstr "Fouine ne peut pas lire cet enregistrement ici : il s’ouvre dans son lecteur."
+
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Listen"
+msgstr "Écouter"
+
+msgid "Listen from {time}, in its player"
+msgstr "Écouter depuis {time}, dans son lecteur"
+
+msgid "GStreamer does not read this format here: its “{plugins}” plugins may be missing."
+msgstr "GStreamer ne lit pas ce format ici : il lui manque peut-être ses greffons « {plugins} »."
+
+msgid "{time} of {total}"
+msgstr "{time} sur {total}"
+
+msgid "Position in the recording, {time}"
+msgstr "Position dans l’enregistrement, {time}"
+
+msgid "The picture of the video"
+msgstr "L’image de la vidéo"

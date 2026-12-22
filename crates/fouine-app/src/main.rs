@@ -8,6 +8,7 @@ mod code;
 mod contenus;
 mod dessin;
 mod dossiers;
+mod enregistrement;
 mod etat;
 mod export;
 mod fenetre;
@@ -62,7 +63,7 @@ fn main() {
     let _ = rune::set_app_icon(include_bytes!("../../../Packaging/linux/icons/256.png").as_slice());
     let spec = AppSpec {
         fonts: theme::POLICES, families: theme::FAMILLES, min_size: Some((640., 420.)),
-        poll: Some(|s: &mut Etat, t, _| s.horloge(t)),
+        poll: Some(|s: &mut Etat, t, tx| s.horloge(t) | s.suit_lecteur(t, tx)),
         ..AppSpec::new("Fouine", (1400., 900.), || unreachable!("App::init builds the state"), vue::vue)
     };
     let app = App::new(spec);

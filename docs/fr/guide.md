@@ -47,6 +47,10 @@ sous le champ. Un clic sur cette ligne ne cherche que tes mots ; Général l�
 
 Un document ouvert sans recherche s’ouvre à la dernière page que tu as lue.
 
+Un enregistrement ou une vidéo se lit au-dessus de sa transcription : ▶ le lance, la barre s’y déplace,
+et un clic sur un moment lit à partir de là. Le paragraphe que tu entends est marqué. Ce que Fouine ne
+sait pas lire s’ouvre dans ton lecteur, au même moment.
+
 Dépose sur la fenêtre un dossier que Fouine lit déjà : la recherche s’y restreint. Un dossier qu’il ne
 lit pas : Fouine demande avant de le lire.
 

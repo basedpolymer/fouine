@@ -2,6 +2,7 @@
 use crate::etat::{Etat, Panneau};
 use crate::moteur::{Carnet, Contenu, Dehors, Doc, Mise};
 use crate::dessin::{Rendu, Texte, calque};
+use crate::enregistrement::Lecteur;
 use crate::occurrences::{Occurrence, ordre_de_lecture, pas, vers};
 use crate::surligne::{Formes, Marque};
 use crate::memoire::Pages;
@@ -72,7 +73,9 @@ pub struct Lecture {
     pub doc: Option<Doc>, pub feuilles: HashMap<u32, Feuille>, tour: u64, demandees: Vec<(u32, u32)>,
     /// Le moment d'un lien `fouine://…&t=` : document, page, secondes.
     pub moment: Option<(i64, u32, u32)>,
-    pub page: u32, pub zoom: f32, pub haut: f32, pub zone: [f32; 2], pub echelle: Cell<f32>, vise: Option<(u32, f64)>,
+    pub page: u32, pub zoom: f32, pub haut: f32, pub zone: [f32; 2],
+    /// La hauteur sous l'en-tête, vidéo comprise.
+    pub corps: f32, pub echelle: Cell<f32>, vise: Option<(u32, f64)>,
     /// Page dont on attend le texte pour amener son passage à l'écran.
     attendu: Option<u32>,
     /// On n'a pas défilé depuis le dernier saut.
@@ -97,6 +100,8 @@ pub struct Lecture {
     pages: Pages, a_ecrire: Option<f64>,
     /// Les images des pages sorties de l'écran, à reprendre.
     reserve: Vec<Pixels>,
+    /// L'enregistrement qu'on écoute, et les formats que cet ordinateur ne lit pas dans Fouine.
+    pub lecteur: Option<Lecteur>, pub sourds: HashSet<String>,
 }
 
 /// Un document et une page.
@@ -117,6 +122,8 @@ impl Lecture {
             if let Some(f) = self.feuilles.remove(&p) && self.reserve.len() < RESERVE { self.reserve.push(f.image); }
         }
     }
+    /// Le défilement qui suit mène à cette page de lui-même.
+    pub fn vise_ici(&mut self, page: u32, t: f64) { self.vise = Some((page, t)); }
     fn image(&mut self, l: u32, h: u32) -> Pixels {
         match self.reserve.iter().position(|p| p.size() == (l, h)) { Some(i) => self.reserve.swap_remove(i), None => self.reserve.pop().unwrap_or_default() }
     }
@@ -124,9 +131,9 @@ impl Lecture {
 
 impl Default for Lecture {
     fn default() -> Self {
-        Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], moment: None, page: 1, zoom: 1., haut: 0., zone: [800., 700.],
+        Self { doc: None, feuilles: HashMap::new(), tour: 0, demandees: vec![], moment: None, page: 1, zoom: 1., haut: 0., zone: [800., 700.], corps: 700.,
                echelle: Cell::new(1.), vise: None, attendu: None, immobile: true, passage: true, choisi: String::new(), sans_image: HashSet::new(), occurrence: None, reserve: vec![],
-               retour: vec![], avance: vec![], lu: false, lien: None, cible: None, pages: Pages::lues(), a_ecrire: None }
+               retour: vec![], avance: vec![], lu: false, lien: None, cible: None, pages: Pages::lues(), a_ecrire: None, lecteur: None, sourds: HashSet::new() }
     }
 }
 
@@ -193,6 +200,8 @@ impl Etat {
             for f in self.lect.feuilles.values_mut() { f.marque(&d.formes); }
             self.lect.doc = Some(Doc { contenu, ..d });
         } else {
+            // Une nouvelle recherche dans l'enregistrement qu'on écoute ne le coupe pas.
+            if self.lect.doc.as_ref().is_none_or(|a| a.id != d.id) { self.tait(); }
             self.lect.tour += 1;
             self.lect.oublie(|_| false);
             self.lect.demandees.clear();
@@ -206,6 +215,7 @@ impl Etat {
     pub fn ferme_doc(&mut self) {
         self.quitte(false);
         self.rech.vise = None;
+        self.tait();
         if self.lect.doc.take().is_none() { return }
         self.lect.tour += 1;
         self.lect.oublie(|_| false);
@@ -260,6 +270,8 @@ impl Etat {
         }
     }
 
+    /// Le plus haut que l'image d'une vidéo puisse être : la moitié, le reste à la transcription.
+    pub fn haut_image(&self) -> f32 { (self.lect.corps * 0.5).clamp(80., 480.) }
     pub fn largeur(&self) -> f32 { ((self.lect.zone[0] - 48.).clamp(240., LARGEUR) * self.lect.zoom).round() }
     pub fn taille(&self, i: usize) -> [f32; 2] {
         let Some(Doc { contenu: Contenu::Dessin { tailles }, .. }) = &self.lect.doc else { return [0.; 2] };
@@ -295,7 +307,10 @@ impl Etat {
         if haut == self.lect.haut { return false }
         self.lect.haut = haut;
         // Le défilement qu'un saut provoque n'est pas un geste.
-        if !saut { (self.lect.attendu, self.lect.immobile) = (None, false); }
+        if !saut {
+            (self.lect.attendu, self.lect.immobile) = (None, false);
+            if let Some(l) = &mut self.lect.lecteur { l.suit = false; }
+        }
         let change = self.demande();
         if change { self.note_page(tx); }
         change
@@ -481,26 +496,20 @@ impl Etat {
     pub fn bibtex(&self) -> String { self.lect.doc.as_ref().map(|d| cite::bibtex(std::slice::from_ref(&d.reference))).unwrap_or_default() }
 
     /// Un enregistrement s'ouvre au moment de ce qu'on lit : le paragraphe du mot trouvé.
-    fn moment_lu(&self) -> Option<u32> {
+    pub fn moment_lu(&self) -> Option<u32> {
         let d = self.lect.doc.as_ref().filter(|d| d.duree)?;
         let page = self.lect.page;
         let debut = crate::transcription::debut(page, d.premiere);
         let Contenu::Texte { pages, .. } = &d.contenu else { return Some(debut) };
         let Some((_, texte)) = pages.get(self.rang(page)).filter(|p| p.0 == page) else { return Some(debut) };
+        // Ce qu'on écoute, si c'est cette page.
+        if let Some(t) = self.temps_ecoute(d.id).map(|t| t as u32).filter(|t| crate::transcription::couvre(texte, *t)) { return Some(t) }
         // Le moment d'un lien, s'il tombe dans cette page ; sinon le passage trouvé.
         if let Some((_, _, t)) = self.lect.moment.filter(|m| m.0 == d.id && m.1 == page && crate::transcription::couvre(texte, m.2)) { return Some(t) }
         Some(crate::transcription::tete(texte, d.formes.dans(texte).first().map(|r| r.start), debut))
     }
-    /// Le lecteur du bureau, à ce moment de l'enregistrement.
-    pub fn ecoute(&mut self, secondes: u32, tx: &mut Tx) {
-        match self.lect.doc.as_ref().map(|d| d.chemin.clone()) {
-            Some(Some(c)) => self.moteur.dehors(Dehors { chemin: c, page: None, dossier: false, programme: false, temps: Some(secondes) }),
-            Some(None) => self.dire(t!("The file is not there: is its disk plugged in?").into(), tx),
-            None => {}
-        }
-    }
     pub fn ouvre_dehors(&mut self, tx: &mut Tx) {
-        if let Some(s) = self.moment_lu() { return self.ecoute(s, tx) }
+        if let Some(s) = self.moment_lu() { return self.ecoute_dehors(s, tx) }
         match self.lect.doc.as_ref().map(|d| d.chemin.clone()) {
             Some(Some(c)) => {
                 // Les pages d'un texte sont les nôtres : son application ne les connaît pas.

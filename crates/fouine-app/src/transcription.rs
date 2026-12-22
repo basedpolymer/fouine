@@ -55,6 +55,12 @@ pub fn blocs(texte: &str) -> Vec<(Option<u32>, String)> {
     v
 }
 
+/// Le paragraphe où tombe la seconde `t` : le dernier commencé, tant que la page (`fin`) n'est pas finie.
+pub fn en_cours(blocs: &[(Option<u32>, String)], t: f64, fin: u32) -> Option<usize> {
+    if t >= f64::from(fin) { return None }
+    blocs.iter().rposition(|b| b.0.is_some_and(|s| f64::from(s) <= t))
+}
+
 /// Où commence une page, quand la première fenêtre transcrite est `premiere` (la page des balises,
 /// s'il y en a une, la précède).
 pub fn debut(page: u32, premiere: u32) -> u32 { page.saturating_sub(premiere) * FENETRE }
@@ -115,6 +121,13 @@ mod tests {
         assert_eq!(b, [(None, "Title: Cours".into()), (Some(0), "bonjour à tous".into()), (Some(41), "la réticulation".into())]);
         assert_eq!(blocs("Title: Cours de chimie\nDuration: 01:12:00"), [(None, "Title: Cours de chimie\nDuration: 01:12:00".into())]);
         assert!(blocs("  ").is_empty());
+    }
+
+    #[test]
+    fn le_paragraphe_en_cours_suit_la_seconde() {
+        let b = blocs("Title: Cours\n\n[10:00] bonjour\n\n[10:41] la suite");
+        assert_eq!([599., 600., 640.9, 641., 1199.9, 1200.].map(|t| en_cours(&b, t, 1200)), [None, Some(1), Some(1), Some(2), Some(2), None]);
+        assert_eq!(en_cours(&blocs("sans repère"), 3., 600), None);
     }
 
     #[test]

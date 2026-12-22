@@ -47,6 +47,10 @@ says so under the field. A click on that line searches only your words; General 
 
 A document opened without a search opens at the last page you read.
 
+A recording or a video plays above its transcript: ▶ starts it, the bar moves through it, and a click
+on a time plays from there. The paragraph you hear is marked. What Fouine cannot play opens in your
+player, at the same moment.
+
 Drop a folder that Fouine already reads on the window: the search narrows to it. Drop a folder it
 does not read: Fouine asks before reading it.
 

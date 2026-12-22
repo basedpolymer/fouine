@@ -83,7 +83,7 @@ pub fn droite(s: &Etat, t: &Theme, l: f32) -> El {
             .on_press(move |s: &mut Etat| s.moteur.dehors(crate::moteur::Dehors { chemin: a.clone(), page: None, dossier: false, programme: true, temps: None }))))
         // « À cette page » seulement pour un document que son application sait ouvrir à une page.
         .child(bouton("ouvrir", t!("Open"), t).shortcut_hint("Ctrl+O").help(if crate::lecture::pagine(&d.ext) { t!("Opens the document at this page in its application (Ctrl O)") } else { t!("Opens the document in its application (Ctrl O)") }).on_press(|s: &mut Etat, tx: &mut Tx| s.ouvre_dehors(tx)));
-    let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).child(pages(s, d, t));
+    let mut zone = row().key("zone").w_full().grow(1.).min_h(0.).on_layout_tx(|s: &mut Etat, r, _| s.lect.corps = r[3]).child(pages(s, d, t));
     if d.n > 1 { zone = zone.child(plan(s, d, t, large)); }
     col().key("droite").grow(1.).min_w(0.).h_full().child(tete).child(zone)
 }
@@ -193,6 +193,7 @@ fn pages(s: &Etat, d: &Doc, t: &Theme) -> El {
     col().key("pages").grow(1.).min_w(0.).h_full().selection_group(true)
         .on_selection_change(|s: &mut Etat, c, tx| { if c.dragging { tx.live_only(); } s.lect.choisi = c.selection().map_or_else(String::new, |x| x.text().to_owned()); })
         .children(absent)
+        .children(crate::enregistrement::barre(s, d, t))
         .child(barre(defile, t).w_full().grow(1.).min_h(0.))
 }
 
@@ -242,16 +243,20 @@ fn page_texte(s: &Etat, i: usize, t: &Theme) -> El {
     };
     let lisible = |e: El, j: usize| e.key(format!("b{i}-{j}")).wrap().w_full().selectable(true).selection_color(Color::srgb(0x3f7fbf).alpha(0.32));
     if *mise == Mise::Transcription {
-        // Chaque paragraphe s'ouvre sur son moment : un clic y ouvre le lecteur.
-        f = f.children(crate::transcription::blocs(texte).into_iter().enumerate().map(|(j, (sec, b))| {
+        // Chaque paragraphe s'ouvre sur son moment : un clic l'écoute. Celui qu'on entend a son trait.
+        let blocs = crate::transcription::blocs(texte);
+        let ecoute = s.temps_ecoute(d.id).and_then(|t| crate::transcription::en_cours(&blocs, t, crate::transcription::debut(n + 1, d.premiere)));
+        f = f.children(blocs.into_iter().enumerate().map(|(j, (sec, b))| {
             let m = surligne(&b);
             let corps = lisible(mot(b, police, t.encre), j).text_highlights(m);
             let Some(sec) = sec else { return corps };
             let quand = crate::transcription::moment(sec);
-            col().w_full().gap(4.)
+            let entendu = ecoute == Some(j);
+            col().key(format!("s{i}-{j}")).w_full().gap(4.)
+                .children(entendu.then(|| el().key("entendu").absolute(-14., 0.).w(3.).h_full().radius(1.5).fill(t.accent)))
                 .child(row().key(format!("t{i}-{j}")).role("button").label(t!("Listen from {time}", time = quand)).focusable(true).self_start().px(6.).py(2.).gap(6.).radius(5.)
-                    .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Opens the recording at this moment"))
-                    .child(mot("▶", theme::PETIT, t.doux)).child(mot(quand, theme::PETIT, t.doux))
+                    .hover(t.encre.alpha(0.08)).cursor(Cursor::Pointer).help(t!("Plays the recording from this moment"))
+                    .child(mot("▶", theme::PETIT, if entendu { t.encre } else { t.doux })).child(mot(quand, theme::PETIT, if entendu { t.encre } else { t.doux }))
                     .on_press(move |s: &mut Etat, tx: &mut Tx| s.ecoute(sec, tx)))
                 .child(corps)
         }));
